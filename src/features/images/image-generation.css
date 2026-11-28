@@ -100,9 +100,6 @@
 .image-proposal > header > span { color: var(--soft); font-size: 13px; }
 .image-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .image-jobs { display: grid; gap: 16px; margin-top: 12px; }
-.image-job-group { min-width: 0; }
-.image-job-group > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
-.image-job-group > h3 span { display: inline-grid; min-width: 24px; min-height: 24px; place-items: center; padding: 0 6px; border-radius: 999px; background: var(--surface-2); color: var(--soft); font-size: 12px; }
 .image-job-list { display: grid; gap: 10px; }
 .image-proposal-queue { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 .image-proposal-queue > h3 { margin: 0 0 12px; }
@@ -111,17 +108,19 @@
 .image-job-toggle > svg { flex-shrink: 0; }
 .image-job-heading { display: grid; min-width: 0; flex: 1; }
 .image-job-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.image-job-heading small { overflow-wrap: anywhere; }
+.image-job-heading small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .image-job-status { flex-shrink: 0; color: var(--soft); font-size: 13px; }
 .image-job-body { padding: 0 12px 12px; border-top: 1px solid var(--line); }
 .image-job-result { margin-top: 12px; }
 .image-ui .image-result-preview { position: relative; display: block; width: 100%; aspect-ratio: 1; overflow: hidden; padding: 0; border-radius: 12px; background: var(--deep); }
 .image-result-preview img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .image-result-preview svg { position: absolute; right: 8px; bottom: 8px; color: white; filter: drop-shadow(0 1px 3px #000); }
-.image-job-result .image-result-preview { max-width: 360px; }
-.image-queue-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.image-job-result .image-result-preview,
+.image-job-placeholder { width: 100%; max-width: 360px; aspect-ratio: 1; }
+.image-job-placeholder { display: grid; place-content: center; gap: 8px; padding: 16px; margin: 0; border-radius: 12px; background: var(--surface-2); color: var(--soft); text-align: center; }
+.image-job-body > .image-actions:empty { display: none; }
+.image-queue-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .image-queue-actions > span { color: var(--soft); font-size: 14px; }
-.image-queue-actions > small { flex-basis: 100%; }
 .image-prompt-preview { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: 14px; }
 
 /* Gallery. */

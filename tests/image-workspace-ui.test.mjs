@@ -153,7 +153,7 @@ test('Generate is disabled for an empty prompt and queues a valid configured dra
   } finally { await unmountRoot(root) }
 })
 
-test('generation queue renders focused status groups with counts and compact toggles', async (t) => {
+test('queue numbers survive cleanup and latest result follows completion order', async t => {
   const style = document.createElement('style')
   style.textContent = readFileSync(new URL('../src/features/images/image-generation.css', import.meta.url), 'utf8')
   document.head.appendChild(style)
@@ -161,26 +161,75 @@ test('generation queue renders focused status groups with counts and compact tog
   configure()
   await clearImageData()
   const db = await p.database()
-  const spec = settings.resolveImageSpec('Grouped image')
-  await db.table('imageJobs').bulkPut([
-    { ...spec, id: 'active', status: 'queued', createdAt: 1 },
-    { ...spec, id: 'review', status: 'completed', assetId: 'missing-review-asset', createdAt: 2 },
-    { ...spec, id: 'attention', status: 'failed', error: 'Provider rejected request', createdAt: 3 },
-    { ...spec, id: 'earlier', status: 'completed', decision: 'kept', createdAt: 4 },
+  // Start with pre-numbering history on a fresh device.
+  await db.table('meta').where('key').startsWith('image-request-number:').delete()
+  const spec = settings.resolveImageSpec('Same model')
+  const asset = (id, prompt, kept) => ({ id, prompt, kept, image: png, thumbnail: png, width: 1, height: 1, createdAt: 1 })
+  await db.table('galleryImages').bulkAdd([asset('coast', 'Rocky coast', true), asset('fog', 'Morning fog', false)])
+  await db.table('imageJobs').bulkAdd([
+    { ...spec, id: 'old', prompt: 'Rocky coast', createdAt: 1, completedAt: 9, status: 'completed', decision: 'kept', assetId: 'coast' },
+    { ...spec, id: 'middle', prompt: 'Morning fog', createdAt: 2, completedAt: 5, status: 'completed', assetId: 'fog' },
+    { ...spec, id: 'new', prompt: 'Harbor lights', createdAt: 3, status: 'queued' },
   ])
   const root = createRoot(document.getElementById('root'))
   t.after(() => unmountRoot(root))
-  try {
-    await act(async () => root.render(h(ControlledWorkspace)))
-    await settle(() => document.querySelectorAll('.image-job-group').length === 4)
-    assert.deepEqual([...document.querySelectorAll('.image-job-group h3')].map((heading) => heading.textContent), ['Active1', 'Needs review1', 'Attention1', 'Earlier1'])
-    for (const toggle of document.querySelectorAll('.image-job-toggle')) {
-      assert.equal(toggle.getAttribute('aria-expanded'), 'false')
-      const geometry = window.getComputedStyle(toggle)
-      assert.equal(geometry.borderTopWidth, '0px', 'Compact toggles do not inherit the generic button border')
-      assert.equal(geometry.minHeight, '48px', 'Compact headers retain a touch-friendly target')
-    }
-  } finally { await unmountRoot(root) }
+  const titles = () => [...document.querySelectorAll('.image-job-toggle strong')].map(item => item.textContent)
+  await act(async () => root.render(h(ControlledWorkspace)))
+  await settle(() => titles().length === 3 && titles()[0].includes('#2'))
+  assert.deepEqual(titles(), ['#2 Harbor lights', '#1 Morning fog', '#0 Rocky coast'])
+  for (const toggle of document.querySelectorAll('.image-job-toggle')) {
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+    const geometry = window.getComputedStyle(toggle)
+    assert.equal(geometry.borderTopWidth, '0px', 'Compact toggles do not inherit the generic button border')
+    assert.equal(geometry.minHeight, '48px', 'Compact headers retain a touch-friendly target')
+  }
+  await click('Open latest result')
+  await settle(() => document.querySelector('dialog[open] .image-result-metadata p')?.textContent === 'Rocky coast')
+  await click('Close image')
+  await click('Clear saved from queue')
+  await settle(() => titles().length === 2)
+  assert.deepEqual(titles(), ['#2 Harbor lights', '#1 Morning fog'])
+  assert.equal((await store.getGalleryImage('coast')).kept, true)
+  assert.equal((await store.getGalleryImage('fog')).kept, false)
+  assert.equal((await db.table('imageJobs').get('new')).status, 'queued')
+  await click('Open latest result')
+  await settle(() => document.querySelector('dialog[open] .image-result-metadata p')?.textContent === 'Morning fog')
+  await click('Close image')
+  await act(async () => {
+    await db.table('imageJobs').delete('old')
+    await store.enqueueImageJob(settings.resolveImageSpec('Night sky'))
+  })
+  await click('Gallery')
+  await click('Generate')
+  await settle(() => titles()[0]?.includes('#3'))
+  assert.deepEqual(titles(), ['#3 Night sky', '#2 Harbor lights', '#1 Morning fog'])
+})
+
+test('an older active request stays on the page when it finishes and earlier history appends below it', async t => {
+  configure()
+  await clearImageData()
+  const db = await p.database()
+  const spec = settings.resolveImageSpec('Harbor')
+  await db.table('imageJobs').bulkAdd(Array.from({ length: 32 }, (_, i) => ({
+    ...spec, id: `page-${i}`, prompt: `Harbor variant ${i}`, createdAt: i, status: i === 1 ? 'running' : 'failed',
+  })))
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ControlledWorkspace)))
+  const toggles = () => [...document.querySelectorAll('.image-job-toggle')]
+  await settle(() => toggles().length === 31)
+  const anchor = toggles().at(-1)
+  assert.match(anchor.querySelector('strong').textContent, /Harbor variant 1$/)
+  await act(async () => {
+    anchor.click()
+    await db.table('imageJobs').update('page-1', { status: 'completed', completedAt: 40, assetId: 'page-result' })
+  })
+  await settle(() => anchor.textContent.includes('completed'))
+  assert.ok(toggles().at(-1) === anchor, 'The completed request keeps its row outside the initial page')
+  assert.equal(anchor.getAttribute('aria-expanded'), 'true')
+  await click('Show earlier generations')
+  await settle(() => toggles().length === 32)
+  assert.match(toggles().at(-1).querySelector('strong').textContent, /Harbor variant 0$/)
 })
 
 test('gallery card actions appear only after opening the image viewer', async (t) => {
