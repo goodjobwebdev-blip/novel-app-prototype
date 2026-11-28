@@ -15,7 +15,7 @@ const MAX_MANIFEST = 64 * 1024 * 1024
 const MAX_ARCHIVE = 2_000_000_000
 const TYPES = new Set(['book', 'series', 'act', 'chapter', 'scene', 'note', 'codexEntry', 'summary', 'chat', 'chatMessage', 'settings'])
 const REF_KEYS = new Set(['chatPromptPresetId', 'characterPromptPresetId', 'goalId', 'linkedEntityId', 'jobId', 'directUserMessageId', 'sceneId', 'anchorBookId', 'typeId', 'ownerId', 'bookId', 'entryId', 'parentId', 'seriesId', 'sourceEntityId', 'entityId', 'sourceId', 'targetId', 'primaryImageId', 'assetId', 'messageId', 'chatId', 'lastOpenedSceneId', 'sourceParentId', 'targetParentId', 'beforeId'])
-const REF_ARRAYS = new Set(['compatibleLoreTypeIds', 'skillNoteIds', 'structuralIds', 'noteIds', 'codexEntryIds', 'sourceIds'])
+const REF_ARRAYS = new Set(['compatibleLoreTypeIds', 'skillNoteIds', 'structuralIds', 'noteIds', 'codexEntryIds', 'sourceIds', 'planCharacterIds', 'planDismissedCharacterIds'])
 
 // Navigation is device-local, not portable Book content or settings.
 function portableBookData(data: BookArchiveData): BookArchiveData {
@@ -170,6 +170,11 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     if (entity.type === 'book') continue
     if (['act', 'chapter', 'scene', 'note', 'codexEntry', 'summary', 'chat'].includes(entity.type)) valid(typeof entity.title === 'string')
     if (['note', 'codexEntry', 'summary', 'chatMessage'].includes(entity.type)) valid(typeof entity.content === 'string')
+    if (entity.planDescription !== undefined) valid(['scene', 'chapter'].includes(entity.type) && typeof entity.planDescription === 'string')
+    for (const key of ['planCharacterIds', 'planDismissedCharacterIds']) {
+      const ids = entity[key]
+      if (ids !== undefined) valid(entity.type === 'scene' && Array.isArray(ids) && ids.every(id => typeof id === 'string'))
+    }
     if (entity.type === 'codexEntry') { valid(typeof entity.category === 'string'); if (entity.checkpoints !== undefined) { valid(Array.isArray(entity.checkpoints) && entity.checkpoints.length <= 500); const seen = new Set(); for (const point of entity.checkpoints) { valid(point && typeof point.id === 'string' && !seen.has(point.id) && typeof point.label === 'string' && typeof point.anchorBookId === 'string' && typeof point.sceneId === 'string' && typeof point.content === 'string' && Number.isFinite(point.revision)); seen.add(point.id) } } }
     if (entity.type === 'settings') valid(['ai', 'context-book', 'profiles-book'].includes(String(entity.settingsType)) && entity.value && typeof entity.value === 'object')
     valid(entity.bookId === book.id && typeof entity.parentId === 'string' && byId.has(entity.parentId))

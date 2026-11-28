@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { orderedBookChapters } from '../../data/outline-order'
+import { orderedBookChapters, sceneDisplayTitle } from '../../data/outline-order'
 import type { StructuralEntity } from '../../data/persistence'
 import Button from '../../shared/ui/Button'
 import Select from '../../shared/ui/Select'
@@ -18,7 +18,7 @@ export default function MoveSceneDialog({ scene, entities, onMove, onClose }: {
   const moving = useRef(false)
   const chapters = orderedBookChapters(scene.bookId, entities)
   const chapter = chapters.find(item => item.id === chapterId)
-  const siblings = entities.filter(item => item.type === 'scene' && item.parentId === chapterId && item.id !== scene.id)
+  const siblings = entities.filter(item => item.type === 'scene' && item.parentId === chapterId)
     .sort((a, b) => a.order - b.order)
 
   async function move() {
@@ -37,7 +37,7 @@ export default function MoveSceneDialog({ scene, entities, onMove, onClose }: {
     }
   }
 
-  return <IllustrationModal title={`Move scene · ${scene.title}`} onClose={() => { if (!moving.current) onClose() }} footer={<>
+  return <IllustrationModal title={`Move scene · ${sceneDisplayTitle(scene)}`} onClose={() => { if (!moving.current) onClose() }} footer={<>
     <Button disabled={busy} onClick={onClose}>Cancel</Button>
     <Button variant="primary" loading={busy} disabled={!chapter} onClick={() => { void move() }}>Move scene</Button>
   </>}>
@@ -54,7 +54,7 @@ export default function MoveSceneDialog({ scene, entities, onMove, onClose }: {
     </Select>
     <Select label="Scene position" aria-label="Scene position" value={beforeId} disabled={busy || !chapter} onChange={event => setBeforeId(event.target.value)}>
       <option value="">End of chapter</option>
-      {siblings.map(item => <option key={item.id} value={item.id}>Before {item.title}</option>)}
+      {siblings.map((item, index) => item.id !== scene.id && <option key={item.id} value={item.id}>Before scene {index + 1} · {sceneDisplayTitle(item)}</option>)}
     </Select>
     {error && <p role="alert">{error}</p>}
   </IllustrationModal>

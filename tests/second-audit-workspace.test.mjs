@@ -70,6 +70,23 @@ async function mount(t, beforeRender = async () => {}) {
 }
 function gate() { let release, enter; const entered = new Promise(r => enter = r), held = new Promise(r => release = r); return { entered, release, async wait() { enter(); await held } } }
 
+test('a writer can plan from a dirty draft and return to the same scene card after drafting', async t => {
+  const f = await mount(t)
+  await edit('The ferry leaves at dawn.')
+  await click(button('Open book plan'))
+  const plan = () => document.querySelector('main[aria-label="Book plan"]')
+  await settle(() => plan() && !editor())
+  assert.equal((await p.getEntity(f.scene.id)).content, 'The ferry leaves at dawn.')
+  await click(button(`Plan ${f.scene.title}`))
+  await click(button('Open draft'))
+  await settle(() => editor()?.value === 'The ferry leaves at dawn.')
+  await click(button('Open book plan'))
+  await settle(() => plan() && !editor())
+  assert.ok(button('Open draft'), 'The writer returns to the expanded scene')
+  await click(button('Back to workspace'))
+  await settle(() => editor()?.value === 'The ferry leaves at dawn.')
+})
+
 async function otherTabEntities(t) {
   const other = new Dexie((await p.database()).name)
   t.after(() => other.close())

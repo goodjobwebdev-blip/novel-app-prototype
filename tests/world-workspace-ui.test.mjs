@@ -985,7 +985,7 @@ test('the Outline moves an edited scene before another scene and reveals its des
   const { book, scene, books } = await fixture({ books: 2 })
   const actEntity = await p.createStructuralEntity('act', book.id, book.id, 'Second act')
   const destination = await p.createStructuralEntity('chapter', book.id, actEntity.id, 'The return')
-  const ending = await p.createStructuralEntity('scene', book.id, destination.id, 'Epilogue')
+  const ending = await p.createPlannedScene(book.id, destination.id, 'The ferryman brings the letter back.')
   await mount(t)
   await openBook(book)
   await setTextarea(editor(), 'Edited before moving')
@@ -1011,6 +1011,8 @@ test('the Outline moves an edited scene before another scene and reveals its des
   await choose(chapter, destination.id)
   const position = document.querySelector('select[aria-label="Scene position"]')
   assert.ok(position, 'The picker offers an insertion point')
+  assert.equal([...position.options].find(option => option.value === ending.id)?.textContent,
+    'Before scene 1 · The ferryman brings the letter back.')
   await choose(position, ending.id)
   await click(button('Move scene'))
   await settle(() => labeledButton('Collapse The return') && labeledButton('Collapse Second act') && !button('Move scene'))
