@@ -21,13 +21,13 @@ dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = tru
 dom.window.HTMLDialogElement.prototype.close = function () { this.open = false }
 const { createRoot } = await import('react-dom/client')
 const compiled = await build({
-  stdin: { contents: `export * as p from './src/data/persistence.ts'; export { initialAiSettings } from './src/shared/ai/ai-settings.ts'; export * as store from './src/features/images/image-store.ts'; export { default as EditorBlocks } from './src/features/editor/EditorBlocks.tsx'; export { ImageGalleryView, createImageWorkspaceState } from './src/features/images/ImageWorkspace.tsx'; export { default as ImagePanel } from './src/features/images/ImagePanel.tsx';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
+  stdin: { contents: `export * as p from './src/data/persistence.ts'; export { initialAiSettings } from './src/shared/ai/ai-settings.ts'; export * as store from './src/features/images/image-store.ts'; export { default as EditorBlocks } from './src/features/editor/EditorBlocks.tsx'; export { ImageGalleryView, createImageWorkspaceState } from './src/features/images/ImageWorkspace.tsx'; export { default as ImagePanel } from './src/features/images/ImagePanel.tsx'; export { default as CodexIllustration } from './src/features/codex/CodexIllustration.tsx';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', format: 'cjs', write: false,
   external: ['react', 'react-dom', 'react-dom/client'], jsx: 'automatic', loader: { '.css': 'empty' },
 })
 const module = { exports: {} }
 new Function('require', 'module', 'exports', compiled.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
-const { p, initialAiSettings, store, EditorBlocks, ImageGalleryView, createImageWorkspaceState, ImagePanel } = module.exports
+const { p, initialAiSettings, store, EditorBlocks, ImageGalleryView, createImageWorkspaceState, ImagePanel, CodexIllustration } = module.exports
 after(async () => (await p.database()).close())
 const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')], { type: 'image/png' })
 const pixels = { image: png, thumbnail: png, width: 1, height: 1 }
@@ -49,6 +49,52 @@ async function fixture(t) {
   return { db, book, entry, illustration, host, root }
 }
 const button = (host, text) => [...host.querySelectorAll('button')].find(node => node.textContent === text)
+
+for (const replacing of [false, true]) {
+  test(`an entry can ${replacing ? 'replace' : 'add'} its illustration from the gallery and undo it`, async t => {
+    const f = await fixture(t)
+    const entry = replacing ? f.entry : await p.createCodexEntry(f.book.id, 'New place', 'Place')
+    const asset = { ...pixels, id: 'gallery-map', prompt: 'Harbor map', kept: true, createdAt: Date.now() }
+    await f.db.table('galleryImages').bulkAdd([
+      asset,
+      { ...asset, id: 'video', kind: 'video', prompt: 'Harbor flyover' },
+      { ...asset, id: 'unkept', kept: false, prompt: 'Discarded map' },
+    ])
+    // Supply the browser image codecs missing from JSDOM. Persistence and undo use real Dexie operations.
+    const bitmap = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap')
+    globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} })
+    t.after(() => { if (bitmap) Object.defineProperty(globalThis, 'createImageBitmap', bitmap); else delete globalThis.createImageBitmap })
+    t.mock.method(dom.window.HTMLCanvasElement.prototype, 'getContext', () => ({ drawImage() {} }))
+    t.mock.method(dom.window.HTMLCanvasElement.prototype, 'toBlob', function (callback) { callback(png) })
+
+    await act(async () => f.root.render(React.createElement(CodexIllustration, { entry, readOnly: false }, entry.title)))
+    const trigger = () => replacing ? f.host.querySelector('[aria-label="Image actions for Original illustration"]') : button(f.host, 'Add image')
+    await settle(() => trigger() && !trigger().disabled)
+    await act(async () => trigger().click())
+    const fromGallery = button(document, 'Choose from gallery')
+    assert.ok(fromGallery, 'Image actions offer the saved gallery')
+    await act(async () => fromGallery.click())
+    await settle(() => button(document, 'Harbor map'))
+    assert.equal(Boolean(button(document, 'Harbor flyover')), false)
+    assert.equal(Boolean(button(document, 'Discarded map')), false)
+    if (replacing) assert.equal(Boolean(button(document, 'Original illustration')), false)
+    const apply = button(document, replacing ? 'Replace image' : 'Use image')
+    assert.ok(apply.disabled)
+    await act(async () => button(document, 'Harbor map').click())
+    await act(async () => apply.click())
+    await settle(() => !document.querySelector('dialog') && f.host.querySelector('[aria-label="Undo image change"]'))
+
+    const saved = await p.getIllustration(entry.id)
+    assert.equal(saved.caption, 'Harbor map')
+    assert.equal(saved.id, (await p.getEntity(entry.id)).primaryImageId)
+    await act(async () => f.host.querySelector('[aria-label="Undo image change"]').click())
+    await settle(() => f.host.textContent.includes('Image change undone'))
+    const restored = await p.getIllustration(entry.id)
+    assert.equal(restored?.caption, replacing ? 'Original illustration' : undefined)
+    assert.equal((await p.getEntity(entry.id)).primaryImageId, restored?.id)
+    assert.equal((await store.getGalleryImage(asset.id)).kept, true)
+  })
+}
 
 test('inserting a Codex illustration creates an independent gallery copy without live Codex identity', async t => {
   const f = await fixture(t)
