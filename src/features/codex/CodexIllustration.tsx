@@ -140,7 +140,7 @@ export default function CodexIllustration({ entry, readOnly, actions, children }
       <div className="codex-title-text">{children}</div>
     </div>
     <div className="codex-identity-actions document-title-actions">
-      {!image && !readOnly && <Button className="image-add" size="small" variant="secondary" disabled={busy || loading || Boolean(loadError)} onClick={() => open('actions')} leadingIcon={<ImagePlus aria-hidden="true" />}>Add image</Button>}
+      {!image && !readOnly && <IconButton className="document-icon-action" variant="secondary" aria-label="Add image" aria-haspopup="dialog" disabled={busy || loading || Boolean(loadError)} onClick={() => open('actions')}><ImagePlus /></IconButton>}
       {image && !readOnly && <IconButton className="codex-image-menu" variant="secondary" disabled={busy} onClick={() => open('actions')} aria-label={`Image actions for ${entry.title}`} aria-haspopup="dialog"><MoreHorizontal aria-hidden="true" /></IconButton>}
       {actions}
     </div>

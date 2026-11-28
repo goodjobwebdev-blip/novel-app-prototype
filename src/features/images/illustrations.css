@@ -9,7 +9,6 @@
 .codex-title-image img { width: 100%; height: 100%; object-fit: cover; }
 .document-titlebar .codex-image-menu { flex: none; justify-content: center; }
 .document-titlebar .codex-image-menu svg { width: 17px; height: 17px; }
-.document-titlebar .image-add { min-height: 44px; }
 .image-inline-feedback:empty { display: none; }
 .image-change-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 8px; font: 14px/1.4 Inter, sans-serif; color: var(--soft); }
 .document-titlebar .image-change-status button, .document-titlebar .illustration-error button { min-height: 48px; font-size: 16px; }
