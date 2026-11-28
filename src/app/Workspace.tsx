@@ -23,6 +23,8 @@ import type { EditorSelectionInfo } from '../features/editor/MarkdownEditor'
 import { getActiveUiSettings, setActiveUiSettings, UI_SETTINGS_EVENT } from '../features/settings/ui-settings'
 import { SETTINGS_PROFILES_EVENT, defaultBookProfileSelections, resolveProfileSettings, resolveProfileUiSettings } from '../features/settings/settings-profiles'
 import { loadLastBookLocation, rememberLastBookLocation, type LastBookLocation } from './last-book'
+import ContinueWriting from './ContinueWriting'
+import { orderedBookChapters } from '../data/outline-order'
 import { getChat } from '../features/chat/chat-service'
 import { loadBookImageSettings } from '../features/images/book-image-settings'
 import { createImageWorkspaceState } from '../features/images/ImageWorkspace'
@@ -34,6 +36,7 @@ import type { LocatedBlock } from '../features/editor/document-projection.ts'
 import { proseText } from '../features/editor/document-projection.ts'
 import EditorBlocks, { type BlockEditRequest } from '../features/editor/EditorBlocks'
 import SceneWritingSettings from '../features/writing/SceneWritingSettings'
+import MoveSceneDialog from '../features/writing/MoveSceneDialog'
 import { sceneWritingValues, resolveSceneWriting } from '../features/writing/scene-writing'
 import { useSceneAutocomplete } from '../features/writing/useSceneAutocomplete'
 import { applyChatManagementChange } from '../data/persistence'
@@ -159,6 +162,7 @@ import {
   listEntitiesByBook,
   listSeries,
   moveStructuralEntity,
+  placeStructuralEntity,
   renameEntity,
   renameSeries as renameSeriesEntity,
   restoreCodexEntry,
@@ -296,7 +300,7 @@ export default function Workspace() {
   const [saveState, setSaveState] = useState<SaveState>('loading')
   const [articleIssue, setArticleIssue] = useState<{ documentId: string; kind: 'conflict' | 'access' } | null>(null)
   const articleIssueRef = useRef<typeof articleIssue>(null)
-  const [recoveredArticleDraft, setRecoveredArticleDraft] = useState<string | null>(null)
+  const [recoveredDraft, setRecoveredDraft] = useState<{ kind: string; content: string } | null>(null)
   const [generationActive, setGenerationActive] = useState(false)
   const [generationPreflight, setGenerationPreflight] = useState(false)
   const generationPreflightRef = useRef(false)
@@ -349,6 +353,15 @@ export default function Workspace() {
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const editorRef = useRef<MarkdownEditorHandle | null>(null)
+  const resumeFocusScene = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (screen !== 'editor' || !activeDocument || resumeFocusScene.current !== activeDocument.id) return
+    const frame = requestAnimationFrame(() => {
+      resumeFocusScene.current = undefined
+      editorRef.current?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [screen, activeDocument?.id])
   const promptRef = useRef<HTMLTextAreaElement | null>(null)
   const storyRef = useRef(initialStoryMarkdown)
   // Monotonic edit epoch also detects A → B → A while a read is pending.
@@ -666,7 +679,7 @@ export default function Workspace() {
     } catch (error) { showToast(error instanceof Error ? error.message : 'The latest article could not be loaded.') }
   }
 
-  async function flushDocument(reason: SnapshotReason = 'autosave', snapshot = false): Promise<boolean> {
+  async function flushDocument(reason: SnapshotReason = 'autosave', snapshot = false, verifyExportBaseline = false): Promise<boolean> {
     const documentId = activeDocumentIdRef.current
     if (!storageReadyRef.current || !documentId || deletingEntityIdsRef.current.has(documentId)) return false
     if (articleIssueRef.current?.documentId === documentId) return false
@@ -689,9 +702,20 @@ export default function Workspace() {
           if (!current) throw Object.assign(new Error(`Cannot save missing document ${documentId}`), documentBaselineRef.current?.type === 'codexEntry' ? { code: 'ARTICLE_ACCESS_LOST' } : {})
           const baseline = documentBaselineRef.current
           if (current.type === 'codexEntry' && baseline?.id !== documentId) throw Object.assign(new Error('The article baseline is no longer available.'), { code: 'DOCUMENT_CONFLICT' })
+          // Late debounce/lifecycle saves may still owe a snapshot of an already saved draft.
+          // Keep that history without writing the old draft back over a newer revision.
+          if ((current.type === 'scene' || current.type === 'note') && baseline?.id === documentId && contentSnapshot === String(baseline.content ?? '')) {
+            return String(current.content ?? '') === contentSnapshot ? current : baseline
+          }
+          if (verifyExportBaseline && (baseline?.id !== documentId || (current.content !== baseline.content && current.content !== contentSnapshot))) {
+            throw Object.assign(new Error('The document changed in another editor.'), { code: 'DOCUMENT_CONFLICT' })
+          }
+          const expected = current.type === 'codexEntry' && baseline
+            ? { bookId: baseline.bookId, updatedAt: baseline.updatedAt, content: String(baseline.content ?? ''), workspaceOwnerId: workspaceOwnerId ?? undefined }
+            : verifyExportBaseline ? { bookId: current.bookId, updatedAt: current.updatedAt, content: String(current.content ?? '') } : undefined
           const saved = current.type === 'summary'
-            ? await saveSummaryContent(current.id, contentSnapshot, (await buildSummarySource(current.sourceEntityId, currentBookIdRef.current ?? undefined)).sourceRevision, undefined, undefined, currentBookIdRef.current ?? undefined)
-            : await saveDocumentContent(documentId, contentSnapshot, current.type === 'codexEntry' && baseline ? { bookId: baseline.bookId, updatedAt: baseline.updatedAt, content: String(baseline.content ?? ''), workspaceOwnerId: workspaceOwnerId ?? undefined } : undefined) as EditableEntity
+            ? await saveSummaryContent(current.id, contentSnapshot, (await buildSummarySource(current.sourceEntityId, currentBookIdRef.current ?? undefined)).sourceRevision, verifyExportBaseline ? current : undefined, undefined, currentBookIdRef.current ?? undefined)
+            : await saveDocumentContent(documentId, contentSnapshot, expected) as EditableEntity
           // Advance only on our successful commit, before a second queued save.
           if (activeDocumentIdRef.current === documentId) documentBaselineRef.current = saved
           return saved
@@ -1027,8 +1051,8 @@ export default function Workspace() {
     setScreen('editor')
   }
 
-  async function openBook(bookId: string, preferredSceneId?: string, settingsChecked = false) {
-    if (leftOpen && !settingsChecked) { leaveSidebar(() => { void openBook(bookId, preferredSceneId, true) }); return }
+  async function openBook(bookId: string, preferredSceneId?: string, options: { settingsChecked?: boolean; focusScene?: boolean } = {}) {
+    if (leftOpen && !options.settingsChecked) { leaveSidebar(() => { void openBook(bookId, preferredSceneId, { ...options, settingsChecked: true }) }); return }
     const canLeaveEditor = captureEditorTransition()
     if (!canUnmountEditor(Boolean(generationAbortRef.current || generationPreflightRef.current))) {
       showToast('Stop generation before switching books.')
@@ -1062,11 +1086,7 @@ export default function Workspace() {
     const children = (parentId: string, type: StructuralEntityType) => content.structural
       .filter((entity) => entity.parentId === parentId && entity.type === type)
       .sort((a, b) => a.order - b.order)
-    // Match the Outline: ordered Acts, then chapters without an Act.
-    const chapters = [
-      ...children(book.id, 'act').flatMap((act) => children(act.id, 'chapter')),
-      ...children(book.id, 'chapter'),
-    ]
+    const chapters = orderedBookChapters(book.id, content.structural)
     const scene = content.structural.find((entity) => entity.id === preferredSceneId && entity.type === 'scene')
       ?? chapters.flatMap((chapter) => children(chapter.id, 'scene')).at(-1)
       ?? content.structural.filter((entity) => entity.type === 'scene').sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).at(-1)
@@ -1093,6 +1113,7 @@ export default function Workspace() {
     const sceneContent = scene && typeof scene.content === 'string' ? scene.content : ''
     storyRef.current = sceneContent
     setStoryMarkdown(sceneContent)
+    resumeFocusScene.current = options.focusScene ? scene?.id : undefined
     changedSinceSnapshotRef.current = false
     latestGenerationRequestRef.current = null
     setSaveState('saved')
@@ -1110,8 +1131,16 @@ export default function Workspace() {
   }
 
   async function prepareBookExport() {
+    const documentId = activeDocumentIdRef.current
+    if (documentId) await documentSaveQueueRef.current.whenIdle(documentId)
     if (generationAbortRef.current || generationPreflightRef.current) throw new Error('Stop generation before exporting or syncing.')
-    if (activeDocumentIdRef.current && !await flushDocument('manual', true)) throw new Error('The current document could not be saved. Retry before exporting.')
+    if (!documentId) return
+    if (activeDocumentIdRef.current !== documentId) throw new Error('The open document changed. Retry the export.')
+    if (articleIssueRef.current?.documentId === documentId) throw new Error('Resolve the current document conflict before exporting.')
+    const baseline = documentBaselineRef.current
+    // An autosave may already have committed the draft while a periodic snapshot is still due.
+    if (baseline?.id === documentId && storyRef.current === String(baseline.content ?? '')) return
+    if (!await flushDocument('manual', true, true)) throw new Error('The current document could not be saved. Resolve the save issue before exporting.')
   }
 
   async function deleteWithSaveBarrier(rootId: string) {
@@ -1413,6 +1442,25 @@ export default function Workspace() {
     if (!currentBook) return
     await moveStructuralEntity(entity.id, direction)
     await reloadBookContent(currentBook.id)
+  }
+
+  async function placeOutlineScene(scene: StructuralEntity, chapter: StructuralEntity, beforeId?: string) {
+    const bookId = scene.bookId
+    if (currentBookIdRef.current !== bookId || chapter.bookId !== bookId) throw new Error('Open the original book to move this scene.')
+    if (generationAbortRef.current || generationPreflightRef.current) throw new Error('Stop generation before moving a scene.')
+    if (!await saveRequiredBeforeNavigation(changedSinceSnapshotRef.current, () => flushDocument('navigation', true))) {
+      throw new Error('Save the current document before moving a scene.')
+    }
+    if (currentBookIdRef.current !== bookId) return
+    const moved = await placeStructuralEntity(scene.id, chapter.id, beforeId)
+    if (currentBookIdRef.current !== bookId) return
+    setActiveDocument(current => current?.id === moved.id ? { ...current, parentId: moved.parentId, order: moved.order } : current)
+    setExpandedIds(current => new Set(current).add(chapter.id).add(chapter.parentId))
+    try {
+      await reloadBookContent(bookId)
+    } catch {
+      if (currentBookIdRef.current === bookId) showToast('Scene moved. Reopen the book to refresh its outline.', 'error')
+    }
   }
 
   async function removeOutlineEntity(entity: StructuralEntity) {
@@ -2589,6 +2637,9 @@ export default function Workspace() {
       <header className="library-top"><div className="arc-brand"><Feather aria-hidden="true" /> ARC</div><IconButton className="ui-kit-entry" type="button" onClick={() => setUiKitOpen(true)} aria-label="Open UI Kit" title="UI Kit"><Palette aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages('home') }} aria-label="Open images and gallery"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton><IconButton type="button" onClick={() => openSettings('home')} aria-label="Open default settings"><Settings2 aria-hidden="true" /></IconButton></header>
       <section className="library-content">
         <div className="library-title"><div><small>Your library</small><h1>Books</h1></div></div>
+        {libraryState === 'ready' && lastBook && <ContinueWriting key={lastBook.id} book={lastBook} lastDocumentId={lastBookLocation?.documentId} onContinue={sceneId => {
+          void openBook(lastBook.id, sceneId, { focusScene: true }).catch(error => showToast(error instanceof Error ? error.message : 'Could not open the last scene.'))
+        }} />}
         <div className="library-primary-action"><Button variant="primary" size="large" aria-label="New book" disabled={libraryState !== 'ready' || creatingBook} onClick={() => { void makeBook() }} leadingIcon={<Plus aria-hidden="true" />}>{creatingBook ? 'Creating…' : 'New book'}</Button></div>
         {!aiReady && <div className="setup-warning"><Bot aria-hidden="true" /><div><strong>Text AI is not set up</strong><p>Choose a provider and models before using generation or chat.</p></div><button type="button" onClick={() => openSettings('home')}>Set up AI <ChevronRight aria-hidden="true" /></button></div>}
         {libraryState === 'loading' && <div className="library-storage-status" role="status"><p>Loading your books…</p>{librarySlow && <><p>Storage is taking longer to open. Close other tabs or windows of this app so a pending update can finish. Keep this tab open and do not clear browser data.</p><button type="button" onClick={() => window.location.reload()}>Reload app</button></>}</div>}
@@ -2616,12 +2667,12 @@ export default function Workspace() {
       <TtsStatusBar />
       <SttStatusBar />
 
-      {articleIssue && articleIssue.documentId === activeDocument?.id && <section role="alert" aria-label={articleIssue.kind === 'access' ? 'Article access lost' : 'Article save conflict'}>
-        <strong>{articleIssue.kind === 'access' ? 'This article is no longer available in this workspace.' : 'This article was changed by another editor.'}</strong>
+      {articleIssue && articleIssue.documentId === activeDocument?.id && <section role="alert" aria-label={articleIssue.kind === 'access' ? 'Article access lost' : activeDocument.type === 'codexEntry' ? 'Article save conflict' : 'Document save conflict'}>
+        <strong>{articleIssue.kind === 'access' ? 'This article is no longer available in this workspace.' : activeDocument.type === 'codexEntry' ? 'This article was changed by another editor.' : 'This document was changed by another editor.'}</strong>
         <p>Your unsaved Markdown remains here. Recover it for copying before discarding or reloading; automatic saves are paused.</p>
-        <Button onClick={() => setRecoveredArticleDraft(storyRef.current)}>Recover draft</Button>
-        {articleIssue.kind === 'conflict' ? <Button onClick={() => { void reloadLatestArticle() }}>Reload latest article</Button> : <Button onClick={() => {
-          setRecoveredArticleDraft(storyRef.current)
+        <Button onClick={() => setRecoveredDraft({ kind: activeDocument.type === 'codexEntry' ? 'article' : activeDocument.type, content: storyRef.current })}>Recover draft</Button>
+        {articleIssue.kind === 'conflict' ? <Button onClick={() => { void reloadLatestArticle() }}>Reload latest {activeDocument.type === 'codexEntry' ? 'article' : 'document'}</Button> : <Button onClick={() => {
+          setRecoveredDraft({ kind: 'article', content: storyRef.current })
           bookRefreshIntentRef.current.invalidate(); editorContentRevisionRef.current += 1
           activeDocumentIdRef.current = null; documentBaselineRef.current = null
           articleIssueRef.current = null; setArticleIssue(null)
@@ -2629,10 +2680,10 @@ export default function Workspace() {
           changedSinceSnapshotRef.current = false; storyRef.current = ''; setStoryMarkdown(''); setSaveState('saved')
         }}>Close unavailable article</Button>}
       </section>}
-      {recoveredArticleDraft !== null && <section role="dialog" aria-label="Recovered article draft">
-        <h2>Unsaved article draft</h2><p>Copy this Markdown to keep it. This recovery does not write to the article.</p>
-        <textarea aria-label="Unsaved article draft" readOnly value={recoveredArticleDraft} />
-        <Button onClick={() => setRecoveredArticleDraft(null)}>Close draft recovery</Button>
+      {recoveredDraft && <section role="dialog" aria-label={`Recovered ${recoveredDraft.kind} draft`}>
+        <h2>Unsaved {recoveredDraft.kind} draft</h2><p>Copy this Markdown to keep it.</p>
+        <textarea aria-label={`Unsaved ${recoveredDraft.kind} draft`} readOnly value={recoveredDraft.content} />
+        <Button onClick={() => setRecoveredDraft(null)}>Close draft recovery</Button>
       </section>}
 
       {generationDetailsOpen && generationDetails && <GenerationDetailsDialog details={generationDetails} elapsedSeconds={generationElapsedSeconds} onClose={() => setGenerationDetailsOpen(false)} />}
@@ -2668,7 +2719,7 @@ export default function Workspace() {
         {activeDocument?.type === 'summary' && summaryContextIndicator && <div className="summary-context-indicator">{summaryContextIndicator}</div>}
         {activeDocument?.type === 'codexEntry' && !(timelineView?.entryId === activeDocument.id && timelineView.nonBaseline) && <header className="codex-content-heading"><h2>Article content</h2></header>}
         {activeDocument && currentBook && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && <EditorBlocks key={`blocks-${activeDocument.id}`} bookId={activeDocument.bookId} editor={editorRef} disabled={generationActive} onEditRequestHandled={() => setBlockEditRequest(null)} insertImage={imageInsertRequest === activeDocument.id} onInsertHandled={() => setImageInsertRequest(null)} editRequest={blockEditRequest?.documentId === activeDocument.id && blockEditRequest.snapshot.document === storyMarkdown ? blockEditRequest : null} />}
-        <div hidden={timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline}>{activeDocument ? <MarkdownEditor key={`${activeDocument.id}-${editorRevision}`} ref={editorRef} historyKey={`${currentBook?.id}:${activeDocument.id}`} onArticleLink={id => { void openArticle(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
+        <div hidden={timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline}>{activeDocument ? <MarkdownEditor key={`${activeDocument.id}-${editorRevision}`} ref={editorRef} resumeSceneId={activeDocument.type === 'scene' ? activeDocument.id : undefined} historyKey={`${currentBook?.id}:${activeDocument.id}`} onArticleLink={id => { void openArticle(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
                   setSelectedProse(selection ? { documentId: activeDocument.id, selection } : null)
                   if (leftOpen) {
                     const context = editorRef.current?.captureGenerationContext()
@@ -2705,8 +2756,8 @@ export default function Workspace() {
         <header><div><small>{formatSeries(currentBook, seriesList)}</small><strong>{currentBook?.title ?? 'Untitled Book'}</strong></div><div className="book-panel-header-actions">{activeSceneId && <IconButton type="button" onClick={() => { void loadScene(activeSceneId) }} aria-label="Return to Scene" title="Return to Scene"><CornerUpLeft aria-hidden="true" /></IconButton>}<IconButton type="button" onClick={() => setRightOpen(false)} aria-label={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'} title={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'}><X aria-hidden="true" /></IconButton></div></header>
         <nav>{([['book', Settings2], ['outline', BookOpenText], ['notes', NotebookPen], ['codex', WandSparkles], ['chat', MessageCircle]] as const).map(([tab, Icon]) => <button type="button" className={rightTab === tab ? 'active' : ''} onClick={() => { setRightTab(tab); if (tab === 'chat') setChatPanel(screen === 'chat' ? 'settings' : 'list') }} key={tab}><Icon aria-hidden="true" /><span>{isWorldWorkspace ? tab === 'book' ? 'World' : tab === 'outline' ? 'Books' : tab[0].toUpperCase() + tab.slice(1) : tab}</span></button>)}</nav>
         <div className="panel-content">{isWorldWorkspace && currentBook?.type === 'world' && (rightTab === 'book' || rightTab === 'outline') ? <WorldWorkspacePanel world={currentBook} tab={rightTab === 'book' ? 'world' : 'books'} beforeChange={beforeWorldCodexChange} onOpenBook={id => { void openBook(id) }} onRefresh={refreshWorldCodexWorkspace} onHome={() => { void goHome() }} /> :
-          rightTab === 'book' ? <BookSettings planning={<AuthorGoalsTasks key={`planning-${currentBook?.id}`} bookId={currentBook?.id ?? ''} liveScene={activeDocument?.type === 'scene' ? { id: activeDocument.id, content: storyMarkdown } : undefined} onOpen={id => { void getEntity<EditableEntity>(id).then(entity => { if (!entity) return; if (entity.type === 'chapter') void openSummary(entity as unknown as StructuralEntity); else void loadDocument(id) }) }} />} onBeforeExport={prepareBookExport} onImported={importedBook} book={currentBook?.type === 'book' ? currentBook : null} books={bookList} series={seriesList} onSave={saveBookMetadata} onWorldChange={changeBookWorld} onOpenWorld={worldId => { void openWorldBuilding(worldId) }} onCreateSeries={addSeries} onRenameSeries={renameSeries} onDelete={removeCurrentBookFromSettings} /> :
-          rightTab === 'outline' ? <Outline book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId) => { void addOutlineEntity(type, parentId) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
+          rightTab === 'book' ? <BookSettings outline={outlineEntities} planning={<AuthorGoalsTasks key={`planning-${currentBook?.id}`} bookId={currentBook?.id ?? ''} liveScene={activeDocument?.type === 'scene' ? { id: activeDocument.id, content: storyMarkdown } : undefined} onOpen={id => { void getEntity<EditableEntity>(id).then(entity => { if (!entity) return; if (entity.type === 'chapter') void openSummary(entity as unknown as StructuralEntity); else void loadDocument(id) }) }} />} onBeforeExport={prepareBookExport} onImported={importedBook} book={currentBook?.type === 'book' ? currentBook : null} books={bookList} series={seriesList} onSave={saveBookMetadata} onWorldChange={changeBookWorld} onOpenWorld={worldId => { void openWorldBuilding(worldId) }} onCreateSeries={addSeries} onRenameSeries={renameSeries} onDelete={removeCurrentBookFromSettings} /> :
+          rightTab === 'outline' ? <Outline book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId) => { void addOutlineEntity(type, parentId) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onPlaceScene={placeOutlineScene} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
           rightTab === 'notes' ? <Notes notes={notes} activeId={activeDocument?.type === 'note' ? activeDocument.id : null} onCreate={() => { void addNote() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readNote(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> :
           rightTab === 'codex' ? <CodexDashboard ownerKind={isWorldWorkspace ? 'world' : 'book'} key={currentBook?.id} management={<LoreTypesManager key={currentBook?.id} bookId={currentBook?.id ?? ''} />} dependencies={codexDependencies} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} bookId={currentBook?.id ?? ''} entries={codexEntries} activeId={activeDocument?.type === 'codexEntry' ? activeDocument.id : null} summaryStates={summaryStates} onCreate={() => { void addCodexEntry() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onArchive={(entity) => { void archiveCodex(entity) }} onRestore={(entity) => { void restoreCodex(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> : <ChatSidebar ownerKind={isWorldWorkspace ? 'world' : 'book'} currentSceneId={activeSceneId || undefined} bookId={currentBook?.id ?? ''} activeChatId={screen === 'chat' ? activeChatId : ''} onBeforeCreate={saveSidebarContext} onOpen={openChat} />}</div>
       </aside>}
@@ -3125,8 +3176,9 @@ function toBookPromptValues(book: WorkspaceOwner, series: SeriesEntity[]): BookP
   }
 }
 
-function BookSettings({ book, books, series, planning, onSave, onWorldChange, onOpenWorld, onCreateSeries, onRenameSeries, onDelete, onBeforeExport, onImported }: {
+function BookSettings({ book, books, series, outline, planning, onSave, onWorldChange, onOpenWorld, onCreateSeries, onRenameSeries, onDelete, onBeforeExport, onImported }: {
   planning?: ReactNode
+  outline: StructuralEntity[]
   onBeforeExport: () => Promise<void>
   onImported: (bookId: string) => Promise<void>
   book: BookEntity | null
@@ -3151,6 +3203,7 @@ function BookSettings({ book, books, series, planning, onSave, onWorldChange, on
   const latestDraftRef = useRef(draft)
   const saveHandlerRef = useRef(onSave)
   const saveSequenceRef = useRef(0)
+  const pendingMetadataSave = useRef<Promise<void> | null>(null)
   const seriesPickerRef = useRef<HTMLElement | null>(null)
   const seriesTriggerRef = useRef<HTMLButtonElement | null>(null)
   latestDraftRef.current = draft
@@ -3158,6 +3211,7 @@ function BookSettings({ book, books, series, planning, onSave, onWorldChange, on
 
   useEffect(() => {
     const next = book ? bookMetadata(book) : null
+    saveSequenceRef.current += 1
     setDraft(next)
     savedRef.current = next ? JSON.stringify(next) : ''
     setSaveStatus('saved')
@@ -3185,21 +3239,37 @@ function BookSettings({ book, books, series, planning, onSave, onWorldChange, on
     }
   }, [seriesPickerMode])
 
-  useEffect(() => {
-    if (!draft || JSON.stringify(draft) === savedRef.current) return
-    setSaveStatus('saving')
-    const sequence = ++saveSequenceRef.current
-    const draftSnapshot = draft
-    const timer = window.setTimeout(async () => {
-      try {
+  async function flushBookMetadata() {
+    while (true) {
+      if (pendingMetadataSave.current) {
+        await pendingMetadataSave.current
+        continue
+      }
+      const draftSnapshot = latestDraftRef.current
+      if (!draftSnapshot || JSON.stringify(draftSnapshot) === savedRef.current) return
+      const sequence = saveSequenceRef.current
+      const operation = (async () => {
         await saveHandlerRef.current(draftSnapshot, seriesLorePolicyRef.current)
         if (sequence !== saveSequenceRef.current) return
         savedRef.current = JSON.stringify(draftSnapshot)
-        setSaveStatus('saved')
-      } catch (error) {
-        console.error('Failed to save book metadata', error)
+        if (latestDraftRef.current === draftSnapshot) setSaveStatus('saved')
+      })()
+      pendingMetadataSave.current = operation
+      try { await operation }
+      catch (error) {
         if (sequence === saveSequenceRef.current) setSaveStatus('error')
+        throw error
+      } finally {
+        pendingMetadataSave.current = null
       }
+    }
+  }
+
+  useEffect(() => {
+    if (!draft || JSON.stringify(draft) === savedRef.current) return
+    setSaveStatus('saving')
+    const timer = window.setTimeout(() => {
+      void flushBookMetadata().catch(error => console.error('Failed to save book metadata', error))
     }, 650)
     return () => window.clearTimeout(timer)
   }, [draft])
@@ -3212,7 +3282,7 @@ function BookSettings({ book, books, series, planning, onSave, onWorldChange, on
 
   useEffect(() => () => {
     const latest = latestDraftRef.current
-    if (latest && JSON.stringify(latest) !== savedRef.current) void saveHandlerRef.current(latest, seriesLorePolicyRef.current)
+    if (latest && JSON.stringify(latest) !== savedRef.current) void flushBookMetadata().catch(error => console.error('Failed to save book metadata', error))
   }, [])
 
   if (!book || !draft) return <section className="outline-empty"><Settings2 aria-hidden="true" /><p>Open a book to edit its details.</p></section>
@@ -3300,8 +3370,8 @@ function BookSettings({ book, books, series, planning, onSave, onWorldChange, on
       <div><span>Danger zone</span><h3 id="book-danger-title">Delete this book</h3><p>Removes the manuscript and all local book data from this device.</p></div>
       <div className="book-danger-actions"><Button variant="danger" leadingIcon={<Trash2 />} onClick={() => { if (!deleteConfirm) setDeleteConfirm(true); else { savedRef.current = JSON.stringify(draft); void onDelete() } }}>{deleteConfirm ? 'Confirm delete' : 'Delete book'}</Button>{deleteConfirm && <Button variant="ghost" onClick={() => setDeleteConfirm(false)}>Cancel</Button>}</div>
     </section>
-    <BookStorage key={book.id} bookId={book.id} title={book.title} onImported={onImported} beforeExport={async () => {
-      if (latestDraftRef.current) await onSave(latestDraftRef.current)
+    <BookStorage key={book.id} bookId={book.id} title={book.title} outline={outline} onImported={onImported} beforeExport={async () => {
+      await flushBookMetadata()
       await onBeforeExport()
     }} />
   </section>
@@ -3321,6 +3391,7 @@ type OutlineProps = {
   onRead: (entity: StructuralEntity) => void
   onRename: (entity: StructuralEntity) => void
   onMove: (entity: StructuralEntity, direction: -1 | 1) => void
+  onPlaceScene: (scene: StructuralEntity, chapter: StructuralEntity, beforeId?: string) => Promise<void>
   onDelete: (entity: StructuralEntity) => void
 }
 
@@ -3376,7 +3447,9 @@ function CodexDependenciesMetadata({ source, entries, edges, readOnly, onAdd, on
   </section>
 }
 
-function Outline({ book, entities, activeSceneId, summaryStates, expandedIds, onToggle, onOpenScene, onOpenSummary, onCreate, onAutotitle, onRead, onRename, onMove, onDelete }: OutlineProps) {
+function Outline({ book, entities, activeSceneId, summaryStates, expandedIds, onToggle, onOpenScene, onOpenSummary, onCreate, onAutotitle, onRead, onRename, onMove, onPlaceScene, onDelete }: OutlineProps) {
+  const [movingSceneId, setMovingSceneId] = useState<string | null>(null)
+  const movingScene = movingSceneId && entities.find(item => item.id === movingSceneId && item.type === 'scene' && item.bookId === book?.id)
   if (!book) return <section className="outline-empty"><BookOpenText aria-hidden="true" /><p>Create or open a book to see its outline.</p></section>
   const children = (parentId: string, type: StructuralEntityType) => entities
     .filter((entity) => entity.parentId === parentId && entity.type === type)
@@ -3399,11 +3472,12 @@ function Outline({ book, entities, activeSceneId, summaryStates, expandedIds, on
     const open = expandedIds.has(chapter.id)
     return <li className="outline-branch" key={chapter.id}>
       <OutlineRow entity={chapter} label={`Chapter ${index + 1}`} wordCount={wordCountFor(chapter)} summaryState={summaryStates[chapter.id] ?? 'missing'} expanded={open} expandable onToggle={onToggle} onOpenScene={onOpenScene} onOpenSummary={onOpenSummary} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onDelete={onDelete} first={index === 0} last={index === count - 1} />
-      {open && <ul className="outline-children" role="group">{scenes.map((scene, sceneIndex) => <li key={scene.id}><OutlineRow entity={scene} label={`Scene ${sceneIndex + 1}`} wordCount={wordCountFor(scene)} summaryState={summaryStates[scene.id] ?? 'missing'} selected={activeSceneId === scene.id} onToggle={onToggle} onOpenScene={onOpenScene} onOpenSummary={onOpenSummary} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onDelete={onDelete} first={sceneIndex === 0} last={sceneIndex === scenes.length - 1} /></li>)}{!scenes.length && <li className="outline-empty-item"><p className="tree-empty">No scenes yet</p></li>}<li className="outline-add-item"><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('scene', chapter.id)}>Add scene</Button></li></ul>}
+      {open && <ul className="outline-children" role="group">{scenes.map((scene, sceneIndex) => <li key={scene.id}><OutlineRow entity={scene} label={`Scene ${sceneIndex + 1}`} wordCount={wordCountFor(scene)} summaryState={summaryStates[scene.id] ?? 'missing'} selected={activeSceneId === scene.id} onToggle={onToggle} onOpenScene={onOpenScene} onOpenSummary={onOpenSummary} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onChooseMove={() => setMovingSceneId(scene.id)} onDelete={onDelete} first={sceneIndex === 0} last={sceneIndex === scenes.length - 1} /></li>)}{!scenes.length && <li className="outline-empty-item"><p className="tree-empty">No scenes yet</p></li>}<li className="outline-add-item"><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('scene', chapter.id)}>Add scene</Button></li></ul>}
     </li>
   }
 
   return <section className="outline">
+    {movingScene && <MoveSceneDialog scene={movingScene} entities={entities} onMove={onPlaceScene} onClose={() => setMovingSceneId(null)} />}
     <PanelHeader eyebrow="Manuscript" title="Outline" actions={<><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('act', book.id)}>Act</Button><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('chapter', book.id)}>Chapter</Button></>} />
     <ul className="outline-tree" role="tree">
       {acts.map((act, actIndex) => {
@@ -3420,7 +3494,7 @@ function Outline({ book, entities, activeSceneId, summaryStates, expandedIds, on
   </section>
 }
 
-function OutlineRow({ entity, label, wordCount, summaryState, selected = false, expandable = false, expanded = false, first, last, onToggle, onOpenScene, onOpenSummary, onCreate, onAutotitle, onRead, onRename, onMove, onDelete }: {
+function OutlineRow({ entity, label, wordCount, summaryState, selected = false, expandable = false, expanded = false, first, last, onToggle, onOpenScene, onOpenSummary, onCreate, onAutotitle, onRead, onRename, onMove, onChooseMove, onDelete }: {
   entity: StructuralEntity
   label: string
   wordCount: number
@@ -3438,17 +3512,18 @@ function OutlineRow({ entity, label, wordCount, summaryState, selected = false, 
   onRead: (entity: StructuralEntity) => void
   onRename: (entity: StructuralEntity) => void
   onMove: (entity: StructuralEntity, direction: -1 | 1) => void
+  onChooseMove?: () => void
   onDelete: (entity: StructuralEntity) => void
 }) {
   return <div className={`outline-row ${selected ? 'selected' : ''}`}>
     {expandable ? <IconButton className="tree-toggle" type="button" onClick={() => onToggle(entity.id)} aria-label={`${expanded ? 'Collapse' : 'Expand'} ${entity.title}`}>{expanded ? <Minus /> : <Plus />}</IconButton> : <span className="tree-leaf-node" aria-hidden="true" />}
     <button className="tree-label" type="button" onClick={() => entity.type === 'scene' ? onOpenScene(entity.id) : onToggle(entity.id)}><small>{label} · {formatWordCount(wordCount)}</small><strong>{entity.title}</strong></button>
     <SummaryIcon state={summaryState} onOpen={() => onOpenSummary(entity)} />
-    <OutlineActionsMenu entity={entity} first={first} last={last} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onDelete={onDelete} />
+    <OutlineActionsMenu entity={entity} first={first} last={last} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onChooseMove={onChooseMove} onDelete={onDelete} />
   </div>
 }
 
-function OutlineActionsMenu({ entity, first, last, onCreate, onAutotitle, onRead, onRename, onMove, onDelete }: {
+function OutlineActionsMenu({ entity, first, last, onCreate, onAutotitle, onRead, onRename, onMove, onChooseMove, onDelete }: {
   entity: StructuralEntity
   first: boolean
   last: boolean
@@ -3457,6 +3532,7 @@ function OutlineActionsMenu({ entity, first, last, onCreate, onAutotitle, onRead
   onRead: (entity: StructuralEntity) => void
   onRename: (entity: StructuralEntity) => void
   onMove: (entity: StructuralEntity, direction: -1 | 1) => void
+  onChooseMove?: () => void
   onDelete: (entity: StructuralEntity) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -3465,6 +3541,7 @@ function OutlineActionsMenu({ entity, first, last, onCreate, onAutotitle, onRead
     { label: 'Autotitle', onSelect: () => onAutotitle(entity) },
     ...(['scene', 'chapter'].includes(entity.type) ? [{ label: 'Read aloud', onSelect: () => onRead(entity) }] : []),
     { label: 'Rename', onSelect: () => onRename(entity) },
+    ...(onChooseMove ? [{ label: 'Move to…', onSelect: onChooseMove }] : []),
     { label: 'Move up', onSelect: () => onMove(entity, -1), disabled: first },
     { label: 'Move down', onSelect: () => onMove(entity, 1), disabled: last },
     { label: 'Delete', onSelect: () => onDelete(entity), danger: true },

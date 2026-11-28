@@ -248,6 +248,53 @@ for (const destination of ['scene', 'note', 'chat']) {
   })
 }
 
+test('Continue writing reopens the named scene at the saved cursor and scroll after visiting a note and restarting', async t => {
+  const mounted = await mountWorkspace(t)
+  await openBook()
+  const page = document.scrollingElement ?? document.documentElement
+  t.after(() => { page.scrollTop = 0 })
+  await act(async () => {
+    view().dispatch({ selection: { anchor: 13 } })
+    page.scrollTop = 215
+    document.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+  })
+  await click(ariaButton('Open book workspace'))
+  await click(textButton('notes', document.querySelector('.book-panel nav')))
+  const noteRow = () => [...document.querySelectorAll('.arc-resource-row__open')].find(item => item.textContent.includes(note.title))
+  await settle(noteRow)
+  await click(noteRow())
+  await settle(() => view()?.state.doc.toString() === noteText)
+  await mounted.close()
+  // A newer version of the same scene also invalidates the editor's in-memory undo cache.
+  await p.saveDocumentContent(fixture.scene.id, sceneText + ' Still here.')
+  page.scrollTop = 0
+  await mountWorkspace(t)
+  const resumeButton = () => [...document.querySelectorAll('.library-screen button')].find(item => item.textContent.includes('Continue writing'))
+  await settle(resumeButton, 'Library offers Continue writing')
+  assert.ok(resumeButton().textContent.includes(fixture.book.title), 'The action names the last book')
+  assert.ok(resumeButton().textContent.includes(fixture.scene.title), 'The action names the last scene')
+  await click(resumeButton())
+  await settle(() => view()?.state.doc.toString() === sceneText + ' Still here.')
+  assert.equal(view().state.selection.main.head, 13)
+  await settle(() => view().hasFocus && page.scrollTop === 215, 'The focused editor keeps the restored viewport')
+})
+
+test('resuming after a shorter CRLF scene arrives clamps its selection to editor offsets', async t => {
+  const mounted = await mountWorkspace(t)
+  await openBook()
+  await act(async () => view().dispatch({ selection: { anchor: sceneText.length, head: 2 } }))
+  await mounted.close()
+  await p.saveDocumentContent(fixture.scene.id, 'ABC\r\nDEF')
+  await mountWorkspace(t)
+  const resume = () => [...document.querySelectorAll('.library-screen button')].find(item => item.textContent.includes('Continue writing'))
+  await settle(resume)
+  await click(resume())
+  await settle(() => view()?.hasFocus)
+  assert.equal(view().state.doc.toString(), 'ABC\nDEF')
+  assert.equal(view().state.selection.main.anchor, 7)
+  assert.equal(view().state.selection.main.head, 2)
+})
+
 test('a persisted deleted book is cleared and never offered as a last-book destination', async t => {
   const deleted = await p.createBook(settings, 'Deleted navigation book')
   lastBook.rememberLastBookLocation({ bookId: deleted.book.id, screen: 'editor', documentId: deleted.scene.id })

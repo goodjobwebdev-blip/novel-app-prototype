@@ -1,4 +1,5 @@
 import { createEditorStateWithHistory } from './editor-history-bridge'
+import { scenePosition } from './scene-position'
 import { installBlankSpaceFocus } from './editor-blank-space-focus'
 import { editorBlockPreview } from './EditorBlockPreview'
 import { rangeTouchesProtected, protectedRanges, type LocatedBlock } from './document-projection.ts'
@@ -49,6 +50,7 @@ type MarkdownEditorProps = {
   ariaLabel?: string
   className?: string
   historyKey?: string
+  resumeSceneId?: string
   readOnly?: boolean
   mentionTerms?: CodexMentionTerm[]
   onMentionClick?: (mention: CodexMentionClick) => void
@@ -57,6 +59,7 @@ type MarkdownEditorProps = {
 }
 
 export type MarkdownEditorHandle = {
+  focus: () => void
   captureAutocompleteSnapshot: () => EditorSelectionSnapshot | null
   isAutocompleteSnapshotCurrent: (snapshot: EditorSelectionSnapshot, requireFocus?: boolean) => boolean
   setAutocompleteSuggestion: (snapshot: EditorSelectionSnapshot, text: string) => boolean
@@ -494,7 +497,7 @@ function runHistoryCommand(view: EditorView | null, command: (target: EditorView
 }
 
 const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(function MarkdownEditor(
-  { value, onChange, historyKey, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept },
+  { value, onChange, historyKey, resumeSceneId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -621,6 +624,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
 
   useEffect(() => { viewRef.current?.dispatch({ effects: blockCompartmentRef.current.reconfigure(editorBlockPreview(bookId, (item) => onEditBlockRef.current?.(item), readOnly, showBeats, (item, action) => onBeatActionRef.current?.(item, action))) }) }, [bookId, readOnly, showBeats])
   useImperativeHandle(ref, () => ({
+    focus: () => viewRef.current?.focus(),
     captureAutocompleteSnapshot,
     isAutocompleteSnapshotCurrent,
     setAutocompleteSuggestion: (snapshot, text) => {
@@ -806,9 +810,11 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     if (!hostRef.current) return
     pendingLocalDocumentsRef.current = []
 
-    const state = createEditorStateWithHistory({
+    const position = resumeSceneId ? scenePosition(bookId, resumeSceneId) : undefined
+    const initialState = createEditorStateWithHistory({
       doc: value,
       extensions: [
+        position?.extension ?? [],
         markdown({ base: markdownLanguage }),
         markdownTablePreview,
         dialogueCompartmentRef.current.of(highlightDialogue ? dialogueHighlight : []),
@@ -925,6 +931,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     }, historyKey)
 
     editorIdRef.current = crypto.randomUUID()
+    const selection = position?.selectionForLength(initialState.doc.length)
+    const state = selection ? initialState.update({ selection, annotations: Transaction.addToHistory.of(false) }).state : initialState
     const view = new EditorView({ state, parent: hostRef.current })
     viewRef.current = view
     const removeBlankSpaceFocus = installBlankSpaceFocus(view, hostRef.current)
@@ -953,26 +961,29 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       view.destroy()
       if (viewRef.current === view) viewRef.current = null
     }
-  }, [ariaLabel, readOnly, historyKey])
+  }, [ariaLabel, readOnly, historyKey, bookId, resumeSceneId])
 
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
-    const current = view.state.doc.toString()
-    if (current === value) {
+    // Imported documents can use CRLF. A normalized prop echo is the same text
+    // and must not replace the whole document, which would remap its selection.
+    const normalized = value.includes('\r') ? view.state.toText(value) : undefined
+    const matchesValue = (doc: Text) => normalized ? doc.eq(normalized) : doc.toString() === value
+    if (matchesValue(view.state.doc)) {
       pendingLocalDocumentsRef.current = []
       return
     }
     // A parent render can acknowledge an older onChange after more text has
     // streamed in. Consume that echo without replacing the newer editor state.
-    const acknowledged = pendingLocalDocumentsRef.current.findIndex(document => document.toString() === value)
+    const acknowledged = pendingLocalDocumentsRef.current.findIndex(matchesValue)
     if (acknowledged >= 0) {
       pendingLocalDocumentsRef.current.splice(0, acknowledged + 1)
       return
     }
     pendingLocalDocumentsRef.current = []
     view.dispatch({
-      changes: { from: 0, to: current.length, insert: value },
+      changes: { from: 0, to: view.state.doc.length, insert: normalized ?? value },
       annotations: [Transaction.addToHistory.of(false), externalValueUpdate.of(true)],
     })
   }, [value])
