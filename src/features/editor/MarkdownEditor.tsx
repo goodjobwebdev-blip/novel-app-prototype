@@ -66,6 +66,7 @@ export type MarkdownEditorHandle = {
   clearAutocompleteSuggestion: () => void
   acceptAutocompleteSuggestion: (snapshot: EditorSelectionSnapshot, text: string) => boolean
   placeCursor: (position: number) => boolean
+  revealPassage: (from: number, to: number, quote: string) => boolean
   captureSelection: (from?: number, to?: number) => EditorSelectionSnapshot | null
   replaceRange: (snapshot: EditorSelectionSnapshot, insert: string, allowProtected?: boolean) => boolean
   captureGenerationContext: () => GenerationContext | null
@@ -656,6 +657,14 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       const view = viewRef.current
       if (!view || activeGenerationRef.current || activeDictationRef.current || position < 0 || position > view.state.doc.length) return false
       view.dispatch({ selection: { anchor: position }, scrollIntoView: true }); view.focus(); return true
+    },
+    revealPassage: (from, to, quote) => {
+      const view = viewRef.current
+      if (!view || activeGenerationRef.current || activeDictationRef.current || from < 0 || to <= from ||
+        to > view.state.doc.length || view.state.sliceDoc(from, to) !== quote || rangeTouchesProtected(view.state.doc.toString(), from, to)) return false
+      view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) })
+      view.focus()
+      return true
     },
     captureSelection: (from, to) => {
       const view = viewRef.current

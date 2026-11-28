@@ -1,12 +1,47 @@
 import type { AuthorPlanOperation } from '../author-planning/author-planning'
 import type { SceneWritingOverrides } from '../writing/scene-writing'
 import type { BookEntity, BookMetadata, CodexDependencyEdge } from '../../data/persistence'
+import { protectedRanges } from '../editor/document-projection.ts'
 
 export const bookMetadataFields = ['title', 'seriesId', 'seriesOrder', 'overview', 'genre', 'writingStyle', 'pointOfView', 'tense', 'language'] as const
 export const bookMetadataLabels: Record<keyof BookMetadata, string> = { title: 'Title', seriesId: 'Series', seriesOrder: 'Book in series', overview: 'Overview', genre: 'Genre', writingStyle: 'Writing style', pointOfView: 'Point of view', tense: 'Tense', language: 'Language' }
 export type MetadataPatch = Partial<BookMetadata>
+export type CheckpointOperation = {
+  kind: 'checkpoint'
+  sceneId: string
+  cutoffSceneId?: string
+  before: {
+    worldId?: string
+    entryTitle: string
+    sceneTitle: string
+    sourceId: string
+    checkpointId: string | null
+    label: string
+    content: string
+    revision?: number
+  }
+  label: string
+  content: string
+}
+export function validateCheckpointText(label: unknown, content: unknown) {
+  if (typeof label !== 'string' || !label.trim() || typeof content !== 'string') {
+    throw new Error('Provide a checkpoint label and a full state as text.')
+  }
+  if (protectedRanges(label).length || protectedRanges(content).length) {
+    throw new Error('Use plain text or Markdown prose for the checkpoint label and state.')
+  }
+  return { label: label.trim(), content }
+}
+export function checkpointChanges(operation: CheckpointOperation) {
+  return [
+    { field: 'Effective from scene', before: operation.before.checkpointId ? operation.before.sceneTitle : '', after: operation.before.sceneTitle },
+    { field: 'Checkpoint label', before: operation.before.label, after: operation.label },
+    { field: 'Full state', before: operation.before.content, after: operation.content },
+  ]
+}
 export type ChatManagementOperation =
   | AuthorPlanOperation
+  | CheckpointOperation
   | { kind: 'beat'; action: 'create' | 'edit'; beatId: string; text: string; before?: string }
   | { kind: 'scene_metadata'; patch: SceneWritingOverrides; before: SceneWritingOverrides }
   | { kind: 'metadata'; patch: MetadataPatch; before: MetadataPatch }

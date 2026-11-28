@@ -25,12 +25,51 @@ const { createWorld } = await at('features/worlds/world-service')
 const { createChat, createChatMessage } = await at('features/chat/chat-service')
 const { executeChatWorkspaceTool } = await at('features/chat/chat-tools')
 const { ChatView } = await at('features/chat/ChatFeature')
+const { availableChatTools } = await at('features/chat/chat-tool-availability')
 after(async () => { (await p.database()).close(); dom.window.close(); rmSync(directory, { recursive: true, force: true }) })
 const button = text => [...document.querySelectorAll('button')].find(item => item.textContent.trim() === text)
 async function settle(predicate) {
   for (let i = 0; i < 300 && !predicate(); i++) await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
   assert.ok(predicate(), document.body.textContent)
 }
+
+test('manuscript search and timeline checkpoints are available in regular Book Chat', () => {
+  for (const tool of ['search_passages', 'read_codex_checkpoint', 'propose_codex_checkpoint']) {
+    assert.ok(availableChatTools(false, []).some(item => item.function.name === tool), tool)
+    assert.equal(availableChatTools(true, []).some(item => item.function.name === tool), false, tool)
+    assert.equal(availableChatTools(false, [], 'world').some(item => item.function.name === tool), false, tool)
+  }
+})
+
+test('a saved answer opens passages from its own search results across rounds', async t => {
+  const { book } = await p.createBook(ai.copyAiSettings(ai.initialAiSettings), 'The key')
+  const chat = await createChat(book.id)
+  const quote = 'Mara pocketed the key.'
+  const citation = { bookId: book.id, sceneId: 'key-scene', sceneTitle: 'The gate', from: 12, to: 12 + quote.length, quote }
+  const href = 'arc-passage:lookup:1'
+  const foreign = { ...citation, bookId: 'different-book', href: 'arc-passage:lookup:2' }
+  await createChatMessage(chat, 'assistant', '', { responseId: 'key-answer', roundNumber: 1, toolExecutions: [
+    { callId: 'lookup', name: 'search_passages', arguments: '{"query":"key"}', ok: true,
+      result: JSON.stringify({ ok: true, results: [{ ...citation, href }, foreign] }) },
+  ] })
+  await createChatMessage(chat, 'assistant', 'See [the handoff](arc-passage:lookup:1), [another book](arc-passage:lookup:2) or [an invented source](arc-passage:fake:1).', { responseId: 'key-answer', roundNumber: 2 })
+  const opened = []
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(h(ChatView, { bookId: book.id, chatId: chat.id, bookPromptValues: { title: book.title }, onOpenPassage: passage => opened.push(passage), onChatChange() {}, onToast() {} })))
+  await settle(() => Boolean(document.querySelector('[aria-label="Copy answer"]')))
+  const inline = button('the handoff')
+  assert.ok(inline, 'the cited passage is actionable in the answer')
+  await act(async () => inline.click())
+  assert.equal(opened[0]?.sceneId, citation.sceneId)
+  assert.equal(opened[0]?.quote, quote)
+  assert.equal(Boolean(button('another book')), false)
+  assert.equal(Boolean(button('an invented source')), false)
+  const source = [...document.querySelectorAll('button')].find(item => item.textContent.includes(quote))
+  assert.ok(source, 'the saved search result can also be opened directly')
+  await act(async () => source.click())
+  assert.equal(opened[1]?.from, 12)
+})
 
 for (const scope of ['book', 'world']) {
   test(`${scope} chat has no manual article actions and retains proposal approvals and answer controls`, async t => {

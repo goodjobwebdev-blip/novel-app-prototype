@@ -1,6 +1,7 @@
 import { authorPlanChanges, type AuthorGoal, type AuthorTask } from '../author-planning/author-planning'
 import { BUILTIN_LORE_TYPES, type LoreType } from '../codex/lore-types.ts'
 import type { ChatCodexCreationProposal, ChatDocumentEditProposal, ChatEntityActionProposal, ChatOutlineActionProposal } from './chat-service'
+import { checkpointChanges, validateCheckpointText } from './chat-management-schema'
 
 export type ProposalDraft = { originalDraft?: Record<string, string>; editedValues?: Record<string, string>; draftRevision?: number }
 export type EditableProposal = ChatDocumentEditProposal | ChatCodexCreationProposal | ChatOutlineActionProposal | ChatEntityActionProposal
@@ -30,6 +31,10 @@ export function proposalDraftFields(field: EditableProposalField, proposal: Edit
     if (p.action === 'create_note') add('content', 'Note body', p.content, true)
     if (p.action === 'set_codex_category') { add(p.typeId ? 'typeId' : 'category', 'Type', p.typeId ?? p.category, false, true, types.map(type => p.typeId ? type.id : type.name)); result.at(-1)!.optionLabels = Object.fromEntries(types.map(type => [type.id, type.name])) }
     const op = p.operation
+    if (op?.kind === 'checkpoint') {
+      add('checkpointLabel', 'Checkpoint label', op.label, false, true)
+      add('checkpointContent', 'Full state', op.content, true)
+    }
     if (op?.kind === 'metadata' || op?.kind === 'scene_metadata') {
       for (const [key, value] of Object.entries(op.patch)) {
         // A different series is a different target, requiring a new validated proposal.
@@ -69,6 +74,14 @@ export function editProposalDraft(field: EditableProposalField, current: Editabl
   next.originalDraft ??= proposalDraftValues(field, current)
   next.draftRevision = expectedRevision + 1
   next.editedValues = structuredClone(values)
+  if (field === 'entityActions') {
+    const p = next as ChatEntityActionProposal
+    if (p.operation?.kind === 'checkpoint') {
+      Object.assign(p.operation, validateCheckpointText(values.checkpointLabel, values.checkpointContent))
+      p.changes = checkpointChanges(p.operation)
+      return p
+    }
+  }
   for (const [key, value] of Object.entries(values)) {
     if (key.startsWith('edit:')) (next as ChatDocumentEditProposal).edits![Number(key.slice(5))].newText = value
     else if (key.startsWith('patch:')) {

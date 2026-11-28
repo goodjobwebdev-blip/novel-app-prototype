@@ -1,5 +1,7 @@
 import { THINKING_EFFORT_OPTIONS, normalizeThinkingEffort, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import { availableChatTools } from './chat-tool-availability'
+import { executePassageSearch, type PassageCitation } from './chat-passages'
+import { answerPassageLinks } from './chat-passage-links'
 import { captureCharacterFrame, executeCharacterRead, type CharacterFrame, type CharacterBoundary } from './character-chat'
 import { queueRequestedImage } from './chat-direct-images'
 import { ChatImageReferences, CharacterChatSetup, CharacterPosition } from './CharacterChatControls'
@@ -139,6 +141,7 @@ type ChatViewProps = {
   chatId: string
   bookPromptValues: BookPromptValues
   currentSceneId?: string | null
+  onOpenPassage?: (citation: PassageCitation) => void
   onOpenArticle?: (articleId: string) => void
   onBeforeArticleAction?: () => Promise<boolean | void>
   onBeforeGeneration?: () => Promise<boolean>
@@ -200,9 +203,13 @@ function messageToolExecutions(message: ChatMessageEntity): ChatToolExecution[] 
   }))
 }
 
-export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
+export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
   const [chat, setChat] = useState<ChatEntity | null>(null)
   const [messages, setMessages] = useState<ChatMessageEntity[]>([])
+  const answerGroups = useMemo(() => groupChatAnswers(messages).map(group => ({
+    ...group,
+    passages: group.role === 'assistant' && !chat?.character && !chat?.worldId ? answerPassageLinks(group.messages, bookId) : undefined,
+  })), [messages, bookId, chat?.character, chat?.worldId])
   const [draft, setDraft] = useState('')
   const [models, setModels] = useState<ChatModel[]>([])
   const [modelStatus, setModelStatus] = useState('')
@@ -626,6 +633,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     history: ChatRequestHistoryItem[],
     owner: ChatGenerationOwner,
     requestSnapshot?: NormalizedAssembledRequest,
+    storyPosition?: ChatContinuation['storyPosition'],
   ): Promise<PreparedAssistantGeneration> {
     assertGenerationOwnerCurrent(owner, activeChat)
     if (await onBeforeGeneration?.() === false) throw new Error('Save Context in Settings before generating a reply.')
@@ -657,7 +665,14 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     let context: Awaited<ReturnType<typeof buildContextValues>>
     try {
       if (activeChat.character) { character = await captureCharacterFrame(contextChat, history); context = character.context; skills = []; loreTypes = [] }
-      else ({ context, skills, loreTypes } = await prepareChatSkillContext(contextChat, activeChat.worldId ? undefined : currentSceneId || undefined, activeChat.worldId ? history.filter(item => item.role === 'user').at(-1)?.content : undefined))
+      else {
+        const anchor = storyPosition ? storyPosition.sceneId || null : currentSceneId || undefined
+        const scopedChat = storyPosition?.loreOrderFingerprint !== undefined
+          ? { ...contextChat, contextProfile: { ...contextChat.contextProfile, loreAtCurrentScene: true } }
+          : contextChat
+        ;({ context, skills, loreTypes } = await prepareChatSkillContext(scopedChat, activeChat.worldId ? undefined : anchor, activeChat.worldId ? history.filter(item => item.role === 'user').at(-1)?.content : undefined))
+        if (storyPosition?.loreOrderFingerprint !== undefined) context.temporalOrderFingerprint = storyPosition.loreOrderFingerprint
+      }
     } catch (error) {
       assertGenerationOwnerCurrent(owner, activeChat)
       throw new Error(error instanceof Error ? error.message : 'Chat context could not be prepared.')
@@ -806,7 +821,11 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     }
 
     try {
-      const prepared = preparedInputs ?? await prepareAssistantGeneration(activeChat, requestHistory, owner, continuation?.baseRequest)
+      const prepared = preparedInputs ?? await prepareAssistantGeneration(activeChat, requestHistory, owner, continuation?.baseRequest, continuation?.storyPosition)
+      const storyPosition = activeChat.character || activeChat.worldId ? undefined : {
+        sceneId: prepared.context.currentSceneId,
+        loreOrderFingerprint: prepared.context.temporalOrderFingerprint,
+      }
       assertGenerationOwnerCurrent(owner, activeChat)
       if (activeChat.character && continuation) { prepared.character = await captureCharacterFrame(activeChat, history); prepared.context = prepared.character.context }
       capturedBoundary = prepared.character?.boundary
@@ -903,6 +922,12 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
               appendToolResult(call, content); continue
             }
             if (prepared.character && call.function.name !== 'propose_image_generation') { const content = executeCharacterRead(prepared.character, call); appendToolResult(call, content); continue }
+            if (call.function.name === 'search_passages') {
+              // Some providers reuse call IDs in successive rounds. Scope the citation links to this round.
+              const search = await executePassageSearch(sourceBookId, { ...call, id: `${roundNumber}-${call.id}` }, prepared.context.currentSceneId)
+              appendToolResult(call, search.content)
+              continue
+            }
             const cutoffRead = await executeCodexCutoffRead(sourceBookId, call, prepared.context.temporalCodex)
             if (cutoffRead !== undefined) {
               appendToolResult(call, cutoffRead)
@@ -915,7 +940,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
               if (execution.imageGeneration) activeRoundExtras.imageGenerations = [...(activeRoundExtras.imageGenerations ?? []), execution.imageGeneration]
               appendToolResult(call, execution.content)
             } else if (chatManagementToolNames.has(call.function.name)) {
-              const execution = await executeChatManagementTool(sourceBookId, call)
+              const execution = await executeChatManagementTool(sourceBookId, call, prepared.context)
               if (execution.entityAction) {
                 roundEntityActions.push(execution.entityAction)
                 activeRoundExtras.entityActions = roundEntityActions
@@ -960,6 +985,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
                   baseHistoryIds: requestHistory.map(message => message.id),
                   historySignature: chatHistorySignature(persisted),
                   baseRequest: structuredClone(baseRequest),
+                  storyPosition,
                   runtimeParts: structuredClone(runtimeParts),
                   maxRounds,
                   reason: 'approval',
@@ -988,7 +1014,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
       }
       if (!completed && !controller.signal.aborted && lastRoundMessage) {
         const persisted = await listChatMessages(sourceBookId, activeChat.id)
-        const saved = await updateChatMessage((lastRoundMessage as ChatMessageEntity).id, { status: 'limited', continuation: { baseHistoryIds: requestHistory.map(message => message.id), historySignature: chatHistorySignature(persisted), baseRequest: structuredClone(baseRequest), runtimeParts: structuredClone(runtimeParts), maxRounds, reason: 'round-limit', responseId } })
+        const saved = await updateChatMessage((lastRoundMessage as ChatMessageEntity).id, { status: 'limited', continuation: { baseHistoryIds: requestHistory.map(message => message.id), historySignature: chatHistorySignature(persisted), baseRequest: structuredClone(baseRequest), storyPosition, runtimeParts: structuredClone(runtimeParts), maxRounds, reason: 'round-limit', responseId } })
         if (generationOwnsCurrentUi(owner)) setMessages(current => current.map(message => message.id === saved.id ? saved : message))
       }
     } catch (error) {
@@ -1345,7 +1371,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     </div>
   }
 
-  function renderAssistantAnswer(answerMessages: ChatMessageEntity[]) {
+  function renderAssistantAnswer(answerMessages: ChatMessageEntity[], passages?: Map<string, PassageCitation>) {
     const first = answerMessages[0]
     const last = answerMessages.at(-1)!
     const prose = answerProse(answerMessages)
@@ -1359,7 +1385,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
             <header className="chat-round-heading"><strong>Round {message.roundNumber ?? index + 1}</strong><span>{executions.length ? `${executions.length} tool ${executions.length === 1 ? 'call' : 'calls'}` : message.content ? 'Response' : 'Reasoning'}</span></header>
             {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} /> : <>
               {message.thoughts && <Disclosure className="chat-thoughts" title="Thoughts" open={openThoughtMessageIds.has(message.id)} onToggle={(event) => setPersistedThoughtsOpen(message.id, event.currentTarget.open)}>{message.thoughts}</Disclosure>}
-              {message.content && <div className="chat-assistant-body">{chat?.character ? <CharacterMessage content={message.content} participants={chat.character.participants} render={text => <MarkdownMessage onArticleLink={onOpenArticle} content={text} />} /> : <MarkdownMessage onArticleLink={onOpenArticle} content={message.content} />}</div>}
+              {message.content && <div className="chat-assistant-body">{chat?.character ? <CharacterMessage content={message.content} participants={chat.character.participants} render={text => <MarkdownMessage onArticleLink={onOpenArticle} content={text} />} /> : <MarkdownMessage onArticleLink={onOpenArticle} passages={passages} onOpenPassage={onOpenPassage} content={message.content} />}</div>}
             </>}
             {message.status === 'failed' && message.generationError && <p className="chat-generation-error" role="alert">{message.generationError}</p>}
             {executions.length ? <div className="chat-round-tools" aria-label={`Round ${message.roundNumber ?? index + 1} tool calls`}>{executions.map(execution => <Disclosure className={`chat-tool-execution ${execution.ok === false ? 'failed' : execution.ok === true ? 'succeeded' : ''}`} title={<><code>{execution.name}</code><span>{execution.ok === false ? 'Failed' : execution.ok === true ? 'Succeeded' : 'Result'}</span></>} key={execution.callId}>
@@ -1371,6 +1397,11 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
             {(message.imageGenerations ?? []).map(proposal => <ImageProposalCard key={proposal.id} message={message} proposal={proposal} onResolved={() => { void reloadAndContinueAfterProposal(message) }} />)}
           </section>
         })}
+        {passages && passages.size > 0 && <Disclosure className="chat-passage-results" title={`Matching passages (${passages.size})`}>
+          <ul>{Array.from(passages, ([href, citation]) => <li key={href}><button type="button" disabled={!onOpenPassage} onClick={() => onOpenPassage?.(citation)}>
+            <strong>{citation.sceneTitle}</strong><span>{citation.quote}</span>
+          </button></li>)}</ul>
+        </Disclosure>}
         {!responseStillGenerating && <>
           {last.status && last.status !== 'complete' && <small className="chat-message-status">{last.status === 'waiting' ? 'Waiting for your approval' : last.status === 'limited' ? `Limit reached · ${last.continuation?.maxRounds ?? last.roundNumber ?? 8} model rounds` : last.status === 'failed' ? 'Interrupted' : 'Stopped'}</small>}
           {waitingForApproval && <p className="chat-approval-wait">The agent is paused. Approve or reject the action above; it will continue with the actual result.</p>}
@@ -1413,11 +1444,11 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
       <CharacterPosition chat={chat} disabled={generating} onOpen={onChatChange} />
       <div className="messages">
         {!messages.length && !generating && <div className="chat-first-message"><Feather aria-hidden="true" /><strong>Start this conversation</strong><p>The model, prompt, and context are saved independently for this chat.</p></div>}
-        {groupChatAnswers(messages).map(group => group.role === 'user' ? renderUserMessage(group.messages[0]) : renderAssistantAnswer(group.messages))}
+        {answerGroups.map(group => group.role === 'user' ? renderUserMessage(group.messages[0]) : renderAssistantAnswer(group.messages, group.passages))}
         {generating && <article className={`message assistant streaming ${generationContinuesAnswer ? 'continuing-answer' : ''}`}><div className="chat-message-stack chat-live-generation">
           <header className="chat-round-heading"><strong>Round {roundProgress.round || 1}</strong><span>{generationPhaseLabel(phase)} · {formatElapsed(elapsed)}</span></header>
           {streamedThoughts && <Disclosure className="chat-thoughts" title="Thoughts" open={liveThoughtsOpen} onToggle={(event) => setLiveThoughtsOpen(event.currentTarget.open)}>{streamedThoughts}</Disclosure>}
-          {streamedContent && <div className="chat-assistant-body">{chat.character ? <CharacterMessage content={streamedContent} participants={chat.character.participants} render={text => <MarkdownMessage onArticleLink={onOpenArticle} content={text} />} /> : <MarkdownMessage onArticleLink={onOpenArticle} content={streamedContent} />}</div>}
+          {streamedContent && <div className="chat-assistant-body">{chat.character ? <CharacterMessage content={streamedContent} participants={chat.character.participants} render={text => <MarkdownMessage onArticleLink={onOpenArticle} content={text} />} /> : <MarkdownMessage onArticleLink={onOpenArticle} passages={generationContinuesAnswer ? answerGroups.at(-1)?.passages : undefined} onOpenPassage={onOpenPassage} content={streamedContent} />}</div>}
         </div></article>}
         <div ref={bottomRef} className="chat-scroll-anchor" />
       </div>
@@ -1506,8 +1537,12 @@ function ChatPredefinedMessages({ messages, previewValues, onChange }: { message
   </section>
 }
 
-export function MarkdownMessage({ content, onArticleLink }: { content: string; onArticleLink?: (articleId: string) => void }) {
-  return <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={url => articleLinkTarget(url) ? url : defaultUrlTransform(url)} components={{ table: MarkdownTable, a: ({ href, children }) => {
+export function MarkdownMessage({ content, onArticleLink, passages, onOpenPassage }: { content: string; onArticleLink?: (articleId: string) => void; passages?: Map<string, PassageCitation>; onOpenPassage?: (citation: PassageCitation) => void }) {
+  return <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={url => url.startsWith('arc-passage:') || articleLinkTarget(url) ? url : defaultUrlTransform(url)} components={{ table: MarkdownTable, a: ({ href, children }) => {
+    if (href?.startsWith('arc-passage:')) {
+      const citation = passages?.get(href)
+      return citation ? <button type="button" className="cm-live-link" title={citation.quote} disabled={!onOpenPassage} onClick={() => onOpenPassage?.(citation)}>{children}</button> : <span>{children}</span>
+    }
     const id = articleLinkTarget(href ?? '')
     return id ? <button type="button" className="cm-live-link" disabled={!onArticleLink} onClick={() => onArticleLink?.(id)}>{children}</button> : <a href={href} rel="noopener noreferrer">{children}</a>
   } }}>{content}</ReactMarkdown></div>
@@ -1565,9 +1600,11 @@ function ChatModelPicker({ value, models, onChange }: { value: string; models: C
 }
 
 function EntityActionCard({ editor, proposal, onApply, onReject, running = false, summaryBusy = false, onStop }: { proposal: ChatEntityActionProposal; editor?: ReactNode; onApply: () => void; onReject: () => void; running?: boolean; summaryBusy?: boolean; onStop?: () => void }) {
-  const actionLabels: Record<ChatEntityActionProposal['action'], string> = { create_note: 'Create', rename: 'Rename', delete: 'Delete', set_codex_category: 'Change category', update_metadata: 'Update metadata', update_dependency: 'Update dependency', update_triggers: 'Update triggers', regenerate_summary: 'Regenerate summary', update_author_plan: 'Update goals & tasks' }
+  const actionLabels: Record<ChatEntityActionProposal['action'], string> = { create_note: 'Create', rename: 'Rename', delete: 'Delete', set_codex_category: 'Change category', update_metadata: 'Update metadata', update_dependency: 'Update dependency', update_triggers: 'Update triggers', create_checkpoint: 'Create checkpoint', update_checkpoint: 'Update checkpoint', regenerate_summary: 'Regenerate summary', update_author_plan: 'Update goals & tasks' }
   const actionLabel = actionLabels[proposal.action]
-  const typeLabel = proposal.entityType === 'codexEntry' ? 'Codex' : proposal.entityType.charAt(0).toUpperCase() + proposal.entityType.slice(1)
+  const typeLabel = proposal.operation?.kind === 'checkpoint'
+    ? (proposal.operation.before.worldId ? 'Shared World Codex' : 'Book-only Codex')
+    : proposal.entityType === 'codexEntry' ? 'Codex' : proposal.entityType.charAt(0).toUpperCase() + proposal.entityType.slice(1)
   const statusLabel = running ? 'Generating summary…' : proposal.status === 'proposed' ? 'Needs approval' : proposal.status === 'applying' ? 'Applying…' : proposal.status === 'applied' ? 'Applied' : proposal.status === 'stale' ? 'Item changed' : 'Rejected'
   return <section className={`chat-document-edit chat-entity-action ${proposal.action} ${proposal.status}`}>
     <header><div><small>{actionLabel} · {typeLabel}</small><strong>{proposal.entityTitle}</strong></div><span role="status">{statusLabel}</span></header>

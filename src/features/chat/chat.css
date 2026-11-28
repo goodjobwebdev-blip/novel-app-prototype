@@ -180,6 +180,15 @@
 .chat-answer-group .message-tools { display: flex; flex-wrap: wrap; }
 .message.assistant.continuing-answer { margin-top: -1rem; }
 .chat-round-tools { display: grid; gap: .45rem; margin-top: .75rem; }
+.chat-passage-results ul { list-style: none; margin: 0; padding: 0; }
+.chat-passage-results li + li { border-top: 1px solid var(--line); }
+.chat-passage-results button {
+  display: grid; gap: .25rem; width: 100%; padding: .65rem .25rem; border: 0;
+  background: transparent; color: var(--ink); cursor: pointer; text-align: start;
+}
+.chat-passage-results button strong { color: var(--accent-bright); }
+.chat-passage-results button span { font-family: var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-passage-results button:hover strong, .chat-passage-results button:focus-visible strong { text-decoration: underline; }
 .chat-tool-execution { min-width: 0; background: color-mix(in srgb, var(--glass) 70%, transparent); }
 .chat-tool-execution .arc-disclosure__copy > strong { display: flex; align-items: center; gap: .55rem; }
 .chat-tool-execution summary code { min-width: 0; overflow-wrap: anywhere; color: var(--ink); background: transparent; font-size: .74rem; }

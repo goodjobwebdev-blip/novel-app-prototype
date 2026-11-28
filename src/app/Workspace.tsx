@@ -201,6 +201,8 @@ import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleEnt
 import { dismissTtsState, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
 import { cancelSttSession, dismissSttState, getSttState, normalizeTranscriptForInsertion, startSttSession, stopSttSession, subscribeSttState, type SttState } from '../features/speech/stt-service'
 import { ChatSidebar, ChatView } from '../features/chat/ChatFeature'
+import type { PassageCitation } from '../features/chat/chat-passages'
+import { locateCitedPassage, type EditorPassage } from '../features/chat/passage-location'
 import '../shared/ui/generation-controls.css'
 import '../features/codex/codex-archive.css'
 import '../features/codex/codex-summary.css'
@@ -294,6 +296,8 @@ export default function Workspace() {
   const [rightTab, setRightTab] = useState<RightTab>('outline')
   const [chatPanel, setChatPanel] = useState<ChatPanel>('list')
   const [activeChatId, setActiveChatId] = useState('')
+  const activeChatIdRef = useRef(activeChatId)
+  activeChatIdRef.current = activeChatId
   const [storyMarkdown, setStoryMarkdown] = useState(initialStoryMarkdown)
   const [arcPrompt, setArcPrompt] = useState('')
   const [drawerCollapsed, setDrawerCollapsed] = useState(false)
@@ -360,15 +364,24 @@ export default function Workspace() {
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const editorRef = useRef<MarkdownEditorHandle | null>(null)
+  const pendingPassage = useRef<(EditorPassage & { bookId: string; sceneId: string }) | undefined>(undefined)
   const resumeFocusScene = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (screen !== 'editor' || !activeDocument || resumeFocusScene.current !== activeDocument.id) return
+    const passage = pendingPassage.current
+    pendingPassage.current = undefined
+    if (screen !== 'editor' || !activeDocument) return
+    const reveal = passage && passage.sceneId === activeDocument.id && passage.bookId === currentBook?.id
+    if (!reveal && resumeFocusScene.current !== activeDocument.id) return
     const frame = requestAnimationFrame(() => {
       resumeFocusScene.current = undefined
-      editorRef.current?.focus()
+      if (reveal) {
+        if (!editorRef.current?.revealPassage(passage.from, passage.to, passage.quote)) {
+          showToast('The scene changed before the quotation could be selected.', 'warning', 'Passage changed')
+        }
+      } else editorRef.current?.focus()
     })
     return () => cancelAnimationFrame(frame)
-  }, [screen, activeDocument?.id])
+  }, [screen, activeDocument?.id, currentBook?.id])
   const promptRef = useRef<HTMLTextAreaElement | null>(null)
   const storyRef = useRef(initialStoryMarkdown)
   // Monotonic edit epoch also detects A → B → A while a read is pending.
@@ -936,14 +949,21 @@ export default function Workspace() {
     } else destination()
   }
 
-  async function loadDocument(documentId: string, closePanel = true) {
+  async function loadDocument(documentId: string, closePanel = true, citation?: PassageCitation) {
     const expectedBookId = currentBookIdRef.current
     if (!expectedBookId) {
       showToast('Open a book before opening a document.')
       return
     }
-    if (!await saveSidebarContext() || currentBookIdRef.current !== expectedBookId) return
-    if (documentId === activeDocumentIdRef.current && entityAvailableInWorkspace(activeDocument ?? undefined, currentBookRef.current ?? undefined)) {
+    if (citation && (currentBookRef.current?.type !== 'book' || citation.bookId !== expectedBookId || citation.sceneId !== documentId)) {
+      showToast('That passage belongs to a different workspace.', 'warning', 'Passage unavailable', activeChatId)
+      return
+    }
+    const intent = documentLoadIntentRef.current.begin()
+    const isCurrent = () => documentLoadIntentRef.current.isCurrent(intent) && bookScopeMatches(expectedBookId, currentBookIdRef.current)
+      && (!citation || (screenRef.current === 'chat' && activeChatIdRef.current === activeChatId))
+    if (!await saveSidebarContext() || !isCurrent()) return
+    if (!citation && documentId === activeDocumentIdRef.current && entityAvailableInWorkspace(activeDocument ?? undefined, currentBookRef.current ?? undefined)) {
       setScreen('editor')
       if (closePanel) setRightOpen(false)
       return
@@ -954,18 +974,21 @@ export default function Workspace() {
     }
 
     bookRefreshIntentRef.current.invalidate()
-    const intent = documentLoadIntentRef.current.begin()
     const canLeaveEditor = captureEditorTransition()
     if (!await saveRequiredBeforeNavigation(changedSinceSnapshotRef.current, () => flushDocument('navigation', true))) {
-      if (documentLoadIntentRef.current.isCurrent(intent) && bookScopeMatches(expectedBookId, currentBookIdRef.current)) {
+      if (isCurrent()) {
         showToast('Could not save the current document. Fix the save problem before switching documents.')
       }
       return
     }
-    if (!documentLoadIntentRef.current.isCurrent(intent) || !bookScopeMatches(expectedBookId, currentBookIdRef.current)) return
+    if (!isCurrent()) return
 
     const document = await getEntity<ArcEntity>(documentId)
-    if (!documentLoadIntentRef.current.isCurrent(intent) || !bookScopeMatches(expectedBookId, currentBookIdRef.current)) return
+    if (!isCurrent()) return
+    if (citation && (document?.type !== 'scene' || document.bookId !== expectedBookId || document.hiddenInBook)) {
+      showToast('The cited scene is no longer available in this book.', 'warning', 'Passage unavailable', activeChatId)
+      return
+    }
     if (!document || !['scene', 'note', 'codexEntry', 'summary'].includes(document.type)) {
       showToast('That document is no longer available.')
       return
@@ -975,16 +998,32 @@ export default function Workspace() {
       showToast('That document belongs to another book and cannot be opened here.')
       return
     }
+    const content = typeof editableDocument.content === 'string' ? editableDocument.content : ''
+    const passage = citation ? locateCitedPassage(content, citation) : undefined
+    if (passage === 'missing' || passage === 'ambiguous') {
+      showToast(passage === 'ambiguous' ? 'The quotation now appears more than once in this scene.' : 'The quotation is no longer present in this scene.', 'warning', 'Passage changed', activeChatId)
+      return
+    }
 
     if (editableDocument.type === 'scene') {
       await rememberLastOpenedScene(expectedBookId, editableDocument.id)
-      if (!documentLoadIntentRef.current.isCurrent(intent) || !bookScopeMatches(expectedBookId, currentBookIdRef.current)) return
+      if (!isCurrent()) return
+      if (citation) {
+        // Another tab can replace or delete the scene during the navigation preference write.
+        const latest = await getEntity<StructuralEntity>(documentId)
+        if (!isCurrent()) return
+        if (latest?.type !== 'scene' || latest.bookId !== expectedBookId || latest.hiddenInBook || latest.worldId !== editableDocument.worldId
+          || latest.updatedAt !== editableDocument.updatedAt || latest.content !== editableDocument.content) {
+          showToast('The cited scene changed while opening. Open the passage again to check its current text.', 'warning', 'Passage changed', activeChatId)
+          return
+        }
+      }
     }
 
     if (editableDocument.type === 'codexEntry') {
       try { await saveOwnerWorkspaceState(expectedBookId, { lastOpenedCodexEntryId: editableDocument.id }) }
       catch { showToast('Article navigation could not be saved. Retry before switching articles.'); return }
-      if (!documentLoadIntentRef.current.isCurrent(intent) || !bookScopeMatches(expectedBookId, currentBookIdRef.current)) return
+      if (!isCurrent()) return
     }
     if (!canLeaveEditor()) return
     if (editableDocument.type === 'codexEntry') setCurrentArticleId(editableDocument.id)
@@ -997,7 +1036,7 @@ export default function Workspace() {
       setActiveSceneId(editableDocument.id)
       scenePovRef.current = typeof editableDocument.pov === 'string' ? editableDocument.pov : ''
     }
-    const content = typeof editableDocument.content === 'string' ? editableDocument.content : ''
+    if (passage) pendingPassage.current = { ...passage, bookId: expectedBookId, sceneId: documentId }
     storyRef.current = content
     changedSinceSnapshotRef.current = false
     latestGenerationRequestRef.current = null
@@ -1009,6 +1048,16 @@ export default function Workspace() {
 
   async function loadScene(sceneId: string, closePanel = true) {
     await loadDocument(sceneId, closePanel)
+  }
+
+  async function openPassage(citation: PassageCitation) {
+    try {
+      await loadDocument(citation.sceneId, true, citation)
+    } catch {
+      if (currentBookIdRef.current === citation.bookId && screenRef.current === 'chat' && activeChatIdRef.current === activeChatId) {
+        showToast('The cited scene could not be loaded. Try opening the passage again.', 'error', 'Passage unavailable', activeChatId)
+      }
+    }
   }
 
   async function openArticle(articleId: string) {
@@ -2806,7 +2855,7 @@ export default function Workspace() {
                   }
                 }} bookId={activeDocument.bookId} showBeats={showBeats} highlightDialogue={activeDocument.type === 'scene' && highlightDialogue} onBeatAction={actOnBeat} onEditBlock={(item) => { const snapshot = editorRef.current?.captureSelection(item.from, item.to); if (snapshot) setBlockEditRequest({ documentId: activeDocument.id, item, snapshot }) }} value={storyMarkdown} onChange={handleStoryChange} onHistoryChange={setEditorHistory} ariaLabel={`${activeDocument.title} Markdown editor`} readOnly={activeCodexArchived || activeSummarySourceArchived || (articleIssue?.documentId === activeDocument.id && articleIssue.kind === 'access')} mentionTerms={activeDocument.type === 'scene' ? codexMentionIndex : []} onMentionClick={activeDocument.type === 'scene' ? openLoreMention : undefined} /> : <div className="empty-editor"><FileText aria-hidden="true" /><strong>No document selected</strong><p>{isWorldWorkspace ? 'Create a Codex article to start building this World. Books are optional.' : 'Choose a Scene, Note, Codex entry, or Summary from the book workspace.'}</p>{isWorldWorkspace && <Button onClick={() => { void addCodexEntry() }}>Create first article</Button>}<button type="button" onClick={() => setRightOpen(true)}>{isWorldWorkspace ? 'Open World Workspace' : 'Open Book Workspace'}</button></div>}</div>
         {characterSetupEntry && currentBook && <CharacterChatSetup bookId={currentBook.id} initialEntryId={characterSetupEntry} currentSceneId={activeSceneId || undefined} onClose={() => setCharacterSetupEntry(null)} onOpen={openChat} />}
-      </article> : currentBook ? <ChatView key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
+      </article> : currentBook ? <ChatView key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenPassage={isWorldWorkspace ? undefined : openPassage} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
 
 
       {screen === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions"><GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: () => setImageInsertRequest(activeDocument.id) }]} /></div>}

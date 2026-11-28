@@ -1,6 +1,8 @@
+import { orderedBookOutline } from '../../data/outline-order'
 import { entityAvailableInOwner } from '../../features/worlds/world-service'
-import { resolveTimelineEntities } from '../../features/codex/codex-timeline'
+import { resolveTimelineEntities, timelineOrderSignature } from '../../features/codex/codex-timeline'
 import { readTimelineWorld } from '../../features/codex/codex-timeline-service'
+import { textFingerprint } from '../text-fingerprint'
 import { sceneBeats } from '../../features/writing/scene-beats'
 import { proseText, proseEntities } from '../../features/editor/document-projection.ts'
 import { getOwner, getBookContextSettings, isCodexEntryArchived, listCodexDependencies, listEntitiesByBook, type ArcEntity, type CodexEntryEntity, type GenerationContextProfile, type GenerationContextType, type StructuralEntity, type SummaryEntity } from '../../data/persistence'
@@ -14,6 +16,7 @@ export type PreparedAutomaticCodex = { entryId: string; title: string; category:
 export type PreparedContextValues = {
   requiredCharacterSources?: DynamicContextSource[]
   temporalCodex?: CodexEntryEntity[]
+  temporalOrderFingerprint?: string
   sceneBeats?: Array<{ type: 'scene_beat'; sceneId: string; id: string; text: string }>
   currentSceneId: string
   currentSceneText: string
@@ -50,7 +53,7 @@ export type ContextDiagnostics = {
   limitError?: string
   wasClamped: boolean
 }
-type BuildOptions = { bookId: string; type: GenerationContextType; currentSceneId?: string; currentSceneText?: string; currentDocumentId?: string; previousScenesForCodexTriggers?: number; profile: GenerationContextProfile }
+type BuildOptions = { bookId: string; type: GenerationContextType; currentSceneId?: string | null; currentSceneText?: string; currentDocumentId?: string; previousScenesForCodexTriggers?: number; profile: GenerationContextProfile }
 type AdditionalContextSection = {
   text: string
   id: string
@@ -63,17 +66,6 @@ type AdditionalContextSection = {
 const codexScopeLabel = (entry: CodexEntryEntity) => entry.worldId ? 'World' : 'Book-only'
 const tokenEstimate = (text: string) => Math.max(1, Math.ceil(text.length / 4))
 const section = (heading: string, content: string) => `## ${heading}\n\n${content.trim()}`
-const sorted = <T extends ArcEntity>(items: T[]) => [...items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-
-function orderedOutline(bookId: string, entities: ArcEntity[]) {
-  const result: StructuralEntity[] = []
-  const visit = (parentId: string) => sorted(entities.filter((item): item is StructuralEntity => item.parentId === parentId && ['act', 'chapter', 'scene'].includes(item.type))).forEach((item) => {
-    result.push(item)
-    if (item.type !== 'scene') visit(item.id)
-  })
-  visit(bookId)
-  return result
-}
 
 function summaryMap(entities: ArcEntity[]) {
   return new Map(entities.filter((item): item is SummaryEntity => item.type === 'summary' && Boolean(String(item.content ?? '').trim())).map((item) => [item.sourceEntityId, item]))
@@ -104,9 +96,9 @@ function automaticSummaries(bookId: string, entities: ArcEntity[], outline: Stru
       if (index < currentIndex && item.id !== excludedSceneId && ownSummary) chosen.push(ownSummary)
       return
     }
-    sorted(outline.filter((child) => child.parentId === item.id)).forEach(visit)
+    outline.filter((child) => child.parentId === item.id).forEach(visit)
   }
-  sorted(outline.filter((item) => item.parentId === bookId)).forEach(visit)
+  outline.filter((item) => item.parentId === bookId).forEach(visit)
   return {
     text: chosen.map((summary) => section(summary.title, summary.content)).join('\n\n'),
     ids: new Set(chosen.map((summary) => summary.id)),
@@ -142,13 +134,14 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
   const worldTriggerText = world ? options.currentSceneText ?? String(rawEntities.find(entity => entity.id === options.currentDocumentId)?.content ?? '') : ''
   const contextSettings = world ? { ...loadedSettings, lastOpenedSceneId: '' } : loadedSettings
   if (world) options = { ...options, currentSceneId: undefined, currentSceneText: undefined, profile: { ...options.profile, structuralIds: [], summaryRange: 'none', includeLastScene: false, includePreviousSceneWhenEmpty: false, loreAtCurrentScene: false, codexEntryIds: options.profile.codexEntryIds.filter(id => ids.has(id)), noteIds: options.profile.noteIds.filter(id => ids.has(id)) } }
-  const temporalAnchor = options.currentSceneId || contextSettings.lastOpenedSceneId
-  const temporal = (options.type === 'scene' || options.profile.loreAtCurrentScene) && temporalAnchor
-  const resolved = temporal ? resolveTimelineEntities(rawEntities, { bookId: options.bookId, sceneId: temporalAnchor }, await readTimelineWorld(options.bookId)) : rawEntities
+  // A resumed Book Chat can have an explicitly empty scene anchor.
+  const anchorSceneId = options.currentSceneId === null ? undefined : options.currentSceneId || contextSettings.lastOpenedSceneId || undefined
+  const temporal = (options.type === 'scene' || options.profile.loreAtCurrentScene) && anchorSceneId
+  const timeline = temporal ? await readTimelineWorld(options.bookId) : undefined
+  const resolved = timeline && anchorSceneId ? resolveTimelineEntities(rawEntities, { bookId: options.bookId, sceneId: anchorSceneId }, timeline) : rawEntities
   const entities = proseEntities(resolved)
-  const outline = orderedOutline(options.bookId, entities)
+  const outline = orderedBookOutline(options.bookId, entities)
   const scenes = outline.filter((item) => item.type === 'scene')
-  const anchorSceneId = options.currentSceneId || contextSettings.lastOpenedSceneId || undefined
   const outlineIndex = new Map(outline.map((item, index) => [item.id, index]))
   const currentIndex = anchorSceneId ? scenes.findIndex((item) => item.id === anchorSceneId) : -1
   const currentScene = currentIndex >= 0 ? scenes[currentIndex] : undefined
@@ -270,6 +263,8 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
     }] : []
   return {
     temporalCodex: temporal ? allCodexEntries.filter(entry => !isCodexEntryArchived(entry)) : undefined,
+    temporalOrderFingerprint: options.type === 'chat' && options.profile.loreAtCurrentScene
+      ? (timeline ? await textFingerprint(timelineOrderSignature(timeline)) : '') : undefined,
     sceneBeats: options.type === 'chat' ? sceneBeats(String(rawEntities.find((entity) => entity.id === anchorSceneId)?.content ?? '')).map(({ block }) => ({ type: 'scene_beat', sceneId: anchorSceneId || '', id: block.id, text: block.text || '' })) : undefined,
     currentSceneId: currentScene?.id ?? '',
     currentSceneText: liveCurrentText,

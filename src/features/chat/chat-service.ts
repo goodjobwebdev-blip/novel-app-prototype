@@ -61,7 +61,8 @@ export type ChatToolExecution = {
   result: string
   ok?: boolean
 }
-export type ChatContinuation = { baseHistoryIds: string[]; historySignature: string; baseRequest?: NormalizedAssembledRequest; runtimeParts: NormalizedRequestPart[]; maxRounds: number; reason?: 'round-limit' | 'approval'; responseId?: string }
+export type ChatStoryPosition = { sceneId: string; loreOrderFingerprint?: string }
+export type ChatContinuation = { storyPosition?: ChatStoryPosition; baseHistoryIds: string[]; historySignature: string; baseRequest?: NormalizedAssembledRequest; runtimeParts: NormalizedRequestPart[]; maxRounds: number; reason?: 'round-limit' | 'approval'; responseId?: string }
 export type ChatCodexCreationStatus = 'proposed' | 'applying' | 'created' | 'rejected' | 'duplicate' | 'stale'
 export type ChatCodexCreationProposal = ProposalDraft & {
   id: string
@@ -77,7 +78,7 @@ export type ChatCodexCreationProposal = ProposalDraft & {
 }
 export type ChatEntityActionProposal = ProposalDraft & {
   id: string
-  action: 'create_note' | 'rename' | 'delete' | 'set_codex_category' | 'update_metadata' | 'update_dependency' | 'update_triggers' | 'regenerate_summary' | 'update_author_plan'
+  action: 'create_note' | 'rename' | 'delete' | 'set_codex_category' | 'update_metadata' | 'update_dependency' | 'update_triggers' | 'create_checkpoint' | 'update_checkpoint' | 'regenerate_summary' | 'update_author_plan'
   entityId?: string
   entityType: 'book' | 'note' | 'codexEntry' | 'act' | 'chapter' | 'scene'
   operation?: import('./chat-management-schema').ChatManagementOperation

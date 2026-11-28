@@ -7,7 +7,8 @@ import type { ChatToolCall, ChatToolDefinition } from './chat-api'
 import { transitionChatMessageProposal, type ChatEntityActionProposal, type ChatMessageEntity } from './chat-service'
 import { applyChatManagementChange, database, getEntity, isCodexEntryArchived, listCodexDependencies, listEntitiesByBook, listSeries, removeCodexDependency, updateCodexDependency, type ArcEntity, type BookEntity, type CodexEntryEntity, type SummaryEntity } from '../../data/persistence'
 import { entityAvailableInBook } from '../worlds/world-service'
-import { bookMetadataFields, bookMetadataLabels, metadataValues, validateMetadataPatch, type ChatManagementOperation } from './chat-management-schema'
+import { bookMetadataFields, bookMetadataLabels, checkpointChanges, metadataValues, validateMetadataPatch, type ChatManagementOperation } from './chat-management-schema'
+import { applyChatCheckpoint, proposeCheckpoint, readChatCheckpoint, type CheckpointContext } from './chat-codex-checkpoints'
 import { normalizeCodexTriggerList } from '../codex/codex-trigger-service'
 import { searchBookEntities, searchableTypes } from './chat-search'
 import { summaryStateForSource, type SummarySourceEntity } from '../writing/summary-service'
@@ -19,6 +20,7 @@ function tool(name: string, description: string, properties: Properties, require
 }
 const string = { type: 'string' }
 const entityId = { entity_id: string }
+const checkpointTarget = { ...entityId, scene_id: { type: 'string', description: 'Scene ID in this Book. Omit to use the current scene captured for this request.' } }
 export const entitySearchProperties = {
   types: { type: 'array', items: { type: 'string', enum: searchableTypes } },
   parent_id: { type: 'string', description: 'Optional parent ID, for example a Chapter to limit results to its Scenes.' },
@@ -36,6 +38,8 @@ export const chatManagementTools: ChatToolDefinition[] = [
   tool('read_scene_settings', 'Read explicit scene writing overrides and effective settings with their origin.', entityId, ['entity_id']),
   tool('propose_scene_settings_update', 'Propose scene POV, tense, writingStyle or language overrides. Empty strings restore live inheritance from the Book. Requires approval.', { ...entityId, changes: { type: 'object', properties: Object.fromEntries(sceneWritingFields.map((field) => [field, string])), additionalProperties: false }, summary: string }, ['entity_id', 'changes']),
   tool('list_entities', 'List Scenes, Chapters, Acts, Notes and Codex entries without a search term. Results are paginated; use next_offset until null.', entitySearchProperties),
+  tool('read_codex_checkpoint', 'Read the full public Codex state effective at a scene in this Book and its expected_state token. A null checkpointId means this scene inherits an earlier state or the baseline.', checkpointTarget, ['entity_id']),
+  tool('propose_codex_checkpoint', 'Read the scene using read_codex_checkpoint first. Propose a labeled, complete Markdown state effective from that scene, including facts that still apply. Copy expected_state from the read. Creates an approval card for a new checkpoint or updates the one already at that scene. Put the proposed state in the tool call before accompanying commentary.', { ...checkpointTarget, expected_state: string, label: string, content: string, summary: string }, ['entity_id', 'expected_state', 'label', 'content']),
   tool('read_codex_settings', 'Read a Codex entry’s automatic inclusion triggers, outgoing dependencies, and incoming Needed by links. Edges are directional: including the source can include its dependency target.', entityId, ['entity_id']),
   tool('propose_codex_dependency', 'Propose creating, updating or removing a directional Codex dependency. Read settings first. source entity_id depends on target_id; include_with_source controls automatic inclusion of the target. Requires approval.', { ...entityId, target_id: string, action: { type: 'string', enum: ['create', 'update', 'remove'] }, relation_label: string, include_with_source: { type: 'boolean' }, summary: string }, ['entity_id', 'target_id', 'action']),
   tool('propose_codex_triggers', 'Propose replacing the entire automatic inclusion trigger list for a Codex entry. Read its settings first and retain any existing triggers that should remain. An empty array clears the list. Requires approval.', { ...entityId, triggers: { type: 'array', items: string }, summary: string }, ['entity_id', 'triggers']),
@@ -63,7 +67,7 @@ function proposal(entity: ArcEntity, action: ChatEntityActionProposal['action'],
   return { id: `chat-management-${crypto.randomUUID()}`, action, entityId: entity.id, entityTitle: String(entity.title ?? 'Untitled'), entityType: entity.type as ChatEntityActionProposal['entityType'], operation, changes, summary: typeof args.summary === 'string' ? args.summary : '', status: 'proposed', createdAt: Date.now() }
 }
 
-export async function executeChatManagementTool(bookId: string, call: ChatToolCall): Promise<{ content: string; entityAction?: ChatEntityActionProposal }> {
+export async function executeChatManagementTool(bookId: string, call: ChatToolCall, context: CheckpointContext = {}): Promise<{ content: string; entityAction?: ChatEntityActionProposal }> {
   try {
     const args = JSON.parse(call.function.arguments || '{}') as Record<string, unknown>
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Arguments must be an object.')
@@ -114,6 +118,11 @@ export async function executeChatManagementTool(bookId: string, call: ChatToolCa
       if (name === 'read_scene_settings') return { content: JSON.stringify({ ok: true, entityId: entry.id, overrides: before, effective: resolveSceneWriting({ pov: book.pointOfView, tense: book.tense, style: book.writingStyle, language: book.language }, before) }) }
       const patch = validateSceneWritingPatch(args.changes)
       item = proposal(entry, 'update_metadata', { kind: 'scene_metadata', patch, before }, args, Object.entries(patch).map(([field, after]) => ({ field: sceneWritingLabels[field as keyof typeof sceneWritingLabels], before: before[field as keyof typeof before] || 'Inherit from book', after: after || 'Inherit from book' })))
+    } else if (name === 'read_codex_checkpoint' || name === 'propose_codex_checkpoint') {
+      const target = await readChatCheckpoint(bookId, args, context)
+      if (name === 'read_codex_checkpoint') return { content: JSON.stringify(target.view) }
+      const operation = proposeCheckpoint(target, args)
+      item = proposal(target.entry, operation.before.checkpointId ? 'update_checkpoint' : 'create_checkpoint', operation, args, checkpointChanges(operation))
     } else if (name === 'read_codex_settings') {
       const entry = await codexEntity(bookId, args.entity_id, true)
       const [edges, entities] = await Promise.all([listCodexDependencies(bookId), listEntitiesByBook(bookId)])
@@ -181,6 +190,15 @@ export async function applyChatManagementProposal(message: ChatMessageEntity, it
   let entityId = item.entityId
   try {
     signal.throwIfAborted()
+    if (operation.kind === 'checkpoint') {
+      const db = await database(), appliedAt = Date.now()
+      await db.transaction('rw', db.table('entities'), async () => {
+        const applied = await transitionChatMessageProposal(message.id, 'entityActions', item.id, ['applying'], { status: 'applied', appliedAt, error: undefined }, false)
+        if (!applied.changed) throw new Error('This checkpoint proposal is no longer pending.')
+        await applyChatCheckpoint(message.bookId, entityId, operation)
+      })
+      return { entityId, appliedAt }
+    }
     if (operation.kind === 'summary') entityId = (await regenerateEntitySummary(message.bookId, entityId, signal, { messageId: message.id, proposalId: item.id })).id
     else await applyManagementChange(message.bookId, entityId, operation)
   } catch (error) {
