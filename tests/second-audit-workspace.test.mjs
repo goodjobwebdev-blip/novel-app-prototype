@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import 'fake-indexeddb/auto'
+import Dexie from 'dexie'
 import { transpileSourceTree } from './transpile-source-tree.mjs'
 import { assignBookTestProfiles } from './settings-profile-fixture.mjs'
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://arc.test/' })
@@ -68,6 +69,61 @@ async function mount(t, beforeRender = async () => {}) {
   return f
 }
 function gate() { let release, enter; const entered = new Promise(r => enter = r), held = new Promise(r => release = r); return { entered, release, async wait() { enter(); await held } } }
+
+async function otherTabEntities(t) {
+  const other = new Dexie((await p.database()).name)
+  t.after(() => other.close())
+  await other.open()
+  return other.table('entities')
+}
+
+test('export from a clean Workspace reads newer saved book and scene values without writing stale drafts', async t => {
+  const f = await mount(t)
+  await edit('First edit saved by this tab.')
+  await settle(() => document.querySelector('.save-state.saved'))
+  assert.equal((await p.getEntity(f.scene.id)).content, 'First edit saved by this tab.')
+  await click(button('Open book workspace'))
+  await click([...document.querySelectorAll('.book-panel nav button')].find(row => row.textContent === 'book'))
+  await settle(() => button('Export manuscript'))
+  const remote = await otherTabEntities(t)
+  await remote.update(f.scene.id, { content: 'Latest text saved in another tab.', updatedAt: Date.now() })
+  await remote.update(f.book.id, { title: 'New title from another tab', updatedAt: Date.now() })
+  assert.equal(editor().value, 'First edit saved by this tab.')
+  const sceneBefore = await p.getEntity(f.scene.id), bookBefore = await p.getEntity(f.book.id)
+  let url
+  t.mock.method(dom.window.HTMLAnchorElement.prototype, 'click', function () { url = this.href })
+  t.after(() => { if (url) URL.revokeObjectURL(url) })
+  await click(button('Export manuscript'))
+  await settle(() => Boolean(url))
+  const downloaded = await (await fetch(url)).text()
+  assert.match(downloaded, /^# New title from another tab\n/)
+  assert.match(downloaded, /Latest text saved in another tab\./)
+  await act(async () => { window.dispatchEvent(new dom.window.Event('pagehide')) })
+  await settle(() => document.querySelector('.save-state.saved'))
+  const sceneAfter = await p.getEntity(f.scene.id), bookAfter = await p.getEntity(f.book.id)
+  assert.equal(sceneAfter.content, sceneBefore.content)
+  assert.equal(sceneAfter.updatedAt, sceneBefore.updatedAt)
+  assert.equal(bookAfter.title, bookBefore.title)
+  assert.equal(bookAfter.updatedAt, bookBefore.updatedAt)
+})
+
+test('export with a divergent unsaved scene keeps both drafts and reports the conflict', async t => {
+  const f = await mount(t)
+  await click(button('Open book workspace'))
+  await click([...document.querySelectorAll('.book-panel nav button')].find(row => row.textContent === 'book'))
+  await settle(() => button('Export manuscript'))
+  const remote = await otherTabEntities(t)
+  await edit('Uncommitted local scene')
+  await remote.update(f.scene.id, { content: 'Concurrent scene from a different tab.', updatedAt: Date.now() })
+  let downloaded = false
+  t.mock.method(dom.window.HTMLAnchorElement.prototype, 'click', () => { downloaded = true })
+  await click(button('Export manuscript'))
+  await settle(() => document.querySelector('[aria-label="Document save conflict"]'))
+  assert.equal(downloaded, false)
+  assert.equal((await p.getEntity(f.scene.id)).content, 'Concurrent scene from a different tab.')
+  assert.equal(editor().value, 'Uncommitted local scene')
+})
+
 test('B1: edits made while loading another note are not discarded', async t => {
   let destination
   const f = await mount(t, async f => { destination = await p.createNote(f.book.id, 'Destination note') })

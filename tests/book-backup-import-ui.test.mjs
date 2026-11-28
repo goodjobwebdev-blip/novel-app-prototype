@@ -5,11 +5,12 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
+import 'fake-indexeddb/auto'
 import { transpileSourceTree } from './transpile-source-tree.mjs'
 
 const dom = new JSDOM('<html><body><div id="root"></div></body></html>', { url: 'https://arc.test/' })
 after(() => dom.window.close())
-for (const key of ['window', 'document', 'HTMLElement', 'Event']) globalThis[key] = dom.window[key]
+for (const key of ['window', 'document', 'HTMLElement', 'Event', 'CustomEvent']) globalThis[key] = dom.window[key]
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const directory = mkdtempSync(new URL('../node_modules/.book-backup-import-test-', import.meta.url))
 after(() => rmSync(directory, { recursive: true, force: true }))
@@ -27,7 +28,7 @@ export function importBookArchiveBlob(file) {
 const React = await import('react')
 const { act } = React
 const { createRoot } = await import('react-dom/client')
-const { BookBackupImport } = await import(pathToFileURL(`${directory}/data/BookStorage.mjs`))
+const { BookBackupImport, default: BookStorage } = await import(pathToFileURL(`${directory}/data/BookStorage.mjs`))
 const archive = await import(pathToFileURL(`${directory}/data/book-import.mjs`))
 
 test('backup picker exposes busy state, rejects duplicate imports and supports retry after errors', async t => {
@@ -72,4 +73,79 @@ test('backup picker exposes busy state, rejects duplicate imports and supports r
   assert.equal(button.textContent, 'Import book backup')
   assert.notEqual(button.getAttribute('aria-busy'), 'true')
   assert.equal(input.value, '', 'The same archive can be selected again')
+})
+
+test('manuscript downloads use saved prose in outline order and export an individual chapter as standalone HTML', async t => {
+  const persistence = await import(pathToFileURL(`${directory}/data/persistence.mjs`))
+  const database = await persistence.database()
+  t.after(() => database.close())
+  const entities = database.table('entities')
+  const book = { id: 'book-export', type: 'book', title: 'A Book' }
+  const row = (id, type, parentId, order, title, content = '') => ({ id, type, bookId: book.id, parentId, order, title, content })
+  const outline = [
+    row('closing', 'chapter', book.id, 0, 'Closing'),
+    row('closing-scene', 'scene', 'closing', 0, 'Closing scene', 'After the storm.'),
+    row('second', 'scene', 'opening', 2, 'Second scene', 'Rain on the roof.'),
+    row('opening', 'chapter', 'act', 1, 'Opening <door>'),
+    row('first', 'scene', 'opening', 1, 'First scene', 'Old draft.'),
+    row('act', 'act', book.id, 1, 'Part one'),
+  ]
+  await entities.bulkPut([book, ...outline, row('note', 'note', book.id, 0, 'Private note', 'AUTHOR_ONLY')])
+  const downloads = []
+  t.mock.method(dom.window.HTMLAnchorElement.prototype, 'click', function () {
+    downloads.push({ filename: this.download, url: this.href })
+  })
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  let canSave = false
+  await act(async () => root.render(React.createElement(BookStorage, {
+    bookId: book.id, title: book.title, outline, onImported: async () => {},
+    beforeExport: async () => {
+      if (!canSave) throw new Error('Could not save latest scene')
+      await entities.update('first', { content: '**New draft**.\n\n<!--arc:block {"id":"b","type":"beat","text":"AUTHOR_ONLY"}-->\n\n<script>throw 42</script>' })
+    },
+  })))
+  const exportButton = [...document.querySelectorAll('button')].find(button => button.textContent === 'Export manuscript')
+  assert.ok(exportButton, 'The book offers manuscript export')
+  await act(async () => exportButton.click())
+  assert.equal(downloads.length, 0, 'Failed saves must block the download')
+  assert.match(document.body.textContent, /Could not save latest scene/)
+  canSave = true
+  async function download() {
+    const count = downloads.length
+    await act(async () => {
+      exportButton.click()
+      for (let i = 0; i < 100 && downloads.length === count; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    })
+    assert.equal(downloads.length, count + 1)
+    const { filename, url } = downloads.at(-1)
+    t.after(() => URL.revokeObjectURL(url))
+    return { filename, text: await (await fetch(url)).text() }
+  }
+  const markdown = await download()
+  assert.match(markdown.filename, /\.md$/)
+  assert.match(markdown.text, /^# A Book\n/)
+  assert.match(markdown.text, /Opening[\s\S]*\*\*New draft\*\*[\s\S]*\n(?:\* \* \*|---)\n[\s\S]*Rain on the roof\.[\s\S]*Closing[\s\S]*After the storm\./)
+  assert.doesNotMatch(markdown.text, /AUTHOR_ONLY|Old draft/)
+  const selectOption = async text => {
+    const option = [...document.querySelectorAll('select option')].find(option => option.textContent.includes(text))
+    assert.ok(option, `The export form offers ${text}`)
+    await act(async () => {
+      option.parentElement.value = option.value
+      option.parentElement.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
+  await selectOption('Opening')
+  await selectOption('HTML')
+  const html = await download()
+  assert.match(html.filename, /\.html$/)
+  const preview = new JSDOM(html.text)
+  t.after(() => preview.window.close())
+  const doc = preview.window.document
+  assert.equal(doc.doctype?.name, 'html')
+  assert.match(doc.title, /Opening <door>/)
+  assert.equal(doc.querySelector('strong')?.textContent, 'New draft')
+  assert.ok(doc.querySelector('hr'), 'The two scenes are separated')
+  assert.doesNotMatch(doc.body.textContent, /After the storm|AUTHOR_ONLY|Old draft/)
+  assert.equal(doc.querySelectorAll('script, door').length, 0)
 })

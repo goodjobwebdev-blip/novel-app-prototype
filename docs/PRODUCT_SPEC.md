@@ -10,7 +10,7 @@ The application should feel like a quiet writing workspace, not a general-purpos
 
 ## Core product direction
 
-- The home screen is a book library with covers, book and optional series titles, last-edited information, and a **New book** action.
+- The home screen is a book library with covers, book and optional series titles, last-edited information, and a **New book** action. **Continue writing** names the last book and scene and restores the device-local writing position.
 - Creating a book immediately creates and opens an untitled book.
 - If text-model settings are incomplete, Home shows a warning that opens global AI settings.
 - Global defaults assign shared profile/preset IDs to a new book; changing the default assignment does not reassign existing books. Saving a shared definition affects all linked books for subsequent operations. Duplicate creates an independent definition; model favorites remain a global text-picker preference.
@@ -40,7 +40,7 @@ The application should feel like a quiet writing workspace, not a general-purpos
 - Shared profile/preset editors use drafts and explicit **Save**, display linked books, and confirm changes affecting them. Unsaved edits do not propagate; Duplicate lets a book diverge. Current defaults and referenced objects cannot be deleted.
 - Application selects defaults for new books and work outside a book, and contains global audio-cache settings and initial Context defaults. Working Context remains book/chat-local, not a shared profile.
 - UI profiles control editor typography, expandable/scalable text-input typography, themes/custom themes, Highlight dialogue, Show scene beats, Save Arc as beat, and text reveal speed/custom speed. Typography and theme selection are independent. Save Arc as beat affects instruction storage, not only appearance.
-- **Edit** opens the selected global object; **Back to Profiles** returns to that book's assignments. Close returns to the source screen, including Images. **Back to last book** uses a device-local saved book/document/chat location, not last-edited timestamps, and is unavailable when no accessible last book exists. Cursor/scroll/focus restoration is not part of the persisted location.
+- **Edit** opens the selected global object; **Back to Profiles** returns to that book's assignments. Close returns to the source screen, including Images. **Back to last book** uses a device-local saved book/document/chat location, not last-edited timestamps, and is unavailable when no accessible last book exists.
 - Context Management uses explicit Story, Codex, Chat, Summary, and Note tabs rather than following the active workspace entity. Story, Codex, and Chat expose rendered request previews; Summary context is source-driven and read-only, and dedicated Note generation is not implemented yet.
 
 ### Right book workspace
@@ -48,7 +48,7 @@ The application should feel like a quiet writing workspace, not a general-purpos
 - The right side contains persistent Book, Outline, Notes, Codex, and Chat tabs.
 - Book contains current-book identity and story-profile metadata: title, organizational series and book index, an independent optional World selection, overview, genre, writing style, point of view, tense, and language. It also contains the destructive delete action.
 - Series are library-level entities shared by books. The Book tab can choose `Standalone`, select an existing series, create one, and rename the selected series for every linked book.
-- Outline supports optional Acts, Chapters, and Scenes. Selecting a Scene opens it in the editor.
+- Outline supports optional Acts, Chapters, and Scenes. Selecting a Scene opens it in the editor. Its **Move to…** action lets the writer choose a chapter and place the scene before a sibling or at the end.
 - Acts, Chapters, and Scenes expose distinct current, missing, and outdated summary states.
 - Summary icons open persisted Markdown summaries in the shared editor. Manual edits are supported, and AI summary generation uses the book's Support model.
 - Notes open in the editor workspace.
@@ -104,7 +104,8 @@ The application should feel like a quiet writing workspace, not a general-purpos
 - Legacy per-book AI configuration is retained in local recovery metadata during lazy migration. It is excluded from archives as a connection and does not override the active global connection. A user-facing legacy-credential reconciliation/recovery flow is still missing.
 - Manuscript/content editing autosaves locally; shared profile/preset drafts require explicit Save.
 - Local snapshots provide recovery/version history but are not backups because they live on the same device.
-- Manual book export/import uses `.arcbook` **v4** for profile-bearing books: text, book-local settings/selections, sanitized selected profile/preset/theme definitions and Chat/Character dependencies, chat snapshots, history, illustrations, and kept gallery media. The decoder accepts v1–v4; legacy payloads without profiles encode as v2 or v3 with video. See [CODEX_ILLUSTRATIONS.md](CODEX_ILLUSTRATIONS.md).
+- **Export manuscript** downloads one chapter or the whole book as Markdown or standalone HTML. It follows outline order and excludes private planning beats and comments.
+- Manual book backup export/import uses `.arcbook` **v4** for profile-bearing books: text, book-local settings/selections, sanitized selected profile/preset/theme definitions and Chat/Character dependencies, chat snapshots, history, illustrations, and kept gallery media. The decoder accepts v1–v4; legacy payloads without profiles encode as v2 or v3 with video. See [CODEX_ILLUSTRATIONS.md](CODEX_ILLUSTRATIONS.md).
 - Archives and archive sync exclude all connection configurations: endpoints, accounts, credentials, local connection IDs, and credential/connection fingerprints, including nested job metadata. Provider/model identity remains portable; imported models require compatible local Connections. Free text is not a secret-redaction boundary.
 - Book archives materialize available World entries and related data as detached local snapshots with stable per-Book IDs, strip live World links, and suppress World-copy triggers overlapping local reservations to satisfy import uniqueness. Hidden World entries are excluded. Per-book archive sync transfers this snapshot too; independent World archives/sync and roaming live World links are not implemented.
 - Ordinary imports remap book/profile IDs and create an independent book; paid jobs never resume. Connected sync preserves book identity and installs incoming profiles with conflict clones/remapped references rather than overwrite differing shared local objects; repeat installation can reuse an identical prior clone. This does not transfer global default assignments or the whole library.

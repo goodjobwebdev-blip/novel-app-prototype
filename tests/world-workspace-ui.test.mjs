@@ -980,3 +980,43 @@ test('World Notes and Chat remain owner-local and World context rejects explicit
   assert.match(document.querySelector('.functional-chat').textContent, /World message/)
   assert.equal((await p.getEntity(note.id)).content, 'Independent World note edit')
 })
+
+test('the Outline moves an edited scene before another scene and reveals its destination chapter', async t => {
+  const { book, scene, books } = await fixture({ books: 2 })
+  const actEntity = await p.createStructuralEntity('act', book.id, book.id, 'Second act')
+  const destination = await p.createStructuralEntity('chapter', book.id, actEntity.id, 'The return')
+  const ending = await p.createStructuralEntity('scene', book.id, destination.id, 'Epilogue')
+  await mount(t)
+  await openBook(book)
+  await setTextarea(editor(), 'Edited before moving')
+  await panelTab('outline')
+  await click(labeledButton('Collapse The return'))
+  await click(labeledButton('Collapse Second act'))
+  await click(labeledButton(`Actions for ${scene.title}`))
+  await click(menuItem('Move to…'), 'The scene menu offers a destination picker')
+  await click(button('Cancel'))
+  assert.equal((await p.getEntity(scene.id)).parentId, scene.parentId)
+
+  await click(labeledButton(`Actions for ${scene.title}`))
+  await click(menuItem('Move to…'))
+  const chapter = document.querySelector('select[aria-label="Destination chapter"]')
+  assert.ok(chapter, 'The picker offers chapters')
+  assert.equal([...chapter.options].some(item => item.value === books[1].chapter.id), false)
+  async function choose(select, id) {
+    await act(async () => {
+      select.value = id
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
+  await choose(chapter, destination.id)
+  const position = document.querySelector('select[aria-label="Scene position"]')
+  assert.ok(position, 'The picker offers an insertion point')
+  await choose(position, ending.id)
+  await click(button('Move scene'))
+  await settle(() => labeledButton('Collapse The return') && labeledButton('Collapse Second act') && !button('Move scene'))
+  const siblings = (await p.listEntitiesByBook(book.id, 'scene')).filter(item => item.parentId === destination.id).sort((a, b) => a.order - b.order)
+  assert.deepEqual(siblings.map(item => item.id), [scene.id, ending.id])
+  assert.equal(siblings[0].content, 'Edited before moving')
+  assert.equal(editor().value, 'Edited before moving')
+  assert.match(document.querySelector('.document-path').textContent, /Second act \/ The return/)
+})

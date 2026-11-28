@@ -377,11 +377,17 @@ function uniqueIds(ids: string[]) {
   return [...new Set(ids.filter((id) => typeof id === 'string' && id.trim()))]
 }
 
-async function touchAncestors(db: any, parentId: string | undefined, now: number) {
+async function touchAncestors(db: any, parentId: string | undefined, now: number, outlineChanged = false) {
   let nextId = parentId
   while (nextId) {
     const parent = await db.table('entities').get(nextId) as ArcEntity | undefined
     if (!parent) return
+    if (outlineChanged) {
+      const summary = parent.type === 'chapter' || parent.type === 'act'
+        ? await db.table('entities').get(summaryId(parent.id)) as SummaryEntity | undefined
+        : undefined
+      now = Math.max(now, parent.updatedAt + 1, (summary?.summarizedSourceRevision ?? 0) + 1)
+    }
     await db.table('entities').put({ ...parent, updatedAt: now })
     nextId = parent.parentId
   }
@@ -954,6 +960,21 @@ export async function getGenerationContextProfile(bookId: string, type: Generati
   return (await getBookContextSettings(bookId)).profiles[type]
 }
 
+/** Read the library's writing destination without creating settings or scanning the book. */
+export async function getLastWritingScene(bookId: string, lastDocumentId?: string): Promise<Pick<StructuralEntity, 'id' | 'title'> | undefined> {
+  const db = await database()
+  return db.transaction('r', db.table('entities'), async () => {
+    const entities = db.table('entities')
+    if ((await entities.get(bookId))?.type !== 'book') return undefined
+    const document = lastDocumentId ? await entities.get(lastDocumentId) : undefined
+    if (document?.type === 'scene' && document.bookId === bookId) return { id: document.id, title: document.title }
+    const context = await entities.get(bookContextSettingsId(bookId)) as BookContextSettingsEntity | undefined
+    const sceneId = context?.settingsType === 'context-book' && context.value?.lastOpenedSceneId
+    const scene = sceneId ? await entities.get(sceneId) : undefined
+    return scene?.type === 'scene' && scene.bookId === bookId ? { id: scene.id, title: scene.title } : undefined
+  })
+}
+
 export async function rememberLastOpenedScene(bookId: string, sceneId: string): Promise<BookContextSettings> {
   if (await getWorld(bookId)) return getWorldContextSettings(bookId)
   const db = await database()
@@ -1212,7 +1233,7 @@ export async function saveSummaryContent(summaryIdValue: string, content: string
       const proposals = message?.entityActions as Array<{ id: string; status: string }> | undefined
       if (message?.type !== 'chatMessage' || message.bookId !== (requestingBookId ?? current.bookId) || !proposals?.some((item) => item.id === approval.proposalId && item.status === 'applying')) throw new Error('The summary approval is no longer active. The previous summary was kept.')
     }
-    if (expected && (current.updatedAt !== expected.updatedAt || current.content !== expected.content)) throw new Error('The summary changed during generation. Its newer content was kept.')
+    if (expected && (current.updatedAt !== expected.updatedAt || current.content !== expected.content)) throw Object.assign(new Error('The summary changed during generation. Its newer content was kept.'), { code: 'DOCUMENT_CONFLICT' })
     const updated: SummaryEntity = { ...current, content, proseProjectionVersion: PROSE_PROJECTION_VERSION, summarizedSourceRevision: sourceRevision, updatedAt: Date.now() }
     await db.table('entities').put(updated)
     await touchAncestors(db, current.bookId, updated.updatedAt)
@@ -1357,6 +1378,21 @@ export async function updateBookMetadata(id: string, metadata: BookMetadata, _se
   })
 }
 
+async function updateOutlinePosition(db: Dexie, item: StructuralEntity, parentId: string, order: number, time: number) {
+  if (item.parentId === parentId && item.order === order) return
+  const updatedAt = Math.max(time, item.updatedAt + 1)
+  await db.table('entities').update(item.id, { parentId, order, updatedAt })
+  if (item.type === 'scene') {
+    // Chat proposals must observe position changes. A current summary still
+    // describes exactly the same scene title and prose after the move.
+    const summary = await db.table('entities').get(summaryId(item.id)) as SummaryEntity | undefined
+    if (summary?.summarizedSourceRevision !== undefined && summary.summarizedSourceRevision >= item.updatedAt
+      && summary.summarizedSourceRevision < updatedAt) {
+      await db.table('entities').update(summary.id, { summarizedSourceRevision: updatedAt })
+    }
+  }
+}
+
 export async function moveStructuralEntity(id: string, direction: -1 | 1): Promise<void> {
   const db = await database()
   await db.transaction('rw', db.table('entities'), async () => {
@@ -1370,9 +1406,9 @@ export async function moveStructuralEntity(id: string, direction: -1 | 1): Promi
     if (index < 0 || targetIndex < 0 || targetIndex >= siblings.length) return
     const target = siblings[targetIndex]
     const now = Date.now()
-    await db.table('entities').update(entity.id, { order: target.order, updatedAt: now })
-    await db.table('entities').update(target.id, { order: entity.order, updatedAt: now })
-    await touchAncestors(db, entity.parentId, now)
+    await updateOutlinePosition(db, entity, entity.parentId, target.order, now)
+    await updateOutlinePosition(db, target, entity.parentId, entity.order, now)
+    await touchAncestors(db, entity.parentId, now, true)
   })
 }
 
@@ -1390,9 +1426,10 @@ export async function placeStructuralEntity(id: string, targetParentId: string, 
     if (!validParent) throw new Error(`Cannot move ${entity.type} under ${parent?.type ?? 'missing parent'}`)
 
     const sourceParentId = entity.parentId
-    const sourceSiblings = (await db.table('entities').where('parentId').equals(sourceParentId).toArray() as ArcEntity[])
-      .filter((candidate): candidate is StructuralEntity => candidate.type === entity.type && candidate.id !== entity.id)
+    const sourceOrder = (await db.table('entities').where('parentId').equals(sourceParentId).toArray() as ArcEntity[])
+      .filter((candidate): candidate is StructuralEntity => candidate.type === entity.type)
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    const sourceSiblings = sourceOrder.filter(candidate => candidate.id !== id)
     const targetSiblings = sourceParentId === targetParentId
       ? sourceSiblings
       : (await db.table('entities').where('parentId').equals(targetParentId).toArray() as ArcEntity[])
@@ -1404,19 +1441,20 @@ export async function placeStructuralEntity(id: string, targetParentId: string, 
       targetIndex = targetSiblings.findIndex((candidate) => candidate.id === beforeId)
       if (targetIndex < 0) throw new Error('The requested before_id is no longer a sibling in the target parent.')
     }
+    if (sourceParentId === targetParentId && sourceOrder[targetIndex]?.id === id) return entity
     const destination = [...targetSiblings]
     destination.splice(targetIndex, 0, entity)
     const now = Date.now()
     for (const [index, candidate] of destination.entries()) {
-      await db.table('entities').update(candidate.id, { parentId: targetParentId, order: index, updatedAt: now })
+      await updateOutlinePosition(db, candidate, targetParentId, index, now)
     }
     if (sourceParentId !== targetParentId) {
       for (const [index, candidate] of sourceSiblings.entries()) {
-        await db.table('entities').update(candidate.id, { order: index, updatedAt: now })
+        await updateOutlinePosition(db, candidate, sourceParentId, index, now)
       }
     }
-    await touchAncestors(db, sourceParentId, now)
-    if (targetParentId !== sourceParentId) await touchAncestors(db, targetParentId, now)
+    await touchAncestors(db, sourceParentId, now, true)
+    if (targetParentId !== sourceParentId) await touchAncestors(db, targetParentId, now, true)
     const updated = await db.table('entities').get(id) as StructuralEntity | undefined
     if (!updated || !['act', 'chapter', 'scene'].includes(updated.type)) throw new Error(`Cannot move missing structural entity ${id}`)
     return updated
