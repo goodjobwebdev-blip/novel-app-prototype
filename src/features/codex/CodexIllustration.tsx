@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ImagePlus, MoreHorizontal, Upload, Crop, Pencil, Trash2 } from 'lucide-react'
+import { ImagePlus, Images, MoreHorizontal, Upload, Crop, Pencil, Trash2 } from 'lucide-react'
 import { dismissIllustrationUndo, getIllustration, getIllustrationUndo, removeIllustration, saveIllustration, undoIllustration, type CodexEntryEntity, type Illustration, type IllustrationUndo } from '../../data/persistence'
 import { checkStorageHeadroom, formatBytes, imageStorageError, makeThumbnail, prepareIllustration, type ImageDetails } from '../images/illustration-image'
 import { centeredImageView, type ImageView } from '../images/image-gestures'
 import { clearDescriptionDraft, readDescriptionDraft, saveDescriptionDraft } from '../images/illustration-drafts'
 import IllustrationModal from '../images/IllustrationModal'
 import IllustrationGestures from '../images/IllustrationGestures'
+import CodexGalleryPicker from './CodexGalleryPicker'
 import Button, { IconButton } from '../../shared/ui/Button'
 import '../images/illustrations.css'
 
@@ -82,7 +83,7 @@ function FullImage({ image, title, onClose }: { image: Illustration; title: stri
   </IllustrationModal>
 }
 
-type Panel = 'actions' | 'crop' | 'description' | 'view' | null
+type Panel = 'actions' | 'gallery' | 'crop' | 'description' | 'view' | null
 export default function CodexIllustration({ entry, readOnly, actions, children }: { entry: CodexEntryEntity; readOnly: boolean; actions?: ReactNode; children: ReactNode }) {
   const { image, undo, error: loadError, loading } = useIllustration(entry.id, true)
   const input = useRef<HTMLInputElement>(null)
@@ -109,12 +110,12 @@ export default function CodexIllustration({ entry, readOnly, actions, children }
     } catch (error) { if (alive.current) setError(imageStorageError(error)) }
     finally { working.current = false; if (alive.current) setPhase(null) }
   }
-  async function upload(file: File) {
+  async function setIllustration(source: Blob, caption = '') {
     await run(async () => {
-      const pixels = await prepareIllustration(file)
+      const pixels = await prepareIllustration(source)
       await checkStorageHeadroom(pixels.image.size + pixels.thumbnail.size)
       if (alive.current) setPhase('saving')
-      await saveIllustration(entry.id, pixels, { caption: '', alt: '', cropX: 50, cropY: 50, cropZoom: 1 }, image?.id)
+      await saveIllustration(entry.id, pixels, { caption: caption.slice(0, 2000), alt: '', cropX: 50, cropY: 50, cropZoom: 1 }, image?.id)
       if (image) clearDescriptionDraft(entry.id, image.id)
     }, true)
   }
@@ -143,17 +144,26 @@ export default function CodexIllustration({ entry, readOnly, actions, children }
       {image && !readOnly && <IconButton className="codex-image-menu" variant="secondary" disabled={busy} onClick={() => open('actions')} aria-label={`Image actions for ${entry.title}`} aria-haspopup="dialog"><MoreHorizontal aria-hidden="true" /></IconButton>}
       {actions}
     </div>
-    {!readOnly && <input ref={input} hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload Codex illustration" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void upload(file) }} />}
+    {!readOnly && <input ref={input} hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload Codex illustration" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void setIllustration(file) }} />}
     <div className="image-inline-feedback" aria-busy={busy}>
       {(busy || message || (undo && !readOnly)) && <div className="image-change-status"><span role="status">{phase === 'preparing' ? 'Preparing image…' : phase === 'saving' ? 'Saving…' : message || 'Image change saved on this device'}</span>{undo && !readOnly && !busy && <><Button size="small" variant="ghost" onClick={() => { void run(() => undoIllustration(entry.id, undo.id), false, 'Image change undone') }} aria-label="Undo image change">Undo</Button><Button size="small" variant="ghost" aria-label="Dismiss image undo" onClick={() => { void run(() => dismissIllustrationUndo(entry.id, undo.id), false, 'Undo dismissed') }}>Dismiss</Button></>}</div>}
       {(error || loadError) && <p className="illustration-error" role="alert">{error || loadError}<Button size="small" variant="ghost" onClick={() => { setError(''); notify(entry.id) }}>Reload</Button></p>}
     </div>
     {panel === 'actions' && !readOnly && <IllustrationModal title={image ? 'Illustration' : 'Add image'} onClose={close}>
       <p className="illustration-help">PNG, JPEG or WebP, up to 20 MB. Saved on this device at up to 1600 pixels. Keep the original for print quality.{image ? ` Current image: ${formatBytes(image.image.size + image.thumbnail.size)}.` : ''}</p>
-      <div className="image-sheet-actions"><Button disabled={busy} onClick={() => input.current?.click()} leadingIcon={<Upload aria-hidden="true" />}>{image ? 'Replace image' : 'Choose image'}</Button>{image && <><Button disabled={busy} onClick={() => open('crop')} leadingIcon={<Crop aria-hidden="true" />}>Adjust thumbnail</Button><Button disabled={busy} onClick={() => open('description')} leadingIcon={<Pencil aria-hidden="true" />}>Edit description</Button><Button disabled={busy} className="image-remove" variant="danger" onClick={() => { void run(() => removeIllustration(entry.id, image.id)) }} leadingIcon={<Trash2 aria-hidden="true" />}>Remove image</Button></>}</div>
+      <div className="image-sheet-actions">
+        <Button disabled={busy} onClick={() => input.current?.click()} leadingIcon={<Upload aria-hidden="true" />}>Upload image</Button>
+        <Button disabled={busy} onClick={() => open('gallery')} leadingIcon={<Images aria-hidden="true" />}>Choose from gallery</Button>
+        {image && <>
+          <Button disabled={busy} onClick={() => open('crop')} leadingIcon={<Crop aria-hidden="true" />}>Adjust thumbnail</Button>
+          <Button disabled={busy} onClick={() => open('description')} leadingIcon={<Pencil aria-hidden="true" />}>Edit description</Button>
+          <Button disabled={busy} className="image-remove" variant="danger" onClick={() => { void run(() => removeIllustration(entry.id, image.id)) }} leadingIcon={<Trash2 aria-hidden="true" />}>Remove image</Button>
+        </>}
+      </div>
       {busy && <p role="status">{phase === 'preparing' ? 'Preparing image…' : 'Saving…'}</p>}
       {error && <p className="illustration-error" role="alert">{error}</p>}
     </IllustrationModal>}
+    {panel === 'gallery' && !readOnly && <CodexGalleryPicker entryId={entry.id} replacing={Boolean(image)} busy={busy} error={error} onClose={close} onSave={asset => { void setIllustration(asset.image, asset.prompt) }} />}
     {panel === 'description' && image && !readOnly && <DescriptionEditor key={image.id} image={image} busy={busy} error={error} onClose={close} onSave={(details) => saveDetails(details, false)} />}
     {panel === 'crop' && image && src && !readOnly && <CropEditor key={image.id} image={image} src={src} busy={busy} error={error} onClose={close} onSave={(details) => saveDetails(details, true)} />}
     {panel === 'view' && image && <FullImage key={image.id} image={image} title={entry.title} onClose={close} />}

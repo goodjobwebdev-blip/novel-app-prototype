@@ -4,6 +4,8 @@
 
 Each Codex entry can have one primary illustration. Images appear beside the entry title, in Codex list thumbnails, and in manuscript mention previews. Tapping the title thumbnail opens a full-screen viewer with pinch-to-zoom, panning, zoom buttons, and keyboard controls. Archived entries keep their illustrations but cannot change them until restored.
 
+To use a saved image, open **Add image** (or the image actions menu on an illustrated entry), select **Choose from gallery**, pick a thumbnail, and choose **Use image** or **Replace image**. The picker shows saved still images from across the device. The entry gets its own copy, and **Undo** restores its previous illustration.
+
 Image actions open in a bottom sheet on phones and a centered dialog on larger screens. Separate editors handle descriptions and thumbnail crops. Cropping supports drag, pinch zoom, zoom buttons, Reset, and Done. Empty entries show a compact Add image action. Uploads show Preparing image, Saving, and Saved on this device states. AI-generated still illustrations and the separate generated-media Gallery are implemented; optional per-book archive sync is described in [SYNC_BACKEND.md](SYNC_BACKEND.md). This document's profile/archive details were reconciled from working-tree source on 2026-10-04 without tests, builds, or browser checks; the settings redesign is not fully validated.
 
 ## Storage and image processing
