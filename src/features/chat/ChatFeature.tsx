@@ -84,7 +84,7 @@ import {
 } from './chat-generation-owner'
 import { runChatSendPipeline } from './chat-send-pipeline'
 import {
-  createChat,
+  createChatWithContextSource,
   claimChatContinuation,
   type ChatContinuation,
   createChatMessage,
@@ -1674,7 +1674,7 @@ function ChatSidebarRow({ chat, selected, onOpen, onRename, onDelete }: { chat: 
   return <ResourceListRow selected={selected} icon={<MessageCircle />} title={chat.title} meta={`${preview} · ${formatChatEdited(chat.updatedAt)}`} onOpen={onOpen} actions={<ActionMenu title={chat.title} open={menuOpen} onToggle={() => setMenuOpen(value => !value)} onClose={() => setMenuOpen(false)} actions={actions} />} />
 }
 
-export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, currentSceneId, caret }: { ownerKind?: 'world' | 'book'; bookId: string; activeChatId: string; onOpen: (chatId: string) => void; currentSceneId?: string; caret?: number }) {
+export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, onBeforeCreate, currentSceneId, caret }: { ownerKind?: 'world' | 'book'; bookId: string; activeChatId: string; onOpen: (chatId: string, contextSourceTitle?: string) => void; onBeforeCreate?: () => Promise<boolean>; currentSceneId?: string; caret?: number }) {
   const [characterSetup, setCharacterSetup] = useState(false)
   const [items, setItems] = useState<ChatEntity[]>([])
   const [query, setQuery] = useState('')
@@ -1682,6 +1682,7 @@ export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, 
   const bookIdRef = useRef(bookId)
   const activeChatIdRef = useRef(activeChatId)
   const reloadVersionRef = useRef(0)
+  const mountedRef = useRef(false)
   bookIdRef.current = bookId
   activeChatIdRef.current = activeChatId
 
@@ -1699,6 +1700,7 @@ export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, 
   }
 
   useEffect(() => {
+    mountedRef.current = true
     setItems([])
     setPage(1)
     void reload(bookId)
@@ -1707,7 +1709,10 @@ export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, 
       if (!detail?.bookId || detail.bookId === bookId) void reload(bookId)
     }
     window.addEventListener('arc-chat-changed', handle)
-    return () => window.removeEventListener('arc-chat-changed', handle)
+    return () => {
+      mountedRef.current = false
+      window.removeEventListener('arc-chat-changed', handle)
+    }
   }, [bookId])
 
   const normalized = query.trim().toLowerCase()
@@ -1727,11 +1732,16 @@ export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, 
 
   async function add() {
     const sourceBookId = bookId
+    const contextSourceChatId = activeChatIdRef.current
+    const isCurrent = () => mountedRef.current && bookIdRef.current === sourceBookId && activeChatIdRef.current === contextSourceChatId
     if (!sourceBookId) return
-    const chat = await createChat(sourceBookId)
+    if (onBeforeCreate && !await onBeforeCreate()) return
+    if (!isCurrent()) return
+    const { chat, contextSourceTitle } = await createChatWithContextSource(sourceBookId, 'New chat', 'chat', { contextSourceChatId })
+    if (!isCurrent()) return
     setPage(1)
     await reload(sourceBookId)
-    if (bookIdRef.current === sourceBookId && chat.bookId === sourceBookId) onOpen(chat.id)
+    if (isCurrent() && chat.bookId === sourceBookId) onOpen(chat.id, contextSourceTitle)
   }
 
   async function rename(chat: ChatEntity) {

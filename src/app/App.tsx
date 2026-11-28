@@ -5,7 +5,7 @@ import { availableChatTools } from '../features/chat/chat-tool-availability'
 import { sceneWritingValues, resolveSceneWriting } from '../features/writing/scene-writing'
 import SettingsSectionTabs from '../features/settings/SettingsSectionTabs'
 import SettingsBreadcrumbs from '../features/settings/SettingsBreadcrumbs'
-import { ContextSourcePicker, ContextSourceInventory, ContextBudget } from '../shared/context/ContextControls'
+import { ContextSourcePicker, ContextSourceInventory, ContextBudget, unusedAdditionalSourceIds } from '../shared/context/ContextControls'
 import '../shared/context/context-settings-ux.css'
 import Input from '../shared/ui/Input'
 import Select from '../shared/ui/Select'
@@ -71,6 +71,7 @@ import { assembleSummaryGenerationRequest } from '../features/writing/summary-re
 import { buildSummarySource, type SummarySource } from '../features/writing/summary-service'
 import { buildContextValues, contextLimitInputError, generationContextDiagnostics, type PreparedContextValues } from '../shared/context/context-service'
 import { getChat, listChatMessages, saveChatContextProfile, type ChatEntity, type ChatMessageEntity } from '../features/chat/chat-service'
+import { prepareChatSkillContext } from '../features/chat/chat-skills'
 import { assembleChatGenerationRequest, finalizeChatProviderRequest } from '../features/chat/chat-request'
 import { getCachedModelCatalog, providerModelEndpoint, saveModelCatalog, type ProviderModel } from '../shared/ai/model-catalog'
 import { FAKE_PROVIDER_MODEL } from '../shared/ai/fake-provider'
@@ -544,8 +545,8 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
     </aside>
     <section className="settings-page" aria-labelledby="page-title">
       {isBookSettings && book && <div className="settings-book-scope">
-        <SettingsBreadcrumbs items={['Book settings', book.title, settingsTab === 'context' ? 'Context' : 'Profiles']} />
-        <p className="profile-help">{settingsTab === 'context' ? 'Context applies only to this book or the selected chat; shared profiles stay unchanged.' : 'Profile assignments apply only to this book. Editing a shared profile can affect other books.'}</p>
+        <SettingsBreadcrumbs items={[ownerKind === 'world' ? 'World settings' : 'Book settings', book.title, settingsTab === 'context' ? 'Context' : 'Profiles']} />
+        {settingsTab !== 'context' && <p className="profile-help">Profile assignments apply only to this book. Editing a shared profile can affect other books.</p>}
       </div>}
       {!isBookSettings && profileError && <p className="status error" role="alert">{profileError}</p>}
       {leaveRecoveryOpen && <section className="settings-save-recovery" role="alert"><div><strong>Settings weren’t saved</strong><span>Your unsaved changes are still here.</span></div><div className="profile-actions"><Button disabled={leaveSaving} onClick={() => { void leaveSettings(pendingLeaveDestinationRef.current ?? undefined) }}>Retry</Button><Button disabled={leaveSaving} onClick={() => { void leaveSettingsWithoutSaving() }}>Leave without saving</Button></div></section>}
@@ -555,7 +556,7 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
           {ownerKind === 'world' && <div><button disabled aria-describedby="world-story-settings-disabled">Story</button><p id="world-story-settings-disabled">Story settings are available only in Books · Настройки истории доступны только в книгах</p></div>}
           <SettingsSectionTabs tabs={ownerKind === 'world' ? contextSections.filter(([id]) => id !== 'scene') : contextSections} active={contextSection} onChange={setContextSection} idPrefix="context" label="Context type" />
           <div role="tabpanel" id={`context-panel-${contextSection}`} aria-labelledby={`context-tab-${contextSection}`}>
-            <ContextSettings embedded={embedded} bookId={book.id} bookTitle={book.title} bookPromptValues={book.promptValues} type={contextSection} currentDocumentId={(book.contextType ?? 'scene') === contextSection ? book.currentDocumentId : undefined} currentDocumentText={(book.contextType ?? 'scene') === contextSection ? book.currentDocumentText : undefined} insertionPosition={(book.contextType ?? 'scene') === contextSection ? book.insertionPosition : undefined} chatId={contextSection === 'chat' ? book.chatId : undefined} settings={settings} value={visibleContextSettings} sources={contextSources} saved={contextSaved} saveError={contextSaveError} onRetry={() => { void saveContextDefaults() }} onChange={(value) => updateContextDefaults(value, contextSection)} />
+            <ContextSettings embedded={embedded} ownerKind={ownerKind} bookId={book.id} bookTitle={book.title} bookPromptValues={book.promptValues} type={contextSection} currentDocumentId={(book.contextType ?? 'scene') === contextSection ? book.currentDocumentId : undefined} currentDocumentText={(book.contextType ?? 'scene') === contextSection ? book.currentDocumentText : undefined} insertionPosition={(book.contextType ?? 'scene') === contextSection ? book.insertionPosition : undefined} chatId={contextSection === 'chat' ? book.chatId : undefined} settings={settings} value={visibleContextSettings} sources={contextSources} saved={contextSaved} saveError={contextSaveError} onRetry={() => { void saveContextDefaults() }} onChange={(value) => updateContextDefaults(value, contextSection)} />
           </div>
           {book.currentSummary && <BookSummaryPreview book={book} settings={settings} />}
         </>}
@@ -952,11 +953,12 @@ function GlobalContextDefaults({ value, saved, saveError, onRetry, onChange }: {
 }
 
 
-function ContextSettings({ embedded = false, bookId, bookTitle, bookPromptValues, type, currentDocumentId, currentDocumentText, insertionPosition, chatId, settings, value, sources, saved, saveError, onRetry, onChange }: { embedded?: boolean; bookId: string; bookTitle: string; bookPromptValues?: BookPromptValues; type: Exclude<GenerationContextType, 'note'>; currentDocumentId?: string; currentDocumentText?: string; insertionPosition?: number; chatId?: string; settings: AiSettings; value: BookContextSettings; sources: ArcEntity[]; saved: boolean; saveError: string; onRetry: () => void; onChange: (value: BookContextSettings) => void }) {
+function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookPromptValues, type, currentDocumentId, currentDocumentText, insertionPosition, chatId, settings, value, sources, saved, saveError, onRetry, onChange }: { embedded?: boolean; ownerKind: 'book' | 'world'; bookId: string; bookTitle: string; bookPromptValues?: BookPromptValues; type: Exclude<GenerationContextType, 'note'>; currentDocumentId?: string; currentDocumentText?: string; insertionPosition?: number; chatId?: string; settings: AiSettings; value: BookContextSettings; sources: ArcEntity[]; saved: boolean; saveError: string; onRetry: () => void; onChange: (value: BookContextSettings) => void }) {
   const [previewPending, setPreviewPending] = useState(true)
   const [preview, setPreview] = useState<PreparedContextValues | null>(null)
   const [previewError, setPreviewError] = useState('')
   const [previewChat, setPreviewChat] = useState<ChatEntity | null>(null)
+  const [previewChatOptions, setPreviewChatOptions] = useState<Pick<Awaited<ReturnType<typeof prepareChatSkillContext>>, 'skills' | 'loreTypes'>>()
   const [previewCharacter, setPreviewCharacter] = useState<CharacterFrame>()
   const [previewHistory, setPreviewHistory] = useState<ChatMessageEntity[]>([])
   const [previewMediaSettings, setPreviewMediaSettings] = useState<ImageSettings>()
@@ -969,8 +971,8 @@ function ContextSettings({ embedded = false, bookId, bookTitle, bookPromptValues
   useEffect(() => {
     let cancelled = false
     const scope = JSON.stringify([bookId, type, currentDocumentId, chatId])
+    setPreviewPending(true)
     if (!embedded || previewScopeRef.current !== scope) {
-      setPreviewPending(true)
       setPreview(null)
       setPreviewError('')
       setPreviewChat(null); setPreviewHistory([]); setPreviewCharacter(undefined); setPreviewMediaSettings(undefined)
@@ -993,8 +995,10 @@ function ContextSettings({ embedded = false, bookId, bookTitle, bookPromptValues
         if (!embedded) setPreviewChat(chat)
         const character = chat?.character ? await captureCharacterFrame(chat, history, profile) : undefined
         if (cancelled) return
-        const prepared = character?.context ?? await buildContextValues({ bookId, type, currentSceneId, currentSceneText: type === 'scene' ? currentDocumentText : undefined, currentDocumentId, previousScenesForCodexTriggers: value.previousScenesForCodexTriggers, profile })
+        const chatContext = chat && !character ? await prepareChatSkillContext({ ...chat, contextProfile: profile }, currentSceneId, chat.worldId ? history.filter(item => item.role === 'user').at(-1)?.content : undefined) : undefined
+        const prepared = character?.context ?? chatContext?.context ?? await buildContextValues({ bookId, type, currentSceneId, currentSceneText: type === 'scene' ? currentDocumentText : undefined, currentDocumentId, previousScenesForCodexTriggers: value.previousScenesForCodexTriggers, profile })
         if (!cancelled) {
+          setPreviewChatOptions(chatContext ? { skills: chatContext.skills, loreTypes: chatContext.loreTypes } : undefined)
           setPreviewCharacter(character)
           setPreviewPending(false)
           setPreview(prepared)
@@ -1021,7 +1025,12 @@ function ContextSettings({ embedded = false, bookId, bookTitle, bookPromptValues
   const currentDocument = sources.find((item) => item.id === currentDocumentId)
   const anchor = sources.find(item => item.id === (type === 'scene' ? currentDocumentId : previewChat?.character?.cutoff.sceneId ?? value.lastOpenedSceneId) && item.type === 'scene')
   const anchorLabel = anchor?.title || 'No reference scene'
-  const scopeLabel = type === 'chat' ? (chatId ? 'This chat only' : 'Chat defaults for this book') : type === 'scene' ? 'All scenes in this book' : 'All Codex entries in this book'
+  const scopeLabel = type === 'chat'
+    ? chatId ? 'This chat' : `Defaults for the first chat in this ${ownerKind}`
+    : type === 'scene' ? 'Applies to all scenes in this book' : `Applies to all Codex entries in this ${ownerKind}`
+  const targetTitle = type === 'chat' && chatId
+    ? sources.find(item => item.type === 'chat' && item.id === chatId)?.title
+    : currentDocument?.title
   const responseLength = type === 'codex' ? settings.responseLengths.codex : type === 'scene' ? settings.responseLengths.story : ''
   const metadata: BookPromptValues = { ...(bookPromptValues ?? { title: bookTitle, series: '', seriesOrder: '', overview: '', genre: '', style: '', pov: '', tense: '', language: '' }), responseLength }
   const typeLabel = type === 'scene' ? 'Story' : type === 'codex' ? 'Codex' : 'Chat'
@@ -1090,7 +1099,7 @@ function ContextSettings({ embedded = false, bookId, bookTitle, bookPromptValues
   }
 
   if (preview && type === 'chat' && previewChat && !previewPromptErrors.length) {
-    chatNormalizedRequest = assembleChatGenerationRequest({ mediaSettings: previewMediaSettings, composition: previewChat.promptComposition, book: metadata, context: preview, history: previewHistory, restrictedInstructions: previewCharacter?.instructions, tools: availableChatTools(Boolean(previewChat.character), previewHistory) })
+    chatNormalizedRequest = assembleChatGenerationRequest({ ...previewChatOptions, scope: ownerKind, mediaSettings: previewMediaSettings, composition: previewChat.promptComposition, book: metadata, context: preview, history: previewHistory, restrictedInstructions: previewCharacter?.instructions, tools: availableChatTools(Boolean(previewChat.character), previewHistory, ownerKind) })
     chatNormalizedRequest.parts.forEach((part, index) => requestMessages.push({
       key: part.id,
       role: part.role ?? 'user',
@@ -1119,27 +1128,39 @@ function ContextSettings({ embedded = false, bookId, bookTitle, bookPromptValues
     ? generationContextDiagnostics(selectedModel, selectedModelContextLength, effectiveLimitInput, type === 'chat' && chatNormalizedRequest ? finalizeChatProviderRequest(chatNormalizedRequest).diagnosticText : JSON.stringify({ messages: diagnosticMessages }))
     : null
 
-  return <section className="context-defaults-settings">
-    <header className="page-heading"><div><p>{typeLabel} generation</p><h1 id="page-title">{typeLabel} context</h1><span>{scopeLabel} · {bookTitle}</span></div><ContextSaveStatus saved={saved} error={saveError} onRetry={onRetry} /></header>
-    <div className="context-scope-banner"><strong>Previewing: {type === 'chat' ? previewChat?.title || 'Chat' : currentDocument?.title || 'No document selected'}</strong><span>Reference scene: {anchorLabel}</span>{type !== 'scene' && !previewChat?.character && <small>Opening another scene changes the reference scene for Chat and Codex. {type === 'codex' && !profile.includeLastScene ? 'Story context is off; Codex trigger scanning still uses this scene.' : ''}</small>}</div>
-    <ContextBudget diagnostics={diagnostics} model={selectedModel} pending={previewPending} error={previewError || (previewPromptErrors.length ? 'Fix the prompt errors before generating.' : '')} />
-    {previewChat?.character && <p className="context-help">Each participant’s full Codex profile is always included. Automatic manuscript context follows the chat’s story position. Add Codex entries, notes, manuscript sections or summaries below; selected references are sent with every reply, including in existing chats.</p>}
-    {!previewChat?.character && <section className="settings-card context-defaults-card"><div className="card-heading"><div><span>01</span><h2>Automatic context</h2></div></div>
-      <Input className="context-trigger-window" label="Previous Scenes to scan for Codex triggers" description={`Book-wide setting. Scan “${anchorLabel}” plus this many preceding scenes. ${type === 'chat' ? 'Change this from a Scene or Codex Context tab; it is read-only in Chat.' : 'Changes affect Story, Codex, and Chat in this book.'}`} type="number" min="0" step="1" disabled={type === 'chat'} value={value.previousScenesForCodexTriggers} onChange={(event) => onChange({ ...value, previousScenesForCodexTriggers: Math.max(0, Math.floor(Number(event.target.value) || 0)) })} />
+  const ownerScope = JSON.stringify([bookId, type, chatId, currentDocumentId])
+  const unusedSources = previewPending || previewError ? undefined : unusedAdditionalSourceIds(preview, normalizedRequest)
+
+  return <section className="context-defaults-settings context-editor">
+    <header className="context-scope-banner">
+      <div className="context-scope-heading">
+        <h1 id="page-title">{type === 'chat' && targetTitle ? targetTitle : `${typeLabel} context`}</h1>
+        <ContextSaveStatus saved={saved} error={saveError} onRetry={onRetry} />
+      </div>
+      <p>{scopeLabel}{type !== 'chat' && targetTitle && <> · {targetTitle}</>}</p>
+      {type !== 'scene' && ownerKind === 'book' && anchor && <small>Reference scene · {anchorLabel}</small>}
+    </header>
+    {(type !== 'chat' || chatId) && <ContextBudget diagnostics={diagnostics} model={selectedModel} pending={previewPending} error={previewError || (previewPromptErrors.length ? 'Fix the prompt errors before generating.' : '')} />}
+    <section className="settings-card context-sources-card" aria-label="Context sources">
+      <ContextSourcePicker key={ownerScope} sources={sources} currentDocumentId={type === 'chat' ? undefined : currentDocumentId}
+        anchorId={anchor?.id} profile={profile} fullCodex={Boolean(previewChat?.character)} unusedSourceIds={unusedSources}
+        onToggle={toggle} onSelectionsChange={selections => updateProfile({ ...profile, ...selections })} />
       {archivedSelectedCodex.length > 0 && <div className="context-inactive-source"><div><strong>{archivedSelectedCodex.length} archived Codex {archivedSelectedCodex.length === 1 ? 'selection is' : 'selections are'} inactive</strong><small>{archivedSelectedCodex.map((item) => item.title ?? 'Untitled').join(', ')}. Archived lore is skipped from requests.</small></div><Button size="small" variant="danger" onClick={() => updateProfile({ ...profile, codexEntryIds: profile.codexEntryIds.filter((id) => !archivedSelectedIds.has(id)) })}>Remove inactive</Button></div>}
-      <div className="context-default-locked"><Check aria-hidden="true" /><span><strong>Book metadata</strong><small>Provided through the book prompt variables.</small></span><b>Available</b></div>
-      {type === 'scene' ? <><div className="context-default-locked"><Check aria-hidden="true" /><span><strong>Current Scene</strong><small>The active editor content is available to the Story prompt. See Included sources below for what this template sends.</small></span><b>Available</b></div><Checkbox label="Previous Scene when empty" description="Use the immediately previous Scene only when the current Scene has no text." checked={profile.includePreviousSceneWhenEmpty} onChange={(event) => updateProfile({ ...profile, includePreviousSceneWhenEmpty: event.target.checked })} /><div className="context-default-locked"><Check aria-hidden="true" /><span><strong>Earlier summaries</strong><small>Uses the highest completed Act or Chapter summary without exposing later material.</small></span><b>Automatic</b></div></> : type === 'codex' ? <><div className="context-default-locked"><Check aria-hidden="true" /><span><strong>Current entry</strong><small>Title, category, full body, and the captured insertion point are available through <code>entry.*</code> variables.</small></span><b>Available</b></div><Checkbox label={`Story context from ${anchorLabel}`} description="Use the Book’s last-opened Scene and earlier story summaries as the Codex story anchor." checked={profile.includeLastScene} onChange={(event) => updateProfile({ ...profile, includeLastScene: event.target.checked })} /><Checkbox label="Previous Scene when anchor is empty" description="Use the immediately previous Scene as the full anchor without duplicating its summary." checked={profile.includePreviousSceneWhenEmpty} onChange={(event) => updateProfile({ ...profile, includePreviousSceneWhenEmpty: event.target.checked })} disabled={!profile.includeLastScene} /></> : <><div className="context-default-locked"><Check aria-hidden="true" /><span><strong>{anchorLabel} and earlier summaries</strong><small>Available through Chat composition variables from the book's last-opened Scene anchor.</small></span><b>Automatic</b></div><Checkbox label="Previous Scene when empty" description="Expose the immediately previous Scene only when the anchor Scene has no text." checked={profile.includePreviousSceneWhenEmpty} onChange={(event) => updateProfile({ ...profile, includePreviousSceneWhenEmpty: event.target.checked })} /></>}
-    </section>}
-    <ContextSourceInventory preview={preview} request={normalizedRequest} sources={sources} pending={previewPending} />
-    <section className="settings-card context-sources-card"><div className="card-heading"><div><span>02</span><h2>Additional context</h2></div><p>{previewChat?.character ? 'Selected references are included automatically.' : <>Available as <code>{'{{context.additional}}'}</code>.</>}</p></div>
-      {previewChat?.character && <p className="context-help">Your selections can include material outside the story position. Removing a selection affects future requests; it does not erase earlier conversation messages.</p>}
+    </section>
+    {previewChat?.character && <p className="context-help">Each participant’s full Codex profile and your selected references are included in every reply. Additional references can reveal events beyond this chat’s story position.</p>}
+    {ownerKind === 'book' && <Disclosure key={ownerScope + '-rules'} className="settings-card context-defaults-card context-rules" title="Context rules">
+      {!previewChat?.character && <>
+        <Input className="context-trigger-window" label="Previous Scenes to scan for Codex triggers" description={`Book-wide setting. Scan “${anchorLabel}” plus this many preceding scenes. ${type === 'chat' ? 'Change this from a Scene or Codex Context tab; it is read-only in Chat.' : 'Changes affect Story, Codex, and Chat in this book.'}`} type="number" min="0" step="1" disabled={type === 'chat'} value={value.previousScenesForCodexTriggers} onChange={(event) => onChange({ ...value, previousScenesForCodexTriggers: Math.max(0, Math.floor(Number(event.target.value) || 0)) })} />
+        <div className="context-default-locked"><Check aria-hidden="true" /><span><strong>Book metadata</strong><small>Provided through the book prompt variables.</small></span><b>Available</b></div>
+        {type === 'scene' ? <><div className="context-default-locked"><Check aria-hidden="true" /><span><strong>Current Scene</strong><small>The active editor content is available to the Story prompt. See Sources in the request for what this template sends.</small></span><b>Available</b></div><Checkbox label="Previous Scene when empty" description="Use the immediately previous Scene only when the current Scene has no text." checked={profile.includePreviousSceneWhenEmpty} onChange={(event) => updateProfile({ ...profile, includePreviousSceneWhenEmpty: event.target.checked })} /><div className="context-default-locked"><Check aria-hidden="true" /><span><strong>Earlier summaries</strong><small>Uses the highest completed Act or Chapter summary without exposing later material.</small></span><b>Automatic</b></div></> : type === 'codex' ? <><div className="context-default-locked"><Check aria-hidden="true" /><span><strong>Current entry</strong><small>Title, category, full body, and the captured insertion point are available through <code>entry.*</code> variables.</small></span><b>Available</b></div><Checkbox label={`Story context from ${anchorLabel}`} description="Use the Book’s last-opened Scene and earlier story summaries as the Codex story anchor." checked={profile.includeLastScene} onChange={(event) => updateProfile({ ...profile, includeLastScene: event.target.checked })} /><Checkbox label="Previous Scene when anchor is empty" description="Use the immediately previous Scene as the full anchor without duplicating its summary." checked={profile.includePreviousSceneWhenEmpty} onChange={(event) => updateProfile({ ...profile, includePreviousSceneWhenEmpty: event.target.checked })} disabled={!profile.includeLastScene} /></> : <><div className="context-default-locked"><Check aria-hidden="true" /><span><strong>{anchorLabel} and earlier summaries</strong><small>Available through Chat composition variables from the book's last-opened Scene anchor.</small></span><b>Automatic</b></div><Checkbox label="Previous Scene when empty" description="Expose the immediately previous Scene only when the anchor Scene has no text." checked={profile.includePreviousSceneWhenEmpty} onChange={(event) => updateProfile({ ...profile, includePreviousSceneWhenEmpty: event.target.checked })} /></>}
+      </>}
       {type !== 'scene' && <Checkbox label="Resolve Codex at the reference scene" description={previewChat?.character ? 'Selected Codex entries use their full body at the story position. Off uses their full baseline body. Automatic character profiles continue to follow the story position.' : 'Uses eligible checkpoint bodies and their matching summaries. Off uses baseline lore for unrestricted author planning.'} checked={profile.loreAtCurrentScene === true} onChange={event => updateProfile({ ...profile, loreAtCurrentScene: event.target.checked })} />}
       <RadioGroup label="Additional summaries" name={`summary-range-${type}`} value={profile.summaryRange} onChange={range => updateProfile({ ...profile, summaryRange: range as typeof profile.summaryRange })} options={[{ value: 'none', label: 'None' }, { value: 'all', label: 'All summaries' }, { value: 'before', label: `Before ${anchorLabel}`, disabled: !anchor }, { value: 'after', label: `After ${anchorLabel}`, disabled: !anchor }]} />
       <p className="context-help">None turns off additional summaries only. Automatic earlier-story summaries stay available. {(!anchor && (profile.summaryRange === 'before' || profile.summaryRange === 'after')) && 'Open a scene to resolve this range.'}</p>
       {(profile.summaryRange === 'all' || profile.summaryRange === 'after') && <p className="context-caution" role="status">This range can include material later than the reference scene.</p>}
-      <ContextSourcePicker sources={sources} currentDocumentId={type === 'chat' ? undefined : currentDocumentId} anchorId={anchor?.id} profile={profile} fullCodex={Boolean(previewChat?.character)} onToggle={toggle} onClear={() => updateProfile({ ...profile, structuralIds: [], noteIds: [], codexEntryIds: [] })} />
-    </section>
-    <Disclosure className="settings-card context-inspector" eyebrow="04" title="Inspect request" description={`${selectedModel ? `Model: ${selectedModel}. ` : ''}Rendered message stack for the current ${typeLabel.toLowerCase()} request.`}>
+    </Disclosure>}
+    <ContextSourceInventory preview={preview} request={normalizedRequest} sources={sources} pending={previewPending} />
+    <Disclosure className="settings-card context-inspector" title="Inspect request" description={selectedModel}>
       {type !== 'chat' && <p className="context-preview-empty">The generation instruction below shows the fallback used when the generation drawer is empty. Custom drawer text replaces it when you generate.</p>}
       {type === 'scene' && <p className="context-preview-empty">Captured generation point: {(insertionPosition ?? currentDocumentText?.length ?? 0).toLocaleString()} of {(currentDocumentText?.length ?? 0).toLocaleString()} characters. Empty instruction fallback: “{STORY_CONTINUE_FALLBACK}”</p>}
       {type === 'codex' && <p className="context-preview-empty">Captured generation point: {(insertionPosition ?? currentDocumentText?.length ?? 0).toLocaleString()} of {(currentDocumentText?.length ?? 0).toLocaleString()} characters. Empty instruction fallback: “{CODEX_CONTINUE_FALLBACK}”</p>}

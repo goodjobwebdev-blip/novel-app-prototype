@@ -1,12 +1,47 @@
+/* Context is edited in both the workspace sidebar and full book settings. */
+.context-scope-banner {
+  display: grid;
+  gap: 3px;
+  margin: 0 0 12px;
+  color: var(--soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.context-scope-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.context-scope-heading h1 { margin: 0; color: var(--ink); font: 500 25px/1.2 var(--serif); }
+.context-scope-banner p, .context-budget-summary p { margin: 0; }
+.context-scope-banner small { font-size: 12px; }
+.context-save-status { display: grid; gap: 4px; color: var(--soft); font-size: 12px; }
+.context-save-status.error { width: 100%; color: var(--danger); }
+.context-save-status .arc-button { justify-self: start; }
 
-.context-scope-banner, .context-budget-summary { display: grid; gap: 8px; padding: 16px; margin: 0 0 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); color: var(--soft); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-.context-scope-banner strong, .context-budget-summary strong { color: var(--ink); font-size: 14px; }
-.context-budget-summary { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }.context-budget-summary.error { border-color: var(--danger); }.context-budget-summary.error strong { color: var(--danger); }.context-budget-summary small { font-size: 12px; }
-.context-save-status { display: grid; gap: 7px; max-width: 240px; color: var(--soft); font-size: 13px; }.context-save-status.error { color: var(--danger); }.context-save-status small { font-size: 12px; }
-.context-picker-toolbar .arc-button { min-height: 44px; }.context-picker-toolbar .arc-button:disabled { cursor: default; }
-.context-help { color: var(--soft); font-size: 13px; line-height: 1.6; }.context-caution { padding: 12px; border-left: 3px solid var(--accent); background: var(--surface-2); color: var(--soft); font-size: 13px; line-height: 1.5; }
-.context-picker-toolbar { display: flex; gap: 14px; flex-wrap: wrap; align-items: end; }.context-search-label { flex: 1; min-width: min(240px,100%); }.context-selected-filter { display: flex; align-items: center; gap: 8px; min-height: 44px; }.context-selected-filter input { width: 18px; min-height: 18px; }.context-selected-filter span { margin: 0; }
-.context-source-tree { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }.context-source-tree h3 { margin: 14px 0 8px; }.context-tree-branch { margin: 6px 0; background: transparent; }.context-tree-branch > .arc-disclosure__body { padding: 8px; }.context-tree-children { padding-left: 16px; border-left: 1px solid var(--line); margin-left: 8px; }
-.context-selection-row { margin: 4px 0; }.context-selection-row .arc-rich-choice__title { font-size: 14px; }.context-selection-row .arc-rich-choice__description { font-size: 12px; }
-.context-source-row { display: grid; gap: 6px; padding: 13px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }.context-source-row strong { color: var(--ink); }.context-source-row small { font-size: 12px; line-height: 1.5; }.settings-card.context-inspector { padding: 0; }.context-inspector > .arc-disclosure__body { display: grid; gap: 14px; }.context-inventory > h2 { margin: 0; font: 500 25px var(--serif); }
-@media(max-width: 560px) { .context-picker-toolbar { align-items: stretch; flex-direction: column; }.context-tree-children { padding-left: 10px; margin-left: 2px; }.context-save-status { max-width: 100%; }.context-defaults-settings .page-heading { flex-wrap: wrap; } }
+.context-budget-summary {
+  display: grid;
+  gap: 5px;
+  padding: 0 0 12px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.context-budget-line { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; }
+.context-budget-line strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.context-budget-summary.error {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-inline-start: 3px solid var(--danger);
+  color: var(--danger);
+  background: var(--surface-2);
+}
+.context-editor .settings-card.context-sources-card { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.context-editor .settings-card:is(.context-rules, .context-inventory, .context-inspector) { display: block; padding: 0; }
+.context-editor .arc-disclosure__body { overflow-wrap: anywhere; }
+.context-editor .context-rules > .arc-disclosure__body,
+.context-editor .context-inspector > .arc-disclosure__body { display: grid; gap: 14px; }
+.context-help, .context-caution { color: var(--soft); font-size: 13px; line-height: 1.5; }
+.context-caution { padding: 8px 12px; border-inline-start: 3px solid var(--accent); background: var(--surface-2); }
+.context-source-row { display: grid; gap: 6px; padding: 13px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--soft); overflow-wrap: anywhere; }.context-source-row strong { color: var(--ink); }.context-source-row small { font-size: 12px; line-height: 1.5; }
