@@ -46,6 +46,7 @@ export async function streamChatCompletion(request, onChunk, signal) {
   onChunk({ content: 'Round ' + calls.length });
   if (mode === 'brainstorm') { mode = 'complete'; return { toolCalls: [{ id: 'brainstorm-call', type: 'function', function: { name: 'present_brainstorm', arguments: JSON.stringify({ topic: 'The next scene', options: [{ title: 'Explore', description: 'Follow the river' }, { title: 'Wait', description: 'Watch the gate' }] }) } }] }; }
   if (mode === 'reads') return { toolCalls: [{ id: 'read-' + calls.length, type: 'function', function: { name: 'read_outline', arguments: '{}' } }] };
+  if (mode === 'earlier-passages') return { toolCalls: [{ id: 'lookup', type: 'function', function: { name: 'search_passages', arguments: JSON.stringify({ query: 'brass key', before_current_scene: true }) } }] };
   return mode === 'complete' ? { toolCalls: [] } : { toolCalls: Array.from({ length: toolsPerRound }, (_, index) => ({ id: 'call-' + calls.length + '-' + index, type: 'function', function: { name: 'propose_note_create', arguments: JSON.stringify({ title: 'Draft ' + calls.length + '-' + index, content: 'Unapplied body' }) } })) };
 }
 `)
@@ -78,6 +79,29 @@ async function fixture(limit) {
   return { book, chat }
 }
 function view(f) { return h(ChatView, { bookId: f.book.id, chatId: f.chat.id, bookPromptValues: { title: f.book.title }, onChatChange() {}, onToast(message) { if (!/^(Created|Applied|Approved|Regenerated|Renamed|Deleted|Updated)/.test(message)) throw new Error(message) } }) }
+
+test('a continued passage search keeps the writing scene from the original request', async t => {
+  const f = await fixture(1)
+  const [first] = await p.listEntitiesByBook(f.book.id, 'scene')
+  const second = await p.createStructuralEntity('scene', f.book.id, first.parentId, 'Handoff')
+  const third = await p.createStructuralEntity('scene', f.book.id, first.parentId, 'Departure')
+  await p.saveDocumentContent(first.id, 'A brass key lay on the desk.')
+  await p.saveDocumentContent(second.id, 'The brass key was missing.')
+  api.configure('reads')
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const render = sceneId => React.cloneElement(view(f), { currentSceneId: sceneId })
+  await act(async () => root.render(render(second.id)))
+  await send()
+  await settle(() => Boolean(button('Continue')))
+  await act(async () => root.render(render(third.id)))
+  api.setMode('earlier-passages')
+  await click('Continue')
+  await settle(() => Boolean(document.querySelector('.chat-passage-results button')) && Boolean(button('Continue')))
+  const saved = (await chatService.listChatMessages(f.book.id, f.chat.id)).at(-1)
+  const result = JSON.parse(saved.toolExecutions[0].result)
+  assert.deepEqual(result.results.map(item => item.sceneId), [first.id])
+})
 
 test('failed rounds keep their error in the answer after reload, including an empty second round', async t => {
   for (const mode of ['failed-thoughts', 'failed-empty']) {

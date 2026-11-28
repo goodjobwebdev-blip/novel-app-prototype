@@ -1,3 +1,4 @@
+import { orderedBookOutline } from '../../data/outline-order'
 import type { ArcEntity, BookEntity, CodexEntryEntity, StructuralEntity } from '../../data/persistence'
 import { proseText } from '../editor/document-projection.ts'
 import { entityAvailableInBook } from '../worlds/world-service'
@@ -8,14 +9,7 @@ export type TimelineSummary = { checkpointId: string; sourceText: string; orderS
 export type StoryCutoff = { bookId: string; sceneId: string; position?: number }
 export type TimelineWorld = { books: BookEntity[]; outline: ArcEntity[] }
 export function timelineScenes(world: TimelineWorld, bookId: string): StructuralEntity[] {
-  const result: StructuralEntity[] = [], seen = new Set<string>()
-  const visit = (id: string) => {
-    if (seen.has(id)) return
-    seen.add(id)
-    const children = world.outline.filter(e => e.bookId === bookId && e.parentId === id && ['act', 'chapter', 'scene'].includes(e.type)).sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0) || a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-    for (const child of children) { if (child.type === 'scene') result.push(child as StructuralEntity); else visit(child.id) }
-  }
-  visit(bookId); return result
+  return orderedBookOutline(bookId, world.outline).filter(item => item.type === 'scene')
 }
 export function timelineOrderSignature(world: TimelineWorld) {
   return JSON.stringify(world.books.map(book => [book.id, book.seriesId, book.seriesOrder, book.worldId, [...(book.hiddenWorldEntryIds ?? [])].sort(), timelineScenes(world, book.id).map(scene => scene.id)]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))))

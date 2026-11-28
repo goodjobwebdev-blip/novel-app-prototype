@@ -1,9 +1,12 @@
+import { ChangeSet } from '@codemirror/state'
 import { validateAuthorPlanning, type AuthorPlanning } from '../features/author-planning/author-planning'
 import { BUILTIN_LORE_TYPES, storedLoreTypes } from '../features/codex/lore-types.ts'
-import { remapArticleLinks } from '../features/codex/codex-article-links.ts'
+import { remapArticleLinkDocument, remapArticleLinks } from '../features/codex/codex-article-links.ts'
+import type { ChatToolExecution } from '../features/chat/chat-service'
+import { locateCitedSourceRange, type CitedSourcePassage } from '../features/chat/passage-location.ts'
 
 import type { CodexEntryEntity } from './persistence'
-import { documentBlocks, remapDocumentBlocks } from '../features/editor/document-projection.ts'
+import { documentBlocks, protectedRanges, remapDocumentBlocks } from '../features/editor/document-projection.ts'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
 import { buildLeonardoRequest } from '../features/images/leonardo-contracts'
 import type { ArcEntity, BookArchiveData, Illustration } from './persistence'
@@ -25,6 +28,53 @@ function portableBookData(data: BookArchiveData): BookArchiveData {
 
 function remapDocumentContent(content: string, ids: Map<string, string>): string {
   return remapArticleLinks(remapDocumentBlocks(content, ids), ids)
+}
+
+function archiveScenePassages(source: string, ids: Map<string, string>) {
+  const excluded = protectedRanges(source)
+  const blocks = remapDocumentBlocks(source, ids)
+  const links = remapArticleLinkDocument(blocks, ids)
+  const positions = ChangeSet.of(links.changes, blocks.length)
+  return (citation: CitedSourcePassage) => {
+    const span = locateCitedSourceRange(source, citation, excluded)
+    if (span === 'invalid') return
+    if (typeof span === 'string') {
+      // Keep the historical quote recoverable when this book's author restores it.
+      const quote = remapArticleLinks(citation.quote, ids)
+      return { from: 0, to: quote.length, quote, requireUniqueMatch: true }
+    }
+    // A visible citation never crosses a block, so block edits can only shift its start.
+    const start = blocks === source ? span.from : remapDocumentBlocks(source.slice(0, span.from), ids).length
+    const from = positions.mapPos(start, -1)
+    const to = positions.mapPos(start + citation.quote.length, 1)
+    return { from, to, quote: links.content.slice(from, to), requireUniqueMatch: undefined }
+  }
+}
+
+function archivePassageExecutions(entities: ArcEntity[], sourceBookId: string, ids: Map<string, string>) {
+  const scenes = new Map(entities.filter(row => row.type === 'scene' && row.bookId === sourceBookId).map(row => [row.id, row]))
+  const transforms = new Map<string, ReturnType<typeof archiveScenePassages>>()
+  return (execution: ChatToolExecution) => {
+    if (execution?.name !== 'search_passages' || typeof execution.result !== 'string') return execution
+    let payload
+    try { payload = JSON.parse(execution.result) } catch { return execution }
+    if (payload?.ok !== true || !Array.isArray(payload.results)) return execution
+    const results = payload.results.map((row: Record<string, unknown> | null) => {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) return row
+      const scene = row.bookId === sourceBookId && typeof row.sceneId === 'string' && scenes.get(row.sceneId)
+      if (scene && typeof row.quote === 'string' && typeof row.from === 'number' && typeof row.to === 'number') {
+        let transform = transforms.get(scene.id)
+        if (!transform) {
+          transform = archiveScenePassages(scene.content ?? '', ids)
+          transforms.set(scene.id, transform)
+        }
+        const span = transform({ from: row.from, to: row.to, quote: row.quote, requireUniqueMatch: row.requireUniqueMatch === true })
+        if (span) return { ...row, ...span, bookId: ids.get(sourceBookId) ?? sourceBookId, sceneId: ids.get(scene.id) ?? scene.id }
+      }
+      return { ...row, bookId: '', sceneId: '' }
+    })
+    return { ...execution, result: JSON.stringify({ ...payload, results }) }
+  }
 }
 
 type StoredGalleryImage = Omit<GalleryImage, 'image' | 'thumbnail'> & { imageSize: number; imageType: string; thumbnailSize: number; thumbnailType: string }
@@ -80,6 +130,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
   for (const row of data.snapshots) if (sharedIds.has(row.entityId)) ids.set(row.id, snapshotId(row.id))
   for (const row of data.dependencies) if (row.bookId !== bookId) ids.set(row.id, snapshotId(row.id))
   for (const row of [...data.illustrations, ...(data.galleryImages ?? [])]) if (row.bookId !== bookId) ids.set(row.id, snapshotId(row.id))
+  const copyExecution = archivePassageExecutions(data.entities, bookId, ids)
   const localTriggers = new Set(data.entities.filter(entity => entity.type === 'codexEntry' && !entity.worldId).flatMap(entity => (entity.autoIncludeTriggers as string[] ?? []).map(trigger => trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase())))
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This snapshot contains excessively nested data.')
@@ -97,6 +148,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     ...data,
     entities: data.entities.filter(entity => entity.type !== 'world').map(entity => {
       const copy = remap(entity) as ArcEntity
+      if (copy.type === 'chatMessage' && Array.isArray(copy.toolExecutions)) copy.toolExecutions = copy.toolExecutions.map(copyExecution)
       if (entity.worldId && entity.type === 'codexEntry') {
         copy.bookId = bookId; copy.parentId = bookId
         copy.autoIncludeTriggers = (entity.autoIncludeTriggers as string[] ?? []).filter(trigger => !localTriggers.has(trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase()))
@@ -288,6 +340,7 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
   for (const image of data.illustrations) ids.set(image.id, `image-${newId()}`)
   for (const entity of data.entities) if (Array.isArray(entity.checkpoints)) for (const point of entity.checkpoints) { if (!ids.has(point.id)) ids.set(point.id, `checkpoint-${newId()}`); for (const item of documentBlocks(point.content ?? '')) if (!ids.has(item.block.id)) ids.set(item.block.id, `block-${newId()}`) }
   for (const row of [...data.entities, ...data.snapshots]) for (const item of documentBlocks(row.content ?? '')) if (!ids.has(item.block.id)) ids.set(item.block.id, `block-${newId()}`)
+  const copyExecution = archivePassageExecutions(data.entities, sourceBook.id, ids)
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This backup contains excessively nested data.')
     if (Array.isArray(value) && key === 'compatibleLoreTypeIds') return value.map(id => ids.get(id) ?? `missing-type-${id}`)
@@ -307,7 +360,10 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
     const copy = remap(entity) as ArcEntity
     if (copy.type === 'settings' && copy.settingsType === 'profiles-book') copy.value = Object.fromEntries(BOOK_PROFILE_KINDS.map(kind => [kind, ids.get((entity.value as BookProfileSelections)[kind])]))
     if (copy.type === 'codexEntry') { delete copy.timelineSummaries; if (Array.isArray(copy.checkpoints)) copy.checkpoints = copy.checkpoints.map(point => ({ ...point, sceneId: point.sceneId || 'missing-scene', anchorBookId: point.anchorBookId || 'missing-book' })) }
-    if (copy.type === 'chatMessage') { delete copy.continuation; delete copy.continuedAt }
+    if (copy.type === 'chatMessage') {
+      delete copy.continuation; delete copy.continuedAt
+      if (Array.isArray(copy.toolExecutions)) copy.toolExecutions = copy.toolExecutions.map(copyExecution)
+    }
     // Old chat proposals cannot safely apply to a newly imported book.
     if (copy.type === 'chatMessage') for (const key of ['documentEdits', 'codexCreations', 'outlineActions', 'entityActions', 'imageGenerations']) {
       if (Array.isArray(copy[key])) copy[key] = (copy[key] as any[]).map((proposal) => ({ ...proposal, status: 'stale' }))

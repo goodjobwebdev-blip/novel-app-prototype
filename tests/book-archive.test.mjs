@@ -51,6 +51,37 @@ test('independent Book copy remaps Markdown destinations in documents, snapshots
   assert.equal(entry.content, content)
 })
 
+test('an imported chat citation opens its copied scene and leaves foreign or malformed targets unavailable', async () => {
+  const sourceBook = { id: 'original', type: 'book', title: 'Book' }
+  const chapter = { id: 'chapter', type: 'chapter', title: 'Chapter', bookId: 'original', parentId: 'original' }
+  const scene = { id: 'scene', type: 'scene', title: 'Arrival', content: 'A raven waited.', bookId: 'original', parentId: 'chapter' }
+  const chat = { id: 'chat', type: 'chat', title: 'Where?', bookId: 'original', parentId: 'original' }
+  const citation = { href: 'arc-passage:scan:1', bookId: 'original', sceneId: 'scene', sceneTitle: 'Arrival', from: 0, to: 15, quote: 'A raven waited.' }
+  const results = [
+    citation,
+    { ...citation, href: 'arc-passage:scan:2', bookId: 'other-book' },
+    { ...citation, href: 'arc-passage:scan:3', sceneId: chapter.id },
+    { ...citation, href: 'arc-passage:scan:4', sceneId: 'missing' },
+    null,
+  ]
+  const execution = { callId: 'scan', name: 'search_passages', arguments: '{"query":"raven"}', ok: true, result: JSON.stringify({ ok: true, results }) }
+  const answer = { id: 'message', type: 'chatMessage', bookId: 'original', parentId: 'chat', role: 'assistant', content: 'In [Arrival](arc-passage:scan:1).',
+    toolExecutions: [execution, { ...execution, callId: 'damaged', result: 'unparseable' }] }
+  const entities = [sourceBook, chapter, scene, chat, answer].map(row => ({ ...row, createdAt: 1, updatedAt: 1 }))
+  const original = { entities, snapshots: [], dependencies: [], illustrations: [] }
+  const copied = copyBookArchive(await decodeBookArchive(encodeBookArchive(original)))
+  const restored = await decodeBookArchive(encodeBookArchive(copied.data))
+  const importedAnswer = restored.entities.find(row => row.type === 'chatMessage')
+  const importedScene = restored.entities.find(row => row.type === 'scene')
+  const { answerPassageLinks } = await import('../src/features/chat/chat-passage-links.ts')
+  const links = answerPassageLinks([importedAnswer], copied.bookId)
+  assert.equal(importedAnswer.content, answer.content)
+  assert.equal(links.size, 1)
+  assert.deepEqual(links.get('arc-passage:scan:1'), { ...citation, bookId: copied.bookId, sceneId: importedScene.id })
+  assert.equal(importedAnswer.toolExecutions[1].result, 'unparseable')
+  assert.equal(JSON.parse(execution.result).results[0].sceneId, scene.id)
+})
+
 test('World-to-Book snapshot remaps World article destinations from local and shared documents to snapshot IDs', async () => {
   const world = await w.createWorld('Archive links World')
   const { book } = await p.createBook(initialAiSettings, 'Snapshot links Book')
@@ -69,6 +100,63 @@ test('World-to-Book snapshot remaps World article destinations from local and sh
   assert.equal((await p.getEntity(shared.id)).content, content)
   const decoded = await decodeBookArchive(encodeBookArchive(data))
   assert.deepEqual(articleLinkIds(decoded.entities.find(row => row.id === snapshot.id).content), [snapshot.id])
+})
+
+test('World snapshot and independent import keep exact citation ranges when Codex destinations change length', async t => {
+  const { createChat, createChatMessage } = await import('../src/features/chat/chat-service.ts')
+  const { answerPassageLinks } = await import('../src/features/chat/chat-passage-links.ts')
+  const { locateCitedPassage } = await import('../src/features/chat/passage-location.ts')
+  const world = await w.createWorld('Cited World')
+  const { book, scene } = await p.createBook(initialAiSettings, 'Cited links')
+  t.after(async () => {
+    await p.deleteEntityTree(book.id)
+    for (const row of await p.listEntitiesByBook(world.id, 'codexEntry')) await p.deleteEntityTree(row.id)
+    await w.deleteWorld(world.id)
+  })
+  await w.setBookWorld(book.id, world.id)
+  const entry = await p.createCodexEntry(world.id, 'Raven')
+  const quote = 'There stood ' + articleLink(entry.id, 'Raven') + '.'
+  const hidden = '<!--arc:block {"id":"b","type":"comment","text":"Author note"}-->'
+  const source = [articleLink(entry.id, 'Opening link'), hidden, quote, quote].join('\r\n\r\n')
+  await p.saveDocumentContent(scene.id, source)
+  const chat = await createChat(book.id)
+  const citation = { bookId: book.id, sceneId: scene.id, sceneTitle: scene.title, quote, from: source.lastIndexOf(quote), to: source.length, href: 'arc-passage:search:1' }
+  const stale = { ...citation, from: 0, to: quote.length, href: 'arc-passage:search:2' }
+  const relocated = { ...citation, quote: articleLink(entry.id, 'Opening link'), from: 1, to: 1 + articleLink(entry.id, 'Opening link').length, href: 'arc-passage:search:3' }
+  const lostQuote = articleLink(entry.id, 'Raven') + ' returned.'
+  const missing = { ...citation, quote: lostQuote, from: 0, to: lostQuote.length, href: 'arc-passage:search:4' }
+  await createChatMessage(chat, 'assistant', '[Raven](arc-passage:search:1)', {
+    toolExecutions: [{ callId: 'search', name: 'search_passages', arguments: '{}', ok: true, result: JSON.stringify({ ok: true, results: [citation, stale, relocated, missing] }) }],
+  })
+
+  const snapshot = await p.readBookArchive(book.id)
+  const imported = copyBookArchive(await decodeBookArchive(encodeBookArchive(snapshot))).data
+  for (const portable of [snapshot, imported]) {
+    const target = portable.entities.find(row => row.type === 'scene')
+    const raven = portable.entities.find(row => row.type === 'codexEntry' && row.title === 'Raven')
+    const message = portable.entities.find(row => row.type === 'chatMessage')
+    const citations = answerPassageLinks([message], target.bookId)
+    const hit = citations.get('arc-passage:search:1')
+    assert.equal(hit?.quote, 'There stood ' + articleLink(raven.id, 'Raven') + '.')
+    assert.equal(hit.sceneId, target.id)
+    assert.equal(hit.from, target.content.lastIndexOf(hit.quote))
+    assert.equal(hit.to, target.content.length)
+    const ambiguous = citations.get('arc-passage:search:2')
+    assert.equal(ambiguous?.sceneId, target.id)
+    assert.equal(locateCitedPassage(target.content, ambiguous), 'ambiguous')
+    assert.equal(locateCitedPassage(ambiguous.quote + '\n\n' + ambiguous.quote, ambiguous), 'ambiguous')
+    const opening = citations.get('arc-passage:search:3')
+    assert.equal(opening?.quote, articleLink(raven.id, 'Opening link'))
+    assert.equal(opening.from, 0)
+    assert.equal(opening.to, opening.quote.length)
+    const unavailable = citations.get('arc-passage:search:4')
+    assert.equal(unavailable?.sceneId, target.id)
+    assert.equal(unavailable.quote, articleLink(raven.id, 'Raven') + ' returned.')
+    assert.equal(locateCitedPassage(target.content, unavailable), 'missing')
+    assert.deepEqual(locateCitedPassage('Again: ' + unavailable.quote, unavailable), {
+      from: 7, to: 7 + unavailable.quote.length, quote: unavailable.quote,
+    })
+  }
 })
 
 test('Book backup after persisted workspace navigation roundtrips without exporting local navigation settings', async () => {

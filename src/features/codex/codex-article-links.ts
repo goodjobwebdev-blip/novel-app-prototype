@@ -14,9 +14,9 @@ export function articleLinkTarget(href: string): string | null {
   catch { return null }
 }
 
-/** Remap only real Markdown link destinations, never prose, images or code examples. */
-export function remapArticleLinks(content: string, ids: ReadonlyMap<string, string>): string {
-  const changes: { from: number; to: number; text: string }[] = []
+/** Remap real Markdown destinations and retain each replacement's source span. */
+export function remapArticleLinkDocument(content: string, ids: ReadonlyMap<string, string>) {
+  const changes: { from: number; to: number; insert: string }[] = []
   markdownLanguage.parser.parse(content).iterate({
     enter(node) {
       if (node.name !== 'Link') return
@@ -28,12 +28,20 @@ export function remapArticleLinks(content: string, ids: ReadonlyMap<string, stri
       const mapped = id ? ids.get(id) : undefined
       if (!mapped || mapped === id) return
       const encoded = encodeURIComponent(mapped).replace(/[()]/g, character => character === '(' ? '%28' : '%29')
-      changes.push({ from: url.from, to: url.to, text: `${angled ? '<' : ''}${ARTICLE_LINK_PREFIX}${encoded}${angled ? '>' : ''}` })
+      changes.push({ from: url.from, to: url.to, insert: `${angled ? '<' : ''}${ARTICLE_LINK_PREFIX}${encoded}${angled ? '>' : ''}` })
     },
   })
   // Apply from the end so replacements cannot invalidate parser offsets.
-  for (const change of changes.sort((a, b) => b.from - a.from)) content = content.slice(0, change.from) + change.text + content.slice(change.to)
-  return content
+  changes.sort((a, b) => a.from - b.from)
+  for (let i = changes.length - 1; i >= 0; i--) {
+    const { from, to, insert } = changes[i]
+    content = content.slice(0, from) + insert + content.slice(to)
+  }
+  return { content, changes }
+}
+
+export function remapArticleLinks(content: string, ids: ReadonlyMap<string, string>): string {
+  return remapArticleLinkDocument(content, ids).content
 }
 
 export function articleLinkIds(content: string): string[] {

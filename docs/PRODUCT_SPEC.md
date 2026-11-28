@@ -157,6 +157,8 @@ The application should feel like a quiet writing workspace, not a general-purpos
 - Workspace instructions are exposed as the app-owned `chat.workspace_instructions` variable while callable tool schemas remain structured provider metadata. The historical database v3 migration deleted legacy Chat and ChatMessage entities only; it does not describe preservation across the later one-time World-model hard reset (see Data and recovery).
 - The request preview shows the Chat system prompt, workspace instructions, selected book context, saved user/assistant turns, and assistant reasoning where present.
 - Chat tool calls can inspect Scenes/Notes/Codex/outline and can create approval proposals for document, entity, Codex, and outline changes.
+- In Book Chat, passage search returns matching scene paragraphs in manuscript order. Writers can ask for evidence from before the current scene and open a citation to select the quoted passage in the editor.
+- Book Chat can propose a Codex checkpoint effective from a chosen scene. The card shows the previous and proposed state, identifies Book-only or shared World lore, and lets the writer edit the label and state before approval.
 - The current implementation still has two open issue #29 gaps: it rejects an over-budget full history instead of trimming older turns first, and a non-abort provider/network failure after streaming begins does not yet persist the partial assistant round.
 
 ### Prompt variables

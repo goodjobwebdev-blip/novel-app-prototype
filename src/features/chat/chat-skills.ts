@@ -23,7 +23,7 @@ export async function captureChatSkills(bookId: string, noteIds: string[] = []) 
   const byId = new Map(notes.map(note => [note.id, note]))
   return [...new Set(noteIds)].flatMap(id => { const note = byId.get(id); const skill = note && skillFromNote(note); return skill ? [skill] : [] })
 }
-export async function prepareChatSkillContext(chat: { bookId: string; skillNoteIds?: string[]; contextProfile: GenerationContextProfile }, currentSceneId?: string, triggerText?: string) {
+export async function prepareChatSkillContext(chat: { bookId: string; skillNoteIds?: string[]; contextProfile: GenerationContextProfile }, currentSceneId?: string | null, triggerText?: string) {
   const skills = await captureChatSkills(chat.bookId, chat.skillNoteIds)
   const ids = new Set(skills.map(skill => skill.id))
   const context = await buildContextValues({ bookId: chat.bookId, type: 'chat', currentSceneId, currentSceneText: triggerText, profile: { ...chat.contextProfile, noteIds: chat.contextProfile.noteIds.filter(id => !ids.has(id)) } })
