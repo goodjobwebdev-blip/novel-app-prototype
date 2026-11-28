@@ -68,7 +68,8 @@ for (const replacing of [false, true]) {
     t.mock.method(dom.window.HTMLCanvasElement.prototype, 'toBlob', function (callback) { callback(png) })
 
     await act(async () => f.root.render(React.createElement(CodexIllustration, { entry, readOnly: false }, entry.title)))
-    const trigger = () => replacing ? f.host.querySelector('[aria-label="Image actions for Original illustration"]') : button(f.host, 'Add image')
+    const triggerLabel = replacing ? 'Image actions for Original illustration' : 'Add image'
+    const trigger = () => f.host.querySelector(`button[aria-label="${triggerLabel}"]`)
     await settle(() => trigger() && !trigger().disabled)
     await act(async () => trigger().click())
     const fromGallery = button(document, 'Choose from gallery')
