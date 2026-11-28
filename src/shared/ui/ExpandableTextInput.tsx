@@ -1,4 +1,4 @@
-import { IconButton } from './Button'
+import Button, { IconButton } from './Button'
 import {
   forwardRef,
   useEffect,
@@ -277,8 +277,8 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
               <span><Mic aria-hidden="true" />{dictationLabel()}</span>
               {recording && <IconButton className="expandable-dictation-stop" type="button" onClick={stopExpandedDictation} aria-label="Stop dictation"><Square aria-hidden="true" fill="currentColor" /></IconButton>}
               {dictationActive && <IconButton ref={cancelDictationRef} className="expandable-dictation-cancel" type="button" onClick={cancelExpandedDictation} aria-label="Cancel dictation"><X aria-hidden="true" /></IconButton>}
-            </div> : <button className="expandable-dictation-start" type="button" onClick={() => { void startExpandedDictation() }} disabled={dictationDisabled || textareaProps.disabled || textareaProps.readOnly}><Mic aria-hidden="true" /> Dictation</button>)}
-            <button className="expandable-text-apply" type="button" onClick={applyDraft} disabled={expandedDictation}>Apply</button>
+            </div> : <Button leadingIcon={<Mic />} onClick={() => { void startExpandedDictation() }} disabled={dictationDisabled || textareaProps.disabled || textareaProps.readOnly}>Dictation</Button>)}
+            <Button variant="primary" onClick={applyDraft} disabled={expandedDictation}>Apply</Button>
           </footer>
         </section>
       </dialog>,
