@@ -414,7 +414,7 @@ test('discard removes an unwanted result from the generation queue immediately',
   } finally { await act(async () => root.unmount()) }
 })
 
-test('image jobs collapse independently and retain expansion across completion and status groups', async (t) => {
+test('image jobs collapse independently and retain their positions, focus and expansion across completion', async (t) => {
   configure()
   const db = await p.database()
   await db.table('imageJobs').clear()
@@ -465,18 +465,24 @@ test('image jobs collapse independently and retain expansion across completion a
     await act(async () => toggleFor('Fast').click())
     assertCollapsed('Fast')
 
-    await act(async () => runImageQueue('openai', deps))
+    const fastToggle = toggleFor('Fast')
+    fastToggle.focus()
+    const order = () => [...document.querySelectorAll('.image-job-toggle')].map(item => item.getAttribute('aria-controls'))
+    const initialOrder = [fastToggle.getAttribute('aria-controls'), toggleFor('Portrait').getAttribute('aria-controls')]
+    assert.deepEqual(order(), initialOrder)
     await act(async () => runImageQueue('pruna', deps))
+    await settle(() => toggleFor('Fast').textContent.includes('completed'))
+    assert.deepEqual(order(), initialOrder)
+    assert.ok(document.activeElement === fastToggle, 'Completion preserves keyboard focus')
+    await act(async () => runImageQueue('openai', deps))
     await settle(() => ['Portrait', 'Fast'].every(alias => toggleFor(alias)?.textContent.includes('completed')))
     assertExpanded(portrait)
     assertCollapsed('Fast')
-    assert.match(cardFor('Portrait').closest('.image-job-group').querySelector('h3').textContent, /Needs review/)
-    assert.match(cardFor('Fast').closest('.image-job-group').querySelector('h3').textContent, /Needs review/)
     await settle(() => Boolean(cardFor('Portrait').querySelector('button[aria-label="View image and prompt"]')))
     assert.ok([...cardFor('Portrait').querySelectorAll('button')].some(item => item.textContent.trim() === 'Keep image'))
 
     await act(async () => store.decideImageJob(portrait.id, true))
-    await settle(() => cardFor('Portrait').closest('.image-job-group').querySelector('h3').textContent.includes('Earlier'))
+    assert.deepEqual(order(), initialOrder)
     assertExpanded(portrait)
     assertCollapsed('Fast')
     await settle(() => cardFor('Portrait').textContent.includes('Saved to gallery'))
@@ -583,6 +589,9 @@ test('Generate approves once and keeps the popup open for parallel jobs, edited 
     // Complete only the second result while the first is still in flight.
     await act(async () => releases.get(started[1].id)())
     await settle(() => Boolean(popupButton('Keep image')))
+    await act(async () => popupButton('Open latest result').click())
+    await settle(() => document.querySelector('dialog[aria-label="Image"] .image-result-metadata p')?.textContent === 'Second version')
+    await click('Close image')
     await act(async () => popupButton('Keep image').click())
     await settle(() => popup().textContent.includes('Saved to gallery'))
     assert.equal(popup().querySelector('textarea').value, 'Second version')

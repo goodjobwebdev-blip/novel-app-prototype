@@ -1,3 +1,4 @@
+import { assignImageRequestNumbers } from './image-request-numbers'
 import { selectedMediaPrompt } from './media-prompt'
 import { documentBlocks } from '../editor/document-projection'
 import { KeyedAsyncQueue } from '../../shared/utils/keyed-async-queue'
@@ -67,7 +68,7 @@ async function queueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin, 
   // Digest before opening IndexedDB: Web Crypto must not suspend its transaction.
   const localConnectionFingerprint = await imageConnectionFingerprint(clean.provider, captureImageCredentials(clean.provider))
   const db = await database()
-  const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), async () => {
+  const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), async () => {
     const book = origin.bookId ? await db.table('entities').get(origin.bookId) : undefined
     if (origin.bookId && book?.type !== 'book') throw new Error('This book no longer exists.')
     let approval: { id: string; imageGenerations: ChatImageProposal[] } | undefined
@@ -107,6 +108,7 @@ async function queueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin, 
     if (approval) await db.table('entities').update(approval.id, { imageGenerations: approval.imageGenerations, updatedAt: Date.now() })
     const record: ImageJob = { ...clean, ...origin, ...(directRetry ? { directUserMessageId: directRetry.directUserMessageId } : {}), localConnectionFingerprint, id: imageId('image-job'), bookTitle: book?.title, status: 'queued', createdAt: Date.now() }
     await db.table('imageJobs').add(record)
+    await assignImageRequestNumbers([record.id])
     return record
   })
   notifyImageStore()
@@ -169,6 +171,13 @@ export async function cancelImageJob(id: string) {
 }
 export async function hideImageFromChat(id: string) {
   await (await database()).table('imageJobs').update(id, { hiddenInChat: true })
+  notifyImageStore()
+}
+export async function clearSavedImageJobs(ids: string[]) {
+  const db = await database()
+  await db.table('imageJobs').where('id').anyOf(ids)
+    .filter((job: ImageJob) => job.status === 'completed' && job.decision === 'kept')
+    .modify({ hiddenInQueue: true })
   notifyImageStore()
 }
 export async function clearImageQueue(ids: string[]) {

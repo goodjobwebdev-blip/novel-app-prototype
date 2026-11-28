@@ -1,3 +1,4 @@
+import { assignImageRequestNumbers } from '../images/image-request-numbers'
 import type { ChatToolDefinition } from './chat-api'
 import type { CharacterBoundary } from './character-chat'
 import { database, type ArcEntity } from '../../data/persistence'
@@ -37,7 +38,7 @@ export async function queueRequestedImage(input: { chat: ChatEntity; userMessage
   })
   const spec = resolveImageSpec(input.prompt, undefined, undefined, undefined, mediaSettings, sources.length ? 'image-to-image' : 'text-to-image', sources)
   const localConnectionFingerprint = await imageConnectionFingerprint(spec.provider, captureImageCredentials(spec.provider))
-  const result = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), async () => {
+  const result = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), async () => {
     input.signal?.throwIfAborted()
     const chat = await db.table('entities').get(input.chat.id) as ChatEntity | undefined, book = await db.table('entities').get(input.chat.bookId)
     const user = await db.table('entities').get(input.userMessageId) as ChatMessageEntity | undefined
@@ -54,6 +55,7 @@ export async function queueRequestedImage(input: { chat: ChatEntity; userMessage
     await db.table('entities').add(message)
     await db.table('entities').update(user.id, { directImageClaim: claim })
     await db.table('imageJobs').add(job)
+    await assignImageRequestNumbers([job.id])
     return { ...claim, reused: false }
   })
   notifyImageStore()
