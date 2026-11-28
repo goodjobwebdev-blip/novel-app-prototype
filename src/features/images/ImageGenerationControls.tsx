@@ -1,4 +1,4 @@
-import { IconButton } from '../../shared/ui/Button'
+import Button, { IconButton } from '../../shared/ui/Button'
 import MediaPromptEditor from './MediaPromptEditor'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Image, Type, Video, X } from 'lucide-react'
@@ -7,7 +7,8 @@ import Select from '../../shared/ui/Select'
 import Tabs from '../../shared/ui/Tabs'
 import { generationTaskNames, imageRatio, imageProviderNames } from './image-settings'
 import { useImageSettings, useImageUrl } from './image-hooks'
-import { assertImageFile } from './illustration-image'
+import { sourceFromBlob, sourceFromGallery } from './generation-source'
+import GalleryPicker from './GalleryPicker'
 import { generationTask, modelTasks, type FavoriteImageModel, type GalleryImage, type GenerationSource, type GenerationTask } from './image-generation-types'
 export type { MediaGenerationDraft as ImageDraft } from './image-generation-types'
 import type { MediaGenerationDraft as ImageDraft } from './image-generation-types'
@@ -27,16 +28,10 @@ function SourcePreview({ source, onRemove }: { source: GenerationSource; onRemov
   const url = useImageUrl(source.data)
   return <li>{url && <img src={url} alt="" />}<span>{source.name || 'Source image'}</span><IconButton type="button" onClick={onRemove} aria-label={`Remove ${source.name || 'source image'}`}><X size={16} /></IconButton></li>
 }
-async function sourceFromBlob(blob: Blob, id: string, name?: string): Promise<GenerationSource> {
-  await assertImageFile(blob)
-  const bitmap = await createImageBitmap(blob)
-  try {
-    const mime = blob.type === 'image/jpeg' || blob.type === 'image/webp' ? blob.type : 'image/png'
-    return { id, name, mime, data: blob.slice(0, blob.size, mime), width: bitmap.width, height: bitmap.height }
-  } finally { bitmap.close() }
-}
-export default function ImageGenerationControls({ value, onChange, disabled = false, sourceAssets = [], bookId }: { bookId?: string; value: ImageDraft; onChange: (value: ImageDraft) => void; disabled?: boolean; sourceAssets?: GalleryImage[] }) {
+export default function ImageGenerationControls({ value, onChange, disabled = false, galleryBookId, bookId }: { bookId?: string; value: ImageDraft; onChange: (value: ImageDraft) => void; disabled?: boolean; galleryBookId?: string }) {
   const settings = useImageSettings(bookId)
+  const [galleryRevision, setGalleryRevision] = useState<number | null>(null)
+  const [readingGallery, setReadingGallery] = useState(false)
   const [sourceError, setSourceError] = useState('')
   const task = generationTask(value)
   const compatible = settings.favorites.filter((model) => modelTasks(model).includes(task))
@@ -46,9 +41,11 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
   const sources = value.sources ?? []
   const latest = useRef({ value, onChange, favorite, disabled })
   latest.current = { value, onChange, favorite, disabled }
+  const remaining = Math.max(0, (favorite?.maxSourceImages ?? 0) - sources.length)
   const scope = `${bookId ?? ''}:${task}:${value.alias}`
   const sourceEpoch = useRef({ scope, revision: 0 })
   if (sourceEpoch.current.scope !== scope) sourceEpoch.current = { scope, revision: sourceEpoch.current.revision + 1 }
+  const galleryOpen = galleryRevision === sourceEpoch.current.revision
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; sourceEpoch.current.revision += 1 } }, [])
   const appendSources = (added: GenerationSource[], revision: number) => {
@@ -82,10 +79,27 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
       appendSources(added, revision)
     } catch (reason) { if (mounted.current && sourceEpoch.current.revision === revision) setSourceError(reason instanceof Error ? reason.message : 'Could not read that source image.') }
   }
-  const addAsset = async (asset: GalleryImage) => {
+  const addGalleryImages = async (assets: GalleryImage[]) => {
     const revision = sourceEpoch.current.revision
-    try { appendSources([await sourceFromBlob(asset.image, asset.id, asset.prompt || asset.modelAlias || 'Gallery image')], revision) }
-    catch (reason) { if (mounted.current && sourceEpoch.current.revision === revision) setSourceError(reason instanceof Error ? reason.message : 'Could not read that source image.') }
+    setReadingGallery(true)
+    setSourceError('')
+    try {
+      const added: GenerationSource[] = []
+      for (const asset of assets) {
+        if (!mounted.current || sourceEpoch.current.revision !== revision) return
+        added.push(await sourceFromGallery(asset))
+      }
+      if (!mounted.current || sourceEpoch.current.revision !== revision) return
+      const { value: current, favorite: model } = latest.current
+      const combinedIds = new Set([...(current.sources ?? []), ...added].map(source => source.id))
+      if (combinedIds.size > (model?.maxSourceImages ?? 0)) throw new Error('The draft has fewer source slots available now. Adjust your selection and try again.')
+      appendSources(added, revision)
+      setGalleryRevision(null)
+    } catch (reason) {
+      if (mounted.current && sourceEpoch.current.revision === revision) setSourceError(reason instanceof Error ? reason.message : 'Could not read the selected images.')
+    } finally {
+      if (mounted.current) setReadingGallery(false)
+    }
   }
   return <fieldset className="image-generation-controls" disabled={disabled}>
     <Tabs label="Generation type" value={task} items={(Object.keys(generationTaskNames) as GenerationTask[]).map(option => ({
@@ -110,7 +124,22 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
         <Select label="Aspect ratio" value={value.aspectRatio ?? favorite?.aspectRatios?.[0] ?? '16:9'} disabled={disabled} onChange={event => onChange({ ...value, aspectRatio: event.target.value })}>{(favorite?.aspectRatios ?? ['16:9']).map(ratio => <option key={ratio} value={ratio}>{ratio}</option>)}</Select>
       </>}
     </div>
-    {needsSource && <section className="image-source-picker" aria-labelledby="image-source-heading"><h3 id="image-source-heading">Source {favorite?.maxSourceImages === 1 ? 'image' : 'images'}</h3><p className="image-help">Source images are copied into the queued request and uploaded to {favorite ? imageProviderNames[favorite.provider] : 'the selected provider'} only after you press Generate.</p><label className="image-source-upload">Upload image<input type="file" accept="image/png,image/jpeg,image/webp" multiple={(favorite?.maxSourceImages ?? 1) > 1} onChange={(event) => { void upload(event.target.files); event.target.value = '' }} /></label>{Boolean(sourceAssets.length) && <div className="image-source-library">{sourceAssets.filter((asset) => (asset.kind ?? 'image') === 'image').slice(0, 30).map((asset) => <button type="button" key={asset.id} disabled={sources.some((source) => source.id === asset.id) || sources.length >= (favorite?.maxSourceImages ?? 0)} onClick={() => { void addAsset(asset) }}><span>{asset.prompt || asset.modelAlias || 'Gallery image'}</span></button>)}</div>}{sourceError && <p role="alert">{sourceError}</p>}<ol className="image-source-list">{sources.map((source) => <SourcePreview key={source.id} source={source} onRemove={() => onChange({ ...value, sources: sources.filter((item) => item.id !== source.id) })} />)}</ol><small>{sources.length} / {favorite?.maxSourceImages ?? 0} selected</small></section>}
+    {needsSource && <section className="image-source-picker" aria-labelledby="image-source-heading">
+      <h3 id="image-source-heading">Source {favorite?.maxSourceImages === 1 ? 'image' : 'images'}</h3>
+      <p className="image-help">Source images are copied into the queued request and uploaded to {favorite ? imageProviderNames[favorite.provider] : 'the selected provider'} only after you press Generate.</p>
+      <div className="image-actions">
+        <Button disabled={!remaining || readingGallery} onClick={() => { setSourceError(''); setGalleryRevision(sourceEpoch.current.revision) }}>Choose from gallery</Button>
+        <label className="image-source-upload">Upload image<input type="file" accept="image/png,image/jpeg,image/webp" disabled={!remaining} multiple={remaining > 1} onChange={event => { void upload(event.target.files); event.target.value = '' }} /></label>
+      </div>
+      {!favorite && compatible.length > 0 && <p className="image-help">Choose a model to add source images.</p>}
+      {favorite && !favorite.maxSourceImages && <p className="image-help">Update this favorite’s capabilities in Settings to enable source images.</p>}
+      {galleryOpen && !disabled && <GalleryPicker key={scope} bookId={galleryBookId} capacity={remaining} busy={readingGallery} error={sourceError}
+        attachedIds={sources.map(source => source.id)} confirmLabel="Add to sources"
+        onClose={() => { if (!readingGallery) setGalleryRevision(null) }} onConfirm={assets => { void addGalleryImages(assets) }} />}
+      {sourceError && !galleryOpen && <p role="alert">{sourceError}</p>}
+      <ol className="image-source-list">{sources.map(source => <SourcePreview key={source.id} source={source} onRemove={() => onChange({ ...value, sources: sources.filter(item => item.id !== source.id) })} />)}</ol>
+      <small>{sources.length} / {favorite?.maxSourceImages ?? 0} selected</small>
+    </section>}
     {favorite && <p className="image-model-summary"><strong>{favorite.name}</strong><span>{imageProviderNames[favorite.provider]}{favorite.cost != null ? ` · estimated $${favorite.cost.toFixed(4)} per output` : ' · Cost unavailable'}</span></p>}
     {settings.error && <p role="alert">{settings.error}</p>}
     {!settings.loading && value.alias && !favorite && <p role="alert">The selected model “{value.alias}” is unavailable for this task in the current media profiles. Choose a model explicitly or edit the profile in global Settings.</p>}

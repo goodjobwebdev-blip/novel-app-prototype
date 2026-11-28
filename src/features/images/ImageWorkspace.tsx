@@ -6,6 +6,7 @@ import Input from '../../shared/ui/Input'
 import Select from '../../shared/ui/Select'
 import Tabs from '../../shared/ui/Tabs'
 import ImageGenerationControls, { type ImageDraft } from './ImageGenerationControls'
+import GallerySourceAction from './GallerySourceAction'
 import ImageJobs, { ImageAssetPreview } from './ImageResults'
 import { useImageQuery, useImageSettings } from './image-hooks'
 import { availableImageCodex, deleteGalleryImage, enqueueImageJob, listGalleryImages, notifyImageStore } from './image-store'
@@ -51,7 +52,6 @@ export function ImageGenerateView({ bookId, state, onStateChange, onSettings }: 
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
-  const { data: sourceAssets } = useImageQuery(() => listGalleryImages(), [], [])
   const favorite = settings.favorites.find((model) => model.alias === state.draft.alias)
   const validSize = Boolean(favorite?.enabledSizes.includes(state.draft.size) && favorite.sizes.some((size) => size.value === state.draft.size))
   const task = generationTask(state.draft)
@@ -72,7 +72,7 @@ export function ImageGenerateView({ bookId, state, onStateChange, onSettings }: 
   return <section className="image-generate-view" aria-labelledby="image-generate-heading">
     <div className="image-composer">
       <h2 id="image-generate-heading">Create visual media</h2>
-      <ImageGenerationControls bookId={bookId} value={state.draft} onChange={setDraft} disabled={busy} sourceAssets={sourceAssets} />
+      <ImageGenerationControls bookId={bookId} value={state.draft} onChange={setDraft} disabled={busy} />
 
       {(!settings.favorites.length || settings.error) && <button type="button" disabled={!onSettings} onClick={() => onSettings?.(task.endsWith('video') ? 'video' : 'image')}>Set up {task.endsWith('video') ? 'video' : 'image'} models</button>}
       <div className="image-generate-actions">
@@ -133,6 +133,8 @@ export function ImageGalleryView({ bookId, state, onStateChange }: Omit<ImageWor
     {(error || message) && <p role="status">{error || message}</p>}
     <div className="image-gallery-grid">{visible.slice(0, state.gallery.limit).map((asset) => <article key={asset.id}>
       <ImageAssetPreview asset={asset} onOpen={() => { setEntryId(''); setMessage('') }} renderViewerActions={(close) => <div className="image-gallery-viewer-actions">
+        {asset.kind !== 'video' && <GallerySourceAction key={bookId} asset={asset} bookId={bookId} draft={state.draft}
+          onUse={draft => { close(); onStateChange({ ...state, tab: 'generate', draft }) }} />}
         {bookId && (asset.kind ?? 'image') === 'image' && <div className="image-codex-action"><Select label="Codex entry" value={entryId} onChange={(event) => setEntryId(event.target.value)}><option value="">Choose an entry</option>{entries.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}</Select>{!entries.length && <p>Create a Codex entry in this book first.</p>}<Button disabled={!entryId || busy} onClick={() => { void action(async () => { if (await attach(asset)) close() }) }}>Use in Codex</Button></div>}
         <Button className="image-danger-action" variant="danger" disabled={busy} onClick={() => { const kind = asset.kind ?? 'image'; const confirmed = window.confirm(asset.entryId ? 'Remove this illustration from its Codex entry? You can undo it from the entry.' : `Delete this ${kind} from the gallery and its chat results? Download it first if you want a backup.`); if (confirmed) void action(async () => { await remove(asset); close() }) }}>Delete {asset.kind ?? 'image'}</Button>
         {message && <p role="alert">{message}</p>}

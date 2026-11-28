@@ -222,9 +222,6 @@
 .image-source-picker { margin: 14px 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
 .image-source-picker h3 { margin: 0; }
 .image-source-upload input { max-width: 100%; padding: 8px; }
-.image-source-library { display: flex; width: 100%; min-width: 0; max-height: 150px; gap: 8px; overflow: auto; padding: 4px 0; }
-.image-source-library button { flex: 0 0 180px; max-width: 100%; overflow: hidden; white-space: nowrap; }
-.image-source-library button span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .image-source-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
 .image-source-list li { position: relative; display: grid; min-width: 0; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); }
 .image-source-list img { width: 100%; aspect-ratio: 1; border-radius: 6px; object-fit: cover; }

@@ -1,0 +1,61 @@
+import { useState } from 'react'
+import Button from '../../shared/ui/Button'
+import IllustrationModal from './IllustrationModal'
+import type { GalleryImage } from './image-generation-types'
+import { useImageQuery, useImageUrl } from './image-hooks'
+import { listGalleryImages } from './image-store'
+import './illustrations.css'
+
+function GalleryChoice({ asset, selected, disabled, onSelect }: {
+  asset: GalleryImage; selected: boolean; disabled: boolean; onSelect: () => void
+}) {
+  const src = useImageUrl(asset.thumbnail)
+  const label = asset.prompt?.trim() || asset.bookTitle || 'Untitled illustration'
+  return <Button className="gallery-picker-choice" aria-pressed={selected} disabled={disabled} onClick={onSelect} title={label}>
+    {src && <img src={src} alt="" loading="lazy" />}
+    <span>{label}</span>
+  </Button>
+}
+
+type GalleryPickerProps = {
+  bookId?: string
+  excludeEntryId?: string
+  attachedIds?: string[]
+  capacity: number
+  confirmLabel: string
+  busy?: boolean
+  error?: string
+  onClose: () => void
+  onConfirm: (assets: GalleryImage[]) => void
+}
+
+export default function GalleryPicker({ bookId, excludeEntryId, attachedIds = [], capacity, confirmLabel, busy = false, error, onClose, onConfirm }: GalleryPickerProps) {
+  const { data: images, error: loadError } = useImageQuery<GalleryImage[] | undefined>(
+    async () => (await listGalleryImages(bookId)).filter(asset => asset.kind !== 'video' && (!excludeEntryId || asset.entryId !== excludeEntryId)),
+    [bookId, excludeEntryId], undefined,
+  )
+  const [ids, setIds] = useState<string[]>([])
+  const [limit, setLimit] = useState(40)
+  const selected = ids.flatMap(id => images?.find(asset => asset.id === id && !attachedIds.includes(id)) ?? [])
+  const toggle = (id: string) => {
+    if (ids.includes(id)) setIds(ids.filter(current => current !== id))
+    else setIds(capacity === 1 ? [id] : [...selected.map(asset => asset.id), id])
+  }
+  return <IllustrationModal title="Choose from gallery" onClose={onClose} footer={<>
+    <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+    <Button variant="primary" disabled={!selected.length || selected.length > capacity || Boolean(loadError)} loading={busy} onClick={() => onConfirm(selected)}>{confirmLabel}</Button>
+  </>}>
+    {(loadError || error) && <p className="illustration-error" role="alert">{loadError || error}</p>}
+    {!loadError && !images && <p role="status">Loading gallery…</p>}
+    {images?.length === 0 && <p className="illustration-help">No saved images to choose from. Keep a still image in the Gallery to use it here.</p>}
+    {Boolean(images?.length) && capacity > 1 && <p className="illustration-help" role="status">{selected.length} of {capacity} available slots selected</p>}
+    <div className="gallery-picker-grid">{images?.slice(0, limit).map(asset => {
+      const attached = attachedIds.includes(asset.id)
+      const chosen = ids.includes(asset.id)
+      return <GalleryChoice key={asset.id} asset={asset} selected={attached || chosen}
+        disabled={busy || attached || capacity === 0 || (capacity > 1 && !chosen && selected.length >= capacity)}
+        onSelect={() => toggle(asset.id)} />
+    })}</div>
+    {images && images.length > limit && <Button disabled={busy} onClick={() => setLimit(limit + 40)}>Show more images</Button>}
+  </IllustrationModal>
+}
