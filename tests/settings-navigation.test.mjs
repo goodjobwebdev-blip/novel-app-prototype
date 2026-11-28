@@ -378,6 +378,13 @@ test('Context preview follows live text, cursor and scene changes while the side
   await openBookSettings()
   await click(textButton('Context', document.querySelector('.settings-rail nav')))
   await settle(() => document.querySelector('.context-scope-banner')?.textContent.includes(fixture.scene.title))
+  const contextPanel = document.querySelector('#context-panel-scene')
+  const picker = contextPanel.querySelector('.context-picker')
+  const rules = contextPanel.querySelector('details.context-defaults-card')
+  assert.ok(rules && !rules.open, 'Automatic rules start collapsed')
+  assert.ok(picker.compareDocumentPosition(rules) & Node.DOCUMENT_POSITION_FOLLOWING, 'The source picker comes before automatic rules')
+  assert.match(contextPanel.querySelector('h1').textContent, /Story context/i)
+  assert.match(contextPanel.querySelector('.context-scope-banner').textContent, /all scenes in this book/i)
   const editor = view()
   const text = 'Live manuscript visible to the sidebar preview.'
   await act(async () => editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: text }, selection: { anchor: text.length } }))
@@ -451,6 +458,8 @@ test('Settings can open during streaming without unmounting or stopping generati
   await mountWorkspace(t)
   await openBook()
   const editor = view()
+  // Keep the fake response in flight until the test clicks Stop after navigation.
+  await act(async () => editor.dispatch({ changes: { from: editor.state.doc.length, insert: ' [DELAY_MS:5000]' } }))
   await click(ariaButton('Generate'))
   await settle(() => ariaButton('Stop generation'))
   await openBookSettings()
@@ -543,6 +552,63 @@ test('sidebar Chat Context updates the mounted request preview and failed saves 
   assert.deepEqual((await chats.getChat(chat.id)).contextProfile.codexEntryIds, [])
   assert.deepEqual((await chats.getChat(secondChat.id)).contextProfile.codexEntryIds, [])
   assert.ok(Boolean(document.querySelector('.settings-sidebar')), 'The same sidebar follows the newly selected chat')
+})
+
+test('new chats wait for Context saves and copy the active chat selections into the sidebar', async t => {
+  await mountWorkspace(t)
+  await openBook()
+  const originalProfile = (await chats.getChat(chat.id)).contextProfile
+  const beforeIds = new Set((await chats.listChats(fixture.book.id)).map(item => item.id))
+  let entry
+  let failSave = false
+  t.after(async () => {
+    failSave = false
+    await chats.saveChatContextProfile(chat.id, originalProfile)
+    if (entry) await p.deleteEntityTree(entry.id)
+    for (const item of await chats.listChats(fixture.book.id)) if (!beforeIds.has(item.id)) await p.deleteEntityTree(item.id)
+  })
+  await act(async () => {
+    entry = await p.createCodexEntry(fixture.book.id, 'Inherited context article', 'Character')
+  })
+  await click(ariaButton('Open book workspace'))
+  await click(textButton('chat', document.querySelector('.book-panel nav')))
+  const row = () => [...document.querySelectorAll('.book-panel .arc-resource-row__open')].find(item => item.textContent.includes(chat.title))
+  await settle(row)
+  await click(row())
+  await settle(() => document.querySelector('.functional-chat h1')?.textContent === chat.title)
+  const copiedNotice = () => document.querySelector('.arc-toast--success p')?.textContent
+  assert.equal(copiedNotice(), undefined, 'Opening an existing chat does not announce copied selections')
+  await openBookSettings()
+  await click(textButton('Context', document.querySelector('.settings-rail nav')))
+  const sourceCheckbox = () => [...document.querySelectorAll('.settings-sidebar .context-selection-row')].find(item => item.textContent.includes(entry.title))?.querySelector('input[type="checkbox"]')
+  await settle(sourceCheckbox)
+  const originalPut = IDBObjectStore.prototype.put
+  failSave = true
+  t.mock.method(IDBObjectStore.prototype, 'put', function (entity, ...args) {
+    if (failSave && this.name === 'entities' && entity.id === chat.id) throw new DOMException('Context disk full', 'QuotaExceededError')
+    return originalPut.call(this, entity, ...args)
+  })
+  await click(sourceCheckbox())
+  await settle(() => document.body.textContent.includes('Context could not be saved.'))
+  await click(ariaButton('Open book workspace'))
+  await settle(() => textButton('New', document.querySelector('.chat-sidebar')))
+  await click(textButton('New', document.querySelector('.chat-sidebar')))
+  await settle(() => document.body.textContent.includes('Retry saving in Settings before continuing.'))
+  assert.equal((await chats.listChats(fixture.book.id)).length, beforeIds.size, 'A failed Context save prevents chat creation')
+  failSave = false
+  await click(textButton('New', document.querySelector('.chat-sidebar')))
+  await settle(() => document.querySelector('.functional-chat h1')?.textContent === 'New chat' && sourceCheckbox()?.checked)
+  assert.equal(copiedNotice(), `Selections copied from ${chat.title}`)
+  const created = (await chats.listChats(fixture.book.id)).find(item => !beforeIds.has(item.id))
+  assert.ok(Boolean(created), 'The new chat was persisted')
+  assert.deepEqual(created.contextProfile.codexEntryIds, [entry.id])
+  assert.deepEqual((await chats.getChat(chat.id)).contextProfile.codexEntryIds, [entry.id])
+  assert.deepEqual((await p.getGenerationContextProfile(fixture.book.id, 'scene')).codexEntryIds, [])
+  await click(ariaButton('Open book workspace'))
+  await settle(row)
+  await click(row())
+  await settle(() => document.querySelector('.functional-chat h1')?.textContent === chat.title)
+  assert.equal(copiedNotice(), undefined, 'The notice belongs to the newly opened chat')
 })
 
 for (const destination of ['global', 'home']) {

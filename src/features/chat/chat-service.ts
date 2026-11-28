@@ -229,9 +229,17 @@ export async function getChat(chatId: string): Promise<ChatEntity | undefined> {
   }))
 }
 
-export async function createChat(bookId: string, title = 'New chat', role: 'chat' | 'character' = 'chat', initial?: { character: CharacterChatConfig; promptComposition?: PromptComposition; contextProfile: GenerationContextProfile }): Promise<ChatEntity> {
-  if (initial && role !== 'character') throw new Error('Character configuration requires the Character role.')
-  const initialSnapshot = initial ? structuredClone(initial) : undefined
+type NewChatOptions = { character: CharacterChatConfig; promptComposition?: PromptComposition; contextProfile: GenerationContextProfile } | { contextSourceChatId: string }
+
+export async function createChat(bookId: string, title = 'New chat', role: 'chat' | 'character' = 'chat', initial?: NewChatOptions): Promise<ChatEntity> {
+  const { chat } = await createChatWithContextSource(bookId, title, role, initial)
+  return chat
+}
+
+export async function createChatWithContextSource(bookId: string, title = 'New chat', role: 'chat' | 'character' = 'chat', initial?: NewChatOptions) {
+  const initialSnapshot = initial && 'character' in initial ? structuredClone(initial) : undefined
+  if (initialSnapshot && role !== 'character') throw new Error('Character configuration requires the Character role.')
+  const contextSourceChatId = initial && 'contextSourceChatId' in initial ? initial.contextSourceChatId : undefined
   const defaults = loadAiSettings()
   const [catalogSettings, contextSettings, selections] = await Promise.all([
     getBookAiSettings(bookId, defaults.favorites),
@@ -268,9 +276,22 @@ export async function createChat(bookId: string, title = 'New chat', role: 'chat
     updatedAt: now,
   }
   const db = await database()
-  await db.transaction('rw', db.table('entities'), async () => {
+  const contextSourceTitle = await db.transaction('rw', db.table('entities'), async () => {
     const book = await db.table('entities').get(bookId) as BookEntity | WorldEntity | undefined
     if (!book || !['book', 'world'].includes(book.type)) throw new Error('This workspace owner no longer exists.')
+    let sourceTitle: string | undefined
+    if (role === 'chat') {
+      // Read the source under the insertion lock so a completed Context save is
+      // inherited exactly, including deliberately cleared selections.
+      const rows = await db.table('entities').where('bookId').equals(bookId).toArray() as ArcEntity[]
+      const previousChats = rows.filter((row): row is ChatEntity => row.type === 'chat' && !row.character)
+        .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+      const source = previousChats.find(previous => previous.id === contextSourceChatId) ?? previousChats[0]
+      if (source) {
+        chat.contextProfile = copyProfile(source.contextProfile)
+        sourceTitle = source.title
+      }
+    }
     if (book.type === 'world') {
       if (role === 'character' || chat.character) throw new Error('Character Chat requires a Book story position.')
       chat.worldId = bookId
@@ -285,9 +306,10 @@ export async function createChat(bookId: string, title = 'New chat', role: 'chat
       if (cutoff.bookId !== bookId || scene?.type !== 'scene' || scene.bookId !== bookId || !Number.isInteger(cutoff.position) || cutoff.position! < 0 || cutoff.position! > String(scene.content ?? '').length) throw new Error('The selected character-chat position changed. Choose it again.')
     }
     await db.table('entities').add(chat)
+    return sourceTitle
   })
   notifyChatChange(bookId)
-  return chat
+  return { chat, contextSourceTitle }
 }
 
 export async function updateChat(chatId: string, patch: Partial<Pick<ChatEntity, 'title' | 'model' | 'modelContextLength' | 'effectiveContextLimit' | 'promptComposition' | 'thinking' | 'thinkingEffort' | 'contextProfile' | 'lastMessagePreview' | 'maxModelRounds' | 'skillNoteIds' | 'directImageReferenceIds'>>): Promise<ChatEntity> {

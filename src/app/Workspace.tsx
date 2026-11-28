@@ -207,7 +207,7 @@ type RightTab = 'book' | 'outline' | 'notes' | 'codex' | 'chat'
 type ChatPanel = 'list' | 'settings'
 type SaveState = 'loading' | 'saving' | 'saved' | 'error'
 type GenerationPhase = 'sending' | 'thinking' | 'writing' | 'stopping'
-type ToastMessage = { id: number; message: string; variant: ToastVariant; title: string }
+type ToastMessage = { id: number; message: string; variant: ToastVariant; title: string; chatId?: string }
 type AutotitleUiState = { targetId: string; targetType: AutotitleTargetType; targetTitle: string; status: 'loading' | 'ready' | 'error'; suggestion?: string; error?: string; request?: AutotitleRequest }
 type LoreMentionPreview = { entryId: string; title: string; category: string; content: string; source: 'summary' | 'excerpt' }
 type LoreMentionPopupState = { id: number; term: CodexMentionTerm; anchor: CodexMentionClick['rect']; selectedId?: string; loading?: boolean; preview?: LoreMentionPreview; error?: string }
@@ -315,6 +315,10 @@ export default function Workspace() {
   const [beatRewrite, setBeatRewrite] = useState<{ documentId: string; snapshot: EditorSelectionSnapshot; instruction: string } | null>(null)
   useEffect(() => { const sync = () => { const settings = getActiveUiSettings(); setShowBeats(settings.sceneBeats !== false); setHighlightDialogue(settings.highlightDialogue === true) }; window.addEventListener(UI_SETTINGS_EVENT, sync); return () => window.removeEventListener(UI_SETTINGS_EVENT, sync) }, [])
   const [toast, setToast] = useState<ToastMessage | null>(null)
+  const toastOutsideChat = Boolean(toast?.chatId && (screen !== 'chat' || toast.chatId !== activeChatId))
+  useEffect(() => {
+    if (toastOutsideChat) setToast(null)
+  }, [toastOutsideChat])
   const [lastGeneratedPassage, setLastGeneratedPassage] = useState('')
   const [sttState, setSttState] = useState<SttState>(() => getSttState())
   const [editorHistory, setEditorHistory] = useState({ canUndo: false, canRedo: false })
@@ -1723,12 +1727,13 @@ export default function Workspace() {
     } catch (error) { showToast(error instanceof Error ? error.message : 'The last book could not be opened.') }
   }
 
-  async function openChat(chatId: string) {
+  async function openChat(chatId: string, contextSourceTitle?: string) {
     const ownerId = currentBookIdRef.current
+    const isCurrent = () => ownerId === currentBookIdRef.current && screenRef.current === screen
     const chat = await getChat(chatId)
-    if (!ownerId || ownerId !== currentBookIdRef.current) return
+    if (!ownerId || !isCurrent()) return
     if (!chat || chat.bookId !== ownerId) { showToast('That chat is unavailable in this workspace.'); return }
-    if (!await saveSidebarContext() || currentBookIdRef.current !== ownerId) return
+    if (!await saveSidebarContext() || !isCurrent()) return
     if (screen === 'editor' && !canUnmountEditor(Boolean(generationAbortRef.current || generationPreflightRef.current))) {
       showToast('Stop generation before opening Chat.')
       return
@@ -1737,19 +1742,20 @@ export default function Workspace() {
       screen === 'editor' && changedSinceSnapshotRef.current,
       () => flushDocument('navigation', true),
       () => {
-        if (currentBookIdRef.current !== ownerId) return
+        if (!isCurrent()) return
         setActiveChatId(chatId)
         setChatPanel('list')
         setScreen('chat')
         setRightOpen(false)
+        if (contextSourceTitle?.trim()) showToast(`Selections copied from ${contextSourceTitle}`, 'success', 'Chat created', chatId)
       },
     )
     if (!opened) showToast('Could not save the current document. Chat was not opened because its context could be stale.')
   }
 
-  function showToast(message: string, variant: ToastVariant = 'error', title = variant === 'error' ? 'Something went wrong' : variant === 'warning' ? 'Check this action' : 'Done') {
+  function showToast(message: string, variant: ToastVariant = 'error', title = variant === 'error' ? 'Something went wrong' : variant === 'warning' ? 'Check this action' : 'Done', chatId?: string) {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
-    setToast({ id: Date.now(), message, variant, title })
+    setToast({ id: Date.now(), message, variant, title, chatId })
     toastTimerRef.current = setTimeout(() => setToast(null), 5200)
   }
 
@@ -2544,6 +2550,7 @@ export default function Workspace() {
     const triggerValidationMessage = triggerConflicts.length ? triggerConflicts.map(conflict => `“${conflict.trigger}” is already used in “${conflict.title}”.`).join(' ') : codexTriggerError
     const contextType: GenerationContextType = screen === 'chat' || (screen === 'images' && imageReturnScreen === 'chat') || (screen === 'settings' && (returnScreen === 'chat' || (returnScreen === 'images' && imageReturnScreen === 'chat'))) ? 'chat' : activeDocument?.type === 'codexEntry' ? 'codex' : activeDocument?.type === 'note' ? 'note' : 'scene'
   const autotitleOverlay = autotitle && <AutotitlePanel state={autotitle} onAccept={() => { void acceptAutotitle() }} onRegenerate={() => { void regenerateAutotitle() }} onStop={stopAutotitle} onCancel={() => { autotitleAbortRef.current?.abort(); setAutotitle(null) }} />
+  const workspaceToast = toast && !toastOutsideChat && <Toast fixed key={toast.id} variant={toast.variant} title={toast.title} onDismiss={() => setToast(null)}>{toast.message}</Toast>
 
   if (screen === 'settings') return <AiSettingsScreen initialTab={settingsInitialTab}
     initialProfileId={settingsInitialProfileId}
@@ -2578,7 +2585,7 @@ export default function Workspace() {
     if (screen === 'home') return (
     <main className="library-screen">
       {autotitleOverlay}
-      {toast && <Toast fixed key={toast.id} variant={toast.variant} title={toast.title} onDismiss={() => setToast(null)}>{toast.message}</Toast>}
+      {workspaceToast}
       <header className="library-top"><div className="arc-brand"><Feather aria-hidden="true" /> ARC</div><IconButton className="ui-kit-entry" type="button" onClick={() => setUiKitOpen(true)} aria-label="Open UI Kit" title="UI Kit"><Palette aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages('home') }} aria-label="Open images and gallery"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton><IconButton type="button" onClick={() => openSettings('home')} aria-label="Open default settings"><Settings2 aria-hidden="true" /></IconButton></header>
       <section className="library-content">
         <div className="library-title"><div><small>Your library</small><h1>Books</h1></div></div>
@@ -2605,7 +2612,7 @@ export default function Workspace() {
         <IconButton type="button" onClick={() => setRightOpen(true)} aria-label={isWorldWorkspace ? 'Open World workspace' : 'Open book workspace'} title={isWorldWorkspace ? 'World workspace' : 'Book workspace'}><PanelRightOpen aria-hidden="true" /></IconButton>
       </header>
 
-      {toast && <Toast fixed key={toast.id} variant={toast.variant} title={toast.title} onDismiss={() => setToast(null)}>{toast.message}</Toast>}
+      {workspaceToast}
       <TtsStatusBar />
       <SttStatusBar />
 
@@ -2701,7 +2708,7 @@ export default function Workspace() {
           rightTab === 'book' ? <BookSettings planning={<AuthorGoalsTasks key={`planning-${currentBook?.id}`} bookId={currentBook?.id ?? ''} liveScene={activeDocument?.type === 'scene' ? { id: activeDocument.id, content: storyMarkdown } : undefined} onOpen={id => { void getEntity<EditableEntity>(id).then(entity => { if (!entity) return; if (entity.type === 'chapter') void openSummary(entity as unknown as StructuralEntity); else void loadDocument(id) }) }} />} onBeforeExport={prepareBookExport} onImported={importedBook} book={currentBook?.type === 'book' ? currentBook : null} books={bookList} series={seriesList} onSave={saveBookMetadata} onWorldChange={changeBookWorld} onOpenWorld={worldId => { void openWorldBuilding(worldId) }} onCreateSeries={addSeries} onRenameSeries={renameSeries} onDelete={removeCurrentBookFromSettings} /> :
           rightTab === 'outline' ? <Outline book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId) => { void addOutlineEntity(type, parentId) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
           rightTab === 'notes' ? <Notes notes={notes} activeId={activeDocument?.type === 'note' ? activeDocument.id : null} onCreate={() => { void addNote() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readNote(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> :
-          rightTab === 'codex' ? <CodexDashboard ownerKind={isWorldWorkspace ? 'world' : 'book'} key={currentBook?.id} management={<LoreTypesManager key={currentBook?.id} bookId={currentBook?.id ?? ''} />} dependencies={codexDependencies} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} bookId={currentBook?.id ?? ''} entries={codexEntries} activeId={activeDocument?.type === 'codexEntry' ? activeDocument.id : null} summaryStates={summaryStates} onCreate={() => { void addCodexEntry() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onArchive={(entity) => { void archiveCodex(entity) }} onRestore={(entity) => { void restoreCodex(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> : <ChatSidebar ownerKind={isWorldWorkspace ? 'world' : 'book'} currentSceneId={activeSceneId || undefined} bookId={currentBook?.id ?? ''} activeChatId={screen === 'chat' ? activeChatId : ''} onOpen={openChat} />}</div>
+          rightTab === 'codex' ? <CodexDashboard ownerKind={isWorldWorkspace ? 'world' : 'book'} key={currentBook?.id} management={<LoreTypesManager key={currentBook?.id} bookId={currentBook?.id ?? ''} />} dependencies={codexDependencies} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} bookId={currentBook?.id ?? ''} entries={codexEntries} activeId={activeDocument?.type === 'codexEntry' ? activeDocument.id : null} summaryStates={summaryStates} onCreate={() => { void addCodexEntry() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onArchive={(entity) => { void archiveCodex(entity) }} onRestore={(entity) => { void restoreCodex(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> : <ChatSidebar ownerKind={isWorldWorkspace ? 'world' : 'book'} currentSceneId={activeSceneId || undefined} bookId={currentBook?.id ?? ''} activeChatId={screen === 'chat' ? activeChatId : ''} onBeforeCreate={saveSidebarContext} onOpen={openChat} />}</div>
       </aside>}
     </main>
   )
