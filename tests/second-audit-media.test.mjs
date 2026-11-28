@@ -10,6 +10,8 @@ import 'fake-indexeddb/auto'
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://arc.test/' })
 for (const key of ['window', 'document', 'HTMLElement', 'Event', 'CustomEvent', 'localStorage']) globalThis[key] = dom.window[key]
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
+dom.window.HTMLDialogElement.prototype.close = function () { this.open = false }
 const React = await import('react'), { act } = React
 const { createRoot } = await import('react-dom/client')
 const dir = mkdtempSync(new URL('../node_modules/.second-media-', import.meta.url))
@@ -36,28 +38,33 @@ for (const origin of ['upload', 'gallery']) for (const scenario of ['prompt and 
     globalThis.createImageBitmap = () => new Promise(resolve => decodes.push(() => resolve({ width: 1, height: 1, close() {} })))
     t.after(() => { globalThis.createImageBitmap = oldBitmap })
     const sourceAssets = ['first.png', 'second.png'].map(name => ({ id: `asset-${name}`, image: png, thumbnail: png, prompt: name, width: 1, height: 1, createdAt: 1, kept: true }))
+    if (origin === 'gallery') await (await p.database()).table('galleryImages').bulkPut(sourceAssets)
     let draft = { prompt: 'Original', task: 'image-to-image', alias: 'Sources', size: favorite.defaultSize, sources: [] }, edit
     function Harness() {
       const [value, setValue] = React.useState(draft)
       edit = setValue
-      return React.createElement(Controls, { value, sourceAssets, onChange: next => { draft = next; setValue(next) } })
+      return React.createElement(Controls, { value, onChange: next => { draft = next; setValue(next) } })
     }
     const root = createRoot(document.getElementById('root'))
     t.after(async () => { await act(async () => { decodes.forEach(release => release()); await new Promise(r => setImmediate(r)); root.unmount() }) })
     await act(async () => root.render(React.createElement(Harness)))
-    await settle(() => document.querySelector('input[type=file]'))
-    const upload = async name => {
-      if (origin === 'gallery') {
-        const target = [...document.querySelectorAll('.image-source-library button')].find(row => row.textContent === name)
-        assert.ok(target && !target.disabled, 'gallery source is available')
-        await act(async () => target.click())
+    await settle(() => document.querySelector('input[type=file]') && !document.querySelector('input[type=file]').disabled)
+    const upload = async (name, from = origin) => {
+      if (from === 'gallery') {
+        const button = label => [...document.querySelectorAll('button')].find(row => row.textContent === label)
+        await settle(() => button('Choose from gallery') && !button('Choose from gallery').disabled)
+        await act(async () => button('Choose from gallery').click())
+        await settle(() => button(name) && !button(name).disabled)
+        await act(async () => button(name).click())
+        await act(async () => button('Add to sources').click())
         return
       }
       const input = document.querySelector('input[type=file]')
       Object.defineProperty(input, 'files', { configurable: true, value: [Object.assign(png.slice(0, png.size, png.type), { name })] })
       await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })))
     }
-    await upload('first.png')
+    // An upload can still be decoding when a gallery selection is confirmed.
+    await upload('first.png', scenario === 'overlapping uploads' ? 'upload' : origin)
     await settle(() => decodes.length === 1)
     if (scenario === 'overlapping uploads') { await upload('second.png'); await settle(() => decodes.length === 2) }
     else {

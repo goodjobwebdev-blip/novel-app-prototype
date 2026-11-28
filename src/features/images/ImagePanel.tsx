@@ -7,6 +7,7 @@ import Select from '../../shared/ui/Select'
 import Tabs from '../../shared/ui/Tabs'
 import type { AiSettings } from '../../shared/ai/ai-settings'
 import { ImageAssetPreview } from './ImageResults'
+import GallerySourceAction from './GallerySourceAction'
 import { createImageWorkspaceState, ImageGenerateView } from './ImageWorkspace'
 import { useImageQuery, useImageSettings } from './image-hooks'
 import { emptyImageSettings } from './book-image-settings'
@@ -14,9 +15,9 @@ import { availableImageCodex, deleteGalleryImage, listGalleryImages, notifyImage
 import { getIllustration, removeIllustration, saveIllustration } from '../../data/persistence'
 import { checkStorageHeadroom, prepareIllustration } from './illustration-image'
 import IllustrationModal from './IllustrationModal'
-import { generationTask, type GalleryImage, type MediaKind } from './image-generation-types'
+import { generationTask, type GalleryImage, type MediaGenerationDraft, type MediaKind } from './image-generation-types'
 import './image-generation.css'
-function Gallery({ bookId }: { bookId?: string }) {
+function Gallery({ bookId, draft, onUseSource }: { bookId?: string; draft: MediaGenerationDraft; onUseSource: (draft: MediaGenerationDraft) => void }) {
   const [onlyBook, setOnlyBook] = useState(false), [query, setQuery] = useState(''), [limit, setLimit] = useState(40)
   const { data: assets, error } = useImageQuery(() => listGalleryImages(onlyBook ? bookId : undefined), [onlyBook, bookId], [])
   const { data: entries } = useImageQuery(() => availableImageCodex(bookId), [bookId], [])
@@ -41,7 +42,7 @@ function Gallery({ bookId }: { bookId?: string }) {
     <p className="image-help">All kept images and Codex illustrations on this device. Removing an image from chat keeps its gallery copy.</p>
     {(error || message) && <p role="status">{error || message}</p>}
     <div className="image-gallery-grid">{visible.slice(0, limit).map((asset) => <article key={asset.id}>
-      <ImageAssetPreview asset={asset} />
+      <ImageAssetPreview asset={asset} renderViewerActions={close => asset.kind !== 'video' && <GallerySourceAction key={bookId} asset={asset} bookId={bookId} draft={draft} onUse={next => { close(); onUseSource(next) }} />} />
       <p className="image-prompt-preview">{asset.prompt || 'Codex illustration'}</p>
       <small>{asset.modelAlias || 'Uploaded illustration'}</small>
       <div className="image-actions">{bookId && <Button disabled={busy} onClick={() => { setTarget(asset); setEntryId('') }}>Use in Codex</Button>}<Button variant="danger" disabled={busy} onClick={() => { if (window.confirm(asset.entryId ? 'Remove this illustration from its Codex entry? You can undo it from the entry.' : 'Delete this image from the gallery and its chat results? Download it first if you want a backup.')) void action(async () => { if (asset.entryId) { await removeIllustration(asset.entryId!, asset.illustrationId!); window.dispatchEvent(new CustomEvent('arc-illustrations-changed', { detail: { entryId: asset.entryId } })) } else await deleteGalleryImage(asset.id) }) }}>Delete image</Button></div>
@@ -70,7 +71,10 @@ export default function ImagePanel({ bookId, onOpenSettings }: { bookId?: string
       { value: 'gallery', label: 'Gallery', id: 'image-panel-tab-gallery', panelId: 'image-panel-content-gallery' },
     ]} /></div>
     <div id={`image-panel-content-${tab}`} role="tabpanel" aria-labelledby={`image-panel-tab-${tab}`}>
-      {tab === 'gallery' ? <Gallery bookId={bookId} /> : <ImageGenerateView key={bookId ?? 'global'} bookId={bookId} state={state} onStateChange={next => setGeneration({ bookId, initialized: true, state: next })} onSettings={onOpenSettings} />}
+      {tab === 'gallery' ? <Gallery bookId={bookId} draft={state.draft} onUseSource={draft => {
+        setGeneration({ bookId, initialized: true, state: { ...state, draft } })
+        setTab('generate')
+      }} /> : <ImageGenerateView key={bookId ?? 'global'} bookId={bookId} state={state} onStateChange={next => setGeneration({ bookId, initialized: true, state: next })} onSettings={onOpenSettings} />}
     </div>
   </div>
 }
