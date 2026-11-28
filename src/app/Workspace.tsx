@@ -1,5 +1,6 @@
 import { entityAvailableInWorkspace, worldPromptValues, type WorkspaceOwner } from './workspace-owner'
 import AuthorGoalsTasks from '../features/author-planning/AuthorGoalsTasks'
+import BookPlan from '../features/book-plan/BookPlan'
 import ArticleLinks from '../features/codex/ArticleLinks'
 import CodexEntryTitle from '../features/codex/CodexEntryTitle'
 import CodexTriggerSuggestions from '../features/codex/CodexTriggerSuggestions'
@@ -66,6 +67,7 @@ import {
   FileQuestion,
   FileText,
   GitFork,
+  ListTree,
   MessageCircle,
   Image as ImageIcon,
   Mic,
@@ -142,6 +144,7 @@ import {
   createCodexEntry,
   createCodexDependency,
   createNote,
+  createPlannedScene,
   createSeries as createSeriesEntity,
   createSnapshot,
   createStructuralEntity,
@@ -168,6 +171,7 @@ import {
   restoreCodexEntry,
   removeCodexDependency,
   saveDocumentContent,
+  saveOutlinePlan,
   saveBookAiSettings,
   rememberLastOpenedScene,
   saveSummaryContent,
@@ -184,13 +188,14 @@ import {
   type EditableEntity,
   type GenerationContextType,
   type NoteEntity,
+  type OutlinePlanFields,
   type SnapshotReason,
   type SeriesEntity,
   type StructuralEntity,
   type StructuralEntityType,
   type SummaryEntity,
 } from '../data/persistence'
-import { buildSummarySource, getSummaryStateMap, summaryStateForSource, type SummaryState } from '../features/writing/summary-service'
+import { buildSummarySource, getSummaryStateMap, summaryStateForSource, summaryStatesForEntities, type SummaryState } from '../features/writing/summary-service'
 import { buildCodexMentionIndex, type CodexMentionEntry, type CodexMentionTerm } from '../features/codex/codex-trigger-service'
 import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleEntity, type AutotitleRequest, type AutotitleTargetType } from '../features/writing/autotitle-service'
 import { dismissTtsState, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
@@ -205,8 +210,8 @@ import '../features/codex/codex-triggers.css'
 import '../features/codex/codex-mentions.css'
 import '../features/codex/codex-dependencies.css'
 
-type Screen = 'home' | 'editor' | 'chat' | 'images' | 'settings' | 'worlds'
-type ContentScreen = Exclude<Screen, 'images' | 'settings' | 'worlds'>
+type Screen = 'home' | 'editor' | 'chat' | 'plan' | 'images' | 'settings' | 'worlds'
+type ContentScreen = 'home' | 'editor' | 'chat'
 type RightTab = 'book' | 'outline' | 'notes' | 'codex' | 'chat'
 type ChatPanel = 'list' | 'settings'
 type SaveState = 'loading' | 'saving' | 'saved' | 'error'
@@ -271,6 +276,7 @@ Then the voice on the other side whispered, _Mara Vale_, and every compass in he
 
 export default function Workspace() {
   const [screen, setScreen] = useState<Screen>('home')
+  const [planContent, setPlanContent] = useState<LoadedBookContent | null>(null)
   const [selectedWorldId, setSelectedWorldId] = useState<string>()
   const [uiKitOpen, setUiKitOpen] = useState(false)
   const [settingsInitialTab, setSettingsInitialTab] = useState<'ai' | 'profiles' | 'images' | 'sync'>('ai')
@@ -325,6 +331,7 @@ export default function Workspace() {
   }, [toastOutsideChat])
   const [lastGeneratedPassage, setLastGeneratedPassage] = useState('')
   const [sttState, setSttState] = useState<SttState>(() => getSttState())
+  const startingDictation = useRef(false)
   const [editorHistory, setEditorHistory] = useState({ canUndo: false, canRedo: false })
   const [autotitle, setAutotitle] = useState<AutotitleUiState | null>(null)
   const [loreMention, setLoreMention] = useState<LoreMentionPopupState | null>(null)
@@ -855,29 +862,33 @@ export default function Workspace() {
   }
 
   type LoadedBookContent = {
+    bookId: string
     structural: StructuralEntity[]
     notes: NoteEntity[]
     codexEntries: CodexEntryEntity[]
     codexDependencies: CodexDependencyEdge[]
     summaryStates: Record<string, SummaryState>
+    sceneSummaries: SummaryEntity[]
   }
 
   async function readBookContent(bookId: string): Promise<LoadedBookContent> {
-    const [entities, codexDependencySnapshot, summaryStateSnapshot] = await Promise.all([
+    const [entities, codexDependencySnapshot] = await Promise.all([
       listEntitiesByBook(bookId),
       listCodexDependencies(bookId),
-      getSummaryStateMap(bookId),
     ])
     return {
+      bookId,
       structural: entities.filter((entity): entity is StructuralEntity => ['act', 'chapter', 'scene'].includes(entity.type)),
       notes: entities.filter((entity): entity is NoteEntity => entity.type === 'note').sort((a, b) => b.updatedAt - a.updatedAt),
       codexEntries: entities.filter((entity): entity is CodexEntryEntity => entity.type === 'codexEntry').sort((a, b) => a.title.localeCompare(b.title)),
       codexDependencies: codexDependencySnapshot,
-      summaryStates: summaryStateSnapshot,
+      summaryStates: summaryStatesForEntities(entities),
+      sceneSummaries: entities.filter((entity): entity is SummaryEntity => entity.type === 'summary' && entity.sourceType === 'scene'),
     }
   }
 
-  function applyBookContent(content: LoadedBookContent) {
+  function applyBookContent(content: LoadedBookContent, openPlan = false) {
+    setPlanContent(previous => openPlan || previous?.bookId === content.bookId ? content : null)
     setOutlineEntities(content.structural)
     setNotes(content.notes)
     setCodexEntries(content.codexEntries)
@@ -1431,6 +1442,54 @@ export default function Workspace() {
     }
   }
 
+  async function openBookPlan(settingsChecked = false) {
+    if (leftOpen && !settingsChecked) { leaveSidebar(() => { void openBookPlan(true) }); return }
+    if (currentBook?.type !== 'book' || screen !== 'editor') return
+    const editorIsReady = () => {
+      if (generationAbortRef.current || generationPreflightRef.current) {
+        showToast('Stop generation before opening the book plan.')
+        return false
+      }
+      if (startingDictation.current || ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(getSttState().status)) {
+        showToast('Finish dictation before opening the book plan.')
+        return false
+      }
+      return true
+    }
+    if (!editorIsReady()) return
+    const bookId = currentBook.id
+    const canLeave = captureEditorTransition()
+    const stillHere = () => currentBookIdRef.current === bookId && screenRef.current === screen
+    try {
+      if (!await saveRequiredBeforeNavigation(changedSinceSnapshotRef.current, () => flushDocument('navigation', true, true))) {
+        if (stillHere()) showToast('Save the current draft before opening the book plan.')
+        return
+      }
+      if (!stillHere()) return
+      const intent = bookRefreshIntentRef.current.begin()
+      const content = await readBookContent(bookId)
+      if (!stillHere() || !bookRefreshIntentRef.current.isCurrent(intent) || !canLeave() || !editorIsReady()) return
+      documentLoadIntentRef.current.invalidate()
+      applyBookContent(content, true)
+      setRightOpen(false)
+      setScreen('plan')
+    } catch (error) {
+      if (stillHere()) showToast(error instanceof Error ? error.message : 'The book plan could not be opened.')
+    }
+  }
+
+  async function refreshAfterPlanChange(bookId: string) {
+    if (currentBookIdRef.current !== bookId) return
+    scheduleAutomaticSync()
+    try { await reloadBookContent(bookId) }
+    catch { showToast('Your change was saved. Reopen Plan to refresh the timeline.', 'warning') }
+  }
+
+  async function savePlan(entity: StructuralEntity, changes: OutlinePlanFields) {
+    await saveOutlinePlan(entity.bookId, entity.id, changes, entity)
+    await refreshAfterPlanChange(entity.bookId)
+  }
+
   async function editOutlineTitle(entity: StructuralEntity) {
     const title = window.prompt(`${entity.type[0].toUpperCase()}${entity.type.slice(1)} title`, entity.title)
     if (title === null || !title.trim() || !currentBook) return
@@ -1454,6 +1513,7 @@ export default function Workspace() {
     if (currentBookIdRef.current !== bookId) return
     const moved = await placeStructuralEntity(scene.id, chapter.id, beforeId)
     if (currentBookIdRef.current !== bookId) return
+    scheduleAutomaticSync()
     setActiveDocument(current => current?.id === moved.id ? { ...current, parentId: moved.parentId, order: moved.order } : current)
     setExpandedIds(current => new Set(current).add(chapter.id).add(chapter.parentId))
     try {
@@ -2445,7 +2505,7 @@ export default function Workspace() {
       if (summaryGenerationOwnsUi(owner, summaryGenerationOwnerRef.current, {
         bookId: currentBookIdRef.current,
         documentId: activeDocumentIdRef.current,
-        screen: screenRef.current === 'worlds' ? 'home' : screenRef.current,
+        screen: screenRef.current,
       })) {
         activeDocumentIdRef.current = saved.id
         setActiveDocument(saved)
@@ -2496,9 +2556,10 @@ export default function Workspace() {
     autocomplete.cancel()
     const documentId = activeDocumentIdRef.current
     const editor = editorRef.current
-    if (!currentBook || !documentId || !editor || activeDocument?.type === 'summary' || activeCodexArchived) return
+    if (startingDictation.current || !currentBook || !documentId || !editor || activeDocument?.type === 'summary' || activeCodexArchived) return
     const sessionId = editor.beginDictation()
     if (!sessionId) { showToast('The editor is busy and cannot start dictation right now.'); return }
+    startingDictation.current = true
     try {
       const speech = await currentSpeechSettings()
       await startSttSession(speech, {
@@ -2512,14 +2573,14 @@ export default function Workspace() {
     } catch (error) {
       editor.cancelDictation(sessionId)
       showToast(error instanceof Error ? error.message : 'Could not start dictation.')
-    }
+    } finally { startingDictation.current = false }
   }
 
   async function dictateInstruction(target?: ExpandableTextInputDictationTarget) {
     autocomplete.cancel()
     const input = target?.element ?? promptRef.current
     const documentId = activeDocumentIdRef.current
-    if (!documentId || !activeDocument || activeDocument.type === 'summary' || generationActive) return false
+    if (startingDictation.current || !documentId || !activeDocument || activeDocument.type === 'summary' || generationActive) return false
     if (!target) promptRef.current?.focus()
     const isLore = activeDocument.type === 'codexEntry'
     const base = target?.value ?? (isLore ? lorePrompt : arcPrompt)
@@ -2537,6 +2598,7 @@ export default function Workspace() {
       const insertion = normalizeTranscriptForInsertion(transcript, base.slice(0, start), base.slice(end))
       return { value: `${base.slice(0, start)}${insertion}${base.slice(end)}`, cursor: start + insertion.length }
     }
+    startingDictation.current = true
     try {
       const speech = await currentSpeechSettings()
       if (!targetIsValid()) return false
@@ -2563,7 +2625,7 @@ export default function Workspace() {
       if (target) target.reportError(message)
       else showToast(message)
       return false
-    }
+    } finally { startingDictation.current = false }
   }
 
   const activeScene = activeDocument?.type === 'scene'
@@ -2656,9 +2718,26 @@ export default function Workspace() {
   )
 
   return (
-    <main ref={workspaceRef} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${screen === 'chat' ? 'chat-active' : ''}`}>
+    <>
+    {currentBook?.type === 'book' && planContent?.bookId === currentBook.id &&
+      <BookPlan key={currentBook.id} visible={screen === 'plan'} book={currentBook} entities={planContent.structural}
+        entries={planContent.codexEntries} summaries={planContent.sceneSummaries} summaryStates={planContent.summaryStates}
+        onBack={() => setScreen('editor')} onOpenScene={scene => loadScene(scene.id)}
+        onCreateChapter={async (title, parentId = currentBook.id) => {
+          await createStructuralEntity('chapter', currentBook.id, parentId, title)
+          await refreshAfterPlanChange(currentBook.id)
+        }}
+        onCreateScene={async (chapterId, description, afterSceneId) => {
+          await createPlannedScene(currentBook.id, chapterId, description, afterSceneId)
+          await refreshAfterPlanChange(currentBook.id)
+        }}
+        onSavePlan={savePlan} onMoveScene={placeOutlineScene} />}
+    {screen === 'plan' && workspaceToast}
+    {screen !== 'plan' && <main ref={workspaceRef} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${screen === 'chat' ? 'chat-active' : ''}`}>
       <header className="floating-controls">
-        <div className="floating-control-group"><IconButton type="button" onClick={() => openSettings(screen)} aria-label={isWorldWorkspace ? 'Open current World settings' : 'Open current book settings'} title={isWorldWorkspace ? 'World settings' : 'Book settings'}><PanelLeftOpen aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages(screen) }} aria-label="Open images and gallery" title="Images and gallery"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton></div>
+        <div className="floating-control-group"><IconButton type="button" onClick={() => openSettings(screen)} aria-label={isWorldWorkspace ? 'Open current World settings' : 'Open current book settings'} title={isWorldWorkspace ? 'World settings' : 'Book settings'}><PanelLeftOpen aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages(screen) }} aria-label="Open images and gallery" title="Images and gallery"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton>
+          {screen === 'editor' && currentBook?.type === 'book' && <IconButton aria-label="Open book plan" title="Book plan" onClick={() => { void openBookPlan() }}><ListTree /></IconButton>}
+        </div>
         <span className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`} title={syncStatus.message || (saveState === 'error' ? 'Local save failed; your current editor text remains in memory.' : undefined)}><i /> {saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? 'Save failed' : 'Saved'}{syncStatus.label ? ` · ${syncStatus.label}` : ''}</span>
         <IconButton type="button" onClick={() => setRightOpen(true)} aria-label={isWorldWorkspace ? 'Open World workspace' : 'Open book workspace'} title={isWorldWorkspace ? 'World workspace' : 'Book workspace'}><PanelRightOpen aria-hidden="true" /></IconButton>
       </header>
@@ -2757,11 +2836,12 @@ export default function Workspace() {
         <nav>{([['book', Settings2], ['outline', BookOpenText], ['notes', NotebookPen], ['codex', WandSparkles], ['chat', MessageCircle]] as const).map(([tab, Icon]) => <button type="button" className={rightTab === tab ? 'active' : ''} onClick={() => { setRightTab(tab); if (tab === 'chat') setChatPanel(screen === 'chat' ? 'settings' : 'list') }} key={tab}><Icon aria-hidden="true" /><span>{isWorldWorkspace ? tab === 'book' ? 'World' : tab === 'outline' ? 'Books' : tab[0].toUpperCase() + tab.slice(1) : tab}</span></button>)}</nav>
         <div className="panel-content">{isWorldWorkspace && currentBook?.type === 'world' && (rightTab === 'book' || rightTab === 'outline') ? <WorldWorkspacePanel world={currentBook} tab={rightTab === 'book' ? 'world' : 'books'} beforeChange={beforeWorldCodexChange} onOpenBook={id => { void openBook(id) }} onRefresh={refreshWorldCodexWorkspace} onHome={() => { void goHome() }} /> :
           rightTab === 'book' ? <BookSettings outline={outlineEntities} planning={<AuthorGoalsTasks key={`planning-${currentBook?.id}`} bookId={currentBook?.id ?? ''} liveScene={activeDocument?.type === 'scene' ? { id: activeDocument.id, content: storyMarkdown } : undefined} onOpen={id => { void getEntity<EditableEntity>(id).then(entity => { if (!entity) return; if (entity.type === 'chapter') void openSummary(entity as unknown as StructuralEntity); else void loadDocument(id) }) }} />} onBeforeExport={prepareBookExport} onImported={importedBook} book={currentBook?.type === 'book' ? currentBook : null} books={bookList} series={seriesList} onSave={saveBookMetadata} onWorldChange={changeBookWorld} onOpenWorld={worldId => { void openWorldBuilding(worldId) }} onCreateSeries={addSeries} onRenameSeries={renameSeries} onDelete={removeCurrentBookFromSettings} /> :
-          rightTab === 'outline' ? <Outline book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId) => { void addOutlineEntity(type, parentId) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onPlaceScene={placeOutlineScene} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
+          rightTab === 'outline' ? <Outline onPlan={screen === 'editor' ? () => { void openBookPlan() } : undefined} book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId) => { void addOutlineEntity(type, parentId) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onPlaceScene={placeOutlineScene} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
           rightTab === 'notes' ? <Notes notes={notes} activeId={activeDocument?.type === 'note' ? activeDocument.id : null} onCreate={() => { void addNote() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readNote(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> :
           rightTab === 'codex' ? <CodexDashboard ownerKind={isWorldWorkspace ? 'world' : 'book'} key={currentBook?.id} management={<LoreTypesManager key={currentBook?.id} bookId={currentBook?.id ?? ''} />} dependencies={codexDependencies} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} bookId={currentBook?.id ?? ''} entries={codexEntries} activeId={activeDocument?.type === 'codexEntry' ? activeDocument.id : null} summaryStates={summaryStates} onCreate={() => { void addCodexEntry() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onArchive={(entity) => { void archiveCodex(entity) }} onRestore={(entity) => { void restoreCodex(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> : <ChatSidebar ownerKind={isWorldWorkspace ? 'world' : 'book'} currentSceneId={activeSceneId || undefined} bookId={currentBook?.id ?? ''} activeChatId={screen === 'chat' ? activeChatId : ''} onBeforeCreate={saveSidebarContext} onOpen={openChat} />}</div>
       </aside>}
-    </main>
+    </main>}
+    </>
   )
 }
 
@@ -3378,6 +3458,7 @@ function BookSettings({ book, books, series, outline, planning, onSave, onWorldC
 }
 
 type OutlineProps = {
+  onPlan?: () => void
   book: BookEntity | null
   entities: StructuralEntity[]
   activeSceneId: string | null
@@ -3447,7 +3528,7 @@ function CodexDependenciesMetadata({ source, entries, edges, readOnly, onAdd, on
   </section>
 }
 
-function Outline({ book, entities, activeSceneId, summaryStates, expandedIds, onToggle, onOpenScene, onOpenSummary, onCreate, onAutotitle, onRead, onRename, onMove, onPlaceScene, onDelete }: OutlineProps) {
+function Outline({ onPlan, book, entities, activeSceneId, summaryStates, expandedIds, onToggle, onOpenScene, onOpenSummary, onCreate, onAutotitle, onRead, onRename, onMove, onPlaceScene, onDelete }: OutlineProps) {
   const [movingSceneId, setMovingSceneId] = useState<string | null>(null)
   const movingScene = movingSceneId && entities.find(item => item.id === movingSceneId && item.type === 'scene' && item.bookId === book?.id)
   if (!book) return <section className="outline-empty"><BookOpenText aria-hidden="true" /><p>Create or open a book to see its outline.</p></section>
@@ -3478,7 +3559,7 @@ function Outline({ book, entities, activeSceneId, summaryStates, expandedIds, on
 
   return <section className="outline">
     {movingScene && <MoveSceneDialog scene={movingScene} entities={entities} onMove={onPlaceScene} onClose={() => setMovingSceneId(null)} />}
-    <PanelHeader eyebrow="Manuscript" title="Outline" actions={<><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('act', book.id)}>Act</Button><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('chapter', book.id)}>Chapter</Button></>} />
+    <PanelHeader eyebrow="Manuscript" title="Outline" actions={<>{onPlan && <Button size="small" leadingIcon={<ListTree />} onClick={onPlan}>Plan</Button>}<Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('act', book.id)}>Act</Button><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('chapter', book.id)}>Chapter</Button></>} />
     <ul className="outline-tree" role="tree">
       {acts.map((act, actIndex) => {
         const chapters = children(act.id, 'chapter')

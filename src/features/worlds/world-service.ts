@@ -372,7 +372,8 @@ export async function copyWorldEntryToAllBooksAndRemove(worldId: string, entryId
       for (const row of rows) {
         const replacement = replaceEntryReferences(row, entryId, copied.id)
         if (JSON.stringify(replacement) !== JSON.stringify(row)) {
-          replacement.updatedAt = revision(row)
+          // A planner attachment can follow the local copy without changing the scene prose revision.
+          if (replacement.type !== 'scene' || replacement.content !== row.content) replacement.updatedAt = revision(row)
           if (replacement.type === 'codexEntry' && replacement.content !== row.content) replacement.sourceRevision = replacement.updatedAt
           await db.table('entities').put(replacement)
         }
@@ -405,7 +406,7 @@ function replaceEntryReferences<T>(value: T, sourceId: string, targetId: string,
     if (value instanceof Blob) return value
     return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, replaceEntryReferences(item, sourceId, targetId, name)])) as T
   }
-  if (typeof value === 'string' && ['entryId', 'sourceId', 'targetId', 'sourceEntityId', 'codexEntryIds', 'sourceIds', 'linkedEntityId'].includes(key) && value === sourceId) return targetId as T
+  if (typeof value === 'string' && ['entryId', 'sourceId', 'targetId', 'sourceEntityId', 'codexEntryIds', 'sourceIds', 'linkedEntityId', 'planCharacterIds', 'planDismissedCharacterIds'].includes(key) && value === sourceId) return targetId as T
   if (key === 'directImageReferenceIds' && value === `codex:${sourceId}`) return `codex:${targetId}` as T
   if (key === 'content' && typeof value === 'string') return remapArticleLinks(value, new Map([[sourceId, targetId]])) as T
   return value

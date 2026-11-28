@@ -49,6 +49,8 @@ The application should feel like a quiet writing workspace, not a general-purpos
 - Book contains current-book identity and story-profile metadata: title, organizational series and book index, an independent optional World selection, overview, genre, writing style, point of view, tense, and language. It also contains the destructive delete action.
 - Series are library-level entities shared by books. The Book tab can choose `Standalone`, select an existing series, create one, and rename the selected series for every linked book.
 - Outline supports optional Acts, Chapters, and Scenes. Selecting a Scene opens it in the editor. Its **Move to…** action lets the writer choose a chapter and place the scene before a sibling or at the end.
+- **Plan** opens from the book toolbar or Outline. It shows scenes in manuscript order, with the chapter marked on every card. Writers can focus on a chapter, edit descriptions, add consecutive scenes, insert after a scene, move scenes, and read saved draft summaries.
+- Plan filters by writing progress and character. Codex triggers can attach characters from the description or draft. Writers can pin or dismiss a match for an individual scene. Planning descriptions and character selections are stored separately from manuscript prose.
 - Acts, Chapters, and Scenes expose distinct current, missing, and outdated summary states.
 - Summary icons open persisted Markdown summaries in the shared editor. Manual edits are supported, and AI summary generation uses the book's Support model.
 - Notes open in the editor workspace.

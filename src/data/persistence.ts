@@ -3,6 +3,7 @@ import { applyAuthorPlanOperation, authorPlanning } from '../features/author-pla
 import type { CodexCheckpoint, TimelineSummary } from '../features/codex/codex-timeline'
 import { ensureLoreTypesWithDb, resolveLoreType, type LoreType } from '../features/codex/lore-types.ts'
 import { buildSummarySource } from '../features/writing/summary-service.ts'
+import { isPlannerCharacter } from '../features/book-plan/plan-character.ts'
 import { portableWorldBookSnapshot } from './book-archive.ts'
 import { codexTriggerConflicts, entityAvailableInBook, entityAvailableInOwner } from '../features/worlds/world-service.ts'
 import { documentBlocks, encodeDocumentBlock } from '../features/editor/document-projection.ts'
@@ -66,7 +67,12 @@ export type DocumentSnapshot = {
 
 export type StructuralEntityType = 'act' | 'chapter' | 'scene'
 export type SummarySourceType = StructuralEntityType | 'codexEntry'
-export type StructuralEntity = ArcEntity & SceneWritingOverrides & { type: StructuralEntityType; bookId: string; parentId: string; order: number; title: string }
+export type OutlinePlanFields = {
+  planDescription?: string
+  planCharacterIds?: string[]
+  planDismissedCharacterIds?: string[]
+}
+export type StructuralEntity = ArcEntity & SceneWritingOverrides & OutlinePlanFields & { type: StructuralEntityType; bookId: string; parentId: string; order: number; title: string }
 export type BookMetadata = {
   title: string
   seriesId: string
@@ -1130,33 +1136,98 @@ export const saveOwnerProfileSelections = saveBookProfileSelections
 export const getOwnerAiSettings = getBookAiSettings
 export const saveOwnerAiSettings = saveBookAiSettings
 
-export async function createStructuralEntity(
+export function createStructuralEntity(
   type: StructuralEntityType,
   bookId: string,
   parentId: string,
   title = `Untitled ${type[0].toUpperCase()}${type.slice(1)}`,
 ): Promise<StructuralEntity> {
+  return insertStructuralEntity(type, bookId, parentId, title)
+}
+
+export function createPlannedScene(bookId: string, chapterId: string, description: string, afterSceneId?: string): Promise<StructuralEntity> {
+  return insertStructuralEntity('scene', bookId, chapterId, 'Untitled Scene', { description, afterSceneId })
+}
+
+async function insertStructuralEntity(
+  type: StructuralEntityType, bookId: string, parentId: string, title: string,
+  plan?: { description: string; afterSceneId?: string },
+): Promise<StructuralEntity> {
   const db = await database()
-  const parent = await db.table('entities').get(parentId) as ArcEntity | undefined
-  const validParent = type === 'act'
-    ? parent?.type === 'book'
-    : type === 'chapter'
-      ? parent?.type === 'book' || parent?.type === 'act'
-      : parent?.type === 'chapter'
-  if (!validParent) throw new Error(`Cannot create ${type} under ${parent?.type ?? 'missing parent'}`)
-  const siblings: ArcEntity[] = await db.table('entities').where('parentId').equals(parentId).toArray()
-  const order = siblings.filter((entity) => entity.type === type).reduce((maximum, entity) => Math.max(maximum, entity.order ?? -1), -1) + 1
-  const now = Date.now()
-  const entity: StructuralEntity = {
-    id: makeId(type), type, bookId, parentId, order, title,
-    ...(type === 'scene' ? { content: '' } : {}),
-    createdAt: now, updatedAt: now,
-  }
-  await db.transaction('rw', db.table('entities'), async () => {
-    await db.table('entities').put(entity)
-    await touchAncestors(db, parentId, now)
+  const entities = db.table('entities')
+  return db.transaction('rw', entities, async () => {
+    const parent = await entities.get(parentId) as ArcEntity | undefined
+    const inBook = parent?.type === 'book' ? parent.id === bookId : parent?.bookId === bookId
+    const validParent = type === 'scene' ? parent?.type === 'chapter'
+      : parent?.type === 'book' || (type === 'chapter' && parent?.type === 'act')
+    if (!inBook || !validParent) throw new Error(`Cannot create ${type} under ${parent?.type ?? 'missing parent'} in this book.`)
+
+    const children: ArcEntity[] = await entities.where('parentId').equals(parentId).toArray()
+    const siblings = children.filter((item): item is StructuralEntity => item.type === type).sort((a, b) => a.order - b.order)
+    const now = Date.now()
+    let order = (siblings.at(-1)?.order ?? -1) + 1
+    if (plan?.afterSceneId !== undefined) {
+      const anchor = siblings.findIndex(item => item.id === plan.afterSceneId)
+      if (anchor < 0) throw new Error('The scene you wanted to insert after is no longer in this chapter.')
+      order = anchor + 1
+      await updateOutlinePositions(db, siblings.map((item, index) => ({ item, parentId, order: index < order ? index : index + 1 })), now)
+    }
+    const entity: StructuralEntity = {
+      id: makeId(type), type, bookId, parentId, order, title,
+      ...(type === 'scene' ? { content: '' } : {}),
+      ...(plan ? { planDescription: plan.description.trim() } : {}),
+      createdAt: now, updatedAt: now,
+    }
+    await entities.add(entity)
+    await touchAncestors(db, parentId, now, true)
+    return entity
   })
-  return entity
+}
+
+export async function saveOutlinePlan(bookId: string, id: string, changes: OutlinePlanFields, expected?: OutlinePlanFields): Promise<StructuralEntity> {
+  const patch: OutlinePlanFields = {}
+  if (changes.planDescription !== undefined) patch.planDescription = changes.planDescription.trim()
+  if (changes.planCharacterIds !== undefined) patch.planCharacterIds = uniqueIds(changes.planCharacterIds)
+  if (changes.planDismissedCharacterIds !== undefined) patch.planDismissedCharacterIds = uniqueIds(changes.planDismissedCharacterIds)
+  const keys = Object.keys(patch) as Array<keyof OutlinePlanFields>
+  const baseline = expected && {
+    planDescription: expected.planDescription ?? '',
+    planCharacterIds: [...(expected.planCharacterIds ?? [])],
+    planDismissedCharacterIds: [...(expected.planDismissedCharacterIds ?? [])],
+  }
+  const db = await database()
+  const entities = db.table('entities')
+  return db.transaction('rw', entities, async () => {
+    const book = await entities.get(bookId) as BookEntity | undefined
+    const current = await entities.get(id) as StructuralEntity | undefined
+    if (book?.type !== 'book' || current?.bookId !== bookId || (current.type !== 'scene' && current.type !== 'chapter')) {
+      throw new Error('This scene or chapter is no longer available in this book.')
+    }
+    const characterKeys = (['planCharacterIds', 'planDismissedCharacterIds'] as const).filter(key => patch[key] !== undefined)
+    if (current.type !== 'scene' && characterKeys.length) throw new Error('Characters can only be attached to scenes.')
+    let changed = false
+    for (const key of keys) {
+      const previous = current[key] ?? (key === 'planDescription' ? '' : [])
+      if (JSON.stringify(previous) === JSON.stringify(patch[key])) continue
+      if (baseline && JSON.stringify(previous) !== JSON.stringify(baseline[key])) {
+        throw new Error('This plan changed in another editor. Reopen it to review the latest version.')
+      }
+      changed = true
+    }
+    if (!changed) return current
+    const newIds = characterKeys.flatMap(key => (patch[key] ?? []).filter(entryId => !current[key]?.includes(entryId)))
+    if (newIds.length) {
+      const characters = await entities.bulkGet([...new Set(newIds)]) as Array<CodexEntryEntity | undefined>
+      if (characters.some(entry => !entry || entry.type !== 'codexEntry' || !isPlannerCharacter(entry) || !entityAvailableInBook(entry, book))) {
+        throw new Error('A selected character is no longer available in this book.')
+      }
+    }
+    // The manuscript revision belongs to the prose, titles and sequence used
+    // by summaries and editor conflicts. Plan metadata updates the Book only.
+    await entities.update(id, patch)
+    await entities.update(bookId, { updatedAt: Math.max(Date.now(), book.updatedAt + 1) })
+    return { ...current, ...patch }
+  })
 }
 
 export async function createNote(bookId: string, title = 'Untitled Note'): Promise<NoteEntity> {
@@ -1378,19 +1449,34 @@ export async function updateBookMetadata(id: string, metadata: BookMetadata, _se
   })
 }
 
-async function updateOutlinePosition(db: Dexie, item: StructuralEntity, parentId: string, order: number, time: number) {
-  if (item.parentId === parentId && item.order === order) return
-  const updatedAt = Math.max(time, item.updatedAt + 1)
-  await db.table('entities').update(item.id, { parentId, order, updatedAt })
-  if (item.type === 'scene') {
-    // Chat proposals must observe position changes. A current summary still
-    // describes exactly the same scene title and prose after the move.
-    const summary = await db.table('entities').get(summaryId(item.id)) as SummaryEntity | undefined
-    if (summary?.summarizedSourceRevision !== undefined && summary.summarizedSourceRevision >= item.updatedAt
-      && summary.summarizedSourceRevision < updatedAt) {
-      await db.table('entities').update(summary.id, { summarizedSourceRevision: updatedAt })
+type OutlinePosition = { item: StructuralEntity; parentId: string; order: number }
+
+async function updateOutlinePositions(db: Dexie, positions: OutlinePosition[], time: number) {
+  const entities = db.table('entities')
+  const updates: ArcEntity[] = []
+  const sceneRevisions: { summaryId: string; previous: number; next: number }[] = []
+  for (const { item, parentId, order } of positions) {
+    if (item.parentId === parentId && item.order === order) continue
+    const updatedAt = Math.max(time, item.updatedAt + 1)
+    updates.push({ ...item, parentId, order, updatedAt })
+    if (item.type === 'scene') sceneRevisions.push({ summaryId: summaryId(item.id), previous: item.updatedAt, next: updatedAt })
+  }
+  if (!updates.length) return
+
+  // Current summaries still describe the same prose after a position change.
+  // The caller read all source rows under its write lock. One bulk write lets
+  // the entity validator read the table once for the entire batch.
+  if (sceneRevisions.length) {
+    const summaries = await entities.bulkGet(sceneRevisions.map(revision => revision.summaryId)) as Array<SummaryEntity | undefined>
+    for (const [index, summary] of summaries.entries()) {
+      const { previous, next } = sceneRevisions[index]
+      const revision = summary?.summarizedSourceRevision
+      if (summary && revision !== undefined && revision >= previous && revision < next) {
+        updates.push({ ...summary, summarizedSourceRevision: next })
+      }
     }
   }
+  await entities.bulkPut(updates)
 }
 
 export async function moveStructuralEntity(id: string, direction: -1 | 1): Promise<void> {
@@ -1406,8 +1492,10 @@ export async function moveStructuralEntity(id: string, direction: -1 | 1): Promi
     if (index < 0 || targetIndex < 0 || targetIndex >= siblings.length) return
     const target = siblings[targetIndex]
     const now = Date.now()
-    await updateOutlinePosition(db, entity, entity.parentId, target.order, now)
-    await updateOutlinePosition(db, target, entity.parentId, entity.order, now)
+    await updateOutlinePositions(db, [
+      { item: entity, parentId: entity.parentId, order: target.order },
+      { item: target, parentId: entity.parentId, order: entity.order },
+    ], now)
     await touchAncestors(db, entity.parentId, now, true)
   })
 }
@@ -1445,14 +1533,11 @@ export async function placeStructuralEntity(id: string, targetParentId: string, 
     const destination = [...targetSiblings]
     destination.splice(targetIndex, 0, entity)
     const now = Date.now()
-    for (const [index, candidate] of destination.entries()) {
-      await updateOutlinePosition(db, candidate, targetParentId, index, now)
-    }
+    const positions = destination.map((item, order) => ({ item, parentId: targetParentId, order }))
     if (sourceParentId !== targetParentId) {
-      for (const [index, candidate] of sourceSiblings.entries()) {
-        await updateOutlinePosition(db, candidate, sourceParentId, index, now)
-      }
+      for (const [order, item] of sourceSiblings.entries()) positions.push({ item, parentId: sourceParentId, order })
     }
+    await updateOutlinePositions(db, positions, now)
     await touchAncestors(db, sourceParentId, now, true)
     if (targetParentId !== sourceParentId) await touchAncestors(db, targetParentId, now, true)
     const updated = await db.table('entities').get(id) as StructuralEntity | undefined

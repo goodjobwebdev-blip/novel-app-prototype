@@ -85,7 +85,10 @@ export function summaryStateForSource(source: SummarySourceEntity, entities: Arc
 }
 
 export async function getSummaryStateMap(bookId: string): Promise<Record<string, SummaryState>> {
-  const entities = await listEntitiesByBook(bookId)
+  return summaryStatesForEntities(await listEntitiesByBook(bookId))
+}
+
+export function summaryStatesForEntities(entities: ArcEntity[]): Record<string, SummaryState> {
   const summaries = summariesBySource(entities)
   return Object.fromEntries(
     entities

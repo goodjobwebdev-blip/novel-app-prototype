@@ -1,5 +1,9 @@
 import type { StructuralEntity } from './persistence'
 
+export function sceneDisplayTitle(scene: StructuralEntity): string {
+  return scene.title === 'Untitled Scene' && scene.planDescription ? scene.planDescription : scene.title
+}
+
 /** The outline lists acts first, then chapters attached directly to the book. */
 export function orderedBookChapters(bookId: string, entities: StructuralEntity[]): StructuralEntity[] {
   const acts: StructuralEntity[] = []
