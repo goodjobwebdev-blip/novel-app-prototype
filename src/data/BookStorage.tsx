@@ -1,4 +1,4 @@
-import { FileUp } from 'lucide-react'
+import { FileDown, FileUp } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { readBookArchive, type StructuralEntity } from './persistence'
 import { orderedBookChapters } from './outline-order'
@@ -104,15 +104,21 @@ export default function BookStorage({ bookId, title, outline, beforeExport, onIm
         <option value="md">Markdown (.md)</option><option value="html">HTML (.html)</option>
       </Select>
     </div>
-    <div className="illustration-actions"><Button loading={exporting} disabled={busy || !chapters.length} onClick={() => { void manuscript() }}>Export manuscript</Button></div>
+    <div className="book-storage-actions"><Button loading={exporting} disabled={busy || !chapters.length} onClick={() => { void manuscript() }}>Export manuscript</Button></div>
     {exportMessage && <p role="status" className="illustration-help">{exportMessage}</p>}
     {exportError && <p role="alert" className="illustration-error">{exportError}</p>}
   </section><section className="book-storage" aria-label="Storage and backups"><h3>Storage & backups</h3>
     <BookSyncControls bookId={bookId} title={title} beforeSync={beforeExport} onImported={onImported} onRemoteApplied={() => onImported(bookId)} />
     {quota > 0 ? <><label className="storage-meter-label">{formatBytes(usage)} used · {formatBytes(quota)} browser allowance<meter min={0} max={quota} value={Math.min(usage, quota)} low={quota * .7} high={quota * .85} optimum={0} /></label><p className="illustration-help">Estimate for all books and app data on this browser. Available disk space may be lower.</p>{usage / quota > .85 && <p className="illustration-error">Storage is nearly full. Export a backup and free space before adding images.</p>}</> : <p className="illustration-help">This browser does not report its storage allowance.</p>}
-    <div className="illustration-actions"><button type="button" onClick={() => { void refresh() }}>Refresh usage</button>{navigator.storage?.persist && <button type="button" disabled={persistent === true} onClick={() => { void navigator.storage.persist().then((granted) => { setPersistent(granted); setMessage(granted ? 'Persistent storage enabled. Clearing browser data can still remove your books.' : 'The browser did not grant persistent storage. Download backups regularly.') }).catch(() => setMessage('Persistent storage is unavailable. Download backups regularly.')) }}>{persistent ? 'Storage protection enabled' : 'Protect local storage'}</button>}</div>
+    <div className="book-storage-actions">
+      <Button onClick={() => { void refresh() }}>Refresh usage</Button>
+      {navigator.storage?.persist && <Button disabled={persistent === true} onClick={() => { void navigator.storage.persist().then((granted) => { setPersistent(granted); setMessage(granted ? 'Persistent storage enabled. Clearing browser data can still remove your books.' : 'The browser did not grant persistent storage. Download backups regularly.') }).catch(() => setMessage('Persistent storage is unavailable. Download backups regularly.')) }}>{persistent ? 'Storage protection enabled' : 'Protect local storage'}</Button>}
+    </div>
     <p className="illustration-help">Backups include this book’s text, chats, history, settings and illustrations. API keys are excluded. Import creates a new book; add your API keys again afterward.</p>
-    <div className="illustration-actions"><button type="button" disabled={busy || exporting} onClick={() => { void backup() }}>{busy ? 'Preparing backup…' : 'Export book backup'}</button><BookBackupImport onImported={onImported} /></div>
+    <div className="book-storage-actions">
+      <Button loading={busy} disabled={exporting} leadingIcon={<FileDown />} onClick={() => { void backup() }}>{busy ? 'Preparing backup…' : 'Export book backup'}</Button>
+      <BookBackupImport onImported={onImported} />
+    </div>
     {message && <p role="status" className="illustration-help">{message}</p>}
   </section></>
 }

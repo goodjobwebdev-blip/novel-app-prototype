@@ -2,7 +2,7 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import 'fake-indexeddb/auto'
@@ -30,6 +30,31 @@ const { act } = React
 const { createRoot } = await import('react-dom/client')
 const { BookBackupImport, default: BookStorage } = await import(pathToFileURL(`${directory}/data/BookStorage.mjs`))
 const archive = await import(pathToFileURL(`${directory}/data/book-import.mjs`))
+
+test('book storage actions match the import button height and leave space below the export fields', async t => {
+  t.mock.getter(globalThis, 'navigator', () => ({ storage: { persist: async () => true } }))
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const markup = renderToStaticMarkup(React.createElement(BookStorage, {
+    bookId: 'book', title: 'Book', outline: [], beforeExport: async () => {}, onImported: async () => {},
+  }))
+  const preview = new JSDOM(markup)
+  t.after(() => preview.window.close())
+  const { document, getComputedStyle } = preview.window
+  for (const path of ['shared/ui/density.css', 'shared/ui/primitives.css', 'features/images/illustrations.css']) {
+    const style = document.createElement('style')
+    style.textContent = readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
+    document.head.append(style)
+  }
+  const buttons = [...document.querySelectorAll('button')]
+  const button = label => buttons.find(item => item.textContent === label)
+  const importHeight = getComputedStyle(button('Import book backup')).minHeight
+  for (const label of ['Export book backup', 'Refresh usage', 'Protect local storage']) {
+    assert.equal(getComputedStyle(button(label)).minHeight, importHeight, label)
+  }
+  assert.ok(button('Export book backup').querySelector('[aria-hidden="true"] svg'), 'Export has a decorative file icon')
+  const fields = document.querySelector('.book-field-pair')
+  assert.match(getComputedStyle(fields).marginBlockEnd, /var\(--control-gap\)|^[1-9]\d*px$/)
+})
 
 test('backup picker exposes busy state, rejects duplicate imports and supports retry after errors', async t => {
   const imported = []

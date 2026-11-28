@@ -8,6 +8,7 @@ import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 
 const dom = new JSDOM('<html><head></head><body><div id="root"></div></body></html>', { url: 'https://arc.test/' })
+after(() => dom.window.close())
 for (const key of ['window', 'document', 'HTMLElement', 'HTMLTextAreaElement', 'Event']) globalThis[key] = dom.window[key]
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 globalThis.requestAnimationFrame = callback => setTimeout(callback, 0)
@@ -18,9 +19,10 @@ const modalEntries = []
 dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; modalEntries.push(this) }
 dom.window.HTMLDialogElement.prototype.close = function () { this.open = false }
 const style = document.createElement('style')
-style.textContent = ['shared/ui/generation-controls.css', 'features/chat/composer.css'].map(path => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')).join('\n')
+style.textContent = ['shared/ui/density.css', 'shared/ui/primitives.css', 'shared/ui/generation-controls.css', 'features/chat/composer.css'].map(path => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')).join('\n')
 document.head.append(style)
 const directory = mkdtempSync(new URL('../node_modules/.expanded-popup-test-', import.meta.url))
+after(() => rmSync(directory, { recursive: true, force: true }))
 for (const [name, path] of [
   ['ProseRewriteDialog', 'features/writing/ProseRewriteDialog'],
   ['ExpandableTextInput', 'shared/ui/ExpandableTextInput'],
@@ -35,7 +37,6 @@ const moduleAt = name => import(pathToFileURL(`${directory}/${name}.mjs`))
 const { default: RewriteDialog } = await moduleAt('ProseRewriteDialog')
 const { default: ExpandableTextInput } = await moduleAt('ExpandableTextInput')
 const { default: IllustrationModal } = await moduleAt('IllustrationModal')
-after(() => { dom.window.close(); rmSync(directory, { recursive: true, force: true }) })
 const h = React.createElement
 const button = name => [...document.querySelectorAll('button')].find(item => item.getAttribute('aria-label') === name || item.textContent.trim() === name)
 const expanded = () => document.querySelector('.expandable-text-dialog textarea')
@@ -58,6 +59,20 @@ function RewriteHarness({ applied = [], closed = [], requests = [] }) {
     apply: text => { applied.push(text); return true }, close: () => { closed.push(true); setOpen(false) },
   })
 }
+
+test('expanded textarea actions use standard button height and size to their labels', async t => {
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(h(ExpandableTextInput, {
+    value: '', onChange: () => {}, onDictate: async () => true, 'aria-label': 'Test prompt',
+  })))
+  await click('Expand Test prompt')
+  for (const label of ['Dictation', 'Apply']) {
+    const style = dom.window.getComputedStyle(button(label))
+    assert.match(style.minHeight, /^(36px|var\(--control-height\))$/, label)
+    assert.equal(style.minWidth, '0px', label)
+  }
+})
 
 test('expanded guidance appears above the rewrite popup and applies locally before generation', async () => {
   const root = createRoot(document.getElementById('root')), applied = [], closed = [], requests = []
