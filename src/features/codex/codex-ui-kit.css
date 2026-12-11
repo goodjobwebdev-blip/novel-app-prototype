@@ -27,7 +27,7 @@
 .series-codex-create .arc-button { min-height: 44px; justify-self: end; }
 
 .codex-dashboard .arc-segmented-control { flex: none; }
-.codex-dashboard .arc-segmented-control > .arc-segmented-control__option { min-height: 44px; padding: 8px 12px; border: 0; border-right: 1px solid var(--line); border-radius: 0; background: transparent; }
+.codex-dashboard .arc-segmented-control > .arc-segmented-control__option { min-height: calc(var(--control-height) - 2px); padding: var(--space-1) var(--space-3); border: 0; border-right: 1px solid var(--line); border-radius: 0; background: transparent; }
 .codex-dashboard .arc-segmented-control > .arc-segmented-control__option:last-child { border-right: 0; }
 .codex-dashboard .arc-segmented-control > .arc-segmented-control__option[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent-bright); }
 
