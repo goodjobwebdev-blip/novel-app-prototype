@@ -43,17 +43,17 @@ test('jump button waits for three user messages below the viewport, then hides o
   users.forEach((element, index) => { element.getBoundingClientRect = () => ({ top: index >= users.length - below ? window.innerHeight + 100 : 100 }) })
   const scroll = async y => { await act(async () => { Object.defineProperty(window, 'scrollY', { configurable: true, value: y }); window.dispatchEvent(new Event('scroll')) }) }
   await scroll(500)
-  assert.equal(document.querySelector('.chat-follow-output'), null, 'two user messages behind is still nearby')
+  assert.equal(Boolean(document.querySelector('.chat-follow-output')), false, 'two user messages behind is still nearby')
   below = 3
   await scroll(400)
   assert.ok(document.querySelector('.chat-follow-output'), 'three user messages behind shows the button')
   below = 1
   await scroll(600)
-  assert.equal(document.querySelector('.chat-follow-output'), null, 'approaching the latest messages hides it again')
+  assert.equal(Boolean(document.querySelector('.chat-follow-output')), false, 'approaching the latest messages hides it again')
   below = 4
   await scroll(300)
   const before = jumps
   await act(async () => document.querySelector('.chat-follow-output').click())
   assert.ok(jumps > before, 'click still jumps to the latest content')
-  assert.equal(document.querySelector('.chat-follow-output'), null)
+  assert.equal(Boolean(document.querySelector('.chat-follow-output')), false)
 })
