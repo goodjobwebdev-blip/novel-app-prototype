@@ -144,6 +144,38 @@ test('character assembly preserves the exact restricted boundary and adds only t
   assert.equal(legacy.parts.some(part => part.id === 'character-media-models'), false)
 })
 
+test('a fresh Chat operation replays persisted native tools after remount without assistant placeholders', async t => {
+  const f = await fixture()
+  api.reset(async (_request, onChunk, _signal, round) => {
+    if (round === 1) return { toolCalls: [tool('read_book_metadata', {}, 'metadata-read')] }
+    if (round === 2) return { toolCalls: [tool('propose_book_metadata_update', { changes: { title: 'The Happy You' } }, 'metadata-proposal')] }
+    onChunk({ content: 'Please review the proposal.' })
+    return { toolCalls: [] }
+  })
+  let root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(view(f)))
+  await send('Propose renaming this book to The Happy You')
+  await settle(() => api.calls.length >= 2 && button('Send') && !button('Send').disabled)
+  const saved = await service.listChatMessages(f.book.id, f.chat.id)
+  const executions = saved.flatMap(message => message.toolExecutions ?? [])
+  assert.deepEqual(executions.map(item => item.name), ['read_book_metadata', 'propose_book_metadata_update'])
+  const proposal = saved.flatMap(message => message.entityActions ?? [])[0]
+  assert.equal(proposal.status, 'proposed')
+  assert.equal((await p.getEntity(f.book.id)).title, f.book.title, 'Proposal creation must not rename the book')
+  await act(async () => root.unmount())
+  root = createRoot(document.getElementById('root'))
+  api.reset(async (_request, onChunk) => { onChunk({ content: 'The proposal is awaiting your approval.' }); return { toolCalls: [] } })
+  await act(async () => root.render(view(f)))
+  await send('What did you propose?')
+  await settle(() => api.calls.length === 1 && button('Send') && !button('Send').disabled)
+  const sent = api.calls[0].messages
+  assert.deepEqual(sent.flatMap(message => message.tool_calls ?? []).map(call => call.function.name), executions.map(item => item.name))
+  assert.deepEqual(sent.filter(message => message.role === 'tool').map(message => message.content), executions.map(item => item.result))
+  assert.equal(sent.filter(message => message.role === 'assistant').some(message => /\[(Entity|Workspace edit|Codex creation|Outline) proposals:/.test(message.content ?? '')), false)
+  assert.ok(sent.some(message => message.role === 'system' && message.content.includes('Application-generated proposal state') && message.content.includes(proposal.id) && message.content.includes('"status":"proposed"')))
+})
+
 test('one assistant operation captures media once and uses that snapshot for all tool rounds and proposals', async () => {
   const f = await fixture()
   const toasts = []

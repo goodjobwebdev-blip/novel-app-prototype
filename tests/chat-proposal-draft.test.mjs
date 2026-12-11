@@ -20,7 +20,7 @@ const { initialAiSettings } = await import('../src/shared/ai/ai-settings.ts')
 const { createChat, createChatMessage, saveChatProposalDraft } = await import('../src/features/chat/chat-service.ts')
 const { applyChatDocumentEdit } = await import('../src/features/chat/chat-tools.ts')
 const { editProposalDraft, proposalDraftValues } = await import('../src/features/chat/chat-proposal-draft.ts')
-const { chatHistoryContent } = await import('../src/features/chat/chat-request.ts')
+const { chatProposalHistoryState } = await import('../src/features/chat/chat-request.ts')
 const proposal = { id: 'p', entityId: 'scene', entityTitle: 'Opening', entityType: 'scene', expectedUpdatedAt: 123, mode: 'text_replacements', edits: [{ oldText: 'first', newText: 'one' }, { oldText: 'second', newText: 'two' }], status: 'proposed', createdAt: 1 }
 
 test('draft editing preserves immutable anchors, original suggestion and revision guards', () => {
@@ -54,7 +54,7 @@ test('persisted drafts leave source untouched, apply edited replacements once, a
   assert.deepEqual((await db.getEntity(f.message.id)).documentEdits, edited.documentEdits)
   await applyChatDocumentEdit(f.message.id, 'p')
   assert.equal((await db.getEntity(f.note.id)).content, 'FIRST and SECOND')
-  const history = chatHistoryContent(await db.getEntity(f.message.id))
+  const history = chatProposalHistoryState(await db.getEntity(f.message.id))
   assert.match(history, /"status":"applied"/)
   assert.match(history, /FIRST/)
   await assert.rejects(() => applyChatDocumentEdit(f.message.id, 'p'), /already applied/)
