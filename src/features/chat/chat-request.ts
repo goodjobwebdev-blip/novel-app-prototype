@@ -8,6 +8,7 @@ import { chatImageTools } from '../images/image-tools'
 import { imageModelInstructions } from '../images/image-settings'
 import type { ImageSettings } from '../images/image-generation-types'
 import type { ChatToolDefinition } from './chat-api'
+import type { ChatToolExecution } from './chat-service'
 import { chatWorkspaceTools } from './chat-tools'
 import { chatEntityTools } from './chat-entity-tools'
 import { chatOutlineTools } from './chat-outline-tools'
@@ -49,6 +50,7 @@ export type ChatRequestHistoryItem = {
   role: 'user' | 'assistant'
   content: string
   thoughts?: string
+  toolExecutions?: ChatToolExecution[]
   imageGenerations?: Array<{ prompt: string; status: string; modelAlias: string; size: string; task?: string }>
   documentEdits?: Array<ProposalDraft & { entityTitle: string; status: string }>
   codexCreations?: Array<ProposalDraft & { title: string; status: string }>
@@ -143,18 +145,30 @@ export function assembleChatGenerationRequest(input: {
   const dedupe = dedupeDynamicSources(automaticSources, (input.context.additionalSources ?? []).filter(item => !skillIds.has(item.sourceId)))
   values['context.additional'] = dedupe.additional.map((item) => item.content.trim()).filter(Boolean).join('\n\n')
   const latestUserIndex = input.history.at(-1)?.role === 'user' ? input.history.length - 1 : -1
-  const historyParts = input.history.map((message, index) => normalizeRuntimeMessagePart({
-    id: message.id || `chat-history-${index + 1}`,
-    sourceKind: index === latestUserIndex ? 'current-turn' : 'history',
-    sourceId: message.id,
-    name: index === latestUserIndex ? 'Current user turn' : `${message.role === 'user' ? 'User' : 'Assistant'} history`,
-    ownership: index === latestUserIndex ? 'current-turn' : 'conversation',
-    message: {
-      role: message.role,
-      content: chatHistoryContent(message),
-      ...(message.role === 'assistant' && message.thoughts ? { reasoning_content: message.thoughts } : {}),
-    },
-  }))
+  const historyParts = input.history.flatMap((message, index) => {
+    const id = message.id || `chat-history-${index + 1}`
+    const executions = message.role === 'assistant' ? message.toolExecutions ?? [] : []
+    return [normalizeRuntimeMessagePart({
+      id,
+      sourceKind: index === latestUserIndex ? 'current-turn' : 'history',
+      sourceId: message.id,
+      name: index === latestUserIndex ? 'Current user turn' : `${message.role === 'user' ? 'User' : 'Assistant'} history`,
+      ownership: index === latestUserIndex ? 'current-turn' : 'conversation',
+      message: {
+        role: message.role,
+        content: chatHistoryContent(message) || (executions.length ? null : ''),
+        ...(message.role === 'assistant' && message.thoughts ? { reasoning_content: message.thoughts } : {}),
+        ...(executions.length ? { tool_calls: executions.map(execution => ({
+          id: execution.callId, type: 'function' as const,
+          function: { name: execution.name, arguments: execution.arguments },
+        })) } : {}),
+      },
+    }), ...executions.map((execution, executionIndex) => normalizeRuntimeMessagePart({
+      id: `${id}-tool-${executionIndex + 1}`, sourceKind: 'history', sourceId: message.id,
+      ownership: 'conversation', name: execution.name,
+      message: { role: 'tool', tool_call_id: execution.callId, content: execution.result },
+    }))]
+  })
   const assembled = assembleCompositionRequest({
     composition: clonePromptComposition(input.composition),
     values,
