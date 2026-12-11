@@ -76,3 +76,18 @@ test('application proposal records never become assistant prose and keep current
   assert.equal(legacy.find(message => message.role === 'assistant').content, history[0].content)
   assert.ok(legacy.some(message => message.role === 'system' && message.content.includes('"id":"p1"')))
 })
+
+test('tool-only rounds survive history assembly and ordinary message text is preserved verbatim', () => {
+  const messages = assemble([
+    { role: 'assistant', content: '', toolExecutions: [execution] },
+    { role: 'assistant', content: 'Literal example: [Entity proposals: Example: rejected]' },
+    { role: 'user', content: 'Do not change [Entity proposals: my quotation]', toolExecutions: [execution] },
+  ], { tools: [] })
+  assert.equal(messages[0].role, 'assistant')
+  assert.equal(messages[0].content, null)
+  assert.equal(messages[0].tool_calls[0].id, execution.callId)
+  assert.equal(messages[1].role, 'tool')
+  assert.equal(messages[2].content, 'Literal example: [Entity proposals: Example: rejected]')
+  assert.deepEqual(messages[3], { role: 'user', content: 'Do not change [Entity proposals: my quotation]' })
+  assert.equal(messages.some(message => message.role === 'system'), false, 'No tool protocol instruction when tools are disabled')
+})
