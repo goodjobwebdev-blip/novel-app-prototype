@@ -239,11 +239,13 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
   const [liveThoughtsOpen, setLiveThoughtsOpen] = useState(false)
   const [openThoughtMessageIds, setOpenThoughtMessageIds] = useState<Set<string>>(new Set())
   const [followOutput, setFollowOutput] = useState(true)
+  const [farFromLatest, setFarFromLatest] = useState(false)
   const [sttState, setSttState] = useState<SttState>(() => getSttState())
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const generationOwnersRef = useRef<ChatGenerationOwners>(new Map())
   const startedAtRef = useRef(0)
   const bottomRef = useRef<HTMLDivElement | null>(null)
+  const messagesRef = useRef<HTMLDivElement | null>(null)
   const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const followOutputRef = useRef(true)
   const lastScrollYRef = useRef(0)
@@ -365,6 +367,22 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     updateFollowState()
     return () => window.removeEventListener('scroll', updateFollowState)
   }, [chatId])
+
+  useEffect(() => {
+    const updateJumpVisibility = () => {
+      const users = messagesRef.current?.querySelectorAll<HTMLElement>('.message.user')
+      // Only offer the shortcut when at least three user turns are still below the viewport.
+      const thirdLatestUser = users && users.length >= 3 ? users[users.length - 3] : undefined
+      setFarFromLatest(Boolean(thirdLatestUser && thirdLatestUser.getBoundingClientRect().top >= window.innerHeight))
+    }
+    updateJumpVisibility()
+    window.addEventListener('scroll', updateJumpVisibility, { passive: true })
+    window.addEventListener('resize', updateJumpVisibility)
+    return () => {
+      window.removeEventListener('scroll', updateJumpVisibility)
+      window.removeEventListener('resize', updateJumpVisibility)
+    }
+  }, [chatId, messages, streamedContent, streamedThoughts])
 
   useEffect(() => {
     if (!followOutputRef.current) return
@@ -1442,7 +1460,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     <section className="conversation functional-chat">
       <header><small>{chat.character ? 'Character chat' : chat.worldId ? 'World chat' : 'Book chat'}</small><h1>{chat.title}</h1></header>
       <CharacterPosition chat={chat} disabled={generating} onOpen={onChatChange} />
-      <div className="messages">
+      <div className="messages" ref={messagesRef}>
         {!messages.length && !generating && <div className="chat-first-message"><Feather aria-hidden="true" /><strong>Start this conversation</strong><p>The model, prompt, and context are saved independently for this chat.</p></div>}
         {answerGroups.map(group => group.role === 'user' ? renderUserMessage(group.messages[0]) : renderAssistantAnswer(group.messages, group.passages))}
         {generating && <article className={`message assistant streaming ${generationContinuesAnswer ? 'continuing-answer' : ''}`}><div className="chat-message-stack chat-live-generation">
@@ -1454,7 +1472,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
       </div>
     </section>
 
-    {!followOutput && <Button className="chat-follow-output" variant="secondary" onClick={jumpToLatest}>↓ New content</Button>}
+    {!followOutput && farFromLatest && <Button className="chat-follow-output" variant="secondary" onClick={jumpToLatest}>↓ New content</Button>}
 
     <Composer className="chat-message-composer" strip={<details className="chat-config-strip">
         <summary><span>Generation settings</span><small>Thinking: {chat.thinking ? THINKING_EFFORT_OPTIONS.find(option => option.value === normalizeThinkingEffort(chat.thinkingEffort))?.label : 'Provider default'} · model · context</small><ChevronDown aria-hidden="true" /></summary>
