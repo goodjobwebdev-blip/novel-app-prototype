@@ -1,4 +1,7 @@
-.document-path .scene-draft-selector {
+.story-editor > .document-path:has(+ .scene-draft-selector) { display: inline; }
+.workspace-screen[data-focus-mode] .scene-draft-selector { visibility: hidden; }
+.story-editor > .scene-draft-selector {
+  margin-bottom: var(--space-2);
   max-width: min(58vw, 18rem);
   margin-inline-start: var(--space-2);
   vertical-align: middle;

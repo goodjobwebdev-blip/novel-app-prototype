@@ -29,7 +29,7 @@ const outfile = directory + '/workspace.mjs'
 buildSync({
   stdin: { contents: [
     "export { default as Workspace } from './src/app/Workspace'",
-    "export { sceneDrafts } from './src/features/scene-drafts/drafts'",
+    "export { changeSceneDrafts, sceneDrafts } from './src/features/scene-drafts/drafts'",
     "export * as p from './src/data/persistence'",
     "export * as ai from './src/shared/ai/ai-settings'",
     "export * as profiles from './src/features/settings/settings-profiles'",
@@ -37,7 +37,7 @@ buildSync({
   bundle: true, platform: 'node', packages: 'external', format: 'esm', jsx: 'automatic',
   outfile, loader: { '.css': 'empty' }, logLevel: 'silent',
 })
-const { Workspace, p, ai, profiles, sceneDrafts } = await import(pathToFileURL(outfile))
+const { Workspace, p, ai, profiles, changeSceneDrafts, sceneDrafts } = await import(pathToFileURL(outfile))
 after(async () => (await p.database()).close())
 const React = await import('react')
 const { act } = React
@@ -241,4 +241,41 @@ test('an alternate supplies its own Story context and autosaves without entering
   await generate(replies[2])
   assert.ok(requests[2].includes(alternate) && requests[2].includes(replies[0]))
   assert.ok(!requests[2].includes(manuscript), 'The former main version stays out of later requests')
+})
+
+test('reopening the current alternate keeps regeneration attached to the same passage', async t => {
+  const { scene, requests } = await openStory(t, 'Quiet sea')
+  await outline()
+  await draftsFromOutline(scene)
+  await createDraft('North', 'blank', '')
+  await generate(replies[0])
+  await header()
+  await openDraft('North', replies[0])
+  await click('Open Generate actions')
+  await click([...document.querySelectorAll('.generation-action-row')].find(item => item.textContent.trim() === 'Regenerate'))
+  await waitFor(() => source() === replies[1] && button('Show alternatives')?.textContent === '2 / 2', 'Same-draft navigation retains the saved request')
+  assert.equal(requests.length, 2)
+  assert.equal((await p.getEntity(scene.id)).content, manuscript)
+})
+
+test('renaming a scene cannot adopt a deleted alternate as the main document', async t => {
+  const { scene, stored } = await openStory(t, 'Safe harbor')
+  await outline()
+  await draftsFromOutline(scene)
+  await createDraft('Lost', 'blank', '')
+  await overwrite('Alternate prose.')
+  await waitFor(() => document.querySelector('.save-state.saved'), 'Alternate saved')
+  const baseline = await p.getEntity(scene.id)
+  await changeSceneDrafts(baseline, { type: 'delete', id: sceneDrafts(baseline)[1].id })
+  await click('Edit scene title: ' + scene.title)
+  const field = document.querySelector('input[aria-label="Scene title"]')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Safe landing')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => field.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
+  await waitFor(() => document.querySelector('[aria-label="Document save conflict"]'), 'Stale draft metadata is rejected')
+  assert.equal(source(), 'Alternate prose.')
+  assert.equal((await stored()).length, 1)
+  assert.equal((await p.getEntity(scene.id)).content, manuscript)
 })

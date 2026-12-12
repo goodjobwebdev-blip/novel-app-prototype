@@ -211,7 +211,7 @@ import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleEnt
 import { dismissTtsState, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
 import { useVoiceMemo } from '../features/voice-memos/useVoiceMemo'
 import { useSceneDrafts } from '../features/scene-drafts/useSceneDrafts'
-import { saveSceneDraft, sceneDrafts } from '../features/scene-drafts/drafts'
+import { saveSceneDraft, sceneDraftPromotion, sceneDrafts } from '../features/scene-drafts/drafts'
 import { useContinuations } from '../features/alternatives/useContinuations'
 import { useArcPress } from '../features/writing/useArcPress'
 import { cancelSttSession, dismissSttState, retryMemoTranscription, getSttState, normalizeTranscriptForInsertion, startSttSession, stopSttSession, subscribeSttState, type SttState } from '../features/speech/stt-service'
@@ -419,7 +419,7 @@ export default function Workspace() {
       } else editorRef.current?.focus()
     })
     return () => cancelAnimationFrame(frame)
-  }, [screen, activeDocument?.id, currentBook?.id])
+  }, [screen, activeDocument?.id, currentBook?.id, editorRevision])
   const promptRef = useRef<HTMLTextAreaElement | null>(null)
   const storyRef = useRef(initialStoryMarkdown)
   // Monotonic edit epoch also detects A → B → A while a read is pending.
@@ -485,7 +485,7 @@ export default function Workspace() {
       if (activeDocumentIdRef.current === updated.id) {
         documentBaselineRef.current = updated
         setActiveDocument(updated)
-        if (draftChanged) {
+        if (draftChanged || storyRef.current !== content) {
           editorContentRevisionRef.current++
           storyRef.current = content
           setStoryMarkdown(content)
@@ -807,6 +807,17 @@ export default function Workspace() {
 
   function acceptArticleMetadata(updated: EditableEntity) {
     const baseline = documentBaselineRef.current
+    // A title edit can return another tab's newer draft metadata. Never
+    // adopt it as our text baseline while the editor holds an older draft.
+    if (baseline?.type === 'scene' && updated.type === 'scene' && baseline.id === updated.id) {
+      const previous = drafts.active(baseline)
+      const next = drafts.active(updated)
+      if (previous?.id !== next?.id || previous?.content !== next?.content ||
+          sceneDraftPromotion(baseline) !== sceneDraftPromotion(updated)) {
+        reportArticleIssue(updated.id, 'conflict')
+        return false
+      }
+    }
     // Local metadata can advance the revision, not silently accept body edits.
     if (!articleIssueRef.current && baseline?.id === updated.id && baseline.content === updated.content) documentBaselineRef.current = updated
   }
@@ -1118,7 +1129,8 @@ export default function Workspace() {
     const isCurrent = () => documentLoadIntentRef.current.isCurrent(intent) && bookScopeMatches(expectedBookId, currentBookIdRef.current)
       && (!citation || (screenRef.current === 'chat' && activeChatIdRef.current === activeChatId))
     if (!await saveSidebarContext() || !isCurrent()) return
-    if (!citation && !draftId && !(placeholder && drafts.alternate) && documentId === activeDocumentIdRef.current && entityAvailableInWorkspace(activeDocument ?? undefined, currentBookRef.current ?? undefined)) {
+    const sameDraft = !draftId || draftId === drafts.active(documentBaselineRef.current)?.id
+    if (!citation && sameDraft && !(placeholder && drafts.alternate) && documentId === activeDocumentIdRef.current && entityAvailableInWorkspace(activeDocument ?? undefined, currentBookRef.current ?? undefined)) {
       if (placeholder) {
         const passage = placeholderPassage(storyRef.current, placeholder.item)
         if (!passage || placeholder.scene.content !== storyRef.current) {
@@ -1846,7 +1858,7 @@ export default function Workspace() {
       if (updated.type === 'scene') setOutlineEntities(entries => entries.map(entry => entry.id === updated.id ? updated : entry))
       else if (updated.type === 'note') setNotes(entries => entries.map(entry => entry.id === updated.id ? updated : entry))
       else if (updated.type === 'codexEntry') setCodexEntries(entries => entries.map(entry => entry.id === updated.id ? updated : entry))
-      applyIfStillCurrent(entity.id, () => activeDocumentIdRef.current, () => { acceptArticleMetadata(updated); setActiveDocument(updated) })
+      applyIfStillCurrent(entity.id, () => activeDocumentIdRef.current, () => { if (acceptArticleMetadata(updated) !== false) setActiveDocument(updated) })
     })
   }
 
@@ -2210,7 +2222,7 @@ export default function Workspace() {
         await reloadBookContent(currentBook.id)
         if (activeDocumentIdRef.current === renamed.id) {
           const refreshed = await getEntity<EditableEntity>(renamed.id)
-          if (refreshed) { acceptArticleMetadata(refreshed); setActiveDocument(refreshed) }
+          if (refreshed && acceptArticleMetadata(refreshed) !== false) setActiveDocument(refreshed)
         }
       }
       showToast(`Renamed “${autotitle.request.targetTitle}” to “${autotitle.suggestion}”.`, 'success')
@@ -3099,7 +3111,7 @@ export default function Workspace() {
         {reference && <ReferencePanel reference={reference} pinned={pinned} onPinnedChange={pinReference} onClose={closeReference}
           onOpen={() => { closeReference(); void loadDocument(reference.entryId) }} />}
         <article ref={manuscript} data-typewriter={typewriterSpace} className={`story-editor ${isReferenceDocument ? 'story-editor--reference' : ''}`}>
-        {pageLabel && <small className="page-number">{pageLabel}</small>}<p className="document-path">{documentPath || 'No document selected'}{drafts.selector}</p>
+        {pageLabel && <small className="page-number">{pageLabel}</small>}<p className="document-path">{documentPath || 'No document selected'}</p>{drafts.selector}
         {activeDocument?.type === 'scene' && currentBook && <><CodexEntryTitle key={`title-${activeDocument.id}`} kind="scene" headingClassName="scene-title" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /><SceneWritingSettings key={activeDocument.id} scene={activeDocument} book={toBookPromptValues(currentBook, seriesList)} disabled={generationActive} onSave={async (patch, before) => {
           const id = activeDocument.id
           await applyChatManagementChange(currentBook.id, id, { kind: 'scene_metadata', patch, before })
