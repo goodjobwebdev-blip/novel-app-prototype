@@ -42,7 +42,7 @@ test('phone relationship-map rendering in Chrome', async t => {
   // Release the bundler worker tree before starting the renderer.
   await stop()
   writeFileSync(dir+'/index.html', '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script src="fixture.js"></script>')
-  const output = execFileSync('google-chrome', ['--headless', '--disable-gpu', '--disable-software-rasterizer', '--disable-extensions', '--no-first-run', '--disable-component-update', '--disable-background-networking',
+  const output = execFileSync('google-chrome', ['--headless', '--single-process', '--disable-gpu', '--disable-software-rasterizer', '--disable-extensions', '--no-first-run', '--disable-component-update', '--disable-background-networking',
     '--window-size=390,844', '--user-data-dir=' + dir + '/profile','--virtual-time-budget=3000', '--dump-dom', '--screenshot=' + dir + '/map.png',
     pathToFileURL(dir+'/index.html').href], { encoding:'utf8', timeout:15000, maxBuffer:256*1024 })
   const image = readFileSync(dir+'/map.png')

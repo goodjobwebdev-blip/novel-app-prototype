@@ -57,6 +57,21 @@ test('positions stay fixed through expansion, reciprocal arcs diverge, and frami
   }
 })
 
+test('phone framing includes the outer portraits of a six-neighbor hub and leaves arrowheads clear', () => {
+  const people = ['A','B','C','D','E','F','G'].map(id => entry(id))
+  const hub = buildGraph(people, people.slice(1).map(item => link('A', item.id)))
+  const { positions, paths } = layoutGraph(hub, explore(hub, focusOn('A')))
+  const frame = frameGraph(positions, { width: 375, height: 525 }, 'A')
+  for (const point of positions.values()) {
+    const x = frame.x + point.x * frame.zoom
+    assert.ok(x > 30 && x < 345)
+  }
+  for (const path of paths) {
+    const target = positions.get(path.edge.targetId)
+    assert.ok(Math.hypot(path.end.x - target.x, path.end.y - target.y + 14) > 34)
+  }
+})
+
 test('a bounded hub and cycle have predictable progressive and full layouts without duplicate slots', () => {
   const entries = Array.from({ length: 240 }, (_, i) => entry(String(i)))
   const links = entries.slice(1).flatMap(({ id }, i) => [link('0', id), link(id, String((i + 1) % 239 + 1))])
