@@ -122,6 +122,18 @@ body:has([role="dialog"]) .selection-tools { display: none; }
 .workspace-composer.is-collapsed .generation-actions .generation-primary { width: 56px!important; padding: 0!important; }
 .workspace-composer .generation-running > .generation-activity-strip { width: auto; height: 44px; margin: 0; display: inline-flex; border-radius: var(--radius); }
 .workspace-composer .generate-control-shell > .generation-stop-circle { width: 56px; height: 56px; margin: 0; }
+
+/* Keep the scene toolbar the same height when Generate changes to Stop.
+   The shared .play and collapsed composer rules set important dimensions. */
+.workspace-composer.scene-arc .generate-control-shell:not(.mode) { height: auto; min-height: 0; }
+.workspace-composer.scene-arc .generate-control-shell > .generation-activity-strip { height: 40px; min-height: 0; }
+.workspace-composer.scene-arc .generation-actions .generation-primary,
+.workspace-composer.scene-arc .generate-control-shell > .generation-stop-circle {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px;
+}
+
 .workspace-composer .collapsed-dictation-button { flex: none; border: 1px solid var(--line); border-radius: var(--radius); background: color-mix(in srgb,var(--deep) 90%,var(--accent)); color: var(--soft); cursor: pointer; touch-action: manipulation; }
 .workspace-composer .collapsed-dictation-button svg { width: 17px; height: 17px; }
 .workspace-composer .collapsed-dictation-button:hover:not(:disabled),.workspace-composer .collapsed-dictation-button:focus-visible { border-color: color-mix(in srgb,var(--accent) 48%,var(--line)); color: var(--accent-bright); }
