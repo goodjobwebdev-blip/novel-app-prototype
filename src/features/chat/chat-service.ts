@@ -419,10 +419,20 @@ export async function deleteChat(chatId: string) {
   notifyChatChange(chat.bookId)
 }
 
+// History guards run before saving each tool round. Read only this conversation,
+// including its parked rows for pruning, without materializing the rest of the book.
+async function chatRows(bookId: string, chatId: string): Promise<ChatMessageEntity[]> {
+  const db = await database()
+  const table = db.table('entities')
+  return db.transaction('r', table, () => table.bulkGet([bookId, chatId]).then(([owner, chat]: [BookEntity | WorldEntity | undefined, ChatEntity | undefined]) => {
+    if (!owner || !['book', 'world'].includes(owner.type) || chat?.type !== 'chat' || !entityAvailableInOwner(chat, owner)) return []
+    return table.where('parentId').equals(chatId).toArray().then((rows: ArcEntity[]) =>
+      rows.filter((row: ArcEntity): row is ChatMessageEntity => row.type === 'chatMessage' && entityAvailableInOwner(row, owner)))
+  }))
+}
+
 export async function listChatMessages(bookId: string, chatId: string): Promise<ChatMessageEntity[]> {
-  const entities = await listEntitiesByBook(bookId)
-  return entities
-    .filter((entity): entity is ChatMessageEntity => entity.type === 'chatMessage' && entity.parentId === chatId && !entity.parkedUnder)
+  return (await chatRows(bookId, chatId)).filter(row => !row.parkedUnder)
     .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
 }
 
@@ -608,8 +618,7 @@ export async function claimChatMessageProposal(messageId: string, field: ChatPro
 }
 
 export async function deleteMessageAndFollowing(bookId: string, chatId: string, order: number) {
-  const rows = (await listEntitiesByBook(bookId, 'chatMessage'))
-    .filter((row): row is ChatMessageEntity => row.parentId === chatId && row.type === 'chatMessage')
+  const rows = await chatRows(bookId, chatId)
   // Only the active suffix is targeted. Walk sibling versions and their parked
   // descendants when their branching point itself is being removed.
   const related = new Map<string, ChatMessageEntity[]>()
