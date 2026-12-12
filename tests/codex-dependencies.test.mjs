@@ -21,8 +21,16 @@ test('permanent deletion cleans both outgoing and incoming dependency edges', ()
   const start = persistence.indexOf('export async function deleteEntityTree')
   const end = persistence.indexOf('export async function saveDocumentContent', start)
   const block = persistence.slice(start, end)
-  assert.match(block, /removedIds\.has\(edge\.sourceId\) \|\| removedIds\.has\(edge\.targetId\)/)
-  assert.match(block, /codexDependencies.*bulkDelete/s)
+  // Check both deletion paths and both directions independently. The
+  // companion IndexedDB regression also verifies that sibling edges survive.
+  const single = block.indexOf('export async function deleteEntity(')
+  assert.ok(single > 0)
+  for (const endpoint of ['sourceId', 'targetId']) {
+    const query = "db.table('codexDependencies').where('" + endpoint + "')"
+    assert.ok(block.slice(0, single).includes(query + '.anyOf(ids).delete()'), 'subtree cleanup via ' + endpoint)
+    assert.ok(block.slice(single).includes(query + '.equals(id).delete()'), 'single cleanup via ' + endpoint)
+  }
+  assert.ok(!block.includes("db.table('codexDependencies').toArray()"), 'cleanup must not scan unrelated edges')
 })
 
 test('opened Codex metadata exposes editable Dependencies and read-only Needed by through shared controls', () => {
