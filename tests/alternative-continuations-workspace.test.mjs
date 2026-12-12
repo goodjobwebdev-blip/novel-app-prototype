@@ -198,3 +198,27 @@ test('editing a generated passage makes alternatives read-only and prevents rege
   assert.equal(requests.length, 2)
   assert.equal(source(), edited)
 })
+
+for (const [change, connection] of [
+  ['endpoint', { baseUrl: 'https://other.invalid/v1' }],
+  ['provider', { provider: 'litellm' }],
+]) {
+  test(`Regenerate never replays to the old connection after changing the ${change}`, async t => {
+    const { requests, generate } = await openStory(t, 'Connection change ' + change)
+    await generate('Generate')
+    const original = ai.loadAiSettings()
+    const saved = source()
+    await instruction('Keep the river in view.')
+    await act(async () => { ai.saveAiSettings({ ...original, ...connection, apiKey: 'replacement-test-only' }) })
+    await click(await menuItem('Regenerate'))
+    await waitFor(() => document.body.textContent.includes('The AI connection changed'), 'Explain how to retry safely')
+    assert.equal(requests.length, 1)
+    assert.equal(source(), saved)
+    assert.equal(prompt().value, 'Keep the river in view.')
+    await act(async () => { ai.saveAiSettings(original) })
+    await generate('Regenerate')
+    assert.equal(requests.length, 2)
+    assert.equal(requests[1].at(-1), 'Keep the river in view.')
+    assert.equal(source(), saved.replace(versions[0], versions[1]))
+  })
+}

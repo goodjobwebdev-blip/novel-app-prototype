@@ -2498,6 +2498,13 @@ export default function Workspace() {
       showToast('Generate a passage before using Regenerate.')
       return
     }
+    // A replay retains its original model and context, but never stores a key.
+    // Do not pair a newly configured credential with the old destination.
+    if (mode === 'regenerate' && previousRequest &&
+        (previousRequest.provider !== settings.provider || previousRequest.baseUrl !== settings.baseUrl)) {
+      showToast('The AI connection changed. Restore the original connection to regenerate, or use Generate to start a new passage.')
+      return
+    }
 
     const editor = editorRef.current
     if (!isCodex && mode === 'generate' && getActiveUiSettings().saveArcAsBeat !== false && arcPrompt.trim() && editor) {

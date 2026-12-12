@@ -292,6 +292,50 @@ test('World sync uses existing provider auth, namespaced owner identity and cond
   } finally { globalThis.fetch = original }
 })
 
+for (const reconnect of [true, false]) {
+  test(`retry after interrupted World ${reconnect ? 'reconnection' : 'import'} downloads the unacknowledged version before writing`, async t => {
+    const settings = await import('../src/features/sync/sync-settings.ts')
+    settings.saveSyncSettings({ endpoint: 'https://sync.example.test', basicUsername: 'writer', basicPassword: 'test', token: 'x'.repeat(32), automaticUpload: false })
+    const data = fixture(reconnect ? 'world-retry-connect' : 'world-retry-import')
+    if (reconnect) await a.importWorldArchiveBlob(a.encodeWorldArchive(data))
+    data.entities[1].content = 'Only cloud copy'
+    const remote = { id: 'existing-world', clientBookId: `arc-world:${data.worldId}` }
+    let interrupt = true
+    const transport = worldTransport(data.worldId, remote.id, {
+      revision: 3, archive: a.encodeWorldArchive(data),
+      onRequest({ url, method }) {
+        if (interrupt && method === 'GET' && url.endsWith('/state')) throw new Error('Interrupted first download')
+      },
+    })
+    const original = globalThis.fetch
+    t.after(() => { globalThis.fetch = original })
+    globalThis.fetch = async (url, init = {}) => {
+      if (url === 'https://sync.example.test/api/v1/books') {
+        if (init.method === 'POST') return new Response('{}', { status: 409 })
+        return Response.json({ books: [remote] })
+      }
+      return transport.fetch(url, init)
+    }
+    await assert.rejects(reconnect ? s.enableWorldSync(data.worldId) : s.importCloudWorld(remote), /Interrupted first download/)
+    assert.equal((await s.getWorldSyncState(data.worldId)).localContentHash, '')
+    interrupt = false
+    const retry = await s.syncWorldNow(data.worldId)
+    assert.equal(transport.writes.length, 0)
+    assert.equal(retry.kind, reconnect ? 'conflict' : 'pulled')
+    const entryId = data.entities[1].id
+    if (reconnect) {
+      const conflict = await a.getWorldArchiveConflict(retry.conflictId)
+      assert.equal((await a.decodeWorldArchive(conflict.incoming)).entities.find(row => row.id === entryId).content, 'Only cloud copy')
+      assert.equal((await a.decodeWorldArchive(conflict.local)).entities.find(row => row.id === entryId).content, 'Original')
+      assert.equal((await p.getEntity(entryId)).content, 'Original')
+      assert.equal((await s.resolveWorldSyncConflict(data.worldId, retry.conflictId, 'incoming')).kind, 'pulled')
+    }
+    assert.equal((await p.getEntity(entryId)).content, 'Only cloud copy')
+    assert.equal((await s.syncWorldNow(data.worldId)).kind, 'unchanged')
+    assert.equal(transport.writes.length, 0)
+  })
+}
+
 test('superseded cloud conflict cannot authorize a conditional upload', async () => {
   const settings = await import('../src/features/sync/sync-settings.ts')
   settings.saveSyncSettings({ endpoint: 'https://sync.example.test', basicUsername: 'writer', basicPassword: 'secret', token: 'x'.repeat(32), automaticUpload: false })
