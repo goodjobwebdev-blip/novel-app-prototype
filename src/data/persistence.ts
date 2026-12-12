@@ -4,6 +4,7 @@ import { clearDraft, draftKey } from '../features/chat/chat-drafts.ts'
 import { recentMentionKey } from '../features/chat/chat-mentions.ts'
 import { clearTtsCache, deleteTtsCacheOwners } from '../features/speech/tts-cache.ts'
 import { applyAuthorPlanOperation, authorPlanning } from '../features/author-planning/author-planning'
+import type { VoiceProfile } from '../features/character-voice/voice-profile'
 import type { CodexCheckpoint, TimelineSummary } from '../features/codex/codex-timeline'
 import { ensureLoreTypesWithDb, resolveLoreType, type LoreType } from '../features/codex/lore-types.ts'
 import { buildSummarySource } from '../features/writing/summary-service.ts'
@@ -104,7 +105,7 @@ export type NoteEntity = ArcEntity & {
   compatibleLoreTypeIds?: string[]
   sourceChat?: { chatId: string; messageId: string }
 }
-export type CodexEntryEntity = ArcEntity & { type: 'codexEntry'; checkpoints?: CodexCheckpoint[]; timelineSummaries?: TimelineSummary[]; bookId: string; parentId: string; title: string; category: string; typeId?: string; content: string; primaryImageId?: string; worldId?: string; codexStatus?: 'draft' | 'active'; archivedAt?: number; preferSummaryForContext?: boolean; sourceRevision?: number; autoIncludeTriggers?: string[]; codexScope?: 'series' | 'inherited' | 'override'; seriesSourceId?: string; seriesSourceSeriesId?: string; seriesSnapshotSignature?: string; hiddenInBook?: boolean }
+export type CodexEntryEntity = ArcEntity & { type: 'codexEntry'; voiceProfile?: VoiceProfile; checkpoints?: CodexCheckpoint[]; timelineSummaries?: TimelineSummary[]; bookId: string; parentId: string; title: string; category: string; typeId?: string; content: string; primaryImageId?: string; worldId?: string; codexStatus?: 'draft' | 'active'; archivedAt?: number; preferSummaryForContext?: boolean; sourceRevision?: number; autoIncludeTriggers?: string[]; codexScope?: 'series' | 'inherited' | 'override'; seriesSourceId?: string; seriesSourceSeriesId?: string; seriesSnapshotSignature?: string; hiddenInBook?: boolean }
 export type SummaryEntity = ArcEntity & {
   type: 'summary'
   bookId: string

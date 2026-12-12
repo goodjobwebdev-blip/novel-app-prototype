@@ -1,0 +1,20 @@
+.voice-profile {
+  margin: 0 0 14px;
+  font: 13px/1.5 var(--sans, system-ui);
+  color: var(--soft);
+}
+.voice-profile p { margin: 0 0 12px; }
+.voice-profile [role="alert"] { color: var(--danger); }
+.voice-profile-fields {
+  display: grid;
+  gap: var(--field-stack-gap);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+.voice-profile-fields > div { min-width: 0; }
+.voice-profile-fields label, .voice-profile dt { display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.voice-profile-fields textarea { width: 100%; min-height: 56px; }
+.voice-profile-actions { display: flex; flex-wrap: wrap; gap: var(--control-gap); margin-top: 12px; }
+.voice-profile-actions button { min-height: 44px; }
+.voice-profile dl { margin: 0; }
+.voice-profile dd { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.codex-timeline .voice-profile .arc-choice { display: flex; }

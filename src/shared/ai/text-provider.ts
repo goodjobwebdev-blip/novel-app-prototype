@@ -9,7 +9,7 @@ import {
   type NanoGPTStreamLifecycle,
 } from './nanogpt'
 
-export type TextProviderTask = 'story' | 'codex' | 'summary' | 'autotitle' | 'autocomplete' | 'enhancement'
+export type TextProviderTask = 'story' | 'codex' | 'summary' | 'autotitle' | 'autocomplete' | 'character-voice' | 'enhancement'
 export type TextProviderGenerationRequest = NanoGPTGenerationRequest & {
   provider: AiProvider
   task: TextProviderTask
@@ -58,7 +58,7 @@ export async function streamTextProviderCompletion(
     }, signal)
   }
   // A partial stream is not a finished replacement for an existing summary, title or prompt.
-  const requireComplete = request.task === 'autocomplete' || request.task === 'summary' || request.task === 'autotitle' || request.task === 'enhancement'
+  const requireComplete = request.task === 'autocomplete' || request.task === 'character-voice' || request.task === 'summary' || request.task === 'autotitle' || request.task === 'enhancement'
   if (request.provider === 'nanogpt') {
     const metadata = await streamNanoGPTCompletion({ ...request, requireComplete }, onChunk, signal, lifecycle)
     return { toolCalls: [], finishReason: requireComplete ? metadata.finishReason : 'stop' }
