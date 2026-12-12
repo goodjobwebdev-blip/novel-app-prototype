@@ -120,6 +120,7 @@ import {
   prepareChatMessage,
   deleteChat,
   deleteMessageAndFollowing,
+  editChatMessage,
   fetchAvailableChatModels,
   forkChat,
   getChat,
@@ -1409,7 +1410,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     if (!chat || !isCurrentChat(chat) || !window.confirm(warning)) return
     const sourceChat = chat
     try {
-      await deleteMessageAndFollowing(sourceChat.bookId, sourceChat.id, message.order)
+      await deleteMessageAndFollowing(sourceChat.bookId, sourceChat.id, message.order, messages)
       if (isCurrentChat(sourceChat)) await reloadMessages()
     } catch (error) {
       onToast(error instanceof Error ? error.message : 'Could not delete the message.')
@@ -1429,15 +1430,15 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     if (!chat || !isCurrentChat(chat) || !editingValue.trim()) return
     const sourceChat = chat
     try {
-      const updated = await updateChatMessage(message.id, { content: editingValue.trim() })
+      if (regenerate && messages.some(item => item.order > message.order) &&
+          !window.confirm('Save this edit and delete all following messages, including alternate replies, before regenerating?')) return
+      const updated = await editChatMessage(message, messages, editingValue.trim(), regenerate)
       if (!isCurrentChat(sourceChat)) return
       setEditingId('')
       if (regenerate && message.role === 'user') {
-        await deleteMessageAndFollowing(sourceChat.bookId, sourceChat.id, message.order + 1)
-        const history = (await listChatMessages(sourceChat.bookId, sourceChat.id)).filter((item) => item.order <= updated.order)
-        if (!isCurrentChat(sourceChat)) return
-        setMessages(history)
-        await runAssistantGeneration(sourceChat, history)
+        setChat(updated.chat)
+        setMessages(updated.messages)
+        await runAssistantGeneration(updated.chat, updated.messages)
       } else {
         await reloadMessages()
       }
