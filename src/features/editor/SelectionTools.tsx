@@ -3,8 +3,9 @@ import type { EditorSelectionInfo, EditorSelectionSnapshot } from './MarkdownEdi
 import { validDescription } from '../placeholders/placeholders'
 import { quickTools, selectionWordCount, type QuickTool } from '../writing/quick-tools'
 
-export default function SelectionTools({ selection, open, onAsk, onConvertPlaceholder }: {
+export default function SelectionTools({ selection, open, onAsk, onConvertPlaceholder, allowVoice }: {
   selection: EditorSelectionInfo
+  allowVoice?: boolean
   open: (tool: QuickTool) => void
   onAsk?: () => void
   onConvertPlaceholder?: (snapshot: EditorSelectionSnapshot) => void
@@ -38,6 +39,9 @@ export default function SelectionTools({ selection, open, onAsk, onConvertPlaceh
     {showAsk && <button type="button" aria-haspopup="dialog" onClick={onAsk}>Ask Chat</button>}
     {expanded && !selection.protected && onConvertPlaceholder && validDescription(selection.snapshot.text) &&
       <button type="button" onClick={() => onConvertPlaceholder(selection.snapshot)}>Convert to placeholder</button>}
-    {expanded && (selection.protected ? <span>Select prose outside image, comment and beat blocks.</span> : quickTools.filter((tool) => !tool.maxWords || (words > 0 && words <= tool.maxWords)).map((tool) => <button key={tool.id} type="button" onClick={() => open(tool)}>{tool.label}</button>))}
+    {expanded && quickTools.filter(tool => tool.kind === 'voice' ? allowVoice :
+      !selection.protected && (!tool.maxWords || (words > 0 && words <= tool.maxWords))
+    ).map(tool => <button key={tool.id} type="button" aria-haspopup="dialog" onClick={() => open(tool)}>{tool.label}</button>)}
+    {expanded && selection.protected && <span>Select prose outside image, comment and beat blocks.</span>}
   </div>
 }

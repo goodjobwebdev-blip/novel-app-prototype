@@ -9,7 +9,7 @@ import {
   type NanoGPTStreamLifecycle,
 } from './nanogpt'
 
-export type TextProviderTask = 'story' | 'codex' | 'summary' | 'autotitle' | 'autocomplete'
+export type TextProviderTask = 'story' | 'codex' | 'summary' | 'autotitle' | 'autocomplete' | 'character-voice'
 export type TextProviderGenerationRequest = NanoGPTGenerationRequest & {
   provider: AiProvider
   task: TextProviderTask
@@ -58,7 +58,7 @@ export async function streamTextProviderCompletion(
       onThoughts: lifecycle.onThoughts,
     }, signal)
   }
-  const requireComplete = request.task === 'autocomplete'
+  const requireComplete = request.task === 'autocomplete' || request.task === 'character-voice'
   if (request.provider === 'nanogpt') {
     const metadata = await streamNanoGPTCompletion({ ...request, requireComplete }, onChunk, signal, lifecycle)
     return { toolCalls: [], finishReason: requireComplete ? metadata.finishReason : 'stop' }

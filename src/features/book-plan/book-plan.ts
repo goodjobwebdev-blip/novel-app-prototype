@@ -61,11 +61,11 @@ function sceneCharacters(scene: StructuralEntity, prose: string, candidates: Cha
 }
 
 /** The workspace supplies the book's own Codex and its linked World's entries. */
-export function buildBookPlan(bookId: string, entities: StructuralEntity[], entries: CodexEntryEntity[]): PlanChapter[] {
+export function buildBookPlan(bookId: string, entities: StructuralEntity[], entries: CodexEntryEntity[], characterId?: string): PlanChapter[] {
   // A local entry of any lore type can reserve a shared trigger.
   const scoped = entries.filter(entry => entry.bookId === bookId || entry.worldId)
   const automaticIds = new Set(automaticCodexCandidates(scoped).map(entry => entry.id))
-  const candidates = availablePlanCharacters(scoped).map(entry => ({
+  const candidates = availablePlanCharacters(scoped).filter(entry => !characterId || entry.id === characterId).map(entry => ({
     entry,
     triggers: automaticIds.has(entry.id) && Array.isArray(entry.autoIncludeTriggers)
       ? normalizeCodexTriggerList(entry.autoIncludeTriggers)

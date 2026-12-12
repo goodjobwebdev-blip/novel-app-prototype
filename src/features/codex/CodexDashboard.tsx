@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Archive, ArchiveRestore, BookOpen, BookOpenText, Copy, EyeOff, Link, Pencil, Plus, LayoutGrid, List, Search, Trash2, WandSparkles } from 'lucide-react'
+import { Archive, ArchiveRestore, BookOpen, BookOpenText, Copy, EyeOff, Link, Pencil, Plus, LayoutGrid, List, Search, Trash2, WandSparkles, Network } from 'lucide-react'
 import CodexActionsMenu, { type CodexAction } from './CodexActionsMenu'
 import { useLoreTypes } from './LoreTypesControls'
 import { copyWorldEntryToBook, listBookCodexEntries, moveEntryToWorld, setWorldEntryHidden, worldTransferConflicts, type WorldTriggerConflict } from '../worlds/world-service'
@@ -18,6 +18,7 @@ import PanelHeader from '../../shared/ui/PanelHeader'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import Select from '../../shared/ui/Select'
 import ResourceListRow from '../../shared/ui/ResourceListRow'
+import RelationshipMap from '../relationship-map/RelationshipMap'
 import './codex-ui-kit.css'
 
 function countLabel(count: number, singular: string) {
@@ -43,6 +44,7 @@ function BookCodexDashboard({ ownerKind = 'book', bookId, entries, activeId, sum
   const key = `arc-codex-dashboard-${bookId}`
   const [prefs, setPrefs] = useState(() => { try { return dashboardPreferences(JSON.parse(localStorage.getItem(key) ?? 'null')) } catch { return { ...defaultCodexDashboard } } })
   const [page, setPage] = useState(0), [error, setError] = useState(''), [saveError, setSaveError] = useState(false), [busy, setBusy] = useState(''), [world, setWorld] = useState<TimelineWorld>()
+  const [mapOwner, setMapOwner] = useState<BookEntity | 'world'>()
   const [actionsId, setActionsId] = useState<string | null>(null)
   const [bookData, setBookData] = useState<BookData>(), [loadError, setLoadError] = useState(''), [reload, setReload] = useState(0)
   const [transferCheck, setTransferCheck] = useState<TransferCheck>()
@@ -105,7 +107,11 @@ function BookCodexDashboard({ ownerKind = 'book', bookId, entries, activeId, sum
     finally { running.current = false; if (alive.current) setBusy('') }
   }
   return <section className="codex-dashboard" aria-label="Codex browser">
-    <PanelHeader eyebrow="Book and World knowledge" title={prefs.archived ? 'Codex archive' : 'Codex'} actions={!prefs.archived && <Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={onCreate}>New</Button>} />
+    <PanelHeader eyebrow="Book and World knowledge" title={prefs.archived ? 'Codex archive' : 'Codex'} actions={!prefs.archived && <>
+      <Button size="small" leadingIcon={<Network />} disabled={!!busy || (ownerKind === 'book' && !currentData)}
+        onClick={() => setMapOwner(ownerKind === 'world' ? 'world' : currentData?.book)}>Map</Button>
+      <Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={onCreate}>New</Button>
+    </>} />
     {management && <div className="codex-dashboard-management">{management}</div>}
     {worldEntries.length > 0 && <p>World entries are shared. Editing, changing status, archiving, or deleting them affects every linked Book.{ownerKind === 'book' && ' Hiding affects only this Book.'}</p>}
     <div className="codex-view-controls"><SegmentedControl label="Codex view" value={prefs.view} options={[{ value: 'list', label: 'List', icon: <List /> }, { value: 'cards', label: 'Cards', icon: <LayoutGrid /> }]} onChange={view => update({ view })} /><Select className="codex-archive-mode" aria-label="Codex archive mode" value={prefs.archived ? 'archived' : 'active'} onChange={e => update({ archived: e.target.value === 'archived' })}><option value="active">Unarchived</option><option value="archived">Archived</option></Select></div>
@@ -175,6 +181,8 @@ function BookCodexDashboard({ ownerKind = 'book', bookId, entries, activeId, sum
     {actionsId && currentData?.book.worldId && (!transferCheck || transferCheck.id !== actionsId || transferCheck.data !== currentData) && <p role="status">Checking transfer trigger conflicts…</p>}
     {transferCheck && transferCheck.id === actionsId && transferCheck.data === currentData && transferCheck.error && <p role="alert">Could not check trigger conflicts: {transferCheck.error}</p>}
     {busy && <p role="status">Working…</p>}{(error || loadError) && <p role="alert">{error || loadError}</p>}{saveError && <p role="status">View preferences could not be saved on this device.</p>}
+    {mapOwner && <RelationshipMap owner={currentData?.book ?? mapOwner} bookId={bookId} activeId={activeId} entries={visibleEntries}
+        dependencies={dependencies} onOpen={onOpen} onBeforeChange={onBeforeChange} onRefresh={onRefresh} onClose={() => setMapOwner(undefined)} />}
     {conflictDialog && <TriggerConflictsDialog title={conflictDialog.title} conflicts={conflictDialog.conflicts} onClose={() => setConflictDialog(undefined)} />}
   </section>
 }
