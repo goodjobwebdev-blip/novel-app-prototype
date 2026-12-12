@@ -46,16 +46,16 @@ const firstClue = 'A letter arrives.'
 const payment = 'A purse is missing.'
 const noop = async () => {}
 
-async function mount(t) {
+async function mount(t, { catalog = [mystery, debt], opening = pier } = {}) {
   const calls = { links: [], threads: [], moves: [], opened: [] }
   function Harness() {
-    const [plotThreads, setThreads] = useState([mystery, debt])
-    const [entities, setEntities] = useState([...chapters, hills, pact, gate, pier])
+    const [plotThreads, setThreads] = useState(catalog)
+    const [entities, setEntities] = useState([...chapters, hills, pact, gate, opening])
     return createElement(BookPlan, {
       book: { id: 'book', type: 'book', title: 'The crossing', plotThreads },
       entities, entries: [mara], summaries: [], summaryStates: {},
       onBack: noop, onCreateChapter: noop, onCreateScene: noop, onSavePlan: noop,
-      onOpenScene: async scene => { calls.opened.push(scene.id) },
+      onOpenScene: async scene => { calls.opened.push(scene.id); return true },
       onSaveThread: async (thread, previous) => {
         calls.threads.push({ thread, previous })
         setThreads(items => previous ? items.map(item => item.id === previous.id ? thread : item) : [...items, thread])
@@ -162,6 +162,7 @@ test('thread events reflect manuscript order after a move, open the exact scene 
   assert.deepEqual(timeline(), ['Open scene Red gate', 'Open scene The pier'])
   await click('Open scene Red gate')
   assert.deepEqual(calls.opened, [gate.id])
+  assert.ok(!document.querySelector('dialog'), 'A successful navigation closes the sheet')
 })
 
 test('editing an unresolved thread updates its status and clears the gap indicator', async t => {
@@ -178,4 +179,42 @@ test('editing an unresolved thread updates its status and clears the gap indicat
   const row = labeled('Open thread Disappearance')
   assert.ok(row.textContent.includes('Resolved'))
   assert.ok(!row.querySelector('.plot-thread-overdue'))
+})
+
+test('a missing thread is visible and kept by default while valid notes remain editable', async t => {
+  const missing = { threadId: 'lost', note: '  A clue from the backup.\n' }
+  const opening = { ...pier, plotThreadLinks: [missing, ...pier.plotThreadLinks] }
+  const calls = await mount(t, { opening })
+  await click('Plan The pier')
+  assert.ok(document.querySelector('.plan-details').textContent.includes(missing.note))
+  assert.equal(labeled('Plan The pier').querySelectorAll('.plan-thread-dot').length, 1)
+  await click('Edit scene threads')
+  assert.ok(labeled('Keep missing thread lost').checked)
+  assert.ok(labeled('Note for missing thread lost').readOnly)
+  assert.equal(labeled('Note for missing thread lost').value, missing.note)
+  await setValue('Note for Disappearance', firstClue)
+  await click('Save links')
+  const revised = { threadId: mystery.id, note: firstClue }
+  assert.deepEqual(calls.links[0].links, [missing, revised])
+
+  await click('Edit scene threads')
+  await click('Keep missing thread lost')
+  const confirm = t.mock.method(window, 'confirm', () => false)
+  await click('Close scene threads')
+  assert.equal(confirm.mock.callCount(), 1)
+  assert.ok(!labeled('Keep missing thread lost').checked)
+  assert.equal(labeled('Note for missing thread lost').value, missing.note)
+  await click('Save links')
+  assert.deepEqual(calls.links[1].links, [revised])
+  assert.ok(!document.querySelector('.plan-details').textContent.includes(missing.note))
+})
+
+test('orphaned links remain recoverable when an imported book has no threads at all', async t => {
+  const calls = await mount(t, { catalog: [] })
+  await click('Plan The pier')
+  await click('Edit scene threads')
+  assert.equal(labeled('Note for missing thread m').value, pier.plotThreadLinks[0].note)
+  await click('Keep missing thread m')
+  await click('Save links')
+  assert.deepEqual(calls.links, [{ scene: pier.id, links: [] }])
 })

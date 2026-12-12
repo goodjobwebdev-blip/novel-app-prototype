@@ -10,6 +10,9 @@ import Dexie from 'dexie'
 import { transpileSourceTree } from './transpile-source-tree.mjs'
 import { assignBookTestProfiles } from './settings-profile-fixture.mjs'
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://arc.test/' })
+after(() => dom.window.close())
+dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
+dom.window.HTMLDialogElement.prototype.close = function () { this.open = false }
 for (const key of ['window', 'document', 'HTMLElement', 'CustomEvent', 'localStorage', 'sessionStorage']) globalThis[key] = dom.window[key]
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.window.navigator })
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -18,6 +21,7 @@ globalThis.cancelAnimationFrame = clearTimeout
 const React = await import('react'), { act } = React
 const { createRoot } = await import('react-dom/client')
 const dir = mkdtempSync(new URL('../node_modules/.second-workspace-', import.meta.url))
+after(() => rmSync(dir, { recursive: true, force: true }))
 transpileSourceTree(dir)
 // Only browser layout/editor rendering is substituted. Navigation, save queues,
 // summary generation, resource policy and IndexedDB remain the actual app code.
@@ -32,7 +36,7 @@ export default forwardRef(function Editor({ value, onChange, ariaLabel, readOnly
 const at = name => import(pathToFileURL(`${dir}/${name}.mjs`))
 const p = await at('data/persistence'), ai = await at('shared/ai/ai-settings'), profiles = await at('features/settings/settings-profiles')
 const { default: Workspace } = await at('app/Workspace')
-after(async () => { (await p.database()).close(); dom.window.close(); rmSync(dir, { recursive: true, force: true }) })
+after(async () => { (await p.database()).close() })
 const button = text => [...document.querySelectorAll('button')].find(row => row.getAttribute('aria-label') === text || row.textContent.trim() === text)
 const editor = () => document.querySelector('[data-test-editor]')
 async function settle(predicate) {
@@ -93,6 +97,99 @@ async function otherTabEntities(t) {
   await other.open()
   return other.table('entities')
 }
+
+const thread = { id: 'key', name: 'Missing key', color: '#b67629', status: 'Unresolved', description: 'Where is it?' }
+const clue = { threadId: thread.id, note: 'The key is gone.' }
+const sheetAlert = () => document.querySelector('.plot-thread-sheet [role="alert"]')
+const field = label => document.querySelector(`dialog [aria-label="${label}"]`)
+async function writeField(label, text) {
+  const input = field(label)
+  assert.ok(input, 'Expected a field for ' + label)
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, text)
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+}
+
+async function openThreadPlan(t) {
+  const f = await mount(t)
+  const remote = await otherTabEntities(t)
+  // The other window creates a thread after this workspace opened the book.
+  await remote.update(f.book.id, { plotThreads: [thread] })
+  await remote.update(f.scene.id, { plotThreadLinks: [clue] })
+  const next = { ...f.scene, id: crypto.randomUUID(), title: 'The attic', order: 1, content: 'Inside the trunk.',
+    plotThreadLinks: [{ threadId: thread.id, note: 'The key turns up.' }] }
+  await remote.put(next)
+  await click(button('Open book plan'))
+  await settle(() => button('Threads') && !editor())
+  await click(button('Threads'))
+  await click(button('Open thread Missing key'))
+  return { ...f, next, remote }
+}
+
+test('Workspace keeps the selected timeline and notes after non-throwing failures, then opens the right scene on retry', async t => {
+  const { scene, next, remote } = await openThreadPlan(t)
+  const current = await remote.get(scene.id)
+  await remote.delete(scene.id)
+  await remote.delete(next.id)
+  // The active scene normally takes the cached-document shortcut. Neither
+  // that path nor a missing destination may count as a successful transition.
+  for (const target of [scene, next]) {
+    await click(button('Open scene ' + target.title))
+    await settle(() => sheetAlert() && !button('Open scene ' + target.title)?.disabled)
+    assert.match(sheetAlert().textContent, /Could not open this scene/)
+    assert.equal(document.querySelector('dialog h2').textContent, thread.name)
+    assert.deepEqual([...document.querySelectorAll('.plot-thread-note')].map(row => row.textContent),
+      [clue.note, next.plotThreadLinks[0].note])
+    assert.ok(!editor())
+  }
+  await remote.put(current)
+  await remote.put({ ...next, hiddenInBook: true })
+  await click(button('Open scene The attic'))
+  await settle(() => sheetAlert() && !button('Open scene The attic')?.disabled)
+  assert.ok(!editor())
+  await remote.put(next)
+  await click(button('Open scene The attic'))
+  await settle(() => editor()?.value === next.content)
+  assert.ok(!document.querySelector('dialog'))
+  await click(button('Open book plan'))
+  await settle(() => !editor() && button('Threads'))
+  assert.ok(!document.querySelector('dialog'), 'A successful open clears the sheet for the next visit')
+})
+
+test('Workspace retains unsaved edits after conflicts and reopens fresh versions of threads and scene notes', async t => {
+  const { book, scene, remote } = await openThreadPlan(t)
+  t.mock.method(window, 'confirm', () => true)
+  await click(button('Edit thread'))
+  await writeField('Thread description', 'My description')
+  const revised = { ...thread, description: 'Their description' }
+  await remote.update(book.id, { plotThreads: [revised] })
+  await click(button('Save thread'))
+  await settle(() => sheetAlert())
+  assert.match(sheetAlert().textContent, /changed in another editor/)
+  assert.equal(field('Thread description').value, 'My description')
+  assert.equal((await remote.get(book.id)).plotThreads[0].description, revised.description)
+  await click(button('Back to threads'))
+  await click(button('Open thread Missing key'))
+  await click(button('Edit thread'))
+  assert.equal(field('Thread description').value, revised.description)
+  await click(button('Close threads'))
+  await click(button('Plan ' + scene.title))
+  await click(button('Edit scene threads'))
+  await writeField('Note for Missing key', 'My note')
+  await remote.update(scene.id, { plotThreadLinks: [{ ...clue, note: 'Their note' }] })
+  await click(button('Save links'))
+  await settle(() => sheetAlert())
+  assert.match(sheetAlert().textContent, /changed in another editor/)
+  assert.equal(field('Note for Missing key').value, 'My note')
+  await click(button('Close scene threads'))
+  await click(button('Edit scene threads'))
+  assert.equal(field('Note for Missing key').value, 'Their note')
+  await writeField('Note for Missing key', 'Reconciled note')
+  await click(button('Save links'))
+  await settle(() => !document.querySelector('dialog'))
+  assert.equal((await remote.get(scene.id)).plotThreadLinks[0].note, 'Reconciled note')
+})
 
 test('export from a clean Workspace reads newer saved book and scene values without writing stale drafts', async t => {
   const f = await mount(t)

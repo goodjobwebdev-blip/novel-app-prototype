@@ -22,7 +22,7 @@ type BookPlanProps = {
   summaries: SummaryEntity[]
   summaryStates: Record<string, SummaryState>
   onBack: () => void
-  onOpenScene: (scene: StructuralEntity) => Promise<void>
+  onOpenScene: (scene: StructuralEntity) => Promise<boolean>
   onCreateChapter: (title: string, parentId?: string) => Promise<void>
   onCreateScene: (chapterId: string, description: string, afterSceneId?: string) => Promise<void>
   onSavePlan: (entity: StructuralEntity, changes: OutlinePlanFields) => Promise<void>
@@ -105,6 +105,13 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
     try { await action() }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not update this plan.') }
     finally { lock.current = false; setBusy(false) }
+  }
+
+  async function openScene(scene: StructuralEntity) {
+    if (!await onOpenScene(scene)) {
+      throw new Error('Could not open this scene. It may have changed or been removed. Reopen Plan to refresh the scene list.')
+    }
+    setThreadsOpen(false)
   }
 
   function submit(text: string, startNextScene: () => void, parentId?: string) {
@@ -223,7 +230,7 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
                   onCharacters={changes => { if (leaveForm()) void run(() => onSavePlan(scene, changes)) }}
                   onInsert={() => startForm({ kind: 'scene', chapter, afterId: scene.id })}
                   onMove={() => { if (leaveForm()) setMovingId(scene.id) }}
-                  onOpen={() => { if (leaveForm()) void run(() => onOpenScene(scene)) }} />}
+                  onOpen={() => { if (leaveForm()) void run(() => openScene(scene)) }} />}
               </article>
               {form?.kind === 'scene' && form.chapter.id === chapter.id && form.afterId === scene.id && formView}</li>
             })}</ol>}
@@ -235,7 +242,7 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
       })}
     </div>
     {visible && threadsOpen && onSaveThread && <ThreadSheet timelines={timelines} onSave={onSaveThread}
-      onOpenScene={async scene => { await onOpenScene(scene); setThreadsOpen(false) }} onClose={() => setThreadsOpen(false)} />}
+      onOpenScene={openScene} onClose={() => setThreadsOpen(false)} />}
     {visible && linkScene && onSaveThreadLinks && <SceneThreadEditor scene={linkScene} threads={threads}
       onSave={onSaveThreadLinks} onClose={() => setLinkScene(undefined)} />}
     {moving && <MoveSceneDialog scene={moving} entities={entities} onMove={onMoveScene} onClose={() => setMovingId('')} />}
