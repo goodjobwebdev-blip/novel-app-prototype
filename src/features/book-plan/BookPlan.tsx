@@ -130,7 +130,7 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
   return <main hidden={!visible} className="book-plan" aria-label="Book plan" ref={scroll}>
     <header className="plan-header"><div>
       <IconButton variant="secondary" aria-label="Back to workspace" disabled={busy} onClick={() => { if (leaveForm()) onBack() }}><ArrowLeft /></IconButton>
-      <div className="plan-heading"><h1>Plan</h1><span>{book.title}</span></div>
+      <div className="plan-heading"><h1>Plan</h1></div>
       <Button size="small" leadingIcon={<Plus />} disabled={busy} onClick={() => startForm({ kind: 'chapter', parentId: activeChapter?.chapter.parentId ?? book.id })}>Add chapter</Button>
     </div></header>
     <div className="plan-body">
