@@ -105,6 +105,14 @@ async function fixture(t, items, vision = true) {
 
 test('Chat restores the edited draft and sends a Discuss image on one turn only', async t => {
   const f = await fixture(t, [attachment('Coast'), attachment('Hill')])
+  const { draftKey, setDraftPassage } = await moduleAt('features/chat/chat-drafts')
+  const { captureDiscussionPassage } = await moduleAt('features/chat/discussion-passage')
+  const [scene] = await persistence.listEntitiesByBook(f.book.id, 'scene')
+  const text = 'The cliffs were silent.'
+  const quote = captureDiscussionPassage({
+    bookId: f.book.id, sceneId: scene.id, chapterTitle: 'Chapter 1', sceneTitle: scene.title, scrollTop: 140,
+  }, { document: text, from: 0, to: text.length })
+  await act(async () => setDraftPassage(draftKey(f.book.id, f.chat.id), quote))
   await type('Describe this setting.')
   await click('Remove Hill')
   await waitFor(() => !button('Remove Hill'), 'Removed the second image')
@@ -117,15 +125,18 @@ test('Chat restores the edited draft and sends a Discuss image on one turn only'
   const multimodal = calls[0].filter(message => Array.isArray(message.content))
   assert.equal(multimodal.length, 1)
   assert.equal(multimodal[0].role, 'user')
+  assert.ok(multimodal[0].content[0].text.includes(text), 'The passage and image reach the same turn')
   const images = multimodal[0].content.filter(part => part.type === 'image_url')
   assert.deepEqual(images.map(part => part.image_url.url), ['data:image/png;base64,' + png])
   const first = (await f.messages()).find(message => message.role === 'user')
+  assert.equal(first.discussion.text, text)
   assert.deepEqual((await f.sent(first.id)).sources.map(source => source.id), ['Coast'])
   assert.equal((await f.draft()).items.length, 0)
   await type('Suggest a title.')
   await click('Send')
   await waitFor(() => calls.length === 2 && button('Send'), 'Second message sent')
   assert.ok(calls[1].every(message => !Array.isArray(message.content)))
+  assert.ok(!JSON.stringify(calls[1]).includes(text), 'The next turn omits the passage')
   assert.doesNotMatch(JSON.stringify(calls[1]), /data:image\//)
 })
 

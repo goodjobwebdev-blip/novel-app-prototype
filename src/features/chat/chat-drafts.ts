@@ -1,5 +1,7 @@
+import type { DiscussionPassage } from './discussion-passage'
 // Device-only state. Never write drafts to chat entities, book archives or request history.
 type Draft = {
+  discussion?: DiscussionPassage
   text: string
   revision: string
   start: number
@@ -51,11 +53,21 @@ export function clearDraft(key: string, submittedRevision?: string) {
   store(key)
 }
 
+export function setDraftPassage(key: string, discussion?: DiscussionPassage) {
+  const draft = readDraft(key)
+  if (!discussion && !draft?.text) return clearDraft(key)
+  store(key, {
+    text: '', start: 0, end: 0, scrollTop: 0, ...draft,
+    discussion, revision: crypto.randomUUID(),
+  })
+}
+
 export function writeDraft(key: string, text: string, input: HTMLTextAreaElement | null) {
-  if (!text) return clearDraft(key)
+  const discussion = readDraft(key)?.discussion
+  if (!text && !discussion) return clearDraft(key)
   const field = input?.value === text ? input : null
   store(key, {
-    text, revision: crypto.randomUUID(),
+    text, discussion, revision: crypto.randomUUID(),
     start: field?.selectionStart ?? text.length, end: field?.selectionEnd ?? text.length,
     scrollTop: field?.scrollTop ?? 0,
   })

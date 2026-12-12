@@ -1,3 +1,5 @@
+import type { DiscussionPassage } from './discussion-passage'
+import { PassageQuote } from './DiscussionPicker'
 import ChatFindBar from './ChatFindBar'
 import { useReplyNotes } from './ReplyNotes'
 import ChatSearchResults, { type ChatSearchTarget } from './ChatSearchResults'
@@ -47,7 +49,7 @@ import type { ImageSettings } from '../images/image-generation-types'
 import { SETTINGS_PROFILES_EVENT } from '../settings/settings-profiles'
 import ImageProposalCard from '../images/ImageProposalCard'
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { clearDraft, draftKey, readDraft, rememberDraftPosition, subscribeToDrafts, writeDraft } from './chat-drafts'
+import { clearDraft, draftKey, readDraft, rememberDraftPosition, subscribeToDrafts, writeDraft, setDraftPassage } from './chat-drafts'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import { articleLinkTarget } from '../codex/codex-article-links'
 import remarkGfm from 'remark-gfm'
@@ -156,6 +158,7 @@ type GenerationPhase = 'sending' | 'thinking' | 'using-tools' | 'writing' | 'sto
 const FindQuery = createContext('')
 
 type ChatViewProps = {
+  onOpenDiscussion?: (passage: DiscussionPassage) => void
   onOpenNote?: (noteId: string) => void
   sourceMessageId?: string
   onSourceHandled?: () => void
@@ -219,7 +222,7 @@ function useDraftText(key: string) {
   return useSyncExternalStore(subscribeToDrafts, () => readDraft(key)?.text ?? '', () => '')
 }
 
-export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchTarget, onSearchHandled, visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
+export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSourceHandled, searchTarget, onSearchHandled, visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
   const [chat, setChat] = useState<ChatEntity | null>(null)
   const [messages, setMessages] = useState<ChatMessageEntity[]>([])
   const replyNotes = useReplyNotes(chat, onOpenNote, onToast)
@@ -228,7 +231,10 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
     passages: group.role === 'assistant' && !chat?.character && !chat?.worldId ? answerPassageLinks(group.messages, bookId) : undefined,
   })), [messages, bookId, chat?.character, chat?.worldId])
   const key = draftKey(bookId, chatId)
-  const draft = useDraftText(key)
+  const draftRevision = useSyncExternalStore(subscribeToDrafts, () => readDraft(key)?.revision, () => undefined)
+  const draftData = useMemo(() => readDraft(key), [key, draftRevision])
+  const draft = draftData?.text ?? ''
+  const passage = draftData?.discussion?.bookId === bookId && !chat?.worldId && !chat?.character ? draftData.discussion : undefined
   const attachments = useChatAttachments(bookId, chatId)
   const [bookPicker, setBookPicker] = useState('')
   const references = attachments.draft?.references ?? emptyReferences
@@ -246,6 +252,9 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('arc:chat-drawer-collapsed') === 'true' } catch { return false }
   })
+  useLayoutEffect(() => {
+    if (passage) setCollapsed(false)
+  }, [key, passage?.sceneId, passage?.from, passage?.to])
   function collapse(next: boolean) {
     setCollapsed(next)
     try { localStorage.setItem('arc:chat-drawer-collapsed', String(next)) } catch { /* Keep the choice in this view. */ }
@@ -1211,7 +1220,8 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
       return false
     }
     beginGenerationUi(owner)
-    const submitted = textOverride === undefined ? readDraft(key) : undefined
+    const submitted = textOverride === undefined ? draftData : undefined
+    const discussion = submitted && passage
     const mediaDraft = textOverride === undefined ? attachments.draft : undefined
     let persisted = false
 
@@ -1220,11 +1230,12 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
         preflight: async () => {
           const durableHistory = await listChatMessages(sourceChat.bookId, sourceChat.id)
           assertGenerationOwnerCurrent(owner, sourceChat)
-          const previewHistory: ChatRequestHistoryItem[] = [...durableHistory, { role: 'user', content: text }]
+          const previewHistory: ChatRequestHistoryItem[] = [...durableHistory, { role: 'user', content: text, discussion }]
           if (textOverride === undefined && !mediaDraft) throw new Error(attachments.error || 'Wait for attachments to load before sending.')
           const selection = mediaDraft && prepareAttachments(mediaDraft, explicitlyRequestsImage(text))
           const media = mediaDraft && selection ? { draft: mediaDraft, selection } : undefined
           if (selection?.mode === 'reference' || selection?.mode === 'modify') {
+            if (discussion) throw new Error('Use Discuss to send a passage with images, or remove the passage before generating an image.')
             if (sourceChat.worldId) throw new Error('Image generation requires a book chat.')
             const proposal = attachmentProposal(text, selection, await loadBookImageSettings(sourceChat.bookId))
             return { durableHistory, media, proposal }
@@ -1239,9 +1250,9 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
             owner.controller.abort()
             throw new DOMException('Book changed during send.', 'AbortError')
           }
-          const userMessage = media
-            ? await createChatMessage(sourceChat, 'user', text, proposal ? { imageGenerations: [proposal] } : {}, media)
-            : await createChatMessage(sourceChat, 'user', text)
+          const userMessage = await createChatMessage(sourceChat, 'user', text, {
+            discussion, ...(proposal ? { imageGenerations: [proposal] } : {}),
+          }, media)
           persisted = true
           if (submitted?.text === draft) clearDraft(key, submitted.revision)
           const history = [...durableHistory, userMessage]
@@ -1520,6 +1531,7 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
     return <article className="message user" key={message.id} data-message-id={message.id}>
       {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} onSaveAndRegenerate={message.imageGenerations?.length ? undefined : () => { void saveEdit(message, true) }} /> : <>
         <div className="bubble chat-markdown-bubble">
+          {message.discussion?.bookId === bookId && <PassageQuote passage={message.discussion} onOpen={onOpenDiscussion} />}
           {message.hasChatAttachments && <MessageAttachments message={message} onAttach={attachFromChat} />}
           <MarkdownMessage onArticleLink={onOpenArticle} content={message.content} />
           {message.imageGenerations?.map(proposal => <ImageProposalCard key={proposal.id} message={message} proposal={proposal} onAttach={attachFromChat} />)}
@@ -1657,6 +1669,7 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
       attachments={<ChatAttachmentPicker key={key} bookId={bookId} items={attachments.items} disabled={!attachments.draft || generating}
         onAdd={attachments.add} onBookReferences={chat.character ? undefined : () => setBookPicker(key)} />}
       input={<>
+        {passage && <PassageQuote passage={passage} onRemove={() => setDraftPassage(key)} />}
         {attachments.error && <small role="alert">{attachments.error}</small>}
         {referenceCount(references) > 0 && <Button disabled={generating} onClick={() => setBookPicker(key)}>Book references ({referenceCount(references)})</Button>}
         <ChatAttachmentStrip key={key} items={attachments.items} disabled={generating} onChange={items => attachments.change({ items })} />

@@ -1,3 +1,4 @@
+import type { DiscussionPassage } from './discussion-passage'
 import type { CharacterBoundary } from './character-chat'
 import { loreTypesForTools, type LoreType } from '../codex/lore-types'
 import { chatSkillParts, type CapturedChatSkill } from './chat-skills'
@@ -45,6 +46,7 @@ export const CHAT_WORLD_WORKSPACE_INSTRUCTIONS = `# World workspace tools
 Work only with the current World's canonical Codex articles and World Notes. Linked Books do not grant access to their manuscripts, scenes, private lore, metadata, or Notes. Search and read available entities before preparing changes. Use stable article IDs, not titles, for targets and Markdown links of the form [Article title](arc-codex:ARTICLE_ID). Mutating tools prepare review proposals only; no creation, append, replacement, or deletion happens until the user explicitly approves its card. Read the latest target and pass its updatedAt as expected_updated_at for document changes. Prefer localized edits; whole-document replacement requires the user's preview and approval. Scene, Outline, story-position, and Book metadata operations are unavailable in this workspace.`
 
 export type ChatRequestHistoryItem = {
+  discussion?: DiscussionPassage
   hasChatAttachments?: boolean
   id?: string
   characterBoundary?: CharacterBoundary
@@ -147,6 +149,12 @@ export function assembleChatGenerationRequest(input: {
   const historyParts = input.history.flatMap((message, index) => {
     const id = message.id || `chat-history-${index + 1}`
     const executions = message.role === 'assistant' ? message.toolExecutions ?? [] : []
+    // Attach only to this turn. A later question should not resubmit the manuscript.
+    const quote = index === latestUserIndex && !input.restrictedInstructions && input.scope !== 'world' ? message.discussion : undefined
+    const location = quote && [quote.chapterTitle, quote.sceneTitle].filter(Boolean).join(' / ')
+    const content = quote
+      ? ['Selected manuscript passage (' + location + '):', projectProse(quote.text).text.split('\n').map(line => '> ' + line).join('\n'), '', message.content].join('\n')
+      : message.content
     const proposalState = chatProposalHistoryState(message)
     return [normalizeRuntimeMessagePart({
       id,
@@ -156,7 +164,7 @@ export function assembleChatGenerationRequest(input: {
       ownership: index === latestUserIndex ? 'current-turn' : 'conversation',
       message: {
         role: message.role,
-        content: message.content || (executions.length ? null : ''),
+        content: content || (executions.length ? null : ''),
         ...(message.role === 'assistant' && message.thoughts ? { reasoning_content: message.thoughts } : {}),
         ...(executions.length ? { tool_calls: executions.map(execution => ({
           id: execution.callId, type: 'function' as const,
@@ -191,7 +199,7 @@ export function assembleChatGenerationRequest(input: {
       ...(input.restrictedInstructions ? [normalizeAppManagedPart({ id: 'character-boundary', role: 'system', sourceKind: 'app-managed', sourceId: 'character-boundary', name: 'Character context boundary', ownership: 'app-managed', content: input.restrictedInstructions })] : []),
       ...(input.restrictedInstructions && input.mediaSettings ? [normalizeAppManagedPart({ id: 'character-media-models', role: 'system', sourceKind: 'app-managed', name: 'Available media models', ownership: 'app-managed', content: imageModelInstructions(input.mediaSettings) })] : []),
       ...chatSkillParts(input.restrictedInstructions ? [] : input.skills),
-      ...(!input.restrictedInstructions && input.context.sceneBeats?.length ? [normalizeAppManagedPart({ id: 'scene-planning-beats', role: 'system', sourceKind: 'app-managed', sourceId: input.context.currentSceneId, name: 'Scene planning beats', ownership: 'app-managed', content: `Planning only, distinct from manuscript facts. Use propose_scene_beat to suggest changes; approval is required.\n${JSON.stringify(input.context.sceneBeats)}` })] : []),
+      ...(!input.history[latestUserIndex]?.discussion && !input.restrictedInstructions && input.context.sceneBeats?.length ? [normalizeAppManagedPart({ id: 'scene-planning-beats', role: 'system', sourceKind: 'app-managed', sourceId: input.context.currentSceneId, name: 'Scene planning beats', ownership: 'app-managed', content: `Planning only, distinct from manuscript facts. Use propose_scene_beat to suggest changes; approval is required.\n${JSON.stringify(input.context.sceneBeats)}` })] : []),
       ...historyParts,
     ],
     structuredParts: [normalizeStructuredTools(loreTypesForTools(input.tools ?? CHAT_TOOL_DEFINITIONS, input.loreTypes) as unknown as Array<Record<string, unknown>>)],

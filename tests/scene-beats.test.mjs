@@ -69,6 +69,9 @@ test('beat requests include only the active instruction once, and Chat planning 
   const context = await buildContextValues({ bookId: f.book.id, type: 'chat', currentSceneId: scene.id, profile: db.defaultGenerationContextProfile })
   const chat = assembleChatGenerationRequest({ composition: defaultChatPromptComposition, book: bookValues, context, history: [] })
   assert.ok(chat.providerMessages.some((message) => message.content.includes('Planning only') && message.content.includes('OTHER_BEAT')))
+  const discussion = assembleChatGenerationRequest({ composition: defaultChatPromptComposition, book: bookValues, context,
+    history: [{ role: 'user', content: 'Comments?', discussion: { text: 'Old passage.', sceneTitle: scene.title } }] })
+  assert.doesNotMatch(JSON.stringify(discussion.providerMessages), /CURRENT_BEAT|OTHER_BEAT|arc:passage/)
   const proposed = await executeChatManagementTool(f.book.id, call('propose_scene_beat', { entity_id: scene.id, text: 'PROPOSED_BEAT' }))
   assert.equal((await db.getEntity(scene.id)).content, source)
   await db.applyChatManagementChange(f.book.id, scene.id, proposed.entityAction.operation)

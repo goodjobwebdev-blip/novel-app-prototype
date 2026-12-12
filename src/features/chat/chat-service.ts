@@ -1,3 +1,4 @@
+import type { DiscussionPassage } from './discussion-passage'
 import { commitAttachments, copySentAttachments, type AttachmentDraft, type SentAttachments } from '../images/chat-attachments'
 import { forgetConversation } from './chat-activity'
 import { clearChatRecovery } from './chat-recovery'
@@ -138,6 +139,7 @@ export type ChatDocumentEditProposal = ProposalDraft & {
 }
 export type ChatMessageEntity = ArcEntity & {
   type: 'chatMessage'
+  discussion?: DiscussionPassage
   bookId: string
   parentId: string
   order: number
@@ -417,7 +419,7 @@ function withPreview(current: ChatEntity, content: string, autoTitle?: string): 
   }
 }
 
-export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: Pick<ChatMessageEntity, 'thoughts' | 'status' | 'generationError' | 'responseId' | 'toolActivity' | 'toolExecutions' | 'roundNumber' | 'continuation' | 'continuedAt' | 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms' | 'characterBoundary'> = {},
+export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: Pick<ChatMessageEntity, 'discussion' | 'thoughts' | 'status' | 'generationError' | 'responseId' | 'toolActivity' | 'toolExecutions' | 'roundNumber' | 'continuation' | 'continuedAt' | 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms' | 'characterBoundary'> = {},
   attachments?: { draft: AttachmentDraft; selection: SentAttachments },
 ): Promise<ChatMessageEntity> {
   const now = Date.now()
@@ -430,6 +432,8 @@ export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntit
     order: 0,
     role,
     content,
+    ...(role === 'user' && extra.discussion && !chat.worldId && !chat.character && extra.discussion.bookId === chat.bookId
+      ? { discussion: structuredClone(extra.discussion) } : {}),
     ...(attachments ? { hasChatAttachments: true } : {}),
     thoughts: extra.thoughts,
     status: extra.status ?? 'complete',
