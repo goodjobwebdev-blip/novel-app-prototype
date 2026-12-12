@@ -242,7 +242,7 @@ async function apply(db: any, data: WorldArchiveData) {
   // Use the same collision-safe, retry-idempotent profile installer as Book import.
   data = { ...data, entities: data.entities.map(entity => {
     if (entity.type !== 'settings' || !['profiles-book', 'profiles-world'].includes(String(entity.settingsType))) return entity
-    const value = importSettingsProfiles(entity.definitions as SettingsProfile[], entity.value as BookProfileSelections)
+    const value = importSettingsProfiles(entity.definitions as SettingsProfile[], entity.value as BookProfileSelections, Dexie.currentTransaction!.idbtrans)
     const { definitions: _portable, ...local } = entity
     return { ...local, settingsType: 'profiles-world', worldId, value }
   }) }

@@ -158,9 +158,23 @@ export function notifySettingsProfilesChanged(bookId: string) {
     // Cross-window notification is best-effort; the IndexedDB save already committed.
   }
 }
-function writeLibrary(library: SettingsProfileLibrary): SettingsProfileLibrary {
+function writeLibrary(library: SettingsProfileLibrary, transaction?: IDBTransaction): SettingsProfileLibrary {
   const clean = validateLibrary(library)
-  storeLibrary(JSON.stringify(clean))
+  const serialized = JSON.stringify(clean)
+  const previous = transaction ? readStoredLibrary() : null
+  storeLibrary(serialized)
+  // Archive definitions live outside IndexedDB. A rejected request or a late
+  // commit failure must not accumulate a new set of clones on every retry.
+  // Leave the entire library alone if a writer has edited it in the meantime.
+  if (transaction && previous !== null) {
+    transaction.addEventListener('abort', () => {
+      try {
+        if (readStoredLibrary() !== serialized) return
+        storeLibrary(previous)
+        emit()
+      } catch { /* If storage became inaccessible, preserve the installed copies. */ }
+    }, { once: true })
+  }
   emit()
   return clean
 }
@@ -355,14 +369,14 @@ export function settingsProfilesForSelections(selections: BookProfileSelections,
  * Reuse byte-equal prior conflict clones, so repeated sync replacement is idempotent.
  * Ordinary archive copies already remap IDs and therefore still create independent profiles.
  */
-export function importSettingsProfiles(profiles: SettingsProfile[], selections: BookProfileSelections): BookProfileSelections {
-  return importSettingsProfilesReceipt(profiles, selections).selections
+export function importSettingsProfiles(profiles: SettingsProfile[], selections: BookProfileSelections, transaction?: IDBTransaction): BookProfileSelections {
+  return importSettingsProfilesReceipt(profiles, selections, transaction).selections
 }
 
 /** A receipt captures the exact definitions installed by this import, before
  * notifications or another tab can edit the shared library. Sync baselines
  * must use this snapshot rather than rereading mutable profiles after an await. */
-export function importSettingsProfilesReceipt(profiles: SettingsProfile[], selections: BookProfileSelections): { selections: BookProfileSelections; definitions: SettingsProfile[] } {
+export function importSettingsProfilesReceipt(profiles: SettingsProfile[], selections: BookProfileSelections, transaction?: IDBTransaction): { selections: BookProfileSelections; definitions: SettingsProfile[] } {
   const library = loadSettingsProfiles(), clean = profiles.map(sanitizeSettingsProfile), ids = new Map<string, string>()
   if (new Set(clean.map(profile => profile.id)).size !== clean.length) throw new Error('Imported profile IDs are not unique.')
   const selectId = (profile: SettingsProfile): string => {
@@ -388,6 +402,6 @@ export function importSettingsProfilesReceipt(profiles: SettingsProfile[], selec
   const result = Object.fromEntries(BOOK_PROFILE_KINDS.map(kind => [kind, ids.get(selections[kind])])) as BookProfileSelections
   validateBookProfileSelections(result, next)
   const receipt = { selections: result, definitions: settingsProfilesForSelections(result, next) }
-  if (next.profiles.length !== library.profiles.length) writeLibrary(next)
+  if (next.profiles.length !== library.profiles.length) writeLibrary(next, transaction)
   return receipt
 }
