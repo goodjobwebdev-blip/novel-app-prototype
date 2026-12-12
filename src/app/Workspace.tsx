@@ -209,7 +209,9 @@ import { buildSummarySource, getSummaryStateMap, summaryStatesForEntities, type 
 import { buildCodexMentionIndex, type CodexMentionEntry, type CodexMentionTerm } from '../features/codex/codex-trigger-service'
 import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleEntity, type AutotitleRequest, type AutotitleTargetType } from '../features/writing/autotitle-service'
 import { dismissTtsState, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
-import { cancelSttSession, dismissSttState, getSttState, normalizeTranscriptForInsertion, startSttSession, stopSttSession, subscribeSttState, type SttState } from '../features/speech/stt-service'
+import { useVoiceMemo } from '../features/voice-memos/useVoiceMemo'
+import { useArcPress } from '../features/writing/useArcPress'
+import { cancelSttSession, dismissSttState, retryMemoTranscription, getSttState, normalizeTranscriptForInsertion, startSttSession, stopSttSession, subscribeSttState, type SttState } from '../features/speech/stt-service'
 import { ChatSidebar, ChatView, type ChatSidebarSearch } from '../features/chat/ChatFeature'
 import type { ChatSearchTarget } from '../features/chat/ChatSearchResults'
 import { ChatResponseToast, ChatWorkspaceButton } from '../features/chat/ChatActivity'
@@ -458,6 +460,16 @@ export default function Workspace() {
   const saveWarning = saveState === 'error' || syncStatus.state === 'conflict' || syncStatus.state === 'error'
   const autocompleteWriting = resolveSceneWriting(currentBook ? toBookPromptValues(currentBook, seriesList) : {}, sceneWritingValues(activeDocument))
   const editorBusy = generationActive || generationPreflight || Boolean(quickTool || beatRewrite || blockEditRequest || characterSetupEntry) || dictating
+  const speechBusy = dictating || Boolean(sttState.canRetry)
+  const memo = useVoiceMemo({
+    bookId: currentBook?.type === 'book' && (screen === 'editor' || screen === 'chat') ? currentBook.id : undefined,
+    starting: startingDictation, getSettings: currentSpeechSettings, report: showToast,
+    onSaved: note => {
+      setNotes(items => [note, ...items.filter(item => item.id !== note.id)])
+      scheduleAutomaticSync()
+    },
+    onOpen: id => { void loadDocument(id) },
+  })
   const placeholders = usePlaceholders({
     book: currentBook?.type === 'book' ? currentBook : null,
     scene: manuscriptId && activeDocument?.type === 'scene' ? activeDocument : null,
@@ -2757,7 +2769,7 @@ export default function Workspace() {
     autocomplete.cancel()
     const documentId = activeDocumentIdRef.current
     const editor = editorRef.current
-    if (startingDictation.current || !currentBook || !documentId || !editor || activeDocument?.type === 'summary' || activeCodexArchived) return
+    if (speechBusy || startingDictation.current || !currentBook || !documentId || !editor || activeDocument?.type === 'summary' || activeCodexArchived) return
     const sessionId = editor.beginDictation()
     if (!sessionId) { showToast('The editor is busy and cannot start dictation right now.'); return }
     startingDictation.current = true
@@ -2781,7 +2793,7 @@ export default function Workspace() {
     autocomplete.cancel()
     const input = target?.element ?? promptRef.current
     const documentId = activeDocumentIdRef.current
-    if (startingDictation.current || !documentId || !activeDocument || activeDocument.type === 'summary' || generationActive) return false
+    if (speechBusy || startingDictation.current || !documentId || !activeDocument || activeDocument.type === 'summary' || generationActive) return false
     if (!target) promptRef.current?.focus()
     const isLore = activeDocument.type === 'codexEntry'
     const base = target?.value ?? (isLore ? lorePrompt : arcPrompt)
@@ -2835,7 +2847,7 @@ export default function Workspace() {
     readOnly={sttState.target === 'instruction' && dictating}
     aria-label="generation prompt" dialogTitle="Edit generation prompt" placeholder={sceneArc ? 'Arc instructions' : undefined}
     onDictate={dictateInstruction} dictationStatus={sttState.target === 'instruction' ? sttState.status : 'idle'}
-    dictationError={sttState.target === 'instruction' ? sttState.error : undefined} dictationDisabled={generationActive}
+    dictationError={sttState.target === 'instruction' ? sttState.error : undefined} dictationDisabled={generationActive || (speechBusy && sttState.target === 'memo')}
     onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />
   const generationControls = <GenerateControl focusMode={focus.active ? focusMode : undefined} sceneArc={sceneArc} hasDetails={Boolean(generationDetails)}
     autocompleteReady={Boolean(autocomplete.suggestion)} onAcceptAutocomplete={autocomplete.accept} onCancelAutocomplete={autocomplete.cancel}
@@ -2844,6 +2856,7 @@ export default function Workspace() {
     onInsertPlaceholder={manuscriptId && !editorBusy && !placeholders.busy ? () => placeholders.open() : undefined}
     isGenerating={generationActive} phase={generationPhase} elapsedSeconds={generationElapsedSeconds} sttState={sttState}
     canUndo={editorHistory.canUndo} canRedo={editorHistory.canRedo} onOpenDetails={() => setGenerationDetailsOpen(true)}
+    onVoiceMemo={sceneArc ? memo.start : undefined} speechBusy={speechBusy}
     onGenerate={generate} onStop={stopGeneration} onMicro={() => { void dictateEditor() }}
     onMicro2={() => { void dictateInstruction() }} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()}
     onRegenerate={regenerate} onReadAloud={() => { void readCurrentDocument() }}
@@ -2977,6 +2990,7 @@ export default function Workspace() {
       {workspaceToast}
       <TtsStatusBar />
       <SttStatusBar />
+      {memo.confirmation}
 
       {articleIssue && articleIssue.documentId === activeDocument?.id && <section role="alert" aria-label={articleIssue.kind === 'access' ? 'Article access lost' : activeDocument.type === 'codexEntry' ? 'Article save conflict' : 'Document save conflict'}>
         <strong>{articleIssue.kind === 'access' ? 'This article is no longer available in this workspace.' : activeDocument.type === 'codexEntry' ? 'This article was changed by another editor.' : 'This document was changed by another editor.'}</strong>
@@ -3097,7 +3111,7 @@ export default function Workspace() {
           rightTab === 'outline' ? <Outline onPlaceholder={(scene, item) => {
             void loadDocument(scene.id, true, undefined, { scene, item }).catch(() => showToast('Could not open this placeholder.'))
           }} onPlan={screen === 'editor' ? () => { void openBookPlan() } : undefined} book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId) => { void addOutlineEntity(type, parentId) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onPlaceScene={placeOutlineScene} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
-          rightTab === 'notes' ? <Notes onPreview={screen === 'editor' ? previewReference : undefined} notes={notes} activeId={activeDocument?.type === 'note' ? activeDocument.id : null} onCreate={() => { void addNote() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readNote(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> :
+          rightTab === 'notes' ? <Notes onVoiceMemo={memo.start} speechBusy={speechBusy} onPreview={screen === 'editor' ? previewReference : undefined} notes={notes} activeId={activeDocument?.type === 'note' ? activeDocument.id : null} onCreate={() => { void addNote() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readNote(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> :
           rightTab === 'codex' ? <CodexDashboard onPreview={screen === 'editor' ? previewReference : undefined} ownerKind={isWorldWorkspace ? 'world' : 'book'} key={currentBook?.id} management={<LoreTypesManager key={currentBook?.id} bookId={currentBook?.id ?? ''} />} dependencies={codexDependencies} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} bookId={currentBook?.id ?? ''} entries={codexEntries} activeId={activeDocument?.type === 'codexEntry' ? activeDocument.id : null} summaryStates={summaryStates} onCreate={() => { void addCodexEntry() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onArchive={(entity) => { void archiveCodex(entity) }} onRestore={(entity) => { void restoreCodex(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> : <ChatSidebar initialSearch={chatSearch} onSearchChange={setChatSearch}
             onOpenMessage={target => { void openChat(target.chatId, undefined, false, target) }} ownerKind={isWorldWorkspace ? 'world' : 'book'} currentSceneId={activeSceneId || undefined} bookId={currentBook?.id ?? ''} activeChatId={screen === 'chat' ? activeChatId : ''} onBeforeCreate={saveSidebarContext} onOpen={openChat} />}</div>
       </aside>}
@@ -3155,23 +3169,26 @@ function SttStatusBar() {
     return () => window.clearInterval(timer)
   }, [stt.status, stt.startedAt])
   if (stt.status === 'idle' || stt.presentation === 'expanded') return null
+  const memo = stt.target === 'memo'
+  if (memo && (stt.status === 'completed' || stt.status === 'cancelled')) return null
   const label = stt.status === 'requesting-permission' ? 'Requesting microphone permission'
     : stt.status === 'recording' ? `Recording · ${formatGenerationTime(elapsed)}`
     : stt.status === 'recording-live' ? `Recording live · ${formatGenerationTime(elapsed)}`
     : stt.status === 'stopping' ? 'Stopping recording'
     : stt.status === 'transcribing' ? 'Transcribing…'
-    : stt.status === 'finalizing' ? 'Finalizing…'
+    : stt.status === 'finalizing' ? memo ? 'Saving…' : 'Finalizing…'
     : stt.status === 'completed' ? 'Dictation inserted'
     : stt.status === 'cancelled' ? 'Dictation cancelled'
     : 'Dictation failed'
   const active = ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(stt.status)
-  return <section className={`tts-status stt-status ${stt.status}`} role={stt.status === 'failed' ? 'alert' : 'status'} aria-live="polite">
+  return <section className={`tts-status stt-status ${stt.status}`} data-voice-memo={memo || undefined} role={stt.status === 'failed' ? 'alert' : 'status'} aria-live="polite">
     <Mic aria-hidden="true" />
-    <div className="tts-status-copy"><strong>{stt.label || 'Dictation'}</strong><small>{stt.error || `${label}${stt.provider ? ` · ${stt.provider === 'openai' ? 'OpenAI' : 'NanoGPT'} · ${stt.model}` : ''}`}</small></div>
+    <div className="tts-status-copy"><strong>{stt.label || 'Dictation'}</strong><small>{stt.error || `${label}${!memo && stt.provider ? ` · ${stt.provider === 'openai' ? 'OpenAI' : 'NanoGPT'} · ${stt.model}` : ''}`}</small></div>
     <div className="tts-status-actions">
-      {(stt.status === 'recording' || stt.status === 'recording-live') && <IconButton type="button" onClick={stopSttSession} aria-label="Stop dictation"><Square aria-hidden="true" fill="currentColor" /></IconButton>}
-      {active && <IconButton type="button" onClick={cancelSttSession} aria-label="Cancel dictation"><X aria-hidden="true" /></IconButton>}
-      {!active && <IconButton type="button" onClick={dismissSttState} aria-label="Dismiss dictation status"><X aria-hidden="true" /></IconButton>}
+      {stt.canRetry && <Button size="small" aria-label="Retry transcription" onClick={() => { void retryMemoTranscription() }}>Retry</Button>}
+      {(stt.status === 'recording' || stt.status === 'recording-live') && <IconButton type="button" onClick={stopSttSession} aria-label={memo ? 'Stop voice memo' : 'Stop dictation'}><Square aria-hidden="true" fill="currentColor" /></IconButton>}
+      {(active || stt.canRetry) && !(memo && stt.status === 'finalizing') && <IconButton type="button" onClick={cancelSttSession} aria-label={memo ? 'Cancel voice memo' : 'Cancel dictation'}><X aria-hidden="true" /></IconButton>}
+      {!active && !stt.canRetry && <IconButton type="button" onClick={dismissSttState} aria-label={memo ? 'Dismiss voice memo status' : 'Dismiss dictation status'}><X aria-hidden="true" /></IconButton>}
     </div>
   </section>
 }
@@ -3228,7 +3245,7 @@ function inlineDictationActive(sttState: SttState) {
   return sttState.presentation !== 'expanded' && (sttState.target === 'editor' || sttState.target === 'instruction') && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
 }
 
-function GenerateControl({ onInsertPlaceholder, focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, sceneArc, hasDetails, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
+function GenerateControl({ onVoiceMemo, speechBusy, onInsertPlaceholder, focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, sceneArc, hasDetails, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro: dictate, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
   focusMode?: FocusModeSettings
   autocompleteReady?: boolean
   onAcceptAutocomplete?: () => boolean
@@ -3248,6 +3265,8 @@ function GenerateControl({ onInsertPlaceholder, focusMode, autocompleteReady = f
   onOpenDetails: () => void
   onGenerate: () => void
   onStop: () => void
+  onVoiceMemo?: () => void
+  speechBusy: boolean
   onMicro: () => void
   onMicro2: () => void
   onUndo: () => void
@@ -3261,13 +3280,15 @@ function GenerateControl({ onInsertPlaceholder, focusMode, autocompleteReady = f
   const sttActive = inlineDictationActive(sttState)
   const sttRecording = sttActive && ['recording', 'recording-live'].includes(sttState.status)
   const sttPermissionPending = sttActive && sttState.status === 'requesting-permission'
+  const { onClick: onMicro, ...holdGesture } = useArcPress(dictate, () => onVoiceMemo?.())
   const generationActions = [
+    ...(onVoiceMemo ? [{ id: 'memo', label: 'Voice memo', icon: <Mic aria-hidden="true" />, onSelect: onVoiceMemo, disabled: speechBusy }] : []),
     ...(onInsertPlaceholder ? [{ id: 'placeholder', label: 'Insert placeholder', icon: <Brackets aria-hidden="true" />, movesFocus: true, onSelect: onInsertPlaceholder }] : []),
     ...(sceneArc && hasDetails ? [{ id: 'details', label: 'Generation details', icon: <FileText aria-hidden="true" />, onSelect: onOpenDetails }] : []),
     ...(onInsertImage ? [{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: onInsertImage }] : []),
     ...(onToggleDrawer ? [{ id: 'drawer', label: drawerCollapsed ? 'Show instruction drawer' : 'Hide instruction drawer', icon: <ChevronDown aria-hidden="true" />, onSelect: onToggleDrawer }] : []),
-    { id: 'instruction', label: 'Dictate instruction', icon: <Mic aria-hidden="true" />, onSelect: onMicro2 },
-    { id: 'editor', label: 'Dictate editor', icon: <Mic aria-hidden="true" />, onSelect: onMicro },
+    { id: 'instruction', label: 'Dictate instruction', icon: <Mic aria-hidden="true" />, onSelect: onMicro2, disabled: speechBusy },
+    { id: 'editor', label: 'Dictate editor', icon: <Mic aria-hidden="true" />, onSelect: dictate, disabled: speechBusy },
     { id: 'regenerate', label: 'Regenerate', icon: <RefreshCw aria-hidden="true" />, onSelect: onRegenerate },
     { id: 'read', label: readAloudTitle || 'Read aloud', icon: <Volume2 aria-hidden="true" />, onSelect: onReadAloud, disabled: readAloudDisabled },
     { id: 'undo', label: 'Undo', icon: <Undo2 aria-hidden="true" />, onSelect: onUndo, disabled: !canUndo },
@@ -3317,7 +3338,9 @@ function GenerateControl({ onInsertPlaceholder, focusMode, autocompleteReady = f
   const hideGenerate = Boolean(focusMode && !focusMode.keepGenerate)
   if (drawerCollapsed || sceneArc) return <div className="generate-control-shell collapsed-generate-control" inert={hideGenerate}>
     {autocompleteAction}
-    <IconButton className="collapsed-dictation-button" inert={Boolean(focusMode)} type="button" onClick={onMicro} aria-label="Dictate into editor" title="Dictate into editor"><Mic aria-hidden="true" /></IconButton>
+    <IconButton className="collapsed-dictation-button" inert={Boolean(focusMode)} type="button" disabled={speechBusy}
+      {...(onVoiceMemo ? holdGesture : {})} onMouseDown={event => event.preventDefault()} onClick={onMicro}
+      aria-label="Dictate into editor" title={onVoiceMemo ? 'Dictate into editor · Hold for voice memo' : 'Dictate into editor'}><Mic aria-hidden="true" /></IconButton>
     <GenerationActions label="Generate" primaryOnly={Boolean(focusMode)} onGenerate={onGenerate} actions={generationActions} />
   </div>
 
@@ -3873,9 +3896,11 @@ function NoteActionsMenu({ note, onPreview, onAutotitle, onRead, onRename, onDel
   return <ActionMenu title={note.title} open={open} onToggle={() => setOpen(value => !value)} onClose={() => setOpen(false)} actions={actions} />
 }
 
-function Notes({ notes, activeId, onCreate, onOpen, onPreview, onAutotitle, onRead, onRename, onDelete }: {
+function Notes({ notes, activeId, onVoiceMemo, speechBusy, onCreate, onOpen, onPreview, onAutotitle, onRead, onRename, onDelete }: {
   notes: NoteEntity[]
   activeId: string | null
+  onVoiceMemo?: () => void
+  speechBusy: boolean
   onCreate: () => void
   onOpen: (id: string) => void
   onPreview?: (note: NoteEntity) => void
@@ -3887,7 +3912,10 @@ function Notes({ notes, activeId, onCreate, onOpen, onPreview, onAutotitle, onRe
   const [query, setQuery] = useState('')
   const normalizedQuery = query.trim().toLowerCase()
   const visible = notes.filter((note) => !normalizedQuery || `${note.title} ${note.content}`.toLowerCase().includes(normalizedQuery))
-  return <section className="notes-panel"><PanelHeader eyebrow="Reference" title="Notes" actions={<Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={onCreate}>New</Button>} /><Input className="notes-search" type="search" leadingIcon={<Search aria-hidden="true" />} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search notes" aria-label="Search notes" />{visible.length ? visible.map((note) => <ResourceListRow key={note.id} selected={activeId === note.id} title={note.title} meta={formatEdited(note.updatedAt)} onOpen={() => onOpen(note.id)} actions={<NoteActionsMenu note={note} onPreview={onPreview} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onDelete={onDelete} />} />) : <p className="content-empty">{query ? 'No matching notes.' : 'No notes yet.'}</p>}</section>
+  return <section className="notes-panel"><PanelHeader eyebrow="Reference" title="Notes" actions={<>
+    {onVoiceMemo && <IconButton aria-label="Record voice memo" disabled={speechBusy} onClick={onVoiceMemo}><Mic /></IconButton>}
+    <Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={onCreate}>New</Button>
+  </>} /><Input className="notes-search" type="search" leadingIcon={<Search aria-hidden="true" />} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search notes" aria-label="Search notes" />{visible.length ? visible.map((note) => <ResourceListRow key={note.id} selected={activeId === note.id} title={note.title} meta={formatEdited(note.updatedAt)} onOpen={() => onOpen(note.id)} actions={<NoteActionsMenu note={note} onPreview={onPreview} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onDelete={onDelete} />} />) : <p className="content-empty">{query ? 'No matching notes.' : 'No notes yet.'}</p>}</section>
 }
 
 

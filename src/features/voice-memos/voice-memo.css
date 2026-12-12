@@ -1,0 +1,17 @@
+.stt-status[data-voice-memo] {
+  bottom: calc(var(--arc-keyboard, 0px) + max(10px, env(safe-area-inset-bottom)));
+}
+
+.stt-status[data-voice-memo] .tts-status-copy small {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.stt-status[data-voice-memo] .tts-status-actions .arc-button {
+  --icon-button-size: 44px;
+  min-height: 44px;
+}
+
+.stt-status[data-voice-memo].recording .tts-status-actions svg {
+  animation: none;
+}
