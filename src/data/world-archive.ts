@@ -6,6 +6,7 @@ import { assertImageFile, checkStorageHeadroom } from '../features/images/illust
 import { deleteWorld, setBookWorld, entityAvailableInBook } from '../features/worlds/world-service'
 import { archiveContentHash } from '../features/sync/sync-hash'
 import { ensureLoreTypesWithDb } from '../features/codex/lore-types'
+import { validateArchiveChats } from './archive-chat.ts'
 import { BOOK_PROFILE_KINDS, importSettingsProfiles, sanitizeProfileSettings, sanitizeSettingsProfile, settingsProfilesForSelections, withProfileReferenceLock, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
 /** Same binary transport envelope as Book; a distinct canonical manifest contract. */
@@ -93,6 +94,7 @@ export function validateWorldArchive(data: WorldArchiveData): void {
   const byId = new Map(data.entities.map(entity => [entity.id, entity]))
   const world = byId.get(data.worldId)
   valid(world?.type === 'world' && typeof world.title === 'string' && !world.bookId && !world.parentId && !world.worldId)
+  validateArchiveChats(byId, world)
   for (const entity of data.entities) {
     valid(Number.isFinite(entity.createdAt) && Number.isFinite(entity.updatedAt))
     if (entity.id === data.worldId) continue
