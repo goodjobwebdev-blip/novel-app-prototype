@@ -4,7 +4,7 @@ import type { CodexCheckpoint, TimelineSummary } from '../features/codex/codex-t
 import { ensureLoreTypesWithDb, resolveLoreType, type LoreType } from '../features/codex/lore-types.ts'
 import { buildSummarySource } from '../features/writing/summary-service.ts'
 import { isPlannerCharacter } from '../features/book-plan/plan-character.ts'
-import { portableWorldBookSnapshot } from './book-archive.ts'
+import { portableWorldBookSnapshot, referencedBookAssets } from './book-archive.ts'
 import { codexTriggerConflicts, entityAvailableInBook, entityAvailableInOwner } from '../features/worlds/world-service.ts'
 import { documentBlocks, encodeDocumentBlock } from '../features/editor/document-projection.ts'
 import { PROSE_PROJECTION_VERSION } from '../features/editor/document-projection.ts'
@@ -1914,11 +1914,11 @@ export async function readBookArchive(bookId: string): Promise<BookArchiveData> 
     const series = book.seriesId ? await db.table('entities').get(book.seriesId) : undefined
     const ids = [bookId, ...entries.map((entry) => entry.id)]
     const snapshots = await db.table('snapshots').where('entityId').anyOf(ids).toArray() as DocumentSnapshot[]
-    const referencedAssets = new Set([...entries, ...snapshots, ...entries.flatMap(entry => Array.isArray(entry.checkpoints) ? entry.checkpoints : [])].flatMap(entry => documentBlocks(entry.content ?? '').flatMap(item => item.block.assetId ? [item.block.assetId] : [])))
+    const referencedAssets = referencedBookAssets(entries, snapshots)
     const galleryImages = (await db.table('galleryImages').where('bookId').anyOf(book.worldId ? [bookId, book.worldId] : [bookId]).toArray() as GalleryImage[]).filter(asset => (asset.bookId === bookId && asset.kept) || referencedAssets.has(asset.id)).map(asset => ({ ...asset, kept: true, sourceIds: [] }))
     if ([...referencedAssets].some(id => !galleryImages.some(asset => asset.id === id))) throw new Error('This book snapshot references unavailable media. Restore it before backing up.')
     const keptIds = new Set(galleryImages.map((a) => a.id))
-    const imageJobs = (await db.table('imageJobs').where('bookId').equals(bookId).toArray() as ImageJob[]).filter((j) => j.status === 'completed' && j.assetId && keptIds.has(j.assetId)).map(({ providerJobId: _p, owner: _o, heartbeat: _h, sources: _sources, localConnectionFingerprint: _identity, ...j }: ImageJob & { localConnectionFingerprint?: string }) => j)
+    const imageJobs = (await db.table('imageJobs').where('bookId').equals(bookId).toArray() as ImageJob[]).filter((j) => j.status === 'completed' && j.decision === 'kept' && j.assetId && keptIds.has(j.assetId)).map(({ providerJobId: _p, owner: _o, heartbeat: _h, sources: _sources, localConnectionFingerprint: _identity, ...j }: ImageJob & { localConnectionFingerprint?: string }) => j)
     return portableWorldBookSnapshot({
       galleryImages, imageJobs, settingsProfiles,
       entities: [{ ...book, loreTypes: loreTypes.map(type => ({ ...type, ownerId: bookId })) }, ...entries.filter(entry => !(entry.type === 'settings' && entry.settingsType === 'ai')).map(entity => entity.settingsType === 'profiles-book' ? { ...entity, definitions: settingsProfiles } : entity), ...(series ? [series] : [])],

@@ -1,9 +1,8 @@
 import type { BookArchiveData, BookEntity, DocumentSnapshot, ArcEntity } from '../../data/persistence'
 import Dexie from 'dexie'
 import { database, listEntitiesByBook, listCodexDependencies, readBookArchive } from '../../data/persistence'
-import { encodeBookArchive, portableWorldBookSnapshot } from '../../data/book-archive'
+import { encodeBookArchive, portableWorldBookSnapshot, referencedBookAssets } from '../../data/book-archive'
 import { storedLoreTypes } from '../codex/lore-types'
-import { documentBlocks } from '../editor/document-projection'
 import { importSettingsProfilesReceipt, notifySettingsProfilesChanged, sanitizeSettingsProfile, settingsProfilesForSelections, type SettingsProfile, type BookProfileSelections } from '../settings/settings-profiles'
 import type { GalleryImage, ImageJob } from '../images/image-generation-types'
 import { archiveContentHash } from './sync-hash'
@@ -170,14 +169,13 @@ async function currentArchive(db: any, book: BookEntity, installedDefinitions?: 
   const ownTypes = storedLoreTypes(book), inheritedTypes = world ? storedLoreTypes(world) : []
   const loreTypes = inheritedTypes.length ? [...inheritedTypes, ...ownTypes.filter(type => !type.builtin && !inheritedTypes.some(inherited => inherited.id === type.id))] : ownTypes
   const snapshots = await db.table('snapshots').where('entityId').anyOf([bookId, ...entries.map(entry => entry.id)]).toArray() as DocumentSnapshot[]
-  const referencedAssets = new Set([...entries, ...snapshots, ...entries.flatMap(entry => Array.isArray(entry.checkpoints) ? entry.checkpoints : [])]
-    .flatMap(entry => documentBlocks(entry.content ?? '').flatMap(item => item.block.assetId ? [item.block.assetId] : [])))
+  const referencedAssets = referencedBookAssets(entries, snapshots)
   const galleryImages = (await db.table('galleryImages').where('bookId').anyOf(book.worldId ? [bookId, book.worldId] : [bookId]).toArray() as GalleryImage[])
     .filter(asset => (asset.bookId === bookId && asset.kept) || referencedAssets.has(asset.id)).map(asset => ({ ...asset, kept: true, sourceIds: [] }))
   if ([...referencedAssets].some(id => !galleryImages.some(asset => asset.id === id))) throw new Error('The local book references unavailable media. Nothing was overwritten.')
   const keptIds = new Set(galleryImages.map(asset => asset.id))
   const imageJobs = (await db.table('imageJobs').where('bookId').equals(bookId).toArray() as ImageJob[])
-    .filter(job => job.status === 'completed' && job.assetId && keptIds.has(job.assetId))
+    .filter(job => job.status === 'completed' && job.decision === 'kept' && job.assetId && keptIds.has(job.assetId))
     .map(({ providerJobId: _p, owner: _o, heartbeat: _h, sources: _s, localConnectionFingerprint: _identity, ...job }: ImageJob & { localConnectionFingerprint?: string }) => job)
   return portableWorldBookSnapshot({
     entities: [{ ...book, loreTypes: loreTypes.map(type => ({ ...type, ownerId: bookId })) },
