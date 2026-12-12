@@ -67,9 +67,10 @@ export function setDraftPassage(key: string, discussion?: DiscussionPassage) {
 export function writeDraft(key: string, text: string, input: HTMLTextAreaElement | null, selected?: ChatMention[], caret?: number) {
   const prior = readDraft(key)
   const discussion = prior?.discussion
-  const mentions = selected ? validMentions(text, selected) : moveMentions(prior?.text ?? '', text, prior?.mentions)
   if (!text && !discussion) return clearDraft(key)
   const field = input?.value === text ? input : null
+  const position = caret ?? (field && field.selectionStart === field.selectionEnd ? field.selectionStart : undefined)
+  const mentions = selected ? validMentions(text, selected) : moveMentions(prior?.text ?? '', text, prior?.mentions, position)
   store(key, {
     text, discussion, mentions: mentions.length ? mentions : undefined, revision: crypto.randomUUID(),
     start: caret ?? field?.selectionStart ?? text.length, end: caret ?? field?.selectionEnd ?? text.length,

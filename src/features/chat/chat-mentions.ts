@@ -21,12 +21,25 @@ export function validMentions(text: string, mentions: ChatMention[] = []) {
 
 // A text edit moves untouched mentions on either side. Editing inside a label
 // turns it back into plain text, without guessing which of two names was meant.
-export function moveMentions(before: string, after: string, mentions?: ChatMention[]) {
+export function moveMentions(before: string, after: string, mentions?: ChatMention[], caret?: number) {
   if (!mentions?.length) return []
-  let from = 0, to = before.length
-  const delta = after.length - to
-  while (from < to && before[from] === after[from]) from++
-  while (to > from && to + delta > from && before[to - 1] === after[to + delta - 1]) to--
+  if (before === after) return validMentions(before, mentions)
+  const delta = after.length - before.length
+  const shorter = Math.min(before.length, after.length)
+  let prefix = 0, suffix = 0
+  while (prefix < shorter && before[prefix] === after[prefix]) prefix++
+  while (suffix < shorter && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++
+
+  let from = prefix, to = before.length - suffix
+  if (prefix + suffix > shorter) {
+    // Repeated text permits multiple insertion/deletion positions. A collapsed
+    // post-input caret identifies the edit only if both untouched sides match.
+    const earliest = shorter - suffix
+    const position = caret === undefined ? -1 : caret - Math.max(0, delta)
+    const known = position >= earliest && position <= prefix
+    from = known ? position : earliest
+    to = (known ? position : prefix) + Math.max(0, -delta)
+  }
   return validMentions(after, validMentions(before, mentions).flatMap(item =>
     item.to <= from ? [item] : item.from >= to ? [{ ...item, from: item.from + delta, to: item.to + delta }] : []))
 }
