@@ -182,3 +182,35 @@ test('Workspace moves and edits World canon directly, copies independently, and 
   assert.equal((await p.getEntity(copy.id)).content, 'Independent copied prose')
   assert.equal((await p.getEntity(source.id)).codexScope, undefined)
 })
+
+test('only scenes have a dedicated drawer toggle, and Codex keeps both menu actions', async t => {
+  const { book } = await p.createBook(initialAiSettings, 'Drawer controls')
+  const entry = await p.createCodexEntry(book.id, 'Harbor', 'Place')
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(React.createElement(Workspace)))
+  await openBook(book)
+  const menu = () => labeledButton('Open Generate actions')
+  const drawer = () => document.querySelector('.workspace-composer .arc-prompt-field')
+  for (const label of ['Hide Arc instructions', 'Show Arc instructions']) {
+    const toggle = labeledButton(label)
+    assert.ok(toggle?.querySelector('svg'))
+    assert.equal(toggle.textContent, '')
+    if (!drawer().hidden) {
+      assert.ok(labeledButton('Arc presets')?.querySelector('svg'))
+      assert.equal(labeledButton('Arc presets').textContent, '')
+    }
+    await click(menu())
+    assert.ok(button('Dictate instruction'))
+    assert.ok(!button('Hide instruction drawer') && !button('Show instruction drawer'))
+    await click(menu())
+    await click(toggle)
+  }
+  await openEntry(entry)
+  assert.ok(!document.querySelector('.scene-arc-toggle'))
+  for (const label of ['Hide instruction drawer', 'Show instruction drawer']) {
+    await click(menu())
+    await click(button(label))
+    await settle(() => drawer().hidden === label.startsWith('Hide') && !document.querySelector('.generation-action-popover'))
+  }
+})
