@@ -1,5 +1,6 @@
 import { getEffectiveLoreTypes } from '../codex/lore-types-service'
-import { database, listEntitiesByBook, updateEntityAtomically, type GenerationContextProfile, type NoteEntity } from '../../data/persistence'
+import { database, updateEntityAtomically, type ArcEntity, type BookEntity, type GenerationContextProfile, type NoteEntity, type WorldEntity } from '../../data/persistence'
+import { entityAvailableInOwner } from '../worlds/world-service'
 import { projectProse } from '../editor/document-projection'
 import { buildContextValues } from '../../shared/context/context-service'
 import type { NormalizedRequestPart } from '../../shared/ai/prompt-composition'
@@ -15,13 +16,30 @@ export function skillFromNote(note: NoteEntity): CapturedChatSkill | null {
   const content = projectProse(note.content).text
   return note.useAsChatSkill && content.trim() ? { id: note.id, title: note.title, content } : null
 }
-export async function listSkillNotes(bookId: string) {
-  return (await listEntitiesByBook(bookId, 'note')).filter((note): note is NoteEntity => note.type === 'note')
+export async function listSkillNotes(bookId: string, selected?: ReadonlySet<string>) {
+  const db = await database()
+  const table = db.table('entities')
+  // The settings picker also refreshes on chat writes. Only hydrate local Notes,
+  // even when a connected World has its own Notes and long conversations.
+  return db.transaction('r', table, async () => {
+    const [owner, localIds, noteIds]: [BookEntity | WorldEntity | undefined, string[], string[]] = await Promise.all([
+      table.get(bookId),
+      table.where('bookId').equals(bookId).primaryKeys(),
+      table.where('type').equals('note').primaryKeys(),
+    ])
+    if (owner?.type !== 'book' && owner?.type !== 'world') return []
+    const notes = new Set(noteIds)
+    const keys = localIds.filter(id => notes.has(id) && (!selected || selected.has(id)))
+    const rows: ArcEntity[] = await table.bulkGet(keys)
+    return rows.filter((row): row is NoteEntity => row?.type === 'note' && entityAvailableInOwner(row, owner))
+  })
 }
 export async function captureChatSkills(bookId: string, noteIds: string[] = []) {
-  const notes = await listSkillNotes(bookId)
+  if (!noteIds.length) return []
+  const selected = new Set(noteIds)
+  const notes = await listSkillNotes(bookId, selected)
   const byId = new Map(notes.map(note => [note.id, note]))
-  return [...new Set(noteIds)].flatMap(id => { const note = byId.get(id); const skill = note && skillFromNote(note); return skill ? [skill] : [] })
+  return [...selected].flatMap(id => { const note = byId.get(id); const skill = note && skillFromNote(note); return skill ? [skill] : [] })
 }
 export async function prepareChatSkillContext(chat: { bookId: string; skillNoteIds?: string[]; contextProfile: GenerationContextProfile }, currentSceneId?: string | null, triggerText?: string) {
   const skills = await captureChatSkills(chat.bookId, chat.skillNoteIds)
