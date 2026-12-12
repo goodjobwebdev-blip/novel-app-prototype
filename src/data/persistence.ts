@@ -1992,11 +1992,39 @@ export async function dismissIllustrationUndo(entryId: string, expectedUndoId: s
   })
 }
 
-async function deleteImageJobsWithDb(db: any, ids: string[]) {
+// Chat messages are leaves. Keep the edit, all removed versions, their local
+// attachments and the new preview under one write lock. Invalidate speech only
+// after committing, since its cache lives in a separate database.
+export async function writeChatHistory<T extends { chat: ArcEntity; removedIds: string[] }>(change: (db: Dexie) => Promise<T>) {
+  const db = await database()
+  const result = await db.transaction('rw', [
+    'entities', 'meta', 'imageJobs', 'galleryImages', 'snapshots',
+    'illustrations', 'illustrationUndo', 'codexDependencies',
+  ], async () => {
+    const updated = await change(db)
+    const ids = updated.removedIds
+    if (ids.length) {
+      await deleteImageJobsWithDb(db, ids, true)
+      await db.table('snapshots').where('entityId').anyOf(ids).delete()
+      await db.table('illustrations').where('entryId').anyOf(ids).delete()
+      await db.table('illustrationUndo').bulkDelete(ids)
+      await db.table('codexDependencies').where('sourceId').anyOf(ids).delete()
+      await db.table('codexDependencies').where('targetId').anyOf(ids).delete()
+      await db.table('entities').bulkDelete(ids)
+      await touchAncestors(db, updated.chat.parentId, updated.chat.updatedAt)
+    }
+    await db.table('entities').put(updated.chat)
+    return updated
+  })
+  if (result.removedIds.length) await deleteTtsCacheOwners(result.removedIds).catch(() => undefined)
+  return result
+}
+
+async function deleteImageJobsWithDb(db: any, ids: string[], messagesOnly = false) {
   // Drafts belong to chats and sent originals belong to individual messages.
   await db.table('meta').bulkDelete(ids.map(id => 'chat-attachments:' + id))
   const removed = new Set(ids)
-  const jobs = await db.table('imageJobs').toArray()
+  const jobs = messagesOnly ? await db.table('imageJobs').where('messageId').anyOf(ids).toArray() : await db.table('imageJobs').toArray()
   for (const job of jobs) if (removed.has(job.bookId) || removed.has(job.chatId) || removed.has(job.messageId)) {
     if (job.assetId) {
       const asset = await db.table('galleryImages').get(job.assetId)

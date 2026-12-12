@@ -12,7 +12,7 @@ import { entityAvailableInBook, entityAvailableInOwner } from '../worlds/world-s
 import { resolveLoreType } from '../codex/lore-types'
 import { updateBrainstormDraft, type ChatBrainstorm } from './chat-brainstorm'
 import { normalizeChatRoundLimit, validateChatRoundLimit } from './chat-round-limit'
-import { chatHistorySignature } from './chat-history-guard'
+import { chatHistoryPrefixMatches, chatHistorySignature } from './chat-history-guard'
 import type { NormalizedAssembledRequest, NormalizedRequestPart } from '../../shared/ai/prompt-composition'
 import { editProposalDraft, type EditableProposal, type EditableProposalField, type ProposalDraft } from './chat-proposal-draft'
 import type { ChatImageProposal, ImageJob } from '../images/image-generation-types'
@@ -34,6 +34,7 @@ import {
   isCodexEntryArchived,
   listEntitiesByBook,
   updateEntityAtomically,
+  writeChatHistory,
   type ArcEntity,
   type BookEntity,
   type WorldEntity,
@@ -617,8 +618,7 @@ export async function claimChatMessageProposal(messageId: string, field: ChatPro
   return result
 }
 
-export async function deleteMessageAndFollowing(bookId: string, chatId: string, order: number) {
-  const rows = await chatRows(bookId, chatId)
+function collectRemovedMessages(rows: ChatMessageEntity[], pending: ChatMessageEntity[]) {
   // Only the active suffix is targeted. Walk sibling versions and their parked
   // descendants when their branching point itself is being removed.
   const related = new Map<string, ChatMessageEntity[]>()
@@ -630,7 +630,6 @@ export async function deleteMessageAndFollowing(bookId: string, chatId: string, 
       related.set(key, children)
     }
   }
-  const pending = rows.filter(row => !row.parkedUnder && row.order >= order)
   const removed = new Set<string>()
   while (pending.length) {
     const row = pending.pop()!
@@ -642,8 +641,52 @@ export async function deleteMessageAndFollowing(bookId: string, chatId: string, 
       related.delete(key)
     }
   }
-  for (const id of removed) await deleteEntityTree(id)
-  await touchFromMessages(bookId, chatId)
+  return removed
+}
+
+type HistoryEdit = { id: string; content: string; regenerate: boolean }
+
+async function changeHistory(bookId: string, chatId: string, order: number, expected?: ChatMessageEntity[], edit?: HistoryEdit) {
+  const { chat, messages } = await chatWriteQueue.run(chatId, () => writeChatHistory(async db => {
+    const table = db.table('entities')
+    const current = await table.get(chatId) as ChatEntity | undefined
+    const rows = await chatRows(bookId, chatId)
+    const active = rows.filter(row => !row.parkedUnder).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+    // An order is not an identity: another tab may have switched branches or
+    // appended a turn since the user confirmed the cut.
+    const index = active.findIndex(row => row.order === order)
+    if (current?.type !== 'chat' || current.bookId !== bookId || index < 0 ||
+        (edit && active[index].id !== edit.id) || active[index + 1]?.order === order ||
+        (expected && (expected.length !== active.length || !chatHistoryPrefixMatches(expected, active) ||
+          expected.some((row, i) => row.updatedAt !== active[i].updatedAt || row.versionSetId !== active[i].versionSetId)))) {
+      throw new Error('Chat history changed. Reload the conversation and try again.')
+    }
+    if (edit) {
+      const target = active[index]
+      if (edit.regenerate && target.role !== 'user') throw new Error('Only a user message can regenerate its reply.')
+      if (target.mentions) target.mentions = moveMentions(target.content, edit.content, target.mentions)
+      target.content = edit.content
+      target.updatedAt = Date.now()
+      await table.put(target)
+    }
+    const keep = edit ? (edit.regenerate ? index + 1 : active.length) : index
+    const messages = active.slice(0, keep)
+    const removed = keep < active.length ? collectRemovedMessages(rows, active.slice(keep)) : new Set<string>()
+    if (messages.some(row => removed.has(row.id))) throw new Error('Invalid branch links overlap messages that must be kept.')
+    const chat = withPreview(current, messages.at(-1)?.content ?? '')
+    chat.chatMemory = activeMemory(messages, current.chatMemory)
+    return { chat, messages, removedIds: [...removed] }
+  }))
+  notifyChatChange(bookId)
+  return { chat, messages }
+}
+
+export function deleteMessageAndFollowing(bookId: string, chatId: string, order: number, expected?: ChatMessageEntity[]) {
+  return changeHistory(bookId, chatId, order, expected)
+}
+
+export function editChatMessage(message: ChatMessageEntity, expected: ChatMessageEntity[], content: string, regenerate: boolean) {
+  return changeHistory(message.bookId, message.parentId, message.order, expected, { id: message.id, content, regenerate })
 }
 
 export async function forkChat(selected: ChatEntity, throughOrder: number): Promise<ChatEntity> {
