@@ -454,6 +454,7 @@ export default function Workspace() {
   const codexMentionIndex = useMemo(() => buildCodexMentionIndex(codexEntries), [codexEntries])
   const lastBook = bookList.find(book => book.id === lastBookLocation?.bookId)
   const dictating = ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
+  const documentLabel = activeDocument?.type === 'codexEntry' ? 'article' : 'document'
   const manuscriptId = screen === 'editor' && !uiKitOpen && activeDocument?.type === 'scene' ? activeDocument.id : undefined
   const focus = useManuscriptFocus(dictating ? undefined : manuscriptId, focusMode)
   // Keep the end of the page stable when Focus mode hides or restores controls.
@@ -745,6 +746,10 @@ export default function Workspace() {
 
         if (!isCurrent()) return
         if (activeDocumentIdRef.current && detail.deletedIds?.includes(activeDocumentIdRef.current)) {
+          if (hasUnsavedDocument(activeDocumentIdRef.current)) {
+            reportArticleIssue(activeDocumentIdRef.current, 'access')
+            return
+          }
           const fallback = structural.find((entity) => entity.type === 'scene')
           if (fallback) {
             await loadDocument(fallback.id, false)
@@ -795,6 +800,14 @@ export default function Workspace() {
     storageReadyRef.current = libraryState === 'ready'
     if (libraryState === 'ready') setSaveState('saved')
   }, [libraryState])
+
+  function hasUnsavedDocument(documentId: string) {
+    // Snapshot bookkeeping stays dirty after autosave. Compare against the
+    // selected draft, since scene.content always holds the main manuscript.
+    const baseline = documentBaselineRef.current
+    const saved = drafts.active(baseline)?.content ?? String(baseline?.content ?? '')
+    return articleIssueRef.current?.documentId === documentId || storyRef.current !== saved
+  }
 
   function reportArticleIssue(documentId: string, kind: 'conflict' | 'access') {
     const issue = { documentId, kind }
@@ -1542,12 +1555,8 @@ export default function Workspace() {
     ])
     if (!isCurrent()) return
     setBookList(books)
-    // Snapshot bookkeeping can remain dirty after a successful autosave. Only
-    // text not in our committed baseline (or an existing conflict) needs recovery.
-    const hasArticleDraft = () => storyRef.current !== String(documentBaselineRef.current?.content ?? '')
-      || articleIssueRef.current?.documentId === documentId
     if (!book || !['book', 'world'].includes(book.type)) {
-      if (documentId && documentBaselineRef.current?.type === 'codexEntry' && hasArticleDraft()) { reportArticleIssue(documentId, 'access'); return }
+      if (documentId && hasUnsavedDocument(documentId)) { reportArticleIssue(documentId, 'access'); return }
       bookOpenIntentRef.current.invalidate(); documentLoadIntentRef.current.invalidate(); bookRefreshIntentRef.current.invalidate()
       currentBookIdRef.current = null; currentBookRef.current = null; activeDocumentIdRef.current = null; activeSceneIdRef.current = null
       setCurrentBook(null); setActiveDocument(null); setActiveSceneId(null); setCurrentArticleId(null); setActiveChatId('')
@@ -1564,10 +1573,12 @@ export default function Workspace() {
     applyBookContent(content)
     // Check availability even while dirty. Never silently discard that draft or
     // keep saving it through a Book that no longer has access to canonical lore.
-    if (documentId && documentBaselineRef.current?.type === 'codexEntry' && !entityAvailableInWorkspace(refreshed, book)) {
-      if (hasArticleDraft()) {
+    if (documentId && !entityAvailableInWorkspace(refreshed, book)) {
+      if (hasUnsavedDocument(documentId)) {
         reportArticleIssue(documentId, 'access')
-      } else {
+        return
+      }
+      if (documentBaselineRef.current?.type === 'codexEntry') {
         // A flushed/clean article has nothing to recover: retain the original
         // hide/disconnect/navigation behavior instead of showing an access error.
         setActiveDocument(null); activeDocumentIdRef.current = null; documentBaselineRef.current = null
@@ -1575,8 +1586,8 @@ export default function Workspace() {
         if (documentId === currentArticleId) setCurrentArticleId(null)
         if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
         setEditorRevision(value => value + 1); setSaveState('saved')
+        return
       }
-      return
     }
     if (articleIssueRef.current?.documentId === documentId) return
     if (dirtyAtStart || generationAbortRef.current || changedSinceSnapshotRef.current) return
@@ -3130,18 +3141,20 @@ export default function Workspace() {
       <SttStatusBar />
       {memo.confirmation}
 
-      {articleIssue && articleIssue.documentId === activeDocument?.id && <section role="alert" aria-label={articleIssue.kind === 'access' ? 'Article access lost' : activeDocument.type === 'codexEntry' ? 'Article save conflict' : 'Document save conflict'}>
-        <strong>{articleIssue.kind === 'access' ? 'This article is no longer available in this workspace.' : activeDocument.type === 'codexEntry' ? 'This article was changed by another editor.' : 'This document was changed by another editor.'}</strong>
+      {articleIssue && articleIssue.documentId === activeDocument?.id && <section role="alert" aria-label={articleIssue.kind === 'access'
+        ? documentLabel === 'article' ? 'Article access lost' : 'Document unavailable'
+        : documentLabel === 'article' ? 'Article save conflict' : 'Document save conflict'}>
+        <strong>This {documentLabel} {articleIssue.kind === 'access' ? 'is no longer available in this workspace.' : 'was changed by another editor.'}</strong>
         <p>Your unsaved Markdown remains here. Recover it for copying before discarding or reloading; automatic saves are paused.</p>
         <Button onClick={() => setRecoveredDraft({ kind: activeDocument.type === 'codexEntry' ? 'article' : activeDocument.type, content: storyRef.current })}>Recover draft</Button>
-        {articleIssue.kind === 'conflict' ? <Button onClick={() => { void reloadLatestArticle() }}>Reload latest {activeDocument.type === 'codexEntry' ? 'article' : 'document'}</Button> : <Button onClick={() => {
-          setRecoveredDraft({ kind: 'article', content: storyRef.current })
+        {articleIssue.kind === 'conflict' ? <Button onClick={() => { void reloadLatestArticle() }}>Reload latest {documentLabel}</Button> : <Button onClick={() => {
+          setRecoveredDraft({ kind: activeDocument.type === 'codexEntry' ? 'article' : activeDocument.type, content: storyRef.current })
           bookRefreshIntentRef.current.invalidate(); editorContentRevisionRef.current += 1
           activeDocumentIdRef.current = null; documentBaselineRef.current = null
           articleIssueRef.current = null; setArticleIssue(null)
           setActiveDocument(null); setCurrentArticleId(null)
           changedSinceSnapshotRef.current = false; storyRef.current = ''; setStoryMarkdown(''); setSaveState('saved')
-        }}>Close unavailable article</Button>}
+        }}>Close unavailable {documentLabel}</Button>}
       </section>}
       {recoveredDraft && <section role="dialog" aria-label={`Recovered ${recoveredDraft.kind} draft`}>
         <h2>Unsaved {recoveredDraft.kind} draft</h2><p>Copy this Markdown to keep it.</p>

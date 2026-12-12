@@ -246,6 +246,28 @@ test('export with a divergent unsaved scene keeps both drafts and reports the co
   assert.equal(editor().value, 'Uncommitted local scene')
 })
 
+for (const removed of ['Book', 'scene']) {
+  test('a dirty scene stays recoverable when another tab removes its ' + removed, async t => {
+    const { book, scene } = await mount(t)
+    const remote = await otherTabEntities(t)
+    const local = 'Only this editor contains **the ending**.'
+    await edit(local)
+    await remote.delete(scene.id)
+    if (removed === 'Book') await remote.delete(book.id)
+    await act(async () => { window.dispatchEvent(new dom.window.Event('focus')) })
+    await settle(() => document.querySelector('[aria-label="Document unavailable"]'))
+    assert.equal(editor().value, local)
+    assert.equal(editor().readOnly, true)
+    await click(button('Recover draft'))
+    const recovered = () => document.querySelector('[aria-label="Unsaved scene draft"]')?.value
+    assert.equal(recovered(), local)
+    await click(button('Close unavailable document'))
+    assert.ok(!editor())
+    assert.equal(recovered(), local)
+    assert.equal(await remote.get(scene.id), undefined)
+  })
+}
+
 test('B1: edits made while loading another note are not discarded', async t => {
   let destination
   const f = await mount(t, async f => { destination = await p.createNote(f.book.id, 'Destination note') })
