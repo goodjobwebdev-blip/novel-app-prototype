@@ -745,11 +745,11 @@ export default function Workspace() {
         }
 
         if (!isCurrent()) return
+        if (documentId && detail.deletedIds?.includes(documentId) && hasUnsavedDocument(documentId)) {
+          reportArticleIssue(documentId, 'access')
+          return
+        }
         if (activeDocumentIdRef.current && detail.deletedIds?.includes(activeDocumentIdRef.current)) {
-          if (hasUnsavedDocument(activeDocumentIdRef.current)) {
-            reportArticleIssue(activeDocumentIdRef.current, 'access')
-            return
-          }
           const fallback = structural.find((entity) => entity.type === 'scene')
           if (fallback) {
             await loadDocument(fallback.id, false)
