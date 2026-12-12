@@ -30,6 +30,7 @@ export default function RelationshipEditor({ bookId, entries, dependencies, sour
   // Keep the draft's identity even if a refresh removes the original edge.
   const [original] = useState(edge)
   const [from, setFrom] = useState(original?.sourceId ?? sourceId)
+  const [expectedSourceOwnerId, setSourceOwner] = useState(() => original?.bookId ?? entries.find(entry => entry.id === from)?.bookId)
   const [to, setTo] = useState(original?.targetId ?? '')
   const [label, setLabel] = useState(original?.relationLabel ?? '')
   const [color, setColor] = useState(original?.color && /^#[0-9a-f]{6}$/i.test(original.color) ? original.color : undefined)
@@ -56,6 +57,7 @@ export default function RelationshipEditor({ bookId, entries, dependencies, sour
   const target = targets.find(entry => entry.id === to)
   const removed = original && !dependencies.some(item => item.id === original.id && item.sourceId === from && item.targetId === to)
   const blocked = removed || !source || (to && !target) ? 'This relationship or one of its entries is no longer available.'
+    : source.bookId !== expectedSourceOwnerId ? 'The relationship source changed owner. Reopen it before sharing changes.'
     : linked.has(to) ? 'This relationship already exists. Tap its line on the map to edit it.'
     : !targets.some(entry => !linked.has(entry.id)) ? 'No more entries can be connected from this source. Choose another source or add a Codex entry.'
     : ''
@@ -75,8 +77,8 @@ export default function RelationshipEditor({ bookId, entries, dependencies, sour
           ? await updateCodexDependency(original.id, {
             ...(label !== original.relationLabel && { relationLabel: label }),
             ...(color !== original.color && { color: color ?? null }),
-          }, bookId)
-          : await createCodexDependency(bookId, from, to, label, { includeWithSource: false, color })
+          }, { workspaceId: bookId, expected: original, from: 'map' })
+          : await createCodexDependency(bookId, from, to, label, { includeWithSource: false, color, expectedSourceOwnerId })
         if (!mounted.current) return
         setSaved(result)
       }
@@ -104,7 +106,11 @@ export default function RelationshipEditor({ bookId, entries, dependencies, sour
         <span><small>To</small><strong>{target?.title ?? 'Unavailable'}</strong></span>
       </div> : <>
         <Select label="From" aria-label="Relationship source" disabled={disabled} value={source ? from : ''}
-          onChange={event => { setFrom(event.target.value); setTo(''); setError('') }}>
+          onChange={event => {
+            setFrom(event.target.value)
+            setSourceOwner(entries.find(entry => entry.id === event.target.value)?.bookId)
+            setTo(''); setError('')
+          }}>
           {!source && <option value="" disabled>Choose a source</option>}
           {sourceOptions}
         </Select>

@@ -579,6 +579,7 @@ export async function listIncomingCodexDependencies(bookId: string, targetId: st
 }
 
 type CodexDependencyOptions = { includeWithSource?: boolean; color?: string | null }
+type DependencyReview = { workspaceId: string; expected: CodexDependencyEdge; from: 'article' | 'map' }
 const defaultDependencyOptions = { includeWithSource: true }
 
 function dependencyColor(value: string | null | undefined) {
@@ -587,7 +588,7 @@ function dependencyColor(value: string | null | undefined) {
   return value
 }
 
-export async function createCodexDependency(bookId: string, sourceId: string, targetId: string, relationLabel = '', options: CodexDependencyOptions = {}): Promise<CodexDependencyEdge> {
+export async function createCodexDependency(bookId: string, sourceId: string, targetId: string, relationLabel = '', options: CodexDependencyOptions & { expectedSourceOwnerId?: string } = {}): Promise<CodexDependencyEdge> {
   const color = dependencyColor(options.color)
   await getEntity(sourceId)
   if (sourceId === targetId) throw new Error('A Codex entry cannot depend on itself.')
@@ -600,6 +601,8 @@ export async function createCodexDependency(bookId: string, sourceId: string, ta
     const context = await db.table('entities').get(bookId) as BookEntity | WorldEntity | undefined
     if (!context || !['book', 'world'].includes(context.type)) throw new Error('The dependency owner is unavailable.')
     if (!source || source.type !== 'codexEntry' || (context.type === 'book' ? !entityAvailableInBook(source, context) : source.worldId !== context.id || source.bookId !== context.id)) throw new Error('The dependency source is not available in this Book or World.')
+    // Moving a local source to its World keeps the ID but changes who can see the relationship.
+    if (options.expectedSourceOwnerId !== undefined && source.bookId !== options.expectedSourceOwnerId) throw new Error('The relationship source changed owner. Reopen it before sharing changes.')
     if (!target || target.type !== 'codexEntry' || (context.type === 'book' && !entityAvailableInBook(target, context)) || (source.worldId && (target.worldId !== source.worldId || target.bookId !== source.bookId))) throw new Error('The dependency target is not available in this Book or World.')
     if (isCodexEntryArchived(source)) throw new Error('Restore the source Codex entry before adding a dependency.')
     if (isCodexEntryArchived(target)) throw new Error('Restore the target Codex entry before adding it as a dependency.')
@@ -630,7 +633,29 @@ async function requireCodexDependencySource(db: Dexie, edge: CodexDependencyEdge
   return { source, owner }
 }
 
-export async function updateCodexDependency(id: string, patch: CodexDependencyOptions & { relationLabel?: string }, workspaceId?: string): Promise<CodexDependencyEdge> {
+type DependencyPatch = CodexDependencyOptions & { relationLabel?: string }
+
+async function checkDependencyReview(db: Dexie, current: CodexDependencyEdge, source: CodexEntryEntity, target: CodexEntryEntity | undefined, review: string | DependencyReview, patch?: DependencyPatch) {
+  const workspaceId = typeof review === 'string' ? review : review.workspaceId
+  const workspace = await db.table('entities').get(workspaceId) as BookEntity | WorldEntity | undefined
+  const article = typeof review !== 'string' && review.from === 'article'
+  // The article can still remove a dangling link. A hidden target exists
+  // and must pass the same workspace check as any other live target.
+  const targetAvailable = target ? entityAvailableInOwner(target, workspace) : article && !patch
+  if (!workspace || !['book', 'world'].includes(workspace.type) || !entityAvailableInOwner(source, workspace) || !targetAvailable) throw new Error('This relationship is no longer available in this Book or World.')
+  if (isCodexEntryArchived(source) || (isCodexEntryArchived(target) && (!article || patch?.includeWithSource !== undefined))) throw new Error('Restore the archived Codex entry before editing this relationship.')
+  if (typeof review === 'string') return
+  const { expected } = review
+  // Compare only the fields being written. Removal affects every field.
+  if (current.id !== expected.id || current.bookId !== expected.bookId || current.sourceId !== expected.sourceId || current.targetId !== expected.targetId ||
+      ((!patch || patch.relationLabel !== undefined) && current.relationLabel !== expected.relationLabel) ||
+      ((!patch || patch.color !== undefined) && current.color !== expected.color) ||
+      ((!patch || patch.includeWithSource !== undefined) && current.includeWithSource !== expected.includeWithSource)) {
+    throw new Error('This relationship changed. Reopen it to review the latest version.')
+  }
+}
+
+export async function updateCodexDependency(id: string, patch: DependencyPatch, review?: string | DependencyReview): Promise<CodexDependencyEdge> {
   const db = await database()
   return db.transaction('rw', db.table('entities'), db.table('codexDependencies'), async () => {
     const current = await db.table('codexDependencies').get(id) as CodexDependencyEdge | undefined
@@ -638,12 +663,7 @@ export async function updateCodexDependency(id: string, patch: CodexDependencyOp
     const { source, owner } = await requireCodexDependencySource(db, current)
     const target = await db.table('entities').get(current.targetId) as CodexEntryEntity | undefined
     if (!target || target.type !== 'codexEntry' || (source.worldId ? target.worldId !== source.worldId || target.bookId !== source.bookId : !entityAvailableInBook(target, owner.type === 'book' ? owner : undefined))) throw new Error('The dependency target is not available in this Book or World.')
-    // A shared edge can outlive a Book's access to one of its endpoints.
-    if (workspaceId !== undefined) {
-      const workspace = workspaceId === owner.id ? owner : await db.table('entities').get(workspaceId) as BookEntity | WorldEntity | undefined
-      if (!workspace || !['book', 'world'].includes(workspace.type) || !entityAvailableInOwner(source, workspace) || !entityAvailableInOwner(target, workspace)) throw new Error('This relationship is no longer available in this Book or World.')
-      if (isCodexEntryArchived(source) || isCodexEntryArchived(target)) throw new Error('Restore the archived Codex entry before editing this relationship.')
-    }
+    if (review !== undefined) await checkDependencyReview(db, current, source, target, review, patch)
     const color = patch.color === undefined ? current.color : dependencyColor(patch.color)
     if (color === current.color && (patch.relationLabel === undefined || patch.relationLabel.trim() === current.relationLabel) && (patch.includeWithSource === undefined || patch.includeWithSource === current.includeWithSource)) return current
     await db.table('entities').update(source.id, { updatedAt: Math.max(Date.now(), source.updatedAt + 1), sourceRevision: Math.max(Date.now(), Number(source.sourceRevision ?? 0) + 1) })
@@ -660,14 +680,19 @@ export async function updateCodexDependency(id: string, patch: CodexDependencyOp
   })
 }
 
-export async function removeCodexDependency(id: string): Promise<void> {
+export async function removeCodexDependency(id: string, review?: DependencyReview): Promise<void> {
   const db = await database()
   await db.transaction('rw', db.table('entities'), db.table('codexDependencies'), async () => {
     const edge = await db.table('codexDependencies').get(id) as CodexDependencyEdge | undefined
     if (!edge) return
     // Orphaned edges can still be removed; live sources must retain canonical ownership.
-    if (await db.table('entities').get(edge.sourceId)) {
+    if (review || await db.table('entities').get(edge.sourceId)) {
       const { source } = await requireCodexDependencySource(db, edge)
+      if (review) {
+        const target = await db.table('entities').get(edge.targetId) as CodexEntryEntity | undefined
+        if (target && target.type !== 'codexEntry') throw new Error('This relationship target is no longer available.')
+        await checkDependencyReview(db, edge, source, target, review)
+      }
       await db.table('entities').update(source.id, { updatedAt: Math.max(Date.now(), source.updatedAt + 1), sourceRevision: Math.max(Date.now(), Number(source.sourceRevision ?? 0) + 1) })
     }
     await db.table('codexDependencies').delete(id)
