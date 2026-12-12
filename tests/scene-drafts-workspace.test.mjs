@@ -31,13 +31,16 @@ buildSync({
     "export { default as Workspace } from './src/app/Workspace'",
     "export { changeSceneDrafts, sceneDrafts } from './src/features/scene-drafts/drafts'",
     "export * as p from './src/data/persistence'",
+    "export { exportManuscript } from './src/data/manuscript-export'",
+    "export { buildBookPlan } from './src/features/book-plan/book-plan'",
+    "export { readCharacterTimeline } from './src/features/character-timeline/character-timeline'",
     "export * as ai from './src/shared/ai/ai-settings'",
     "export * as profiles from './src/features/settings/settings-profiles'",
   ].join('\n'), resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', packages: 'external', format: 'esm', jsx: 'automatic',
   outfile, loader: { '.css': 'empty' }, logLevel: 'silent',
 })
-const { Workspace, p, ai, profiles, changeSceneDrafts, sceneDrafts } = await import(pathToFileURL(outfile))
+const { Workspace, p, ai, profiles, changeSceneDrafts, sceneDrafts, exportManuscript, buildBookPlan, readCharacterTimeline } = await import(pathToFileURL(outfile))
 after(async () => (await p.database()).close())
 const React = await import('react')
 const { act } = React
@@ -69,22 +72,23 @@ const sheet = () => document.querySelector('dialog.scene-drafts-dialog')
 const page = () => document.scrollingElement ?? document.documentElement
 const row = title => [...document.querySelectorAll('.outline-row .tree-label')].find(label => label.querySelector('strong').textContent === title)
 
-async function openStory(t, title, later = false) {
+async function openStory(t, title, later = false, { responses = replies, withSummary = false } = {}) {
   const requests = []
   t.after(() => { page().scrollTop = 0 })
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (!String(url).endsWith('/chat/completions')) return Response.json({ data: [] })
-    const content = replies[requests.length] ?? 'Unexpected generation.'
+    const content = responses[requests.length] ?? 'Unexpected generation.'
     requests.push(JSON.parse(init.body).messages.map(message => message.content).join('\n'))
     const response = new Response('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\ndata: [DONE]\n\n')
     t.after(async () => { if (!response.body.locked) await response.body.cancel() })
     return response
   })
   const settings = { ...ai.initialAiSettings, provider: 'nanogpt', apiKey: 'test-only', baseUrl: 'https://provider.invalid/v1', mainModel: 'test', mainModelContextLength: 100000, generationWordDelayMs: '0' }
+  if (withSummary) Object.assign(settings, { supportModel: 'test', supportModelContextLength: 100000 })
   ai.saveAiSettings(settings)
   await p.ensurePrototypeSeed('demo')
   const { book, chapter, scene } = await p.createBook(settings, title)
-  await assignBookTestProfiles({ persistence: p, ai, profiles }, book.id, settings, ['text', 'story', 'ui'])
+  await assignBookTestProfiles({ persistence: p, ai, profiles }, book.id, settings, withSummary ? ['text', 'story', 'ui', 'summary'] : ['text', 'story', 'ui'])
   await p.saveDocumentContent(scene.id, manuscript)
   if (later) await p.createStructuralEntity('scene', book.id, chapter.id, 'The return')
   const host = document.createElement('div')
@@ -150,6 +154,88 @@ async function generate(expected) {
   await click('Generate')
   await waitFor(() => source() === expected && !button('Stop generation') && document.querySelector('.save-state.saved'), 'Generated text saves in this draft')
 }
+
+test('a voice replacement follows an alternate through undo, promotion, planning, summary and export', async t => {
+  const first = 'Lena said, “Run.”'
+  const second = 'Lena said, “Stay.”'
+  const revised = 'Lena said, “Hold fast.”'
+  const summary = 'Lena asks the crew to stand firm.'
+  const suggestion = JSON.stringify({ results: [{ id: 1, explanation: 'A sailor uses a nautical phrase.', alternative: 'Hold fast.' }] })
+  const { scene, requests, stored } = await openStory(t, 'A change of tide', false, {
+    responses: [first, second, suggestion, summary], withSummary: true,
+  })
+  const bookId = scene.bookId
+  const lena = await p.createCodexEntry(bookId, 'Lena', 'Character')
+  await p.updateCodexAutoIncludeTriggers(lena.id, ['Lena'])
+  await p.saveDocumentContent(lena.id, 'A harbor pilot.')
+  const timeline = () => readCharacterTimeline({ bookId, entryId: lena.id, currentSceneId: scene.id, asOf: true })
+  const exported = async () => (await exportManuscript(bookId, '', 'md')).file.text()
+  const control = (selector, label) => [...document.querySelectorAll(selector)].find(item => item.textContent.trim() === label)
+  async function action(label) {
+    const trigger = button('Open Generate actions')
+    if (trigger.getAttribute('aria-expanded') !== 'true') await click(trigger)
+    await click(await waitFor(() => control('.generation-action-row', label), 'Available action ' + label))
+    await waitFor(() => !document.querySelector('.generation-action-popover'), 'Quick action feedback closes')
+  }
+
+  await outline()
+  await draftsFromOutline(scene)
+  await createDraft('Spare', 'copy', manuscript)
+  await header()
+  await createDraft('North', 'blank', '')
+  await generate(first)
+  await action('Regenerate')
+  await waitFor(() => source() === second && button('Show alternatives')?.textContent === '2 / 2' &&
+    document.querySelector('.save-state.saved'), 'The second continuation is saved')
+
+  // Only selection geometry is absent in JSDOM. Keep real CodeMirror edits and history.
+  t.mock.method(editor(), 'coordsAtPos', () => new DOMRect(30, 180, 10, 18))
+  const anchor = second.indexOf('Stay.')
+  await act(async () => editor().dispatch({ selection: { anchor, head: anchor + 'Stay.'.length } }))
+  await click(await waitFor(() => control('.selection-tools button', 'Rewrite…'), 'Selection tools available'))
+  await click(control('.selection-tools button', 'Check character voice'))
+  await click(await waitFor(() => control('.voice-sheet button', 'Check dialogue'), 'The scene speaker is known'))
+  await waitFor(() => document.querySelector('.voice-alternative')?.textContent === 'Hold fast.', 'The checker offers a replacement')
+  assert.equal(requests.length, 3)
+  assert.ok(requests[2].includes('Stay.') && requests[2].includes('A harbor pilot.'))
+  assert.ok(!requests[2].includes(manuscript) && !requests[2].includes('Run.'))
+  assert.equal(source(), second, 'Analysis alone does not edit the manuscript')
+  assert.equal((await stored()).find(item => item.name === 'North').content, second)
+  await click(control('.voice-sheet button', 'Replace'))
+  assert.equal(source(), revised)
+  await action('Undo')
+  assert.equal(source(), second)
+  await action('Redo')
+  assert.equal(source(), revised)
+
+  await header()
+  await openDraft('Original', manuscript)
+  assert.equal((await timeline()).appearances, 0)
+  assert.ok(!(await exported()).includes(revised))
+  await header()
+  await openDraft('North', revised)
+  await header()
+  await click('Make main North')
+  await waitFor(() => button('Make main Original')?.disabled === false, 'North is promoted')
+  await click('Close drafts')
+  assert.equal(source(), revised)
+  assert.deepEqual((await stored()).map(item => [item.name, item.content]), [
+    ['North', revised], ['Original', manuscript], ['Spare', manuscript],
+  ])
+  const plan = buildBookPlan(bookId, await p.listEntitiesByBook(bookId), await p.listEntitiesByBook(bookId, 'codexEntry'), lena.id)
+  assert.deepEqual(plan[0].scenes[0].characters.map(item => item.entry.id), [lena.id])
+  assert.deepEqual((await timeline()).events.map(item => [item.sceneId, item.preview]), [[scene.id, revised]])
+
+  await outline()
+  await click(row(scene.title).closest('.outline-row').querySelector('.summary-status'))
+  await click(await waitFor(() => control('.summary-generate-wrap button', 'Summarize'), 'The promoted draft is ready to summarize'))
+  await waitFor(() => source() === summary && control('.summary-generate-wrap button', 'Re-summarize'), 'Summary saved')
+  assert.equal(requests.length, 4)
+  assert.ok(requests[3].includes(revised) && !requests[3].includes(manuscript))
+  const markdown = await exported()
+  assert.ok(markdown.includes(revised))
+  for (const omitted of [first, second, manuscript, summary]) assert.ok(!markdown.includes(omitted))
+})
 
 test('copy and blank drafts share one Outline row, restore individual positions and retain the former main on promotion', async t => {
   const { scene, chapter, stored } = await openStory(t, 'Tide tables')
