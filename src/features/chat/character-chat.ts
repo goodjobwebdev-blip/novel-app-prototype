@@ -3,7 +3,7 @@ import { characterAdditionalSources } from './character-context'
 import { createChat, getChat, type ChatEntity, type ChatMessageEntity } from './chat-service'
 import { compareStoryPositions, resolveCodexState, timelineScenes, type StoryCutoff, type TimelineWorld } from '../codex/codex-timeline'
 import { readTimelineWorld } from '../codex/codex-timeline-service'
-import { proseText } from '../editor/document-projection'
+import { projectProse } from '../editor/document-projection'
 import type { ChatToolCall, ChatToolDefinition } from './chat-api'
 import type { PromptComposition } from '../../shared/ai/prompt-composition'
 import type { PreparedContextValues } from '../../shared/context/context-service'
@@ -64,7 +64,15 @@ async function frameFor(config: CharacterChatConfig, entries: CodexEntryEntity[]
   validCutoff(config.cutoff, world, config.cutoff.bookId)
   const scenes = timelineScenes(world, config.cutoff.bookId), index = scenes.findIndex(scene => scene.id === config.cutoff.sceneId)
   const sources: CharacterSource[] = []
-  for (const scene of scenes.slice(0, index + 1)) sources.push({ id: await opaqueCharacterId(scene.id), kind: 'scene', content: proseText(String(scene.content ?? '').slice(0, scene.id === config.cutoff.sceneId ? config.cutoff.position : undefined)) })
+  for (const scene of scenes.slice(0, index + 1)) {
+    // Cutting raw Markdown can turn part of an image or private block into prose.
+    // Map the editor caret only after the whole scene's protected ranges are known.
+    const projection = projectProse(String(scene.content ?? ''))
+    const content = scene.id === config.cutoff.sceneId
+      ? projection.text.slice(0, projection.sourceToProse(config.cutoff.position!))
+      : projection.text
+    sources.push({ id: await opaqueCharacterId(scene.id), kind: 'scene', content })
+  }
   const lore = new Map<string, { source: CharacterSource }>()
   for (const entry of entries.filter(entry => !isCodexEntryArchived(entry))) {
     const state = resolveCodexState(entry, config.cutoff, world, 'strict')

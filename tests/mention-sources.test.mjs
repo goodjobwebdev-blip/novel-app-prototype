@@ -25,7 +25,7 @@ const p = await import('../src/data/persistence.ts')
 after(async () => (await p.database()).close())
 const { initialAiSettings } = await import('../src/shared/ai/ai-settings.ts')
 const { createChat, getChat } = await import('../src/features/chat/chat-service.ts')
-const { createCharacterChat, captureCharacterFrame } = await import('../src/features/chat/character-chat.ts')
+const { createCharacterChat, captureCharacterFrame, executeCharacterRead } = await import('../src/features/chat/character-chat.ts')
 const { createWorld, createBookInWorld, setWorldEntryHidden } = await import('../src/features/worlds/world-service.ts')
 const { saveCodexCheckpoints } = await import('../src/features/codex/codex-timeline-service.ts')
 const { tokenEstimate, buildContextValues } = await import('../src/shared/context/context-service.ts')
@@ -115,4 +115,37 @@ test('character mentions use only the captured boundary, including opaque IDs an
   assert.match(excerpt.sourceId, /^source-[0-9a-f]{24}$/)
   await assert.rejects(resolveMentionSources(chat, [later.id], scene.id, frame), /no longer available/)
   await assert.rejects(resolveMentionSources(chat, [note.id], scene.id, frame), /no longer available/)
+})
+
+test('character cutoffs inside images and private blocks expose only prose before the caret', async () => {
+  const { book, scene } = await p.createBook(initialAiSettings)
+  const participant = await p.createCodexEntry(book.id, 'Mara')
+  const source = 'North 🌊![PRIVATE map](https://example.invalid/map.png) South<!--arc:block {"id":"x","type":"beat","text":"PRIVATE"}--> East FUTURE'
+  await p.saveDocumentContent(scene.id, source)
+  for (const [position, expected] of [
+    [source.indexOf(' map'), 'North 🌊'],
+    [source.indexOf('.png'), 'North 🌊'],
+    [source.indexOf('<!--') + 2, 'North 🌊 South'],
+    [source.indexOf(' FUTURE'), 'North 🌊 South East'],
+  ]) {
+    const chat = await createCharacterChat(book.id, [{ entryId: participant.id, label: 'Mara' }], { bookId: book.id, sceneId: scene.id, position })
+    const frame = await captureCharacterFrame(chat, [])
+    assert.equal(frame.context.currentSceneText, expected)
+    const [mention] = await resolveMentionSources(chat, [scene.id], scene.id, frame)
+    assert.equal(mention.content, expected)
+    const result = executeCharacterRead(frame, { function: { name: 'read_story_context', arguments: JSON.stringify({ source_id: mention.sourceId }) } })
+    assert.equal(JSON.parse(result).source.content, expected)
+  }
+})
+
+test('character cutoffs hide image definitions referenced after the caret', async () => {
+  const { book, scene } = await p.createBook(initialAiSettings)
+  const participant = await p.createCodexEntry(book.id, 'Mara')
+  const source = '[map]: https://example.invalid/PRIVATE.png\n\nNorth FUTURE ![secret][map]'
+  await p.saveDocumentContent(scene.id, source)
+  const chat = await createCharacterChat(book.id, [{ entryId: participant.id, label: 'Mara' }], {
+    bookId: book.id, sceneId: scene.id, position: source.indexOf(' FUTURE'),
+  })
+  const mentions = await listMentionSources(chat)
+  assert.equal(mentions.find(item => item.entityId === scene.id).content.trim(), 'North')
 })
