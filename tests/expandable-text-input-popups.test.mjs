@@ -152,3 +152,18 @@ test('expansion inside a native image modal enters the top layer and dismisses o
     assert.deepEqual(closed, [])
   } finally { await act(async () => root.unmount()) }
 })
+
+test('a submitted chat draft cleared during fullscreen editing stays cleared on Apply', async t => {
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const updates = []
+  const render = value => h(ExpandableTextInput, {
+    value, liveDraft: true, onChange: text => updates.push(text), 'aria-label': 'Chat message',
+  })
+  await act(async () => root.render(render('Already sent')))
+  await click('Expand Chat message')
+  await act(async () => root.render(render('')))
+  assert.equal(expanded().value, '')
+  await click('Apply')
+  assert.deepEqual(updates, [])
+})

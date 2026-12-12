@@ -66,6 +66,12 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
     setDraft(text)
     if (liveDraft) onChange(text)
   }
+  useEffect(() => {
+    // A pending send may commit while the expanded editor is already open.
+    if (!liveDraft || !open || value === draft) return
+    openingValue.current = value
+    setDraft(value)
+  }, [liveDraft, open, value, draft])
   const [expandedDictation, setExpandedDictation] = useState(false)
   const [error, setError] = useState('')
   const attemptedDictationRef = useRef(false)
@@ -183,7 +189,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
 
   function applyDraft() {
     if (expandedDictationRef.current) return
-    onChange(draft)
+    if (!liveDraft) onChange(draft)
     openRef.current = false
     onOpenChange?.(false)
     setOpen(false)
