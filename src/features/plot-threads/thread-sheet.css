@@ -1,0 +1,137 @@
+dialog.plot-thread-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+}
+.plot-thread-dialog[open] {
+  display: grid;
+  place-items: end center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.plot-thread-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.plot-thread-sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--field-stack-gap);
+  width: min(100%, 520px);
+  max-height: 92%;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 0 var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--overlay-radius) var(--overlay-radius) 0 0;
+  color: var(--ink);
+}
+.plot-thread-sheet > header, .plot-thread-sheet > footer, .plot-thread-sheet > form > footer {
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+}
+.plot-thread-sheet > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-3) 0 var(--space-1);
+  background: var(--surface);
+}
+.plot-thread-sheet > header h2 {
+  min-width: 0;
+  margin: 0 auto 0 0;
+  font-size: 18px;
+  outline: none;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.plot-thread-sheet > footer, .plot-thread-sheet > form > footer { flex-wrap: wrap; justify-content: flex-end; }
+.plot-thread-sheet > p, .plot-thread-form p { margin: 0; color: var(--soft); font-size: 14px; line-height: 1.5; }
+.plot-thread-sheet [role="alert"] { color: var(--danger); }
+.plot-thread-form, .plot-thread-fields {
+  display: grid;
+  gap: var(--field-stack-gap);
+  grid-template-columns: minmax(0, 1fr);
+}
+.plot-thread-fields { grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1.4fr); }
+.plot-thread-form :is(.arc-input, .arc-select) { min-width: 0; font-size: 16px; }
+.plot-thread-form textarea { padding: var(--space-2); line-height: 1.45; resize: vertical; }
+.plot-thread-form input[type="color"] { height: var(--control-height); padding: 2px; cursor: pointer; }
+@media (max-width: 390px) {
+  .plot-thread-fields { grid-template-columns: 44px minmax(0, 1fr); }
+  .plot-thread-fields > :last-child { grid-column: 1 / -1; }
+}
+
+.plot-thread-list {
+  max-height: 56dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.plot-thread-list, .plot-thread-timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.plot-thread-list li + li { border-top: 1px solid var(--line); }
+.plot-thread-row, .plot-thread-event, .plot-thread-summary {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+}
+.plot-thread-row, .plot-thread-event {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-3) var(--space-1);
+  background: transparent;
+  color: var(--ink);
+  border: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.plot-thread-row:focus-visible, .plot-thread-event:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.plot-thread-row strong, .plot-thread-event strong { display: block; font-size: 14px; line-height: 1.5; }
+.plot-thread-row > svg, .plot-thread-event > svg { width: 17px; height: 17px; color: var(--soft); }
+.plot-thread-sheet .plot-thread-color {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent);
+}
+.plot-thread-meta { display: block; color: var(--soft); font-size: 13px; line-height: 1.5; }
+.plot-thread-overdue {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 600;
+}
+.plot-thread-overdue svg { flex: none; width: 14px; height: 14px; }
+.plot-thread-row:has(.plot-thread-overdue) { background: color-mix(in srgb, var(--danger) 7%, transparent); }
+.plot-thread-description, .plot-thread-note { white-space: pre-wrap; }
+.plot-thread-note { display: block; margin-top: var(--space-1); color: var(--soft); font-size: 14px; line-height: 1.5; }
+.plot-thread-event { align-items: start; }
+.plot-thread-timeline li { position: relative; }
+.plot-thread-timeline li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--space-1) + 6px);
+  top: calc(var(--space-3) + 7px);
+  height: 100%;
+  width: 2px;
+  background: var(--line);
+  pointer-events: none;
+}

@@ -2,6 +2,7 @@ import GenerationActivityStrip, { formatGenerationTime, generationPhaseLabel } f
 import { entityAvailableInWorkspace, worldPromptValues, type WorkspaceOwner } from './workspace-owner'
 import AuthorGoalsTasks from '../features/author-planning/AuthorGoalsTasks'
 import BookPlan from '../features/book-plan/BookPlan'
+import { savePlotThread, saveThreadLinks } from '../features/plot-threads/thread-storage'
 import ArticleLinks from '../features/codex/ArticleLinks'
 import CodexEntryTitle from '../features/codex/CodexEntryTitle'
 import CodexTriggerSuggestions from '../features/codex/CodexTriggerSuggestions'
@@ -3052,6 +3053,18 @@ export default function Workspace() {
         onCreateScene={async (chapterId, description, afterSceneId) => {
           await createPlannedScene(currentBook.id, chapterId, description, afterSceneId)
           await refreshAfterPlanChange(currentBook.id)
+        }}
+        onSaveThread={async (thread, previous) => {
+          const updated = await savePlotThread(currentBook.id, thread, previous)
+          if (currentBookIdRef.current !== updated.id) return
+          const changes = { plotThreads: updated.plotThreads, updatedAt: updated.updatedAt }
+          setCurrentBook(book => book?.id === updated.id ? { ...book, ...changes } : book)
+          setBookList(items => items.map(item => item.id === updated.id ? { ...item, ...changes } : item))
+          scheduleAutomaticSync()
+        }}
+        onSaveThreadLinks={async (scene, links) => {
+          await saveThreadLinks(scene, links)
+          await refreshAfterPlanChange(scene.bookId)
         }}
         onSavePlan={savePlan} onMoveScene={placeOutlineScene} />}
     {screen === 'plan' && workspaceToast}

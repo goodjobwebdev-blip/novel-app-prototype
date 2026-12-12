@@ -2,6 +2,7 @@ import { orderedBookChapters } from '../../data/outline-order.ts'
 import type { CodexEntryEntity, StructuralEntity } from '../../data/persistence'
 import { automaticCodexCandidates, normalizeCodexTriggerList, triggerMatchesText } from '../codex/codex-trigger-service.ts'
 import { proseText } from '../editor/document-projection.ts'
+import { matchesThreads } from '../plot-threads/threads.ts'
 import { isPlannerCharacter } from './plan-character.ts'
 
 export type PlanCharacter = {
@@ -26,6 +27,7 @@ export type PlanChapter = {
 }
 
 export type PlanFilters = {
+  threadIds?: readonly string[]
   chapterId?: string
   characterId?: string
   progress?: 'all' | 'planned' | 'drafted'
@@ -88,15 +90,16 @@ export function buildBookPlan(bookId: string, entities: StructuralEntity[], entr
   })
 }
 
-export function filterBookPlan(chapters: PlanChapter[], { chapterId, characterId, progress }: PlanFilters): PlanChapter[] {
+export function filterBookPlan(chapters: PlanChapter[], { chapterId, characterId, progress, threadIds = [] }: PlanFilters): PlanChapter[] {
   const scope = chapterId ? chapters.filter(group => group.chapter.id === chapterId) : chapters
-  if (!characterId && (!progress || progress === 'all')) return scope
+  if (!threadIds.length && !characterId && (!progress || progress === 'all')) return scope
   return scope.map(group => ({
     ...group,
     scenes: group.scenes.filter(scene =>
       (!characterId || scene.characters.some(({ entry }) => entry.id === characterId))
       && (progress !== 'planned' || !scene.hasDraft)
       && (progress !== 'drafted' || scene.hasDraft)
+      && matchesThreads(scene.scene, threadIds)
     ),
   }))
 }

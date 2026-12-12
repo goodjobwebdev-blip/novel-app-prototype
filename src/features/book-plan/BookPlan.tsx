@@ -1,9 +1,12 @@
 import { memo, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, BookOpen, ChevronDown, ChevronRight, ListFilter, Pencil, Plus, Users } from 'lucide-react'
+import { ArrowLeft, BookOpen, ChevronDown, ChevronRight, GitFork, ListFilter, Pencil, Plus, Users } from 'lucide-react'
 import type { BookEntity, CodexEntryEntity, OutlinePlanFields, StructuralEntity, SummaryEntity } from '../../data/persistence'
 import { sceneDisplayTitle } from '../../data/outline-order'
 import Button, { IconButton } from '../../shared/ui/Button'
 import Select from '../../shared/ui/Select'
+import ThreadSheet from '../plot-threads/ThreadSheet'
+import { SceneThreadEditor, SceneThreads, ThreadFilters, ThreadIndicators } from '../plot-threads/PlanThreads'
+import { buildThreadTimelines, readThreads, readThreadLinks, type PlotThread, type ThreadLink } from '../plot-threads/threads'
 import MoveSceneDialog from '../writing/MoveSceneDialog'
 import type { SummaryState } from '../writing/summary-service'
 import { availablePlanCharacters, buildBookPlan, filterBookPlan } from './book-plan'
@@ -23,14 +26,20 @@ type BookPlanProps = {
   onCreateChapter: (title: string, parentId?: string) => Promise<void>
   onCreateScene: (chapterId: string, description: string, afterSceneId?: string) => Promise<void>
   onSavePlan: (entity: StructuralEntity, changes: OutlinePlanFields) => Promise<void>
+  onSaveThread?: (thread: PlotThread, previous?: PlotThread) => Promise<void>
+  onSaveThreadLinks?: (scene: StructuralEntity, links: ThreadLink[]) => Promise<void>
   onMoveScene: (scene: StructuralEntity, chapter: StructuralEntity, beforeId?: string) => Promise<void>
 }
 
-function BookPlan({ visible = true, book, entities, entries, summaries, summaryStates, onBack, onOpenScene, onCreateChapter, onCreateScene, onSavePlan, onMoveScene }: BookPlanProps) {
+function BookPlan({ visible = true, book, entities, entries, summaries, summaryStates, onBack, onOpenScene,
+  onCreateChapter, onCreateScene, onSavePlan, onSaveThread, onSaveThreadLinks, onMoveScene }: BookPlanProps) {
   const [chapterId, setChapterId] = useState('')
   const [characterId, setCharacterId] = useState('')
   const [progress, setProgress] = useState<'all' | 'planned' | 'drafted'>('all')
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [threadsOpen, setThreadsOpen] = useState(false)
+  const [threadIds, setThreadIds] = useState<string[]>([])
+  const [linkScene, setLinkScene] = useState<StructuralEntity>()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [expandedSceneId, setExpandedSceneId] = useState('')
   const [movingId, setMovingId] = useState('')
@@ -49,10 +58,16 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
   const characters = useMemo(() => availablePlanCharacters(entries), [entries])
   const activeChapter = chapters.find(item => item.chapter.id === chapterId)
   const activeCharacterId = characters.some(item => item.id === characterId) ? characterId : ''
-  const visibleChapters = filterBookPlan(chapters, { chapterId: activeChapter?.chapter.id, characterId: activeCharacterId, progress })
+  const threads = useMemo(() => readThreads(book), [book])
+  const threadsById = useMemo(() => new Map(threads.map(thread => [thread.id, thread])), [threads])
+  const timelines = useMemo(() => buildThreadTimelines(threads, chapters), [threads, chapters])
+  const activeThreadIds = threadIds.filter(id => threadsById.has(id))
+  const visibleChapters = filterBookPlan(chapters, {
+    chapterId: activeChapter?.chapter.id, characterId: activeCharacterId, progress, threadIds: activeThreadIds,
+  })
   const summaryBySource = useMemo(() => new Map(summaries.map(summary => [summary.sourceEntityId, summary.content])), [summaries])
   const moving = movingId && entities.find(item => item.type === 'scene' && item.id === movingId)
-  const filterCount = Number(Boolean(activeCharacterId)) + Number(progress !== 'all')
+  const filterCount = Number(Boolean(activeCharacterId)) + Number(progress !== 'all') + activeThreadIds.length
   function leaveForm() {
     if (lock.current) return false
     if (form && draftRef.current !== initialPlanText(form) && !window.confirm('Discard your unsaved planning text?')) return false
@@ -140,6 +155,8 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
           <option value="">Whole book</option>
           {chapters.map(item => <option key={item.chapter.id} value={item.chapter.id}>{item.chapterLabel}</option>)}
         </Select>
+        {onSaveThread && <Button variant="ghost" size="small" aria-label="Threads" aria-haspopup="dialog" leadingIcon={<GitFork />}
+          disabled={busy} onClick={() => { if (leaveForm()) setThreadsOpen(true) }}>Threads</Button>}
         <Button variant={filtersOpen || filterCount ? 'secondary' : 'ghost'} size="small" aria-label="Filters" aria-expanded={filtersOpen}
           leadingIcon={<ListFilter />} onClick={() => setFiltersOpen(!filtersOpen)}>Filters{filterCount ? ` · ${filterCount}` : ''}</Button>
       </div>
@@ -154,7 +171,8 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
         }}>
           <option value="all">All scenes</option><option value="planned">Planned, no draft yet</option><option value="drafted">With a draft</option>
         </Select>
-        {filterCount > 0 && <Button variant="ghost" size="small" disabled={busy} onClick={() => { if (leaveForm()) { setCharacterId(''); setProgress('all') } }}>Clear filters</Button>}
+        <ThreadFilters threads={threads} selected={activeThreadIds} disabled={busy} onChange={ids => { if (leaveForm()) setThreadIds(ids) }} />
+        {filterCount > 0 && <Button variant="ghost" size="small" disabled={busy} onClick={() => { if (leaveForm()) { setCharacterId(''); setProgress('all'); setThreadIds([]) } }}>Clear filters</Button>}
       </div>}
       {error && !form && <p className="plan-error" role="alert">{error}</p>}
       {notice && <p className="plan-notice" role="status">{notice}</p>}
@@ -191,6 +209,7 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
                   onClick={() => { if (leaveForm()) setExpandedSceneId(selected ? '' : scene.id) }}>
                   <span id={`plan-chapter-${scene.id}`} className="plan-scene-meta"><span>{row.chapterLabel}</span><span>{row.hasDraft ? 'Drafted' : 'Planned'}</span></span>
                   <strong className={ideaAsTitle ? 'plan-idea-title' : undefined}>{displayTitle}</strong>
+                  <ThreadIndicators links={readThreadLinks(scene)} threads={threadsById} />
                   {scene.planDescription && !ideaAsTitle && <span className="plan-scene-description">{scene.planDescription}</span>}
                   {!selected && row.characters.length > 0 && <span className="plan-character-list"><Users aria-hidden="true" />
                     {row.characters.map(link => link.entry.title).join(' · ')}</span>}
@@ -198,6 +217,8 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
                 {selected && <ScenePlanDetails row={row} characters={characters} busy={busy}
                   summary={summaryBySource.get(scene.id)} summaryState={summaryStates[scene.id] ?? 'missing'}
                   descriptionEditor={form?.kind === 'description' && form.entity.id === scene.id ? formView : undefined}
+                  threadEditor={onSaveThreadLinks && <SceneThreads scene={scene} threads={threadsById} disabled={busy}
+                    onEdit={() => { if (leaveForm()) setLinkScene(scene) }} />}
                   onEdit={() => startForm({ kind: 'description', entity: scene })}
                   onCharacters={changes => { if (leaveForm()) void run(() => onSavePlan(scene, changes)) }}
                   onInsert={() => startForm({ kind: 'scene', chapter, afterId: scene.id })}
@@ -213,6 +234,10 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
         </section>
       })}
     </div>
+    {visible && threadsOpen && onSaveThread && <ThreadSheet timelines={timelines} onSave={onSaveThread}
+      onOpenScene={async scene => { await onOpenScene(scene); setThreadsOpen(false) }} onClose={() => setThreadsOpen(false)} />}
+    {visible && linkScene && onSaveThreadLinks && <SceneThreadEditor scene={linkScene} threads={threads}
+      onSave={onSaveThreadLinks} onClose={() => setLinkScene(undefined)} />}
     {moving && <MoveSceneDialog scene={moving} entities={entities} onMove={onMoveScene} onClose={() => setMovingId('')} />}
   </main>
 }
