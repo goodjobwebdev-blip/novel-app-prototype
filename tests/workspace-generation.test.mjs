@@ -34,6 +34,7 @@ const ai = await moduleAt('shared/ai/ai-settings')
 const { initialAiSettings } = ai
 const profiles = await moduleAt('features/settings/settings-profiles')
 const { default: Workspace } = await moduleAt('app/Workspace')
+const { proseText } = await moduleAt('features/editor/document-projection')
 
 async function settle(predicate) {
   for (let i = 0; i < 200 && !predicate(); i++) await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
@@ -47,6 +48,7 @@ const event = delta => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`
 const generateButton = () => button('Generate')
 const stopButton = () => button('Stop generation')
 const { EditorView } = await import('@codemirror/view')
+const { undo, redo } = await import('@codemirror/commands')
 const view = () => EditorView.findFromDOM(document.querySelector('.cm-editor'))
 async function openWorkspace(t, settings) {
   ai.saveAiSettings(settings)
@@ -90,7 +92,16 @@ test('Generate streams into the real scene editor and becomes ready again', asyn
     await settle(() => view().state.doc.toString().includes('Another paragraph.'))
     await settle(() => !stopButton())
     assert.doesNotMatch(document.body.textContent, /scene changed while generation/)
-    await waitSaved(scene.id, view().state.doc.toString())
+    const generated = view().state.doc.toString()
+    await waitSaved(scene.id, generated)
+    assert.equal(button('Session word count').textContent, '0')
+    await act(async () => { undo(view()) })
+    assert.equal(proseText(view().state.doc.toString()).trim(), 'Original scene.')
+    assert.equal(button('Session word count').textContent, '0')
+    await act(async () => { redo(view()) })
+    assert.equal(view().state.doc.toString(), generated)
+    assert.equal(button('Session word count').textContent, '0')
+    await waitSaved(scene.id, generated)
   } finally { await act(async () => root.unmount()) }
 })
 

@@ -26,16 +26,6 @@
   pointer-events: auto;
 }
 
-.floating-controls .focus-word-count {
-  position: absolute;
-  left: 0;
-  padding: 3px 6px;
-  border-radius: var(--radius);
-  color: var(--soft);
-  background: color-mix(in srgb, var(--canvas) 88%, transparent);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
 .workspace-screen[data-focus-mode] .floating-controls > .save-state {
   margin: 0;
   padding: 3px 6px;

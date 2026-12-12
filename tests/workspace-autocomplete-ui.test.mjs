@@ -194,6 +194,8 @@ for (const collapsed of [false, true]) {
       await idle()
       assert.equal(fake.getFakeProviderTrace().length, 0, 'Opening/focusing a scene does not request autocomplete')
       await suggest(ui)
+      const count = () => document.querySelector('.focus-word-count').textContent
+      const typedWords = count()
       const before = ui.view.state.doc.toString(), depth = undoDepth(ui.view.state)
       await savedContent(before)
       assert.equal(ui.ghost.textContent, continuation, 'Autosave does not persist or invalidate the ghost')
@@ -214,6 +216,7 @@ for (const collapsed of [false, true]) {
       }
       noSuggestion(ui)
       assert.equal(ui.view.state.doc.toString(), before + continuation)
+      assert.equal(count(), typedWords, 'AI acceptance leaves the writing session count unchanged')
       assert.equal(undoDepth(ui.view.state), depth + 1)
       assert.ok(document.activeElement === ui.view.contentDOM, 'Acceptance returns focus to the real editor')
       await savedContent(before + continuation)
@@ -221,6 +224,7 @@ for (const collapsed of [false, true]) {
       await quickAction(ui, 'Undo')
       assert.equal(ui.view.state.doc.toString(), before, 'Workspace Undo removes the complete continuation, preserving typing')
       assert.equal(undoDepth(ui.view.state), depth)
+      assert.equal(count(), typedWords, 'Undoing AI text does not subtract from the writing session')
       noSuggestion(ui)
       await savedContent(before)
       assert.equal(fake.getFakeProviderTrace().length, 1, 'Undo and autosave do not requery')

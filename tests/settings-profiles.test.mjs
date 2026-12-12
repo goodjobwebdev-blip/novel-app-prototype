@@ -95,7 +95,7 @@ test('invalid theme IDs, typography, model context metadata, caps, role options 
     assert.throws(() => edit(text, patch))
     assert.equal(storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY), stored)
   }
-  for (const patch of [{ activeThemeId: 'missing-theme' }, { editor: { ...ui.ui.editor, fontSize: 0 } }, { inputs: { ...ui.ui.inputs, lineHeight: 20 } }, { customThemes: [{ id: 'x', name: 'Bad theme', palette: {} }] }, { highlightDialogue: 'false' }]) assert.throws(() => profiles.saveSettingsProfile({ ...ui, ui: { ...ui.ui, ...patch } }))
+  for (const patch of [{ activeThemeId: 'missing-theme' }, { editor: { ...ui.ui.editor, fontSize: 0 } }, { inputs: { ...ui.ui.inputs, lineHeight: 20 } }, { customThemes: [{ id: 'x', name: 'Bad theme', palette: {} }] }, { highlightDialogue: 'false' }, { showSessionWordCount: null }, { includeAIWords: 1 }]) assert.throws(() => profiles.saveSettingsProfile({ ...ui, ui: { ...ui.ui, ...patch } }))
   assert.throws(() => profiles.setDefaultSettingsProfile('text', ui.id), /unavailable/)
   for (const id of ['', 'missing', library.defaults.ui]) {
     const corrupt = JSON.parse(stored); corrupt.defaults.text = id
@@ -113,7 +113,13 @@ test('invalid theme IDs, typography, model context metadata, caps, role options 
 test('legacy UI profiles get focus defaults and invalid focus settings cannot overwrite them', () => {
   const ui = byId(profiles.loadSettingsProfiles().defaults.ui)
   const withFocus = focusMode => ({ ...ui, ui: { ...ui.ui, focusMode } })
-  const defaults = profiles.sanitizeSettingsProfile(withFocus(undefined)).ui.focusMode
+  const legacy = withFocus(undefined)
+  delete legacy.ui.showSessionWordCount
+  delete legacy.ui.includeAIWords
+  const restored = profiles.sanitizeSettingsProfile(legacy).ui
+  assert.equal(restored.showSessionWordCount, true)
+  assert.equal(restored.includeAIWords, false)
+  const defaults = restored.focusMode
   assert.deepEqual(defaults, { mode: 'automatic', delaySeconds: 2, keepWordCount: false, keepSaveIndicator: false, keepGenerate: false })
   const stored = storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY)
   for (const invalid of [null, [], 'manual', { mode: 'always' }, { delaySeconds: 4 }, { keepSaveIndicator: 'false' }]) {

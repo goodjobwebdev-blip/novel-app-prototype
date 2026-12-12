@@ -1,10 +1,11 @@
+import type { EditOrigin } from './writing-session'
 import { createEditorStateWithHistory } from './editor-history-bridge'
 import { scenePosition } from './scene-position'
 import { installBlankSpaceFocus } from './editor-blank-space-focus'
 import { editorBlockPreview } from './EditorBlockPreview'
 import { rangeTouchesProtected, protectedRanges, type LocatedBlock } from './document-projection.ts'
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import { defaultKeymap, history, historyKeymap, isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, invertedEffects, isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { markdownTablePreview } from './MarkdownTablePreview'
 import { dialogueHighlight } from './DialogueHighlight'
@@ -47,7 +48,7 @@ type MarkdownEditorProps = {
   onBeatAction?: (item: LocatedBlock, action: 'generate' | 'rebind') => void
   onEditBlock?: (item: LocatedBlock) => void
   value: string
-  onChange: (value: string) => void
+  onChange: (value: string, origin: EditOrigin) => void
   ariaLabel?: string
   className?: string
   historyKey?: string
@@ -69,7 +70,7 @@ export type MarkdownEditorHandle = {
   placeCursor: (position: number) => boolean
   revealPassage: (from: number, to: number, quote: string) => boolean
   captureSelection: (from?: number, to?: number) => EditorSelectionSnapshot | null
-  replaceRange: (snapshot: EditorSelectionSnapshot, insert: string, allowProtected?: boolean) => boolean
+  replaceRange: (snapshot: EditorSelectionSnapshot, insert: string, allowProtected?: boolean, origin?: 'writer' | 'ai') => boolean
   captureGenerationContext: () => GenerationContext | null
   beginGeneration: (mode?: 'generate' | 'regenerate', placement?: 'append' | 'replace') => GenerationContext | null
   appendGenerationChunk: (text: string) => boolean
@@ -115,6 +116,20 @@ type ActiveGeneration = {
 type ActiveDictation = { id: string; preDocument: string; from: number; to: number; provisional: string }
 const dictationProvisional = Annotation.define<boolean>()
 const externalValueUpdate = Annotation.define<boolean>()
+
+// Undo and redo carry their own user events. Keep the edit source with the
+// isolated history item so undoing generated prose does not debit the writer.
+const generatedHistory = StateEffect.define<true>()
+function generatedEdit(tr: Transaction) {
+  return tr.isUserEvent('input.type.generate') || tr.isUserEvent('input.autocomplete')
+    || tr.isUserEvent('input.replace.ai') || tr.effects.some(effect => effect.is(generatedHistory))
+}
+const rememberGeneratedEdit = invertedEffects.of(tr => {
+  // A stream is one undo item. Only its first chunk needs a marker.
+  if (!tr.docChanged || !generatedEdit(tr)) return []
+  if (tr.isUserEvent('input.type.generate') && !tr.annotation(isolateHistory)) return []
+  return [generatedHistory.of(true)]
+})
 
 class ListMarkerWidget extends WidgetType {
   constructor(readonly label: string) { super() }
@@ -677,11 +692,11 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       if (start < 0 || end < start || end > view.state.doc.length) return null
       return { editorId: editorIdRef.current, revision: documentRevisionRef.current, document: view.state.doc.toString(), from: start, to: end, text: view.state.sliceDoc(start, end) }
     },
-    replaceRange: (snapshot, insert, allowProtected = false) => {
+    replaceRange: (snapshot, insert, allowProtected = false, origin = 'writer') => {
       const view = viewRef.current
       if (!view || view.state.readOnly || activeGenerationRef.current || activeDictationRef.current || editorIdRef.current !== snapshot.editorId || documentRevisionRef.current !== snapshot.revision || view.state.doc.toString() !== snapshot.document) return false
       if (!allowProtected && (rangeTouchesProtected(snapshot.document, snapshot.from, snapshot.to) || protectedRanges(insert).length)) return false
-      view.dispatch({ changes: { from: snapshot.from, to: snapshot.to, insert }, selection: { anchor: snapshot.from + insert.length }, annotations: [Transaction.userEvent.of('input.replace'), isolateHistory.of('full')] })
+      view.dispatch({ changes: { from: snapshot.from, to: snapshot.to, insert }, selection: { anchor: snapshot.from + insert.length }, annotations: [Transaction.userEvent.of(origin === 'ai' ? 'input.replace.ai' : 'input.replace'), isolateHistory.of('full')] })
       view.focus()
       return true
     },
@@ -834,6 +849,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
         EditorState.readOnly.of(readOnly),
         editableCompartmentRef.current.of(EditorView.editable.of(!readOnly)),
         history(),
+        resumeSceneId ? rememberGeneratedEdit : [],
         // Keymaps install their own DOM handler and consume Enter before lower
         // precedence handlers. A focused preview link must navigate, not edit.
         Prec.highest(EditorView.domEventHandlers({
@@ -918,8 +934,9 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
             }
             if (update.selectionSet || update.docChanged || update.viewportChanged) reportSelection(update.view)
             if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(dictationProvisional))) {
-              if (!update.transactions.some((transaction) => transaction.annotation(externalValueUpdate))) pendingLocalDocumentsRef.current.push(update.state.doc)
-              onChangeRef.current(update.state.doc.toString())
+              const external = update.transactions.some(tr => tr.annotation(externalValueUpdate))
+              if (!external) pendingLocalDocumentsRef.current.push(update.state.doc)
+              onChangeRef.current(update.state.doc.toString(), external ? 'external' : update.transactions.some(generatedEdit) ? 'ai' : 'writer')
             }
             if (update.docChanged || update.transactions.length) {
               onHistoryChangeRef.current?.({ canUndo: undoDepth(update.state) > 0, canRedo: redoDepth(update.state) > 0 })

@@ -67,11 +67,13 @@ function sanitizeUi(ui: UiSettings): UiSettings {
     themeIds.add(theme.id)
   }
   if (!themeIds.has(ui.activeThemeId)) throw new Error('The selected UI theme is unavailable.')
-  for (const flag of ['highlightDialogue', 'sceneBeats', 'saveArcAsBeat'] as const) if (ui[flag] !== undefined && typeof ui[flag] !== 'boolean') throw new Error('Invalid UI profile option.')
+  for (const flag of ['highlightDialogue', 'sceneBeats', 'saveArcAsBeat', 'showSessionWordCount', 'includeAIWords'] as const) if (ui[flag] !== undefined && typeof ui[flag] !== 'boolean') throw new Error('Invalid UI profile option.')
   const focusMode = readFocusMode(ui.focusMode)
   if (!focusMode) throw new Error('Invalid focus mode settings.')
   return {
     focusMode,
+    showSessionWordCount: ui.showSessionWordCount !== false,
+    includeAIWords: ui.includeAIWords === true,
     highlightDialogue: ui.highlightDialogue === true,
     sceneBeats: ui.sceneBeats !== false,
     saveArcAsBeat: ui.saveArcAsBeat ?? (ui.sceneBeats !== false),

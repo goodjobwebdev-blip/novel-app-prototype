@@ -22,6 +22,8 @@ import QuickRewriteDialog from '../features/writing/QuickRewriteDialog'
 import type { QuickTool, QuickToolCapture } from '../features/writing/quick-tools'
 import type { EditorSelectionInfo } from '../features/editor/MarkdownEditor'
 import { getActiveUiSettings, setActiveUiSettings, UI_SETTINGS_EVENT, type FocusModeSettings } from '../features/settings/ui-settings'
+import SessionWordCount from '../features/editor/SessionWordCount'
+import { countWords, createWritingSession, type EditOrigin } from '../features/editor/writing-session'
 import { useManuscriptFocus } from '../features/editor/useManuscriptFocus'
 import { SETTINGS_PROFILES_EVENT, defaultBookProfileSelections, resolveProfileSettings, resolveProfileUiSettings } from '../features/settings/settings-profiles'
 import { loadLastBookLocation, rememberLastBookLocation, type LastBookLocation } from './last-book'
@@ -355,6 +357,8 @@ export default function Workspace() {
   const [creatingBook, setCreatingBook] = useState(false)
   const creatingCodexRef = useRef(false)
   const [currentBook, setCurrentBook] = useState<WorkspaceOwner | null>(null)
+  const sessionBookId = currentBook?.type === 'book' ? currentBook.id : undefined
+  const writingSession = useMemo(() => sessionBookId ? createWritingSession(sessionBookId) : null, [sessionBookId])
   const isWorldWorkspace = currentBook?.type === 'world'
   const syncStatus = useWorkspaceSyncStatus(currentBook?.id, currentBook?.type)
   const [currentArticleId, setCurrentArticleId] = useState<string | null>(null)
@@ -867,8 +871,11 @@ export default function Workspace() {
     })
   }
 
-  function handleStoryChange(value: string) {
+  function handleStoryChange(value: string, origin: EditOrigin = 'writer') {
     if (articleIssueRef.current?.documentId === activeDocumentIdRef.current && articleIssueRef.current.kind === 'access') return
+    if (activeDocument?.type === 'scene' && activeDocument.bookId === sessionBookId && uiSettings.showSessionWordCount !== false) {
+      writingSession?.record(storyRef.current, value, origin)
+    }
     editorContentRevisionRef.current += 1
     storyRef.current = value
     if (activeDocument?.type === 'scene') {
@@ -2821,8 +2828,10 @@ export default function Workspace() {
           }}><Focus /></IconButton>}
         </div>
         <span inert={focus.active && !focusMode.keepSaveIndicator && !saveWarning} role={saveWarning ? 'alert' : undefined} className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`} title={syncStatus.message || (saveState === 'error' ? 'Local save failed; your current editor text remains in memory.' : undefined)}><i /> {saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? 'Save failed' : 'Saved'}{syncStatus.label ? ` · ${syncStatus.label}` : ''}</span>
+        {manuscriptId && writingSession && uiSettings.showSessionWordCount !== false && (!focus.active || focusMode.keepWordCount) && !saveWarning &&
+          <SessionWordCount key={manuscriptId} tracker={writingSession} includeAI={uiSettings.includeAIWords === true}
+            sceneId={manuscriptId} markdown={storyMarkdown} outline={outlineEntities} />}
         <IconButton inert={focus.active} type="button" onClick={() => setRightOpen(true)} aria-label={isWorldWorkspace ? 'Open World workspace' : 'Open book workspace'} title={isWorldWorkspace ? 'World workspace' : 'Book workspace'}><PanelRightOpen aria-hidden="true" /></IconButton>
-        {manuscriptId && focusMode.keepWordCount && <SessionWordCount key={manuscriptId} markdown={storyMarkdown} visible={focus.active} />}
       </header>
 
       {workspaceToast}
@@ -2852,9 +2861,9 @@ export default function Workspace() {
       {loreMention && <LoreMentionPopover state={loreMention} onClose={() => setLoreMention(null)} onSelect={(entry) => { void loadLoreMentionPreview(loreMention.id, entry) }} onOpen={(entryId) => { void openLoreMentionEntry(entryId) }} />}
       {autotitleOverlay}
       {screen === 'editor' && currentBook && activeDocument && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && !generationActive && !quickTool && !beatRewrite && selectedProse?.documentId === activeDocument.id && <SelectionTools selection={selectedProse.selection} open={(tool) => setQuickTool({ tool, capture: { bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), document: { ...activeDocument }, snapshot: selectedProse.selection.snapshot } })} />}
-      {quickTool?.tool.kind === 'synonyms' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <SynonymsDialog key={`${quickTool.capture.document.id}-${quickTool.capture.snapshot.revision}`} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text))} close={() => setQuickTool(null)} />}
-      {quickTool?.tool.kind === 'rewrite' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <QuickRewriteDialog key={`${quickTool.tool.id}-${quickTool.capture.snapshot.revision}`} tool={quickTool.tool} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text))} close={() => setQuickTool(null)} />}
-      {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title="Regenerate scene beat" original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => Boolean(editorRef.current?.replaceRange(beatRewrite.snapshot, `\n\n${text.trim()}\n\n`))} close={() => setBeatRewrite(null)} />}
+      {quickTool?.tool.kind === 'synonyms' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <SynonymsDialog key={`${quickTool.capture.document.id}-${quickTool.capture.snapshot.revision}`} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
+      {quickTool?.tool.kind === 'rewrite' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <QuickRewriteDialog key={`${quickTool.tool.id}-${quickTool.capture.snapshot.revision}`} tool={quickTool.tool} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
+      {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title="Regenerate scene beat" original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => Boolean(editorRef.current?.replaceRange(beatRewrite.snapshot, `\n\n${text.trim()}\n\n`, false, 'ai'))} close={() => setBeatRewrite(null)} />}
 
       {screen === 'editor' ? <article className={`story-editor ${isReferenceDocument ? 'story-editor--reference' : ''}`}>
         {pageLabel && <small className="page-number">{pageLabel}</small>}<p className="document-path">{documentPath || 'No document selected'}</p>
@@ -3290,25 +3299,6 @@ function formatEdited(updatedAt: number) {
   const hours = Math.round(minutes / 60)
   if (hours < 24) return `Edited ${hours} hour${hours === 1 ? '' : 's'} ago`
   return `Edited ${new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(updatedAt)}`
-}
-
-function countWords(markdown: string) {
-  const text = proseText(markdown)
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/https?:\/\/\S+/g, ' ')
-    .replace(/<[^>]+>/g, ' ')
-  return text.match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length ?? 0
-}
-
-function SessionWordCount({ markdown, visible }: { markdown: string; visible: boolean }) {
-  // The scene key resets the baseline. Saves and repeated focus sessions keep it.
-  const [openingWords] = useState(() => countWords(markdown))
-  const change = useMemo(() => visible ? countWords(markdown) - openingWords : 0, [visible, markdown, openingWords])
-  if (!visible) return null
-  return <output className="focus-word-count" aria-label="Session word count" aria-live="off">
-    {change > 0 ? '+' : ''}{formatWordCount(change)}
-  </output>
 }
 
 function formatWordCount(count: number) {

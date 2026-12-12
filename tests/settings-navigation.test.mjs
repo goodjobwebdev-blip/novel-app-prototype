@@ -17,6 +17,8 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: dom.
 dom.window.Range.prototype.getClientRects = () => []
 dom.window.Range.prototype.getBoundingClientRect = () => new dom.window.DOMRect()
 dom.window.HTMLElement.prototype.scrollIntoView = function () {}
+dom.window.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+dom.window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
 window.confirm = () => true
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 globalThis.requestAnimationFrame = callback => setTimeout(callback, 0)
@@ -514,6 +516,7 @@ test('mobile automatic focus needs sustained typing and a fresh run after a tap'
   assert.equal(focused(), false, 'A pause breaks the typing run')
   await editAt(6000, ' end', 'input.type.compose')
   assert.equal(focused(), true)
+  assert.ok(!ariaButton('Session word count'), 'Automatic focus hides the counter by default')
   assert.equal(document.querySelector('.floating-control-group').hasAttribute('inert'), true)
   assert.equal(document.querySelector('.floating-controls .save-state').hasAttribute('inert'), true)
   assert.equal(Boolean(ariaButton('Generate').closest('[inert]')), true)
@@ -536,20 +539,45 @@ test('mobile automatic focus needs sustained typing and a fresh run after a tap'
   assert.equal(focused(), true, 'Selection tools can open over the focused manuscript')
 })
 
-test('manual focus keeps chosen controls and a stable scene word baseline across taps and generation', async t => {
+test('the mobile session sheet shows live totals and only resets statistics after confirmation', async t => {
+  const editor = await openMobileManuscript(t, { mode: 'off' })
+  const badge = () => ariaButton('Session word count')
+  const totals = () => Array.from(document.querySelectorAll('.session-sheet dd'), el => el.textContent)
+  assert.equal(badge().textContent, '0')
+  await editAt(0, ' Two words.')
+  await editAt(500, ' Generated text.', 'input.type.generate')
+  assert.equal(badge().textContent, '+2')
+  await click(badge())
+  assert.equal(totals()[0], '+2')
+  assert.equal(totals()[2], '8')
+  const book = totals()[3]
+  assert.ok(Number(book) >= 8)
+  await click(textButton('Reset session'))
+  await click(textButton('Cancel'))
+  assert.equal(badge().textContent, '+2')
+  await click(textButton('Reset session'))
+  await click(textButton('Confirm reset'))
+  assert.deepEqual(totals(), ['0', '0 min', '8', book])
+  assert.equal(editor.state.doc.toString(), sceneText + ' Two words. Generated text.')
+  await click(ariaButton('Close writing session'))
+  assert.ok(!document.querySelector('.session-sheet'))
+  assert.equal(badge().textContent, '0')
+})
+
+test('manual focus keeps chosen controls and the session count across taps and generation', async t => {
   const editor = await openMobileManuscript(t, { mode: 'manual', keepWordCount: true, keepGenerate: true })
   for (const time of [0, 500, 1000, 1500, 2000]) await editAt(time)
   assert.equal(focused(), false)
   await click(ariaButton('Enter focus mode'))
   assert.equal(focused(), true)
-  assert.equal(document.querySelector('.focus-word-count').textContent, '+5 words')
+  assert.equal(document.querySelector('.focus-word-count').textContent, '+5')
   assert.equal(Boolean(ariaButton('Generate').closest('[inert]')), false)
   assert.equal(Boolean(ariaButton('Open Generate actions').closest('[inert]')), true)
   assert.equal(document.querySelector('.floating-controls .save-state').hasAttribute('inert'), true)
   await act(async () => editor.contentDOM.click())
   await editAt(2500, ' one <!-- private comment -->')
   await click(ariaButton('Enter focus mode'))
-  assert.equal(document.querySelector('.focus-word-count').textContent, '+6 words')
+  assert.equal(document.querySelector('.focus-word-count').textContent, '+6')
   await editAt(3000, ' [DELAY_MS:5000]')
   await click(ariaButton('Generate'))
   await settle(() => ariaButton('Stop generation'))

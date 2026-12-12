@@ -23,7 +23,9 @@ export function protectedRanges(source: string): SourceRange[] {
   const ranges: SourceRange[] = []
   for (const match of source.matchAll(/<!--[\s\S]*?(?:-->|$)|<figure\b[\s\S]*?(?:<\/figure>|$)|<img\b[^>]*(?:>|$)/gi)) ranges.push({ from: match.index, to: match.index + match[0].length })
   const imageReferences = new Set<string>()
-  markdownLanguage.parser.parse(source).iterate({ enter(node) {
+  // Scene word counts also use this projection while typing. Only Markdown
+  // images need a syntax tree, even when the scene contains private blocks.
+  if (source.includes('![')) markdownLanguage.parser.parse(source).iterate({ enter(node) {
     if (node.name === 'Image') {
       ranges.push({ from: node.from, to: node.to })
       const raw = source.slice(node.from, node.to)
@@ -32,7 +34,7 @@ export function protectedRanges(source: string): SourceRange[] {
       return false
     }
   } })
-  for (const match of source.matchAll(/^ {0,3}\[([^\]]+)\]:[^\n]*(?:\n[ \t]+[^\n]*)*/gm)) {
+  if (imageReferences.size) for (const match of source.matchAll(/^ {0,3}\[([^\]]+)\]:[^\n]*(?:\n[ \t]+[^\n]*)*/gm)) {
     if (imageReferences.has(match[1].trim().toLowerCase())) ranges.push({ from: match.index, to: match.index + match[0].length })
   }
   const merged: SourceRange[] = []
