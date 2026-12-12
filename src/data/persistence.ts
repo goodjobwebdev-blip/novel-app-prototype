@@ -260,7 +260,21 @@ function installWorldPersistenceValidation(db: Dexie) {
         if (request.type !== 'add' && request.type !== 'put') return table.mutate(request)
         const execute = async () => {
           // Dexie's update/modify middleware materializes full records before this layer.
-          const rows = (await table.query({ trans: request.trans, values: true, query: { index: table.schema.primaryKey, range: { type: 3, lower: undefined, upper: undefined } } })).result as ArcEntity[]
+          // A single Book chat or message needs only its old value, owner and
+          // parent. World context and notifications can depend on other books.
+          const item = request.values.length === 1 ? request.values[0] as ArcEntity : undefined
+          let rows: ArcEntity[] | undefined
+          if (item && item.worldId === undefined && typeof item.id === 'string' && typeof item.bookId === 'string' &&
+              (item.type === 'chat' || (item.type === 'chatMessage' && typeof item.parentId === 'string'))) {
+            const read = (key: string) => table.get({ trans: request.trans, key }) as Promise<ArcEntity | undefined>
+            const [previous, owner, parent] = await Promise.all([
+              read(item.id), read(item.bookId), item.type === 'chatMessage' ? read(item.parentId!) : undefined,
+            ])
+            if (owner?.type === 'book' && previous?.worldId === undefined) {
+              rows = [previous, owner, parent].filter((row): row is ArcEntity => row !== undefined)
+            }
+          }
+          rows ??= (await table.query({ trans: request.trans, values: true, query: { index: table.schema.primaryKey, range: { type: 3, lower: undefined, upper: undefined } } })).result as ArcEntity[]
           const next = new Map(rows.map(row => [row.id, row]))
           for (const row of request.values as ArcEntity[]) {
             if (row.type === 'codexEntry') {
