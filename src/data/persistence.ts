@@ -1740,7 +1740,10 @@ export async function createSnapshot(entityId: string, reason: SnapshotReason, c
     const content = contentOverride ?? String(entity.content ?? '')
     const snapshots: DocumentSnapshot[] = await db.table('snapshots').where('entityId').equals(entityId).toArray()
     snapshots.sort((a, b) => b.createdAt - a.createdAt)
-    if (snapshots[0]?.content === content) {
+    // A restore point must survive retention even when the previous automatic
+    // snapshot contains identical prose. Keep its own ID so an in-flight prune
+    // of the older row can never remove the manual point.
+    if (snapshots[0]?.content === content && (reason !== 'manual' || snapshots[0].reason === 'manual')) {
       result = snapshots[0]
       return
     }
@@ -1767,8 +1770,20 @@ export async function restoreSnapshot(snapshotId: string) {
   const entity = await db.table('entities').get(snapshot.entityId) as ArcEntity | undefined
   if (!entity) throw new Error(`Cannot restore missing entity ${snapshot.entityId}`)
 
-  await createSnapshot(entity.id, 'manual', String(entity.content ?? ''))
-  return saveDocumentContent(entity.id, snapshot.content)
+  // A queued restore must not replace an intervening edit or draft promotion.
+  // Read both records again under the same lock as the recovery point and save.
+  return db.transaction('rw', db.table('entities'), db.table('snapshots'), async () => {
+    const source = await readSnapshot(snapshotId)
+    const current = await db.table('entities').get(entity.id) as ArcEntity | undefined
+    if (!source || source.entityId !== entity.id || source.content !== snapshot.content || source.createdAt !== snapshot.createdAt
+      || (source.entityType !== undefined && source.entityType !== entity.type)
+      || !current || current.type !== entity.type || current.bookId !== entity.bookId || current.createdAt !== entity.createdAt
+      || current.updatedAt !== entity.updatedAt || current.content !== entity.content) {
+      throw Object.assign(new Error('The document or snapshot changed. Review it again before restoring.'), { code: 'DOCUMENT_CONFLICT' })
+    }
+    await createSnapshot(entity.id, 'manual')
+    return saveDocumentContent(entity.id, source.content)
+  })
 }
 
 export async function pruneSnapshots(entityId: string, now = Date.now()) {
