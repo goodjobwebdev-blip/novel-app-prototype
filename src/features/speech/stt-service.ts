@@ -14,7 +14,7 @@ export type SttModel = {
   supportedLanguages?: string[]
 }
 
-export type SttTargetKind = 'editor' | 'instruction' | 'chat' | 'media-prompt'
+export type SttTargetKind = 'editor' | 'instruction' | 'chat' | 'media-prompt' | 'memo'
 export type SttStatus = 'idle' | 'requesting-permission' | 'recording' | 'recording-live' | 'stopping' | 'transcribing' | 'finalizing' | 'cancelled' | 'failed' | 'completed'
 export type SttState = {
   status: SttStatus
@@ -26,6 +26,7 @@ export type SttState = {
   live: boolean
   startedAt?: number
   error?: string
+  canRetry?: boolean
 }
 
 export type SttTarget = {
@@ -34,7 +35,7 @@ export type SttTarget = {
   label: string
   isValid: () => boolean
   onProvisional?: (text: string) => void
-  onFinal: (text: string) => void
+  onFinal: (text: string) => void | Promise<void>
   onCancel?: () => void
 }
 
@@ -57,6 +58,8 @@ type ActiveSession = {
   stream?: MediaStream
   recorder?: MediaRecorder
   chunks: BlobPart[]
+  // Only a stopped memo can be retried. Drop the audio as soon as we have text.
+  memo?: Blob | string
   peer?: RTCPeerConnection
   channel?: RTCDataChannel
   liveItems?: Map<string, { text: string; completed: boolean }>
@@ -80,6 +83,7 @@ export function subscribeSttState(listener: (value: SttState) => void) {
   return () => window.removeEventListener(STT_EVENT, handler)
 }
 export function dismissSttState() {
+  if (active?.target.kind === 'memo' && state.canRetry) cancelSttSession()
   if (active) return
   emit({ status: 'idle', label: '', target: null, live: false })
 }
@@ -264,11 +268,23 @@ async function transcribeBlob(session: ActiveSession, blob: Blob) {
   return text
 }
 
+function releaseMicrophone(session: ActiveSession) {
+  if (session.recorder) {
+    session.recorder.ondataavailable = null
+    session.recorder.onerror = null
+    session.recorder.onstop = null
+    session.recorder = undefined
+  }
+  session.chunks = []
+  session.stream?.getTracks().forEach((track) => track.stop())
+  session.stream = undefined
+}
+
 function cleanupSession(session: ActiveSession) {
   if (session.liveSettleTimer !== undefined && typeof window !== 'undefined') window.clearTimeout(session.liveSettleTimer)
   if (session.liveDeadlineTimer !== undefined && typeof window !== 'undefined') window.clearTimeout(session.liveDeadlineTimer)
-  session.recorder?.stream?.getTracks().forEach((track) => track.stop())
-  session.stream?.getTracks().forEach((track) => track.stop())
+  releaseMicrophone(session)
+  session.memo = undefined
   try { session.channel?.close() } catch { /* noop */ }
   try { session.peer?.close() } catch { /* noop */ }
   if (active?.id === session.id) active = null
@@ -276,6 +292,13 @@ function cleanupSession(session: ActiveSession) {
 
 function sessionIsCurrent(session: ActiveSession) {
   return session.id === currentSession && active?.id === session.id && !session.controller.signal.aborted
+}
+
+function checkRecordingOwner(session: ActiveSession) {
+  if (!sessionIsCurrent(session)) return false
+  if (session.target.kind !== 'memo' || session.target.isValid()) return true
+  cancelSttSession()
+  return false
 }
 
 function sessionState(session: ActiveSession, status: SttStatus, patch: Partial<SttState> = {}) {
@@ -293,21 +316,49 @@ function sessionState(session: ActiveSession, status: SttStatus, patch: Partial<
 }
 
 async function finalize(session: ActiveSession, transcript: string) {
-  if (!sessionIsCurrent(session)) return
-  if (!session.target.isValid()) throw new Error('The original dictation target is no longer available.')
-  session.target.onFinal(transcript)
+  if (!checkRecordingOwner(session)) return
+  if (session.target.kind === 'memo') {
+    if (!transcript.trim()) throw new Error('The transcription provider returned no text.')
+    session.memo = transcript
+    sessionState(session, 'finalizing')
+    if (!session.target.isValid()) throw new Error('The original book is no longer available.')
+    await session.target.onFinal(transcript)
+  } else {
+    if (!session.target.isValid()) throw new Error('The original dictation target is no longer available.')
+    session.target.onFinal(transcript)
+  }
   cleanupSession(session)
   sessionState(session, 'completed')
 }
 
 function failSession(session: ActiveSession, error: unknown) {
-  if (session.id !== currentSession || active?.id !== session.id) return
-  const aborted = session.controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')
-  if (aborted) return
+  if (!sessionIsCurrent(session)) return
+  if (session.target.kind !== 'memo' && error instanceof DOMException && error.name === 'AbortError') return
+  const message = error instanceof Error ? error.message : 'Speech transcription failed.'
+  if (session.memo && session.target.isValid()) {
+    sessionState(session, 'failed', { error: message, canRetry: true })
+    return
+  }
   session.target.onCancel?.()
   cleanupSession(session)
-  const message = error instanceof Error ? error.message : 'Speech transcription failed.'
   sessionState(session, 'failed', { error: message })
+}
+
+async function finishRecording(session: ActiveSession, recording: Blob | string) {
+  try {
+    if (!checkRecordingOwner(session)) return
+    if (typeof recording !== 'string') {
+      sessionState(session, 'transcribing')
+      if (!checkRecordingOwner(session)) return
+      recording = await transcribeBlob(session, recording)
+    }
+    await finalize(session, recording)
+  } catch (error) { failSession(session, error) }
+}
+
+export async function retryMemoTranscription() {
+  if (!active?.memo || !state.canRetry) return
+  await finishRecording(active, active.memo)
 }
 
 async function startRecordedSession(session: ActiveSession) {
@@ -320,14 +371,20 @@ async function startRecordedSession(session: ActiveSession) {
   recorder.ondataavailable = (event) => { if (event.data.size) session.chunks.push(event.data) }
   recorder.onerror = (event) => failSession(session, new Error((event as Event & { error?: DOMException }).error?.message || 'Microphone recording failed.'))
   recorder.onstop = () => {
-    if (session.id !== currentSession || session.controller.signal.aborted) return
+    if (!sessionIsCurrent(session) || session.recorder !== recorder) return
     const blob = new Blob(session.chunks, { type: recorder.mimeType || mimeType || 'audio/webm' })
-    stream.getTracks().forEach((track) => track.stop())
-    sessionState(session, 'transcribing')
-    void transcribeBlob(session, blob).then((text) => finalize(session, text)).catch((error) => failSession(session, error))
+    releaseMicrophone(session)
+    if (session.target.kind === 'memo') {
+      if (state.status !== 'stopping' || !blob.size) {
+        failSession(session, new Error('No memo was recorded. Try recording again.'))
+        return
+      }
+      session.memo = blob
+    }
+    void finishRecording(session, blob)
   }
   recorder.start(250)
-  sessionState(session, 'recording')
+  sessionState(session, 'recording', { startedAt: Date.now() })
 }
 
 function liveCombinedText(session: ActiveSession) {
@@ -477,6 +534,7 @@ async function startOpenAiRealtime(session: ActiveSession) {
 
 export async function startSttSession(settings: SpeechSettings, target: SttTarget) {
   if (active) throw new Error('Another dictation session is already active.')
+  if (target.kind === 'memo') settings = { ...settings, streamTranscription: false }
   const selected = parseTranscriptionModelId(settings.transcriptionModel)
   if (!selected) throw new Error('Choose a transcription model in Speech settings.')
   const key = selectedKey(settings, selected.provider)
@@ -506,7 +564,7 @@ export async function startSttSession(settings: SpeechSettings, target: SttTarge
     if (!sessionIsCurrent(session)) return
     // A catalog failure is recoverable: attempt the explicitly saved provider-qualified model.
   }
-  if (!sessionIsCurrent(session)) return
+  if (!checkRecordingOwner(session)) return
   const catalogModel = catalog.find((model) => model.id === settings.transcriptionModel)
   if (transcriptionModelUnavailable(catalog, selected.provider, settings.transcriptionModel)) {
     const error = new Error(`Saved transcription model “${settings.transcriptionModel}” is unavailable. Choose another model in Speech settings.`)
@@ -519,7 +577,7 @@ export async function startSttSession(settings: SpeechSettings, target: SttTarge
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true })
   } catch (error) {
-    if (!sessionIsCurrent(session)) return
+    if (!checkRecordingOwner(session)) return
     const message = error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')
       ? 'Microphone permission was denied. Allow microphone access to use dictation.'
       : error instanceof Error ? error.message : 'Microphone access failed.'
@@ -532,6 +590,7 @@ export async function startSttSession(settings: SpeechSettings, target: SttTarge
     return
   }
   session.stream = stream
+  if (!checkRecordingOwner(session)) return
 
   try {
     if (settings.streamTranscription && session.model.supportsLive && session.model.provider === 'openai') await startOpenAiRealtime(session)
@@ -548,7 +607,8 @@ export function stopSttSession() {
   if (!session) return
   if (state.status === 'recording') {
     sessionState(session, 'stopping')
-    if (session.recorder?.state === 'recording') session.recorder.stop()
+    try { if (session.recorder?.state === 'recording') session.recorder.stop() }
+    catch (error) { failSession(session, error) }
     return
   }
   if (state.status === 'recording-live') {
@@ -575,6 +635,7 @@ export function stopSttSession() {
 export function cancelSttSession() {
   const session = active
   if (!session) return
+  if (session.target.kind === 'memo' && state.status === 'finalizing') return
   currentSession += 1
   session.controller.abort()
   try { if (session.recorder?.state === 'recording') session.recorder.stop() } catch { /* noop */ }
