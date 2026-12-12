@@ -210,6 +210,7 @@ import { buildCodexMentionIndex, type CodexMentionEntry, type CodexMentionTerm }
 import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleEntity, type AutotitleRequest, type AutotitleTargetType } from '../features/writing/autotitle-service'
 import { dismissTtsState, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
 import { useVoiceMemo } from '../features/voice-memos/useVoiceMemo'
+import { useContinuations } from '../features/alternatives/useContinuations'
 import { useArcPress } from '../features/writing/useArcPress'
 import { cancelSttSession, dismissSttState, retryMemoTranscription, getSttState, normalizeTranscriptForInsertion, startSttSession, stopSttSession, subscribeSttState, type SttState } from '../features/speech/stt-service'
 import { ChatSidebar, ChatView, type ChatSidebarSearch } from '../features/chat/ChatFeature'
@@ -495,6 +496,14 @@ export default function Workspace() {
     writing: { pov: autocompleteWriting.pov.value, tense: autocompleteWriting.tense.value, style: autocompleteWriting.style.value, language: autocompleteWriting.language.value },
     editor: editorRef,
     onError: () => showToast('Autocomplete did not complete. Continue writing to try again.', 'error', 'Autocomplete'),
+  })
+  const continuations = useContinuations({
+    sceneId: manuscriptId, revision: editorRevision, document: storyMarkdown, editor: editorRef,
+    busy: editorBusy || placeholders.busy,
+    hidden: focus.active || leftOpen || rightOpen || autocomplete.requesting || Boolean(autocomplete.suggestion),
+    setInstruction: setArcPrompt, report: showToast,
+    onSelect: text => { autocomplete.cancel(); setLastGeneratedPassage(text) },
+    onGenerate: () => { void runGeneration('regenerate') },
   })
 
   useEffect(() => {
@@ -2583,7 +2592,10 @@ export default function Workspace() {
       }
       if (result?.status === 'complete') {
         latestGenerationRequestRef.current = requestSnapshot
-        if (!isCodex) setLastGeneratedPassage(result.generatedText)
+        if (!isCodex) {
+          setLastGeneratedPassage(result.generatedText)
+          continuations.record(mode, result, arcPrompt)
+        }
         if (isCodex) changedSinceSnapshotRef.current = true
         await flushDocument('generation', true)
         if (settings.speech.readAloudAfterGeneration) {
@@ -2748,7 +2760,9 @@ export default function Workspace() {
     if (activeDocument?.type === 'scene' && showBeats) {
       const selected = editorRef.current?.captureSelection()
       const beat = selected && sceneBeats(selected.document).find((item) => { const passage = beatPassage(selected.document, item.block.id); return passage && selected.from >= passage.from && selected.from <= passage.to })
-      if (beat) { actOnBeat(beat, 'generate'); return }
+      // Automatic beats wrap generated prose. Keep Regenerate on the latest
+      // passage there, and leave the separate beat rewrite action available.
+      if (beat && !continuations.belongsToBeat(beat.block.id)) { actOnBeat(beat, 'generate'); return }
     }
     if (activeDocument?.type === 'summary') void runSummaryGeneration()
     else void runGeneration('regenerate')
@@ -2857,6 +2871,7 @@ export default function Workspace() {
     isGenerating={generationActive} phase={generationPhase} elapsedSeconds={generationElapsedSeconds} sttState={sttState}
     canUndo={editorHistory.canUndo} canRedo={editorHistory.canRedo} onOpenDetails={() => setGenerationDetailsOpen(true)}
     onVoiceMemo={sceneArc ? memo.start : undefined} speechBusy={speechBusy}
+    onAlternatives={sceneArc ? continuations.show : undefined}
     onGenerate={generate} onStop={stopGeneration} onMicro={() => { void dictateEditor() }}
     onMicro2={() => { void dictateInstruction() }} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()}
     onRegenerate={regenerate} onReadAloud={() => { void readCurrentDocument() }}
@@ -3073,6 +3088,7 @@ export default function Workspace() {
 
       {screen === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions"><GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: () => setImageInsertRequest(activeDocument.id) }]} /></div>}
       {screen === 'editor' && activeDocument?.type === 'summary' && !activeSummarySourceArchived && <div className="summary-generate-wrap"><button className="summary-generate" type="button" onClick={generationActive ? stopGeneration : generate}>{generationActive ? <Square aria-hidden="true" fill="currentColor" /> : <RefreshCw aria-hidden="true" />} {generationActive ? 'Stop' : openSummaryState === 'missing' ? 'Summarize' : 'Re-summarize'}</button></div>}
+      {continuations.controls}
       {screen === 'editor' && activeDocument?.type === 'scene' &&
         <ArcDrawer key={activeDocument.id} bookId={activeDocument.bookId} value={arcPrompt} onChange={setArcPrompt}
           input={generationInput} inputRef={promptRef} collapsed={drawerCollapsed} onCollapse={setDrawerCollapsed}
@@ -3245,7 +3261,7 @@ function inlineDictationActive(sttState: SttState) {
   return sttState.presentation !== 'expanded' && (sttState.target === 'editor' || sttState.target === 'instruction') && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
 }
 
-function GenerateControl({ onVoiceMemo, speechBusy, onInsertPlaceholder, focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, sceneArc, hasDetails, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro: dictate, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
+function GenerateControl({ onAlternatives, onVoiceMemo, speechBusy, onInsertPlaceholder, focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, sceneArc, hasDetails, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro: dictate, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
   focusMode?: FocusModeSettings
   autocompleteReady?: boolean
   onAcceptAutocomplete?: () => boolean
@@ -3266,6 +3282,7 @@ function GenerateControl({ onVoiceMemo, speechBusy, onInsertPlaceholder, focusMo
   onGenerate: () => void
   onStop: () => void
   onVoiceMemo?: () => void
+  onAlternatives?: () => void
   speechBusy: boolean
   onMicro: () => void
   onMicro2: () => void
@@ -3290,6 +3307,7 @@ function GenerateControl({ onVoiceMemo, speechBusy, onInsertPlaceholder, focusMo
     { id: 'instruction', label: 'Dictate instruction', icon: <Mic aria-hidden="true" />, onSelect: onMicro2, disabled: speechBusy },
     { id: 'editor', label: 'Dictate editor', icon: <Mic aria-hidden="true" />, onSelect: dictate, disabled: speechBusy },
     { id: 'regenerate', label: 'Regenerate', icon: <RefreshCw aria-hidden="true" />, onSelect: onRegenerate },
+    ...(onAlternatives ? [{ id: 'alternatives', label: 'Alternatives', icon: <GitFork aria-hidden="true" />, onSelect: onAlternatives, movesFocus: true }] : []),
     { id: 'read', label: readAloudTitle || 'Read aloud', icon: <Volume2 aria-hidden="true" />, onSelect: onReadAloud, disabled: readAloudDisabled },
     { id: 'undo', label: 'Undo', icon: <Undo2 aria-hidden="true" />, onSelect: onUndo, disabled: !canUndo },
     { id: 'redo', label: 'Redo', icon: <Redo2 aria-hidden="true" />, onSelect: onRedo, disabled: !canRedo },
