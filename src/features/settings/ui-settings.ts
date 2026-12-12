@@ -47,7 +47,21 @@ export function readFocusMode(value: Partial<FocusModeSettings> = {}): FocusMode
   return { mode, delaySeconds, keepWordCount, keepSaveIndicator, keepGenerate }
 }
 
+export type TypewriterSettings = {
+  mode: 'off' | 'focus' | 'always'
+  position: 'upper' | 'center' | 'lower'
+}
+
+export function readTypewriter(value: Partial<TypewriterSettings> = {}): TypewriterSettings | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const { mode = 'off', position = 'center' } = value
+  if (mode !== 'off' && mode !== 'focus' && mode !== 'always') return
+  if (position !== 'upper' && position !== 'center' && position !== 'lower') return
+  return { mode, position }
+}
+
 export type UiSettings = {
+  typewriter: TypewriterSettings
   focusMode: FocusModeSettings
   showSessionWordCount?: boolean
   includeAIWords?: boolean
@@ -174,6 +188,7 @@ export const builtInThemes: BuiltInTheme[] = [
 ]
 
 export const defaultUiSettings: UiSettings = {
+  typewriter: readTypewriter()!,
   focusMode: readFocusMode()!,
   showSessionWordCount: true,
   includeAIWords: false,
@@ -260,6 +275,7 @@ export function loadUiSettings(): UiSettings {
       ? stored.activeThemeId
       : defaultUiSettings.activeThemeId
     return {
+      typewriter: readTypewriter(stored.typewriter) ?? defaultUiSettings.typewriter,
       focusMode: readFocusMode(stored.focusMode) ?? defaultUiSettings.focusMode,
       showSessionWordCount: stored.showSessionWordCount !== false,
       includeAIWords: stored.includeAIWords === true,
@@ -294,6 +310,7 @@ export function setActiveUiSettings(settings: UiSettings) {
 
 export function saveUiSettings(settings: UiSettings) {
   const next: UiSettings = {
+    typewriter: readTypewriter(settings.typewriter) ?? defaultUiSettings.typewriter,
     focusMode: readFocusMode(settings.focusMode) ?? defaultUiSettings.focusMode,
     showSessionWordCount: settings.showSessionWordCount !== false,
     includeAIWords: settings.includeAIWords === true,

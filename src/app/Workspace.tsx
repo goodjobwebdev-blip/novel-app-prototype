@@ -327,7 +327,7 @@ export default function Workspace() {
   const [selectedProse, setSelectedProse] = useState<{ documentId: string; selection: EditorSelectionInfo } | null>(null)
   const [quickTool, setQuickTool] = useState<{ tool: QuickTool; capture: QuickToolCapture } | null>(null)
   const [uiSettings, setUiSettings] = useState(getActiveUiSettings)
-  const { focusMode, highlightDialogue, sceneBeats: showBeats } = uiSettings
+  const { focusMode, typewriter, highlightDialogue, sceneBeats: showBeats } = uiSettings
   const [characterSetupEntry, setCharacterSetupEntry] = useState<string | null>(null)
   const [timelineView, setTimelineView] = useState<{ entryId: string; nonBaseline: boolean }>()
   const [imageInsertRequest, setImageInsertRequest] = useState<string | null>(null)
@@ -428,6 +428,11 @@ export default function Workspace() {
   const dictating = ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
   const manuscriptId = screen === 'editor' && !uiKitOpen && activeDocument?.type === 'scene' ? activeDocument.id : undefined
   const focus = useManuscriptFocus(dictating ? undefined : manuscriptId, focusMode)
+  // Keep the end of the page stable when Focus mode hides or restores controls.
+  const typewriterSpace = manuscriptId && focus.mobile &&
+    (typewriter.mode === 'always' || (typewriter.mode === 'focus' && focusMode.mode !== 'off'))
+    ? typewriter.position : undefined
+  const followTyping = !dictating && !generationActive && (typewriter.mode === 'always' || focus.active)
   const saveWarning = saveState === 'error' || syncStatus.state === 'conflict' || syncStatus.state === 'error'
   const autocompleteWriting = resolveSceneWriting(currentBook ? toBookPromptValues(currentBook, seriesList) : {}, sceneWritingValues(activeDocument))
   const autocomplete = useSceneAutocomplete({
@@ -2865,7 +2870,7 @@ export default function Workspace() {
       {quickTool?.tool.kind === 'rewrite' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <QuickRewriteDialog key={`${quickTool.tool.id}-${quickTool.capture.snapshot.revision}`} tool={quickTool.tool} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
       {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title="Regenerate scene beat" original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => Boolean(editorRef.current?.replaceRange(beatRewrite.snapshot, `\n\n${text.trim()}\n\n`, false, 'ai'))} close={() => setBeatRewrite(null)} />}
 
-      {screen === 'editor' ? <article className={`story-editor ${isReferenceDocument ? 'story-editor--reference' : ''}`}>
+      {screen === 'editor' ? <article data-typewriter={typewriterSpace} className={`story-editor ${isReferenceDocument ? 'story-editor--reference' : ''}`}>
         {pageLabel && <small className="page-number">{pageLabel}</small>}<p className="document-path">{documentPath || 'No document selected'}</p>
         {activeDocument?.type === 'scene' && currentBook && <><CodexEntryTitle key={`title-${activeDocument.id}`} kind="scene" headingClassName="scene-title" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /><SceneWritingSettings key={activeDocument.id} scene={activeDocument} book={toBookPromptValues(currentBook, seriesList)} disabled={generationActive} onSave={async (patch, before) => {
           const id = activeDocument.id
@@ -2890,7 +2895,7 @@ export default function Workspace() {
         {activeDocument?.type === 'summary' && summaryContextIndicator && <div className="summary-context-indicator">{summaryContextIndicator}</div>}
         {activeDocument?.type === 'codexEntry' && !(timelineView?.entryId === activeDocument.id && timelineView.nonBaseline) && <header className="codex-content-heading"><h2>Article content</h2></header>}
         {activeDocument && currentBook && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && <EditorBlocks key={`blocks-${activeDocument.id}`} bookId={activeDocument.bookId} editor={editorRef} disabled={generationActive} onEditRequestHandled={() => setBlockEditRequest(null)} insertImage={imageInsertRequest === activeDocument.id} onInsertHandled={() => setImageInsertRequest(null)} editRequest={blockEditRequest?.documentId === activeDocument.id && blockEditRequest.snapshot.document === storyMarkdown ? blockEditRequest : null} />}
-        <div {...focus.manuscriptProps} hidden={timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline}>{activeDocument ? <MarkdownEditor onTypingActivity={focus.onTypingActivity} key={`${activeDocument.id}-${editorRevision}`} ref={editorRef} resumeSceneId={activeDocument.type === 'scene' ? activeDocument.id : undefined} historyKey={`${currentBook?.id}:${activeDocument.id}`} onArticleLink={id => { void openArticle(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
+        <div {...focus.manuscriptProps} hidden={timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline}>{activeDocument ? <MarkdownEditor typewriterPosition={followTyping ? typewriterSpace : undefined} onTypingActivity={focus.onTypingActivity} key={`${activeDocument.id}-${editorRevision}`} ref={editorRef} resumeSceneId={activeDocument.type === 'scene' ? activeDocument.id : undefined} historyKey={`${currentBook?.id}:${activeDocument.id}`} onArticleLink={id => { void openArticle(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
                   setSelectedProse(selection ? { documentId: activeDocument.id, selection } : null)
                   if (leftOpen) {
                     const context = editorRef.current?.captureGenerationContext()

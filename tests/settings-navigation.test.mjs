@@ -480,10 +480,10 @@ function mobileViewport(t) {
   t.after(() => Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth }))
 }
 
-async function openMobileManuscript(t, options = {}) {
+async function openMobileManuscript(t, options = {}, typewriter = bookUi.typewriter) {
   mobileViewport(t)
   const focusMode = { ...bookUi.focusMode, ...options }
-  profiles.saveSettingsProfile({ ...profile(selections.ui), ui: { ...bookUi, focusMode } })
+  profiles.saveSettingsProfile({ ...profile(selections.ui), ui: { ...bookUi, focusMode, typewriter } })
   await mountWorkspace(t)
   await openBook()
   await assertUi(bookUi)
@@ -499,8 +499,46 @@ async function editAt(time, insert = ' word', userEvent = 'input.type') {
   }))
 }
 
+test('focus-only typewriter scrolling follows scene typing and Enter, never selection or AI output', async t => {
+  const editor = await openMobileManuscript(t, { mode: 'manual' }, { mode: 'focus', position: 'center' })
+  const page = document.scrollingElement ?? document.documentElement
+  const scene = document.querySelector('.story-editor')
+  // Model a long manuscript with the caret below the screen after reading away.
+  Object.defineProperty(page, 'scrollHeight', { configurable: true, value: 4000 })
+  t.after(() => { delete page.scrollHeight; page.scrollTop = 0 })
+  t.mock.method(editor, 'coordsAtPos', () => new DOMRect(30, window.innerHeight + 20, 1, 20))
+  const measure = async () => {
+    await act(async () => new Promise(resolve => editor.requestMeasure({ read: () => {}, write: () => resolve() })))
+  }
+  assert.equal(scene.dataset.typewriter, 'center')
+  await editAt(0)
+  await measure()
+  assert.equal(page.scrollTop, 0)
+  await click(ariaButton('Enter focus mode'))
+  await measure()
+  assert.equal(page.scrollTop, 0)
+  await act(async () => editor.dispatch({ selection: { anchor: 2 } }))
+  await editAt(500, ' generated', 'input.type.generate')
+  await measure()
+  assert.equal(page.scrollTop, 0)
+  await editAt(1000, ' typed', 'input.type.compose')
+  await measure()
+  assert.equal(page.scrollTop, window.innerHeight / 2 + 30)
+  page.scrollTop = 0
+  await editAt(1500, '\n', 'input')
+  await measure()
+  assert.equal(page.scrollTop, window.innerHeight / 2 + 30)
+  await act(async () => editor.contentDOM.click())
+  assert.equal(focused(), false)
+  assert.equal(scene.dataset.typewriter, 'center', 'Leaving focus keeps the space below the final line stable')
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })
+  await act(async () => window.dispatchEvent(new window.Event('resize')))
+  assert.equal(scene.hasAttribute('data-typewriter'), false)
+})
+
 test('mobile automatic focus needs sustained typing and a fresh run after a tap', async t => {
   const editor = await openMobileManuscript(t)
+  assert.equal(document.querySelector('.story-editor').hasAttribute('data-typewriter'), false)
   const instruction = '  Keep the whole draft.\n\nEven this last line.  '
   const prompt = document.querySelector('textarea[aria-label="generation prompt"]')
   await change(prompt, instruction)

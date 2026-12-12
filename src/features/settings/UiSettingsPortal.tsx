@@ -16,6 +16,7 @@ import {
   type CustomUiTheme,
   type FocusModeSettings,
   type ThemePalette,
+  type TypewriterSettings,
   type UiSettings,
   type UiTypography,
 } from './ui-settings'
@@ -151,8 +152,12 @@ function ThemeEditor({ theme, onChange, onApply, onCancel }: { theme: CustomUiTh
   </section>
 }
 
-function FocusModeFields({ value, onChange }: { value: FocusModeSettings; onChange: (value: FocusModeSettings) => void }) {
-  const update = (patch: Partial<FocusModeSettings>) => onChange({ ...value, ...patch })
+function PhoneWritingFields({ value, typewriter, onChange }: {
+  value: FocusModeSettings
+  typewriter: TypewriterSettings
+  onChange: (patch: Partial<UiSettings>) => void
+}) {
+  const update = (patch: Partial<FocusModeSettings>) => onChange({ focusMode: { ...value, ...patch } })
   return <section className="ui-focus-settings">
     <h3>Writing on a phone</h3>
     <div className="ui-focus-options">
@@ -173,6 +178,23 @@ function FocusModeFields({ value, onChange }: { value: FocusModeSettings; onChan
       <Checkbox label="Save indicator" description="Save errors and sync conflicts always appear." checked={value.keepSaveIndicator} onChange={event => update({ keepSaveIndicator: event.target.checked })} />
       <Checkbox label="Generate button" checked={value.keepGenerate} onChange={event => update({ keepGenerate: event.target.checked })} />
     </fieldset>
+    <div className="ui-typewriter-options">
+      <Select label="Typewriter scrolling" value={typewriter.mode}
+        onChange={event => onChange({ typewriter: { ...typewriter, mode: event.target.value as TypewriterSettings['mode'] } })}>
+        <option value="off">Off</option>
+        <option value="focus">Focus mode only</option>
+        <option value="always">Always</option>
+      </Select>
+      {typewriter.mode !== 'off' && <Select label="Cursor position" value={typewriter.position}
+        onChange={event => onChange({ typewriter: { ...typewriter, position: event.target.value as TypewriterSettings['position'] } })}>
+        <option value="upper">Upper third</option>
+        <option value="center">Center</option>
+        <option value="lower">Lower third</option>
+      </Select>}
+    </div>
+    <p>{typewriter.mode === 'focus' && value.mode === 'off'
+      ? 'Choose Manual or Automatic above to use Focus mode.'
+      : 'Keep the line you’re writing at a comfortable height. Scroll freely to read, then type to resume.'}</p>
   </section>
 }
 
@@ -304,7 +326,8 @@ export function UiSettingsPanel({ value, onChange, profile }: UiSettingsPanelPro
         <Checkbox label="Highlight dialogue" description="Use the theme’s accent color for text inside quotation marks in story scenes." checked={settings.highlightDialogue === true} onChange={event => commit(current => ({ ...current, highlightDialogue: event.target.checked }))} />
         <div className="ui-dialogue-preview" style={controlled ? { color: activeTheme.palette.text, background: activeTheme.palette.editor } : undefined} aria-label="Dialogue styling preview">She paused. “<span style={controlled && settings.highlightDialogue ? { color: activeTheme.palette.accent } : undefined} className={settings.highlightDialogue ? 'cm-dialogue' : undefined}>Tell me what happened.</span>” The room fell silent.</div>
         <div className="ui-editor-toggles" role="group" aria-label="Scene beat settings"><Checkbox label="Show scene beats" checked={settings.sceneBeats !== false} onChange={(event) => commit((current) => ({ ...current, sceneBeats: event.target.checked }))} /><Checkbox label="Save ARC as a beat" description="Affects content: stores generation instructions as scene beats, not just their appearance." checked={settings.saveArcAsBeat !== false} onChange={(event) => commit((current) => ({ ...current, saveArcAsBeat: event.target.checked }))} /></div><p>Save nonempty drawer instructions above their generated prose. Visibility is independent; hiding beats keeps them in the book. Write private comments directly as <code>{'<!-- Your comment -->'}</code>; comments stay out of AI context and read aloud.</p>
-        <FocusModeFields value={settings.focusMode} onChange={focusMode => commit(current => ({ ...current, focusMode }))} />
+        <PhoneWritingFields value={settings.focusMode} typewriter={settings.typewriter}
+          onChange={patch => commit(current => ({ ...current, ...patch }))} />
         <section className="ui-focus-settings">
           <h3>Writing session</h3>
           <Checkbox label="Session word count" description="Track net words across scenes in this book. Tap the count for details."
