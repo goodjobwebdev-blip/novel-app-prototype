@@ -116,6 +116,7 @@ import {
   createChatWithContextSource,
   claimChatContinuation,
   type ChatContinuation,
+  ChatHistoryChangedError,
   createChatMessage,
   prepareChatMessage,
   deleteChat,
@@ -950,6 +951,9 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     // Regeneration is provisional. Neither streamed text nor earlier tool rounds
     // enter storage or start a recovery record before the whole answer succeeds.
     const staged: ChatMessageEntity[] = []
+    // Include only this request's own committed tool and image rows in the
+    // history accepted for its next round. Never adopt another tab's suffix.
+    const committed = [...history]
     function stageRound(...args: Parameters<typeof prepareChatMessage>) {
       const row = prepareChatMessage(...args)
       staged.push(row)
@@ -982,7 +986,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
     async function ensureSourceHistoryStillCurrent() {
       const durableHistory = await listChatMessages(sourceBookId, activeChat.id)
-      if (chatHistoryPrefixMatches(history, durableHistory)) return
+      const expected = regeneration?.expected ?? committed
+      if (expected.length === durableHistory.length && chatHistoryPrefixMatches(expected, durableHistory)) return
       historyInvalidated = true
       controller.abort()
       throw new Error('Chat history changed while this response was generating. The streamed reply was not saved.')
@@ -995,10 +1000,9 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       status: ChatMessageStatus = 'complete',
     ) {
       const hasWorkspaceProposal = Boolean(extras.brainstorms?.length || extras.imageGenerations?.length || extras.documentEdits?.length || extras.codexCreations?.length || extras.outlineActions?.length || extras.entityActions?.length)
-      await ensureSourceHistoryStillCurrent()
+      if (regeneration) await ensureSourceHistoryStillCurrent()
       if (!roundContent && !roundThoughts && !hasWorkspaceProposal && !toolExecutions.length && !toolActivity.length && status === 'complete') return null
-      const saveRound = regeneration ? stageRound : createChatMessage
-      lastRoundMessage = await saveRound(activeChat, 'assistant', roundContent, {
+      const extra = {
         thoughts: roundThoughts || undefined,
         status, generationError: status === 'failed' ? generationError : undefined, responseId, roundNumber, toolActivity, toolExecutions, characterBoundary: capturedBoundary,
         imageGenerations: extras.imageGenerations,
@@ -1007,8 +1011,20 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         codexCreations: extras.codexCreations,
         outlineActions: extras.outlineActions,
         entityActions: extras.entityActions,
-      })
-      return lastRoundMessage
+      }
+      try {
+        lastRoundMessage = regeneration
+          ? stageRound(activeChat, 'assistant', roundContent, extra)
+          : await createChatMessage(activeChat, 'assistant', roundContent, extra, undefined, committed)
+        if (!regeneration) committed.push(lastRoundMessage)
+        return lastRoundMessage
+      } catch (error) {
+        if (error instanceof ChatHistoryChangedError) {
+          historyInvalidated = true
+          controller.abort()
+        }
+        throw error
+      }
     }
 
     function workspaceProposalIds(extras: Pick<ChatMessageEntity, 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms'>) {
@@ -1026,6 +1042,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       const expectedProposalIds = workspaceProposalIds(activeRoundExtras)
       const persisted = await listChatMessages(sourceBookId, activeChat.id)
       return [...persisted].reverse().find((message) => message.role === 'assistant'
+        && message.responseId === responseId && message.roundNumber === roundNumber && !message.directImageRequest
         && message.createdAt >= activeRoundStartedAt
         && message.content === activeRoundContent
         && (message.thoughts ?? '') === activeRoundThoughts
@@ -1045,7 +1062,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     async function persistInterruptedRound(status: Exclude<ChatMessageStatus, 'complete'>) {
       if (activeRoundPersisted) {
         const persisted = await listChatMessages(sourceBookId, activeChat.id)
-        const last = persisted.filter(message => message.responseId === responseId).at(-1)
+        const last = persisted.find(message => message.responseId === responseId && message.roundNumber === roundNumber && !message.directImageRequest)
         if (last) {
           const saved = await updateChatMessage(last.id, { status, generationError })
           publishTurn(owner, saved)
@@ -1166,7 +1183,26 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             if (!enabled) { appendToolResult(call, JSON.stringify({ ok: false, error: 'This tool is unavailable for this request.' })); continue }
             if (call.function.name === 'generate_requested_image') {
               let content: string
-              try { const args = JSON.parse(call.function.arguments || '{}'), user = [...requestHistory].reverse().find(message => message.role === 'user'); if (!user?.id || typeof args.prompt !== 'string') throw new Error('The explicit originating image request is unavailable.'); await ensureSourceHistoryStillCurrent(); const result = await queueRequestedImage({ chat: activeChat, userMessageId: user.id, userText: user.content, responseId, roundNumber, callId: call.id, prompt: args.prompt, mediaSettings: prepared.mediaSettings, boundary: capturedBoundary, signal: controller.signal }); commitVisibleRound((await listChatMessages(sourceBookId, activeChat.id)).find(message => message.id === result.messageId) ?? null, false); content = JSON.stringify({ ok: true, ...result, message: result.reused ? 'This turn already has one image request. No new job was queued.' : 'One image queued; its status and Keep/Discard controls appear in this answer.' }) } catch (error) { content = JSON.stringify({ ok: false, error: (error as Error).message }) }
+              try {
+                const args = JSON.parse(call.function.arguments || '{}')
+                const user = [...requestHistory].reverse().find(message => message.role === 'user')
+                if (!user?.id || typeof args.prompt !== 'string') throw new Error('The explicit originating image request is unavailable.')
+                await ensureSourceHistoryStillCurrent()
+                const result = await queueRequestedImage({ chat: activeChat, userMessageId: user.id, userText: user.content,
+                  responseId, roundNumber, callId: call.id, prompt: args.prompt, mediaSettings: prepared.mediaSettings,
+                  boundary: capturedBoundary, signal: controller.signal, expectedHistory: committed })
+                const image = (await listChatMessages(sourceBookId, activeChat.id)).find(message => message.id === result.messageId)
+                if (image && !result.reused) committed.push(image)
+                commitVisibleRound(image ?? null, false)
+                content = JSON.stringify({ ok: true, ...result, message: result.reused ? 'This turn already has one image request. No new job was queued.' : 'One image queued; its status and Keep/Discard controls appear in this answer.' })
+              } catch (error) {
+                if (error instanceof ChatHistoryChangedError) {
+                  historyInvalidated = true
+                  controller.abort()
+                  throw error
+                }
+                content = JSON.stringify({ ok: false, error: (error as Error).message })
+              }
               appendToolResult(call, content); continue
             }
             if (prepared.character && call.function.name !== 'propose_image_generation') { const content = executeCharacterRead(prepared.character, call); appendToolResult(call, content); continue }
@@ -1281,7 +1317,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       }
     } finally {
       const stopped = controller.signal.aborted
-      if (!regeneration && !historyInvalidated && (stopped || unexpectedFailure)) {
+      if (!regeneration && !historyInvalidated && ownsChatGeneration(generationOwners, owner) && (stopped || unexpectedFailure)) {
         try {
           await persistInterruptedRound(stopped ? 'stopped' : 'failed')
         } catch {
@@ -1359,7 +1395,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           }
           const userMessage = await createChatMessage(sourceChat, 'user', text, {
             discussion, mentions: attached, ...(proposal ? { imageGenerations: [proposal] } : {}),
-          }, media)
+          }, media, durableHistory)
           persisted = true
           if (submitted?.text === draft) clearDraft(key, submitted.revision)
           const history = [...durableHistory, userMessage]

@@ -12,7 +12,7 @@ import { entityAvailableInBook, entityAvailableInOwner } from '../worlds/world-s
 import { resolveLoreType } from '../codex/lore-types'
 import { updateBrainstormDraft, type ChatBrainstorm } from './chat-brainstorm'
 import { normalizeChatRoundLimit, validateChatRoundLimit } from './chat-round-limit'
-import { chatHistorySignature } from './chat-history-guard'
+import { chatHistoryPrefixMatches, chatHistorySignature } from './chat-history-guard'
 import type { NormalizedAssembledRequest, NormalizedRequestPart } from '../../shared/ai/prompt-composition'
 import { editProposalDraft, type EditableProposal, type EditableProposalField, type ProposalDraft } from './chat-proposal-draft'
 import type { ChatImageProposal, ImageJob } from '../images/image-generation-types'
@@ -487,8 +487,25 @@ export function prepareChatMessage(chat: ChatEntity, role: ChatMessageEntity['ro
   return message
 }
 
+export class ChatHistoryChangedError extends Error {
+  constructor() {
+    super('Chat history changed. Reload the conversation before trying again.')
+  }
+}
+
+// Caller holds the entities write lock and supplies this conversation's siblings.
+export function assertChatAppendHistory(expected: ChatMessageEntity[], siblings: ArcEntity[], bookId: string) {
+  const active = siblings.filter((row): row is ChatMessageEntity =>
+    row.type === 'chatMessage' && row.bookId === bookId && !row.parkedUnder)
+    .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+  if (active.length !== expected.length || !chatHistoryPrefixMatches(expected, active)) {
+    throw new ChatHistoryChangedError()
+  }
+}
+
 export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: MessageExtras = {},
   attachments?: { draft: AttachmentDraft; selection: SentAttachments },
+  expectedHistory?: ChatMessageEntity[],
 ): Promise<ChatMessageEntity> {
   const message = prepareChatMessage(chat, role, content, extra)
   const db = await database()
@@ -496,8 +513,14 @@ export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntit
   // have both committed. A failed metadata update must roll back the insert.
   await chatWriteQueue.run(chat.id, () => db.transaction('rw', db.table('entities'), db.table('meta'), async () => {
     const current = await db.table('entities').get(chat.id) as ChatEntity | undefined
-    if (current?.type !== 'chat' || current.bookId !== chat.bookId) throw new Error('The Chat owner changed or no longer exists.')
+    if (current?.type !== 'chat' || current.bookId !== chat.bookId) {
+      if (expectedHistory) throw new ChatHistoryChangedError()
+      throw new Error('The Chat owner changed or no longer exists.')
+    }
     const siblings = await db.table('entities').where('parentId').equals(chat.id).toArray() as ArcEntity[]
+    // Another tab can change the active path during preflight or streaming.
+    // Compare the same snapshot used for ordering before consuming any draft.
+    if (expectedHistory) assertChatAppendHistory(expectedHistory, siblings, current.bookId)
     message.order = siblings.filter(row => row.type === 'chatMessage').reduce((maximum, row) => Math.max(maximum, Number(row.order ?? -1)), -1) + 1
     if (attachments) {
       if (role !== 'user' || attachments.draft.bookId !== chat.bookId || attachments.draft.chatId !== chat.id) throw new Error('These attachments belong to another conversation.')
