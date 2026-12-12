@@ -1,3 +1,7 @@
+import { forgetBookActivity } from '../features/chat/chat-activity.ts'
+import { clearChatRecovery } from '../features/chat/chat-recovery.ts'
+import { clearDraft, draftKey } from '../features/chat/chat-drafts.ts'
+import { recentMentionKey } from '../features/chat/chat-mentions.ts'
 import { clearTtsCache, deleteTtsCacheOwners } from '../features/speech/tts-cache.ts'
 import { applyAuthorPlanOperation, authorPlanning } from '../features/author-planning/author-planning'
 import type { CodexCheckpoint, TimelineSummary } from '../features/codex/codex-timeline'
@@ -1577,21 +1581,29 @@ export async function placeStructuralEntity(id: string, targetParentId: string, 
   })
 }
 
-async function collectEntityTreeIdsWithDb(db: any, id: string): Promise<{ root?: ArcEntity; ids: string[] }> {
+async function collectEntityTreeIdsWithDb(db: any, id: string): Promise<{ root?: ArcEntity; ids: string[]; chatIds: string[] }> {
+  const chatIds: string[] = []
   const removedIds = new Set<string>()
+  const seen = new Set<string>()
   async function collect(entityId: string) {
-    if (removedIds.has(entityId)) return
+    seen.add(entityId)
     const children: ArcEntity[] = await db.table('entities').where('parentId').equals(entityId).toArray()
-    for (const child of children) await collect(child.id)
+    for (const child of children) if (!seen.has(child.id)) await collect(child.id)
     removedIds.add(entityId)
   }
   const root = await db.table('entities').get(id) as ArcEntity | undefined
   await collect(id)
   if (root?.type === 'book') {
     const bookEntities: ArcEntity[] = await db.table('entities').where('bookId').equals(id).toArray()
-    for (const entity of bookEntities) await collect(entity.id)
+    for (const entity of bookEntities) {
+      if (entity.type === 'chat') chatIds.push(entity.id)
+      // Most rows were reached through parentId already. Awaiting a resolved
+      // native promise per visited row can lose Dexie's transaction context
+      // before cleanup starts. Only await work that issues an IndexedDB read.
+      if (!seen.has(entity.id)) await collect(entity.id)
+    }
   }
-  return { root, ids: [...removedIds] }
+  return { root, ids: [...removedIds], chatIds }
 }
 
 export async function collectEntityTreeIds(id: string): Promise<string[]> {
@@ -1603,7 +1615,19 @@ export async function deleteEntityTree(id: string): Promise<string[]> {
   const db = await database()
   let deletedIds: string[] = []
   await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), async () => {
-    const { root, ids } = await collectEntityTreeIdsWithDb(db, id)
+    const { root, ids, chatIds } = await collectEntityTreeIdsWithDb(db, id)
+    // Device drafts and running providers cannot be rolled back. Wait for the
+    // underlying IndexedDB commit, including when nested in a larger write.
+    if (root?.type === 'book') {
+      Dexie.currentTransaction!.idbtrans.addEventListener('complete', () => {
+        forgetBookActivity(id, chatIds)
+        for (const chatId of chatIds) {
+          clearChatRecovery(id, chatId)
+          clearDraft(draftKey(id, chatId))
+        }
+        try { localStorage.removeItem(recentMentionKey(id)) } catch { /* Storage is disabled. */ }
+      }, { once: true })
+    }
     if (root?.type === 'world') throw new Error('Use deleteWorld to delete an empty World safely.')
     await db.table('illustrationUndo').bulkDelete(ids)
     deletedIds = ids
