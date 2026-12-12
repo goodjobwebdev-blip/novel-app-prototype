@@ -23,7 +23,7 @@ type StoryProps = DrawerProps & {
   requesting: boolean
 }
 
-type ChatProps = DrawerProps & { onSettings: () => void }
+type ChatProps = DrawerProps & { onSettings: () => void; attachments?: ReactNode }
 
 export default function ArcDrawer(props: StoryProps) {
   return <Drawer {...props} kind="story" />
@@ -107,6 +107,7 @@ function Drawer(props: (StoryProps & { kind: 'story' }) | (ChatProps & { kind: '
         aria-expanded={!collapsed} aria-controls={fieldId} {...toggle}>
         {collapsed ? <ChevronUp /> : <ChevronDown />}
       </IconButton>
+      {props.kind === 'chat' && !collapsed && props.attachments}
       {collapsed ? value.trim() && <button className="scene-arc-preview" type="button"
         aria-label={story ? 'Show current Arc' : 'Resume chat draft'} {...preview}>{value.trim()}</button> :
         <IconButton className={story ? 'scene-arc-presets' : 'scene-arc-settings'} aria-haspopup="dialog"
