@@ -13,6 +13,7 @@ import type { GalleryImage, ImageJob } from '../features/images/image-generation
 import { buildLeonardoRequest } from '../features/images/leonardo-contracts'
 import type { ArcEntity, BookArchiveData, Illustration } from './persistence'
 import { assertImageFile } from '../features/images/illustration-image'
+import { validateArchiveChats } from './archive-chat.ts'
 import { BOOK_PROFILE_KINDS, sanitizeProfileSettings, sanitizeSettingsProfile, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
 const MAGIC = 'ARCBK001'
@@ -244,6 +245,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   const books = entities.filter((entity) => entity.type === 'book')
   valid(books.length === 1 && typeof books[0].title === 'string')
   const book = books[0]
+  validateArchiveChats(byId, book)
   arcPresets(book.arcPresets)
   valid(!book.parentId && !book.bookId && !book.worldId)
   valid(entities.every(entity => !entity.worldId))
@@ -261,6 +263,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     }
     if (entity.type === 'codexEntry') { valid(typeof entity.category === 'string'); if (entity.checkpoints !== undefined) { valid(Array.isArray(entity.checkpoints) && entity.checkpoints.length <= 500); const seen = new Set(); for (const point of entity.checkpoints) { valid(point && typeof point.id === 'string' && !seen.has(point.id) && typeof point.label === 'string' && typeof point.anchorBookId === 'string' && typeof point.sceneId === 'string' && typeof point.content === 'string' && Number.isFinite(point.revision)); seen.add(point.id) } } }
     if (entity.type === 'settings') valid(['ai', 'context-book', 'profiles-book'].includes(String(entity.settingsType)) && entity.value && typeof entity.value === 'object')
+    if (entity.type === 'chat' && entity.parentId === undefined) entity.parentId = book.id
     valid(entity.bookId === book.id && typeof entity.parentId === 'string' && byId.has(entity.parentId))
     const visited = new Set([entity.id])
     let parent = byId.get(entity.parentId)
@@ -345,6 +348,7 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
   const settingsProfiles = portableProfiles(data.entities.map(entity => ({ ...entity })), data.settingsProfiles)
   for (const profile of settingsProfiles ?? []) ids.set(profile.id, `profile-import-${newId()}`)
   const sourceBook = data.entities.find(entity => entity.type === 'book')!
+  validateArchiveChats(new Map(data.entities.map(row => [row.id, row])), sourceBook)
   const sourceSeries = data.entities.find(entity => entity.type === 'series' && entity.id === sourceBook.seriesId)
   // Series are organizational metadata, never a Codex/type inheritance source.
   const importedTypes = storedLoreTypes(sourceBook)

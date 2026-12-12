@@ -296,6 +296,7 @@ function installWorldPersistenceValidation(db: Dexie) {
               if (!owner || !['book', 'world'].includes(owner.type)) throw new Error('This workspace owner no longer exists.')
               const previous = rows.find(item => item.id === row.id)
               if (previous && (previous.bookId !== row.bookId || previous.type !== row.type)) throw new Error('Notes and Chat cannot change owner.')
+              if (row.type === 'chat' && row.parentId !== undefined && row.parentId !== owner.id) throw new Error('The Chat parent must be its workspace owner.')
               if (row.type === 'chatMessage') {
                 const parent = next.get(String(row.parentId))
                 if (parent?.type !== 'chat' || parent.bookId !== owner.id || parent.worldId !== row.worldId) throw new Error('The Chat belongs to another owner or no longer exists.')
