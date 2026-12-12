@@ -17,12 +17,15 @@ const directory = mkdtempSync(new URL('../node_modules/.plot-thread-sheet-', imp
 after(() => rmSync(directory, { recursive: true, force: true }))
 const outfile = directory + '/ui.mjs'
 buildSync({
-  entryPoints: [new URL('../src/features/plot-threads/ThreadSheet.tsx', import.meta.url).pathname],
+  stdin: {
+    contents: "export { default as ThreadSheet } from './ThreadSheet.tsx'; export { SceneThreadEditor } from './PlanThreads.tsx'",
+    resolveDir: new URL('../src/features/plot-threads/', import.meta.url).pathname,
+  },
   jsx: 'automatic', bundle: true, packages: 'external', format: 'esm', outfile, loader: { '.css': 'empty' },
 })
 const { act, createElement } = await import('react')
 const { createRoot } = await import('react-dom/client')
-const { default: ThreadSheet } = await import(pathToFileURL(outfile))
+const { ThreadSheet, SceneThreadEditor } = await import(pathToFileURL(outfile))
 
 const thread = { id: 'm', name: 'Missing brother', description: 'Clues to his journey', color: '#1177cc', status: 'Unresolved' }
 const timeline = {
@@ -34,8 +37,12 @@ const timeline = {
 }
 const control = label => document.querySelector('[aria-label="' + label + '"]')
 const click = label => act(async () => control(label).click())
+const backdrop = () => act(async () => document.querySelector('dialog').click())
+const cancelButton = () => act(async () => document.querySelector('form footer button[type="button"]').click())
 const cancel = () => act(async () => {
-  document.querySelector('dialog').dispatchEvent(new Event('cancel', { cancelable: true }))
+  const event = new Event('cancel', { cancelable: true })
+  document.querySelector('dialog').dispatchEvent(event)
+  assert.ok(event.defaultPrevented, 'The browser must leave dismissal to the editor')
 })
 const setValue = (label, value) => act(async () => {
   const field = control(label)
@@ -43,16 +50,24 @@ const setValue = (label, value) => act(async () => {
   field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
 })
 
-async function mount(t, extra = {}) {
+async function mount(t, extra = {}, Editor = ThreadSheet) {
   const props = {
     timelines: [timeline], onSave: t.mock.fn(async () => {}), onOpenScene: t.mock.fn(async () => {}),
     onClose: t.mock.fn(), ...extra,
   }
   const root = createRoot(document.querySelector('#root'))
   t.after(async () => { await act(async () => root.unmount()) })
-  const update = timelines => act(async () => root.render(createElement(ThreadSheet, { ...props, timelines })))
+  const update = timelines => act(async () => root.render(createElement(Editor, { ...props, timelines })))
   await update(props.timelines)
   return { update, ...props }
+}
+
+const originalNote = '  Waiting for an answer.\n'
+function mountLinks(t, extra = {}) {
+  return mount(t, {
+    scene: { ...timeline.events[0].scene, plotThreadLinks: [{ threadId: thread.id, note: originalNote }] },
+    threads: [thread, { ...thread, id: 'd', name: 'Debt' }], ...extra,
+  }, SceneThreadEditor)
 }
 
 test('new threads require a name and a valid color, and preserve the chosen settings', async t => {
@@ -142,4 +157,140 @@ test('thread gaps, scene titles and notes stay visible if opening the scene fail
   assert.ok(!document.querySelector('[role="alert"]'))
   await cancel()
   assert.equal(onClose.mock.callCount(), 1)
+})
+
+test('thread edits survive cancelled dismissal from the backdrop, native cancel, close, back and Cancel', async t => {
+  let discard = false
+  const confirm = t.mock.method(window, 'confirm', () => discard)
+  const { onClose, onSave } = await mount(t)
+  await click('Open thread Missing brother')
+  await click('Edit thread')
+  await setValue('Thread description', 'He disappeared\nin London.')
+  await backdrop()
+  await setValue('Thread name', 'A new title')
+  await setValue('Thread status', 'Abandoned')
+  await setValue('Thread color hex', '#445566')
+  await cancel()
+  await click('Close threads')
+  await click('Back to threads')
+  await cancelButton()
+  assert.equal(confirm.mock.callCount(), 5)
+  assert.equal(onClose.mock.callCount(), 0)
+  assert.equal(control('Thread name').value, 'A new title')
+  assert.equal(control('Thread description').value, 'He disappeared\nin London.')
+  assert.equal(control('Thread status').value, 'Abandoned')
+  assert.equal(control('Thread color').value, '#445566')
+  discard = true
+  await cancel()
+  assert.equal(confirm.mock.callCount(), 6)
+  assert.ok(control('Open thread Missing brother'))
+  assert.equal(onSave.mock.callCount(), 0)
+})
+
+test('a new description prompts, but pristine and reverted threads dismiss silently', async t => {
+  const confirm = t.mock.method(window, 'confirm', () => false)
+  await mount(t)
+  await click('Open thread Missing brother')
+  await click('Edit thread')
+  await cancelButton()
+  await click('New thread')
+  await setValue('Thread description', 'Possible ending')
+  await cancel()
+  assert.equal(control('Thread description').value, 'Possible ending')
+  await setValue('Thread description', '')
+  await backdrop()
+  assert.ok(control('New thread'))
+  assert.equal(confirm.mock.callCount(), 1)
+})
+
+test('scene note and selection changes survive cancelled dismissal and can be discarded explicitly', async t => {
+  let discard = false
+  const confirm = t.mock.method(window, 'confirm', () => discard)
+  const { onClose, onSave } = await mountLinks(t)
+  await setValue('Note for Missing brother', 'The letter arrived.')
+  await cancel()
+  await click('Link Debt')
+  await setValue('Note for Debt', 'He paid.')
+  await backdrop()
+  await click('Close scene threads')
+  await cancelButton()
+  assert.equal(confirm.mock.callCount(), 4)
+  assert.equal(onClose.mock.callCount(), 0)
+  assert.equal(control('Note for Missing brother').value, 'The letter arrived.')
+  assert.equal(control('Note for Debt').value, 'He paid.')
+  discard = true
+  await backdrop()
+  assert.equal(confirm.mock.callCount(), 5)
+  assert.equal(onClose.mock.callCount(), 1)
+  assert.equal(onSave.mock.callCount(), 0)
+})
+
+test('reverting links and notes suppresses confirmation, while a changed selection alone prompts', async t => {
+  const confirm = t.mock.method(window, 'confirm', () => false)
+  const { onClose } = await mountLinks(t)
+  await click('Link Missing brother')
+  await cancel()
+  assert.equal(confirm.mock.callCount(), 1)
+  assert.equal(onClose.mock.callCount(), 0)
+  await click('Link Missing brother')
+  await setValue('Note for Missing brother', 'Changed')
+  await setValue('Note for Missing brother', originalNote)
+  await cancel()
+  assert.equal(confirm.mock.callCount(), 1)
+  assert.equal(onClose.mock.callCount(), 1)
+})
+
+for (const links of [false, true]) {
+  test((links ? 'scene links' : 'thread form') + ' cannot be dismissed during save and need no discard prompt on success', async t => {
+    const confirm = t.mock.method(window, 'confirm', () => true)
+    let release
+    const waiting = new Promise(resolve => { release = resolve })
+    t.after(() => release())
+    const onSave = t.mock.fn(() => waiting)
+    const { onClose } = await (links ? mountLinks : mount)(t, { onSave })
+    if (links) {
+      await click('Link Debt')
+      await setValue('Note for Debt', 'Paid')
+    } else {
+      await click('New thread')
+      await setValue('Thread name', 'Missing key')
+    }
+    await act(async () => document.querySelector('form button[type="submit"]').click())
+    assert.equal(onSave.mock.callCount(), 1)
+    await cancel()
+    await backdrop()
+    await click(links ? 'Close scene threads' : 'Close threads')
+    await cancelButton()
+    assert.equal(onClose.mock.callCount(), 0)
+    assert.equal(document.querySelector('dialog').getAttribute('aria-busy'), 'true')
+    assert.ok(document.querySelector('form'))
+    await act(async () => release())
+    assert.equal(confirm.mock.callCount(), 0)
+    if (links) {
+      assert.equal(onClose.mock.callCount(), 1)
+      assert.deepEqual(onSave.mock.calls[0].arguments[1], [{ threadId: 'm', note: originalNote }, { threadId: 'd', note: 'Paid' }])
+    } else assert.ok(control('New thread'))
+  })
+}
+
+test('a thread named like the edit page still focuses the name and follows the mobile keyboard viewport', async t => {
+  const viewport = Object.assign(new window.EventTarget(), { height: 700, offsetTop: 0 })
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  t.after(() => { delete window.visualViewport })
+  await mount(t, { timelines: [{ ...timeline, thread: { ...thread, name: 'Edit thread' } }] })
+  await click('Open thread Edit thread')
+  const sheet = document.querySelector('.plot-thread-sheet')
+  sheet.scrollTop = 90
+  await click('Edit thread')
+  assert.equal(sheet.scrollTop, 0)
+  assert.ok(document.activeElement === control('Thread name'), 'Name receives focus on entering the form')
+  const dialog = document.querySelector('dialog')
+  assert.equal(dialog.style.height, '700px')
+  viewport.height = 310
+  viewport.dispatchEvent(new Event('resize'))
+  viewport.offsetTop = 55
+  viewport.dispatchEvent(new Event('scroll'))
+  assert.equal(dialog.style.height, '310px')
+  assert.equal(dialog.style.top, '55px')
+  assert.ok(document.activeElement === control('Thread name'), 'Keyboard movement preserves focus')
 })

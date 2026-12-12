@@ -36,17 +36,13 @@
   border: none;
 }
 .plan-thread-filters legend { color: var(--soft); font-size: 13px; }
-.plan-thread-links { display: grid; gap: var(--space-2); }
+.plan-thread-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
 .plan-thread-links textarea {
-  width: 100%;
+  min-width: 0;
   min-height: 58px;
   resize: vertical;
   font: 16px/1.4 ui-sans-serif, system-ui, sans-serif;
-  padding: 8px;
-  border-radius: var(--radius);
-  background: var(--surface-2);
-  color: var(--ink);
-  border: 1px solid var(--line);
+  padding: var(--space-2);
 }
 
 @media (max-width: 440px) {

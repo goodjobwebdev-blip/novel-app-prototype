@@ -18,6 +18,7 @@ type Props = {
 
 type DialogProps = {
   title: string
+  focusKey?: string
   busy: boolean
   children: ReactNode
   onClose: () => void
@@ -25,7 +26,7 @@ type DialogProps = {
   onBack?: () => void
 }
 
-export function ThreadDialog({ title, busy, onClose, closeLabel = 'Close threads', onBack, children }: DialogProps) {
+export function ThreadDialog({ title, focusKey, busy, onClose, closeLabel = 'Close threads', onBack, children }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useId()
   useLayoutEffect(() => {
@@ -54,7 +55,7 @@ export function ThreadDialog({ title, busy, onClose, closeLabel = 'Close threads
     const field = node.querySelector<HTMLInputElement>('[data-thread-focus]')
     if (field) { field.focus(); field.select() }
     else node.querySelector('h2')?.focus({ preventScroll: true })
-  }, [title])
+  }, [focusKey])
 
   function dismiss() {
     if (!busy) (onBack ?? onClose)()
@@ -75,21 +76,20 @@ export function ThreadDialog({ title, busy, onClose, closeLabel = 'Close threads
 }
 
 const defaultColor = '#c6a86b'
-type Page = { kind: 'list' } | { kind: 'timeline'; id: string } | { kind: 'form'; previous?: PlotThread }
+const newThread = { name: '', description: '', status: 'Active', color: defaultColor } as const
+type Page = { kind: 'list' } | { kind: 'timeline'; id: string } | { kind: 'form'; draft: PlotThread; previous?: PlotThread }
 
-function ThreadForm({ previous, busy, back, save }: {
-  previous?: PlotThread
+function ThreadForm({ thread, onChange, busy, back, save }: {
+  thread: PlotThread
+  onChange: (draft: PlotThread) => void
   busy: boolean
   back: () => void
   save: (thread: PlotThread) => void
 }) {
-  const [thread, setThread] = useState<PlotThread>(() => previous ?? {
-    id: crypto.randomUUID(), name: '', description: '', status: 'Active', color: defaultColor,
-  })
   const validColor = isThreadColor(thread.color)
   const valid = Boolean(thread.name.trim()) && validColor && isThreadStatus(thread.status)
   function update(change: Partial<PlotThread>) {
-    setThread(current => ({ ...current, ...change }))
+    onChange({ ...thread, ...change })
   }
   return <form className="plot-thread-form" onSubmit={event => {
     event.preventDefault()
@@ -155,7 +155,17 @@ export default function ThreadSheet({ timelines, onSave, onOpenScene, onClose }:
     setError('')
     setPage(next)
   }
-  function back() { navigate({ kind: 'list' }) }
+  function dismiss(action: () => void) {
+    if (pending.current) return
+    if (page.kind === 'form') {
+      const { draft, previous = newThread } = page
+      const dirty = draft.name !== previous.name || draft.description !== previous.description
+        || draft.color !== previous.color || draft.status !== previous.status
+      if (dirty && !window.confirm('Discard your unsaved thread changes?')) return
+    }
+    action()
+  }
+  function back() { dismiss(() => navigate({ kind: 'list' })) }
 
   async function run(operation: () => Promise<void>) {
     if (pending.current) return
@@ -172,7 +182,8 @@ export default function ThreadSheet({ timelines, onSave, onOpenScene, onClose }:
     }
   }
 
-  return <ThreadDialog title={title} busy={busy} onClose={onClose} onBack={page.kind === 'list' ? undefined : back}>
+  return <ThreadDialog title={title} focusKey={page.kind} busy={busy}
+    onClose={() => dismiss(onClose)} onBack={page.kind === 'list' ? undefined : back}>
     {error && <p role="alert" ref={alert}>{error}</p>}
     {page.kind === 'list' && <>
       {!timelines.length ? <p>Create a thread to follow a storyline across scenes.</p> :
@@ -190,7 +201,7 @@ export default function ThreadSheet({ timelines, onSave, onOpenScene, onClose }:
         </ul>}
       <footer>
         <Button aria-label="New thread" leadingIcon={<Plus />} variant="primary" disabled={busy}
-          onClick={() => navigate({ kind: 'form' })}>New thread</Button>
+          onClick={() => navigate({ kind: 'form', draft: { ...newThread, id: crypto.randomUUID() } })}>New thread</Button>
       </footer>
     </>}
     {page.kind === 'timeline' && !timeline && <p role="alert">This thread is no longer available.</p>}
@@ -198,7 +209,7 @@ export default function ThreadSheet({ timelines, onSave, onOpenScene, onClose }:
       <div className="plot-thread-summary">
         <Summary timeline={timeline} />
         <Button size="small" aria-label="Edit thread" leadingIcon={<Pencil />} disabled={busy}
-          onClick={() => navigate({ kind: 'form', previous: timeline.thread })}>Edit thread</Button>
+          onClick={() => navigate({ kind: 'form', draft: timeline.thread, previous: timeline.thread })}>Edit thread</Button>
       </div>
       {timeline.thread.description && <p className="plot-thread-description">{timeline.thread.description}</p>}
       {!timeline.events.length ? <p>Link this thread in a scene’s planning details to start its timeline.</p> :
@@ -221,9 +232,10 @@ export default function ThreadSheet({ timelines, onSave, onOpenScene, onClose }:
           })}
         </ol>}
     </>}
-    {page.kind === 'form' && <ThreadForm previous={page.previous} busy={busy} back={back} save={thread => void run(async () => {
-      await onSave(thread, page.previous)
-      back()
-    })} />}
+    {page.kind === 'form' && <ThreadForm thread={page.draft} onChange={draft => setPage({ ...page, draft })}
+      busy={busy} back={back} save={thread => void run(async () => {
+        await onSave(thread, page.previous)
+        navigate({ kind: 'list' })
+      })} />}
   </ThreadDialog>
 }
