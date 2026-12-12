@@ -1,6 +1,6 @@
 import { database, updateEntityAtomically, type BookEntity, type StructuralEntity } from '../../data/persistence.ts'
 import {
-  isThreadColor, isThreadStatus, readThreadLinks, readThreads, type PlotThread, type ThreadLink,
+  isThreadCatalog, isThreadColor, isThreadLinks, isThreadStatus, readThreadLinks, readThreads, type PlotThread, type ThreadLink,
 } from './threads.ts'
 
 function checkedThread(thread: PlotThread): PlotThread {
@@ -20,12 +20,11 @@ function sameThread(a: PlotThread, b: PlotThread) {
 }
 
 function catalog(book: BookEntity) {
-  const threads = readThreads(book)
-  const stored = book.plotThreads ?? []
+  const { plotThreads: stored = [] } = book
   // Display tolerates damaged imports. Writes need unambiguous IDs to avoid
   // dropping records or attaching a scene to the wrong thread.
-  if (!Array.isArray(stored) || stored.length !== threads.length) throw new Error('Invalid stored plot threads.')
-  return { threads, stored }
+  if (!isThreadCatalog(stored)) throw new Error('Invalid stored plot threads. The original data was preserved.')
+  return { threads: readThreads(book), stored }
 }
 
 export async function savePlotThread(bookId: string, thread: PlotThread, previous?: PlotThread): Promise<BookEntity> {
@@ -79,19 +78,25 @@ export async function saveThreadLinks(scene: StructuralEntity, links: ThreadLink
       throw new Error('This scene is no longer available in this book.')
     }
     const ids = new Set(catalog(owner).threads.map(thread => thread.id))
-    if (plotThreadLinks.some(link => !ids.has(link.threadId))) {
-      throw new Error('A selected thread is no longer available in this book.')
-    }
+    const { plotThreadLinks: stored = [] } = current
+    if (!isThreadLinks(stored)) throw new Error('Invalid stored scene thread links. The original notes were preserved.')
     const latest = readThreadLinks(current)
-    const stored = current.plotThreadLinks ?? []
-    if (!Array.isArray(stored) || stored.length !== latest.length) throw new Error('Invalid stored scene thread links.')
     if (sameLinks(latest, plotThreadLinks)) return current
     if (!sameLinks(latest, baseline)) {
       throw new Error('Scene threads changed in another editor. Reopen the scene plan to review the latest version.')
     }
+    // Keep imported links to missing threads intact until explicitly removed.
+    // Never create a dangling link or overwrite a missing thread's note.
+    const byId = new Map(latest.map((link, index) => [link.threadId, index]))
+    const saved = plotThreadLinks.map(link => {
+      const index = byId.get(link.threadId)
+      if (index !== undefined && latest[index].note === link.note) return stored[index]
+      if (!ids.has(link.threadId)) throw new Error('A selected thread is no longer available in this book.')
+      return link
+    })
     // A planning edit changes neither the manuscript revision nor its summary.
-    await entities.update(id, { plotThreadLinks })
+    await entities.update(id, { plotThreadLinks: saved })
     await entities.update(bookId, { updatedAt: Math.max(Date.now(), owner.updatedAt + 1) })
-    return { ...current, plotThreadLinks }
+    return { ...current, plotThreadLinks: saved }
   })
 }

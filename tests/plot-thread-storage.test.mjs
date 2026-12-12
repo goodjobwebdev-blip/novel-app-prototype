@@ -9,7 +9,10 @@ const { savePlotThread, saveThreadLinks } = await import('../src/features/plot-t
 const { readThreads, readThreadLinks, buildThreadTimelines } = await import('../src/features/plot-threads/threads.ts')
 const { buildBookPlan } = await import('../src/features/book-plan/book-plan.ts')
 const { changeSceneDrafts, saveSceneDraft, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
-const { copyBookArchive, encodeBookArchive, decodeBookArchive } = await import('../src/data/book-archive.ts')
+const { copyBookArchive, encodeBookArchive, decodeBookArchive, portableWorldBookSnapshot } = await import('../src/data/book-archive.ts')
+const { importBookArchiveBlob } = await import('../src/data/book-import.ts')
+const { replaceConnectedBookArchive, saveSyncConnection } = await import('../src/features/sync/sync-persistence.ts')
+const { archiveContentHash } = await import('../src/features/sync/sync-hash.ts')
 
 const brother = { id: 'brother', name: 'Missing brother', description: 'Where did he go?', status: 'Unresolved', color: '#A873C2' }
 const debt = { id: 'debt', name: 'The debt', description: '', status: 'Active', color: '#01889c' }
@@ -87,6 +90,10 @@ test('thread events follow moved scenes, including changes made while waiting fo
   assert.deepEqual((await timeline()).events.map(event => [event.scene.id, event.chapterNumber, event.note]), [
     [second.id, 1, 'A telephone call.'], [first.id, 2, 'Letter arrives late.'],
   ])
+  await p.placeStructuralEntity(later.id, id, f.chapter.id)
+  assert.deepEqual((await timeline()).events.map(event => [event.scene.id, event.chapterNumber, event.note]), [
+    [first.id, 1, 'Letter arrives late.'], [second.id, 2, 'A telephone call.'],
+  ])
 })
 
 test('book backups and imported copies preserve the catalog and per-scene notes', async t => {
@@ -104,6 +111,109 @@ test('book backups and imported copies preserve the catalog and per-scene notes'
     assert.deepEqual(readThreads(owner), [brother, debt])
     assert.deepEqual(readThreadLinks(scene), [payment, clue])
   }
+  t.after(() => p.deleteEntityTree(copied.bookId))
+  await p.writeBookArchive(copied.data)
+  db.close()
+  await db.open()
+  for (const id of [f.book.id, copied.bookId]) {
+    const [scene] = await p.listEntitiesByBook(id, 'scene')
+    assert.deepEqual(readThreads(await p.getBook(id)), [brother, debt])
+    assert.deepEqual(readThreadLinks(scene), [payment, clue])
+  }
+  const [imported] = await p.listEntitiesByBook(copied.bookId, 'scene')
+  await saveThreadLinks(imported, [clue])
+  assert.deepEqual(readThreadLinks(await p.getEntity(f.scene.id)), [payment, clue])
+})
+
+test('restoring a connected book reinstates its saved status and notes under the original scene ID', async t => {
+  const { book: { id: bookId }, scene } = await book(t)
+  await savePlotThread(bookId, brother)
+  const linked = await saveThreadLinks(scene, [clue])
+  const backup = await decodeBookArchive(encodeBookArchive(await p.readBookArchive(bookId)))
+  await savePlotThread(bookId, { ...brother, status: 'Resolved' }, brother)
+  await saveThreadLinks(linked, [])
+  const localContentHash = await archiveContentHash(encodeBookArchive(await p.readBookArchive(bookId)))
+  const state = { bookId, status: 'synced', remoteETag: 'r1', updatedAt: 1, localContentHash }
+  await saveSyncConnection({ bookId, remoteBookId: bookId, endpoint: 'https://sync.invalid', createdAt: 1, updatedAt: 1 }, state)
+  assert.equal(await replaceConnectedBookArchive(bookId, backup, state), 'replaced')
+  assert.deepEqual(readThreads(await p.getBook(bookId)), [brother])
+  assert.deepEqual(readThreadLinks(await p.getEntity(scene.id)), [clue])
+})
+
+function archiveFor(f, owner = {}, scene = {}) {
+  return {
+    entities: [{ ...f.book, ...owner }, f.chapter, { ...f.scene, ...scene }],
+    snapshots: [], dependencies: [], illustrations: [],
+  }
+}
+
+test('thread IDs remain book-local when they coincide with remapped scene or World IDs', async t => {
+  const f = await book(t)
+  const plotThreads = [{ ...brother, id: f.scene.id }, { ...debt, id: 'my-world' }]
+  const plotThreadLinks = [{ ...clue, threadId: f.scene.id }, { ...payment, threadId: 'my-world' }]
+  const snapshot = portableWorldBookSnapshot(archiveFor(f, { worldId: 'my-world', plotThreads }, { plotThreadLinks }), f.book.id)
+  const copy = copyBookArchive(await decodeBookArchive(encodeBookArchive(snapshot)))
+  for (const archive of [snapshot, copy.data]) {
+    const owner = archive.entities.find(row => row.type === 'book')
+    const scene = archive.entities.find(row => row.type === 'scene')
+    assert.deepEqual(readThreads(owner), plotThreads)
+    assert.deepEqual(readThreadLinks(scene), plotThreadLinks)
+  }
+})
+
+test('backup validation accepts legacy books and rejects malformed or ambiguous thread metadata', async t => {
+  const f = await book(t)
+  const decode = (owner, scene) => decodeBookArchive(encodeBookArchive(archiveFor(f, owner, scene)))
+  const legacy = await decode()
+  assert.deepEqual(readThreads(legacy.entities.find(row => row.type === 'book')), [])
+  assert.deepEqual(readThreadLinks(legacy.entities.find(row => row.type === 'scene')), [])
+  const optional = await decode({ plotThreads: [{ ...debt, description: undefined }] }, { plotThreadLinks: [{ threadId: debt.id }] })
+  assert.deepEqual(readThreads(optional.entities.find(row => row.type === 'book')), [debt])
+  assert.deepEqual(readThreadLinks(optional.entities.find(row => row.type === 'scene')), [{ threadId: debt.id, note: '' }])
+  for (const plotThreads of [null, {}, [null], [{ ...brother, id: ' ' }], [brother, { ...debt, id: ' brother ' }],
+    [{ ...brother, name: '' }], [{ ...brother, description: 1 }], [{ ...brother, color: 'red' }], [{ ...brother, status: 'Lost' }]]) {
+    await assert.rejects(decode({ plotThreads }), /invalid/)
+  }
+  for (const plotThreadLinks of [null, {}, [null], [{ threadId: 55 }], [{ threadId: ' ' }], [{ ...clue, note: {} }],
+    [clue, { ...payment, threadId: ' brother ' }]]) {
+    await assert.rejects(decode({ plotThreads: [brother] }, { plotThreadLinks }), /invalid/)
+  }
+  await assert.rejects(decode({ plotThreadLinks: [clue] }), /invalid/)
+  await assert.rejects(decode({}, { plotThreads: [brother] }), /invalid/)
+})
+
+test('import keeps notes for missing threads even when the entire catalog is absent', async t => {
+  const f = await book(t)
+  const id = await importBookArchiveBlob(encodeBookArchive(archiveFor(f, {}, { plotThreadLinks: [clue] })))
+  t.after(() => p.deleteEntityTree(id))
+  const [scene] = await p.listEntitiesByBook(id, 'scene')
+  assert.deepEqual(readThreadLinks(scene), [clue])
+  assert.deepEqual(readThreads(await p.getBook(id)), [])
+  const owner = await savePlotThread(id, brother)
+  const [timeline] = buildThreadTimelines(readThreads(owner), buildBookPlan(id, await p.listEntitiesByBook(id), []))
+  assert.equal(timeline.events[0].note, clue.note)
+})
+
+test('a scene with an orphaned note allows other edits and deliberate removal without overwriting newer notes', async t => {
+  const f = await book(t)
+  const orphan = { ...payment, note: '  Keep this note.\n' }
+  const data = archiveFor(f, { plotThreads: [brother] }, { plotThreadLinks: [clue, orphan] })
+  const id = await importBookArchiveBlob(encodeBookArchive(data))
+  t.after(() => p.deleteEntityTree(id))
+  const [scene] = await p.listEntitiesByBook(id, 'scene')
+  const revised = { ...clue, note: 'Finds the key.' }
+  const edited = await saveThreadLinks(scene, [revised, orphan])
+  assert.deepEqual(readThreadLinks(await p.getEntity(scene.id)), [revised, orphan])
+  await assert.rejects(saveThreadLinks(edited, [revised, payment]), /available/)
+  const updated = { ...orphan, note: 'Recovered extra detail.' }
+  await assert.rejects(withTransactionPaused(t, db,
+    () => saveThreadLinks(edited, [revised]),
+    () => p.putEntity({ ...edited, plotThreadLinks: [revised, updated] })), /changed/)
+  const latest = await p.getEntity(scene.id)
+  assert.deepEqual(readThreadLinks(latest), [revised, updated])
+  const unlinked = await saveThreadLinks(latest, [revised])
+  assert.deepEqual(readThreadLinks(unlinked), [revised])
+  await assert.rejects(saveThreadLinks(unlinked, [revised, orphan]), /available/)
 })
 
 test('invalid threads, duplicate links, foreign owners and races with removal leave no partial writes', async t => {
@@ -143,4 +253,17 @@ test('ambiguous imported IDs cannot silently discard a thread or its notes', asy
   const scene = await p.putEntity({ ...f.scene, plotThreadLinks: links })
   await assert.rejects(saveThreadLinks(scene, []), /Invalid stored/)
   assert.deepEqual((await p.getEntity(scene.id)).plotThreadLinks, links)
+})
+
+test('legacy malformed values are never overwritten by the readers’ display defaults', async t => {
+  const f = await book(t)
+  const damaged = { ...brother, description: { text: 'Keep for repair.' } }
+  await p.putEntity({ ...f.book, plotThreads: [damaged] })
+  await assert.rejects(savePlotThread(f.book.id, debt), /Invalid stored/)
+  assert.deepEqual((await p.getBook(f.book.id)).plotThreads, [damaged])
+  await p.putEntity({ ...f.book, plotThreads: [brother] })
+  const link = { ...clue, note: { text: 'Keep for repair.' } }
+  const scene = await p.putEntity({ ...f.scene, plotThreadLinks: [link] })
+  await assert.rejects(saveThreadLinks(scene, [clue]), /Invalid stored/)
+  assert.deepEqual((await p.getEntity(scene.id)).plotThreadLinks, [link])
 })

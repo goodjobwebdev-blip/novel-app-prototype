@@ -16,6 +16,40 @@ export function isThreadStatus(value: unknown): value is ThreadStatus {
   return threadStatuses.some(status => status === value)
 }
 
+function uniqueId(seen: Set<string>, value: unknown) {
+  if (typeof value !== 'string') return false
+  const id = value.trim()
+  if (!id || seen.has(id)) return false
+  seen.add(id)
+  return true
+}
+
+// Check raw records before importing or writing. The tolerant readers below
+// deliberately hide duplicates and provide defaults for damaged fields.
+type StoredThread = Omit<PlotThread, 'description'> & { description?: string }
+type StoredLink = { threadId: string; note?: string }
+
+export function isThreadCatalog(value: unknown): value is StoredThread[] {
+  if (!Array.isArray(value)) return false
+  const seen = new Set<string>()
+  for (const row of value) {
+    if (!uniqueId(seen, row?.id) || typeof row.name !== 'string' || !row.name.trim()
+      || !isThreadColor(row.color) || !isThreadStatus(row.status)
+      || (row.description !== undefined && typeof row.description !== 'string')) return false
+  }
+  return true
+}
+
+export function isThreadLinks(value: unknown): value is StoredLink[] {
+  if (!Array.isArray(value)) return false
+  const seen = new Set<string>()
+  // Keep missing references and their notes available for recovery in Book Plan.
+  for (const row of value) {
+    if (!uniqueId(seen, row?.threadId) || (row.note !== undefined && typeof row.note !== 'string')) return false
+  }
+  return true
+}
+
 export function readThreads(book: BookEntity): PlotThread[] {
   const result: PlotThread[] = []
   if (!Array.isArray(book.plotThreads)) return result
