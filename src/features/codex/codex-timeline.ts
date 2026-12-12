@@ -1,9 +1,10 @@
 import { orderedBookOutline } from '../../data/outline-order'
 import type { ArcEntity, BookEntity, CodexEntryEntity, StructuralEntity } from '../../data/persistence'
+import { readVoiceProfile, resolveVoiceProfile, type VoiceProfile } from '../character-voice/voice-profile.ts'
 import { proseText } from '../editor/document-projection.ts'
 import { entityAvailableInBook } from '../worlds/world-service'
 
-export type CodexCheckpoint = { id: string; label: string; anchorBookId: string; sceneId: string; content: string; revision: number }
+export type CodexCheckpoint = { id: string; label: string; anchorBookId: string; sceneId: string; content: string; voiceProfile?: VoiceProfile; revision: number }
 export type TimelineMode = 'cutoff' | 'strict'
 export type TimelineSummary = { checkpointId: string; sourceText: string; orderSignature: string; mode: TimelineMode; content: string }
 export type StoryCutoff = { bookId: string; sceneId: string; position?: number }
@@ -46,7 +47,9 @@ export function resolveCodexState(entry: CodexEntryEntity, cutoff: StoryCutoff, 
   const checkpoint = eligible.at(-1)
   const checkpointId = checkpoint?.id ?? 'baseline', content = proseText(checkpoint?.content ?? entry.content), orderSignature = timelineOrderSignature(world)
   const summary = entry.timelineSummaries?.find(item => item.checkpointId === checkpointId && item.sourceText === content && item.orderSignature === orderSignature && item.mode === mode)
-  return { checkpointId, content, summary: summary?.content, orderSignature, mode }
+  const voice = readVoiceProfile(resolveVoiceProfile(entry.voiceProfile, eligible), true)
+  const voiceProfile = Object.keys(voice).length ? voice : undefined
+  return { checkpointId, content, voiceProfile, summary: summary?.content, orderSignature, mode }
 }
 /** Resolve once, then discard all alternate bodies and cached summaries from the request snapshot. */
 export function resolveTimelineEntities(entities: ArcEntity[], cutoff: StoryCutoff, world: TimelineWorld): ArcEntity[] {
@@ -54,7 +57,7 @@ export function resolveTimelineEntities(entities: ArcEntity[], cutoff: StoryCuto
     return entities.filter(entity => entityAvailableInBook(entity, book)).map(entity => {
     if (entity.type !== 'codexEntry') return entity
     const entry = entity as CodexEntryEntity, state = resolveCodexState(entry, cutoff, world)
-    const { checkpoints: _checkpoints, timelineSummaries: _summaries, seriesSnapshotSignature: _signature, ...safe } = entry
+    const { voiceProfile: _voice, checkpoints: _checkpoints, timelineSummaries: _summaries, seriesSnapshotSignature: _signature, ...safe } = entry
     return { ...safe, content: state.content, timelineResolved: true, timelineSummary: state.summary }
   })
 }
