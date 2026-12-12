@@ -1824,7 +1824,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           <MemorySuggestion percent={contextPercent} disabled={generating} onCompress={memoryControls.onCompress} />}
         {passage && <PassageQuote passage={passage} onRemove={() => setDraftPassage(key)} />}
         {attachments.error && <small role="alert">{attachments.error}</small>}
-        <ChatAttachmentStrip key={'images:' + key} items={attachments.items} disabled={generating} onChange={items => attachments.change({ items })} />
+        <ChatAttachmentStrip key={'images:' + key} bookId={bookId} items={attachments.items} disabled={generating} onChange={items => attachments.change({ items })} />
         <MentionComposer key={key} pickerRequest={mentionRequest} chat={chat} currentSceneId={currentSceneId} value={draft} mentions={mentions} inputRef={inputRef}
           onChange={(text, next, caret) => writeDraft(key, text, inputRef.current, next, caret)}>
         <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft

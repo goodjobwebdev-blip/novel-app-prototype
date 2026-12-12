@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Download, Expand, Trash2 } from 'lucide-react'
 import Button from '../../shared/ui/Button'
 import IllustrationModal from './IllustrationModal'
+import AreaEditButton from './AreaEditor'
 import GeneratedMedia from './GeneratedMedia'
 import ChatImageActions from './ChatImageActions'
 import type { ChatImageAttach } from './chat-image-types'
@@ -22,6 +23,8 @@ export function GeneratedImageViewer({ asset, onClose, actions }: { asset: Galle
     {url && <GeneratedMedia asset={asset} url={url} view={view} onChange={setView} />}
     <div className="image-viewer-actions">
       {url && <a className="image-download" href={url} download={`arc-${kind}-${asset.id}.${extension}`}><Download size={18} /> Download {kind}</a>}
+      {kind === 'image' && <AreaEditButton bookId={asset.bookId}
+        source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height }} />}
       {actions}
     </div>
     <details className="image-result-metadata"><summary>Prompt and {kind} details</summary><p>{asset.prompt || 'Uploaded illustration'}</p>{asset.revisedPrompt && <p>Provider prompt: {asset.revisedPrompt}</p>}<dl><dt>Model</dt><dd>{asset.modelAlias || asset.model || `Uploaded ${kind}`}{asset.provider ? ` · ${imageProviderNames[asset.provider]}` : ''}</dd><dt>Dimensions</dt><dd>{asset.width} × {asset.height}{asset.requestedSize && ` (requested ${asset.requestedSize})`}</dd>{asset.mediaDurationMs !== undefined && <><dt>Video duration</dt><dd>{(asset.mediaDurationMs / 1000).toFixed(1)} s</dd></>}<dt>Created</dt><dd>{new Date(asset.createdAt).toLocaleString()}</dd>{asset.durationMs !== undefined && <><dt>Generation time</dt><dd>{Math.round(asset.durationMs / 1000)} s</dd></>}{asset.seed !== undefined && <><dt>Seed</dt><dd>{asset.seed}</dd></>}{asset.cost !== undefined && <><dt>Provider cost</dt><dd>${asset.cost.toFixed(4)}</dd></>}{asset.bookTitle && <><dt>Book</dt><dd>{asset.bookTitle}</dd></>}</dl></details>

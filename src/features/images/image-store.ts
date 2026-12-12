@@ -1,3 +1,4 @@
+import { assertAreaEdit } from './area-pixels'
 import { assignImageRequestNumbers } from './image-request-numbers'
 import { selectedMediaPrompt } from './media-prompt'
 import { documentBlocks } from '../editor/document-projection'
@@ -15,6 +16,7 @@ export function imageId(prefix: string) { return `${prefix}-${crypto.randomUUID(
 export async function listImageJobs(): Promise<ImageJob[]> {
   return (await (await database()).table('imageJobs').toArray()).sort((a: ImageJob, b: ImageJob) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
 }
+export async function getImageJob(id: string): Promise<ImageJob | undefined> { return (await database()).table('imageJobs').get(id) }
 export async function getGalleryImage(id: string): Promise<GalleryImage | undefined> { return (await database()).table('galleryImages').get(id) }
 export async function listGalleryImages(bookId?: string): Promise<GalleryImage[]> {
   const db = await database()
@@ -34,6 +36,7 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
   const settings = await loadBookImageSettings(origin.bookId)
   const clean = resolveImageSpec(spec.prompt, spec.modelAlias, spec.size.value, undefined, settings, generationTask(spec), spec.sources ?? [], spec.video ?? {})
   assertUnchangedMediaModel(spec, clean)
+  if (spec.editMask !== undefined) clean.editMask = spec.editMask
   return queueImageJob(clean, origin)
 }
 /** Called by the writer's Generate action: approve the shown draft and queue it atomically. */
@@ -63,8 +66,9 @@ function immutableRequestSignature(spec: ImageGenerationSpec) {
 async function queueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob): Promise<ImageJob> {
   // Validate frozen bytes without resolving the old alias against mutable favorites.
   assertGenerationSources(spec)
+  if (spec.editMask !== undefined) await assertAreaEdit(spec)
   // Copy only request fields: retries must not inherit old job lifecycle metadata or rebind aliases.
-  const clean: ImageGenerationSpec = structuredClone({ prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), sources: spec.sources ?? [], ...(spec.video ? { video: spec.video } : {}), ...(spec.leonardoOptions ? { leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion } : {}), ...(spec.quality ? { quality: spec.quality } : {}), ...(spec.moderation ? { moderation: spec.moderation } : {}) })
+  const clean: ImageGenerationSpec = structuredClone({ prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), sources: spec.sources ?? [], ...(spec.editMask ? { editMask: spec.editMask } : {}), ...(spec.video ? { video: spec.video } : {}), ...(spec.leonardoOptions ? { leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion } : {}), ...(spec.quality ? { quality: spec.quality } : {}), ...(spec.moderation ? { moderation: spec.moderation } : {}) })
   // Digest before opening IndexedDB: Web Crypto must not suspend its transaction.
   const localConnectionFingerprint = await imageConnectionFingerprint(clean.provider, captureImageCredentials(clean.provider))
   const db = await database()
@@ -144,7 +148,7 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
     if (current?.status !== 'running' || current.owner !== job.owner) return
     const asset: GalleryImage = { ...output, kind: output.kind ?? outputKind(job), task: generationTask(job), sourceIds: job.sources?.map((source) => source.id), id: imageId('generated'), kept: false, bookId: job.bookId, bookTitle: job.bookTitle, prompt: job.prompt, provider: job.provider, model: job.model, modelAlias: job.modelAlias, requestedSize: job.size.value, createdAt: Date.now(), durationMs: Date.now() - (job.startedAt ?? job.createdAt) }
     await db.table('galleryImages').add(asset)
-    await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id, sources: undefined })
+    await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id, sources: undefined, editMask: undefined })
   })
   notifyImageStore()
 }
@@ -187,7 +191,7 @@ export async function clearImageQueue(ids: string[]) {
     const jobs: (ImageJob | undefined)[] = await db.table('imageJobs').bulkGet([...new Set(ids)])
     for (const job of jobs) {
       if (!job || job.hiddenInQueue) continue
-      const patch: Partial<ImageJob> = { hiddenInQueue: true, sources: undefined }
+      const patch: Partial<ImageJob> = { hiddenInQueue: true, sources: undefined, editMask: undefined }
       if (['queued', 'running'].includes(job.status)) {
         patch.status = 'cancelled'
         patch.completedAt = Date.now()

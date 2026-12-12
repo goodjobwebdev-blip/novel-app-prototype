@@ -47,6 +47,8 @@ export type ImageSettings = {
   defaultAliases?: Partial<Record<GenerationTask, string>>
 }
 export type ImageGenerationSpec = OpenAIImageOptions & {
+  // A matching PNG. Transparent pixels are editable, opaque pixels protected.
+  editMask?: Blob
   leonardoOptions?: LeonardoOptions
   leonardoContractVersion?: number
   prompt: string

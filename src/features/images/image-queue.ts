@@ -1,3 +1,4 @@
+import { compositeArea } from './area-pixels'
 import { checkStorageHeadroom } from './illustration-image'
 import { IMAGE_PROVIDERS } from './image-settings'
 import { assertImageJobConnection, captureImageCredentials, imageConnectionFingerprint } from './image-connection'
@@ -33,6 +34,12 @@ async function runClaimedImageJob(job: ImageJob, owner: string, deps: ImageQueue
       if (!await patchOwnedImageJob(job.id, owner, { providerJobId: id, localConnectionFingerprint: fingerprint })) throw new Error('The job was cancelled before its provider ID could be saved.')
     })
     controller.signal.throwIfAborted()
+    // Models may redraw unselected pixels. Restore them before saving either
+    // the full-resolution result or its thumbnail.
+    if (job.editMask) {
+      output.image = await compositeArea(job.sources![0], job.editMask, output.image)
+      controller.signal.throwIfAborted()
+    }
     await completeImageJob(job, await deps.prepare(output))
   } catch (error) {
     await patchOwnedImageJob(job.id, owner, { status: controller.signal.aborted ? 'interrupted' : 'failed', completedAt: Date.now(), error: safeImageError(error, key) }).catch(() => undefined)

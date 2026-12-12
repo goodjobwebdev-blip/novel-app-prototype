@@ -3,6 +3,7 @@ import { AtSign, Camera, Check, Image, MessageCircle, Pencil, Pin, Plus, Upload,
 import Button, { IconButton } from '../../shared/ui/Button'
 import type { ChatAttachment } from './chat-attachments'
 import type { ChatImageMode } from './chat-image-types'
+import AreaEditButton from './AreaEditor'
 import GalleryPicker from './GalleryPicker'
 import { sourceFromBlob, sourceFromGallery } from './generation-source'
 import { checkStorageHeadroom } from './illustration-image'
@@ -102,7 +103,8 @@ function Thumbnail({ item, index, disabled, onOpen, onRemove }: {
   </li>
 }
 
-export function ChatAttachmentStrip({ items, disabled, onChange }: {
+export function ChatAttachmentStrip({ items, disabled, onChange, bookId }: {
+  bookId?: string
   items: ChatAttachment[]; disabled?: boolean; onChange: (items: ChatAttachment[]) => Promise<void>
 }) {
   const [activeId, setActiveId] = useState<string>()
@@ -139,6 +141,7 @@ export function ChatAttachmentStrip({ items, disabled, onChange }: {
             {title}<small>{description}</small>
           </Button>
         })}
+        {active.mode === 'modify' && <AreaEditButton bookId={bookId} source={active.source} disabled={blocked} />}
         <Button disabled={blocked} leadingIcon={<Pin />} aria-pressed={active.pinned}
           onClick={() => select('reference', !active.pinned)}>{active.pinned ? 'Unpin reference' : 'Pin as reference'}</Button>
       </div>

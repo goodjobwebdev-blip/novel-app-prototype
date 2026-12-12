@@ -1,3 +1,4 @@
+import { assertAreaEdit } from './area-pixels'
 import { documentedImageModels, imageRatio, imageSize, prunaImageModels } from './image-settings'
 import { generationTask, modelTasks, outputKind, type GenerationSource, type ImageJob, type ImageModel, type ImageProvider, type ImageSize } from './image-generation-types'
 import { assertImageFile, makeThumbnail } from './illustration-image'
@@ -187,6 +188,7 @@ async function openAI(job: ImageJob, key: string, signal: AbortSignal, fetcher: 
     const form = new FormData()
     form.append('model', job.model); form.append('prompt', job.prompt); form.append('n', '1'); form.append('size', job.size.value); form.append('output_format', 'png'); form.append('quality', job.quality ?? 'low'); form.append('moderation', job.moderation ?? 'low')
     for (const source of job.sources ?? []) form.append('image[]', source.data, `${source.name || source.id}.${extension(source.mime)}`)
+    if (job.editMask) form.append('mask', job.editMask, 'selection.png')
     return jsonResponse(await fetcher('https://api.openai.com/v1/images/edits', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, credentials: 'omit', redirect: 'error', signal }), key)
   }
   return jsonResponse(await fetcher('https://api.openai.com/v1/images/generations', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, credentials: 'omit', redirect: 'error', signal, body: JSON.stringify({ model: job.model, prompt: job.prompt, size: job.size.value, n: 1, output_format: 'png', quality: job.quality ?? 'low', moderation: job.moderation ?? 'low' }) }), key)
@@ -259,6 +261,7 @@ export async function generateProviderImage(job: ImageJob, credentials: ImagePro
   const gatewayUrl = typeof credentials === 'string' ? '' : credentials.gatewayUrl
   if (!key.trim()) throw new Error(`Add a ${job.provider === 'pruna' ? 'LiteLLM' : job.provider} media key or configure its AI-settings key first.`)
   signal.throwIfAborted()
+  if (job.editMask !== undefined) await assertAreaEdit(job)
   const kind = outputKind(job)
   if (job.provider === 'leonardo') {
     const url = await generateLeonardo(job, key, signal, onSubmitted, fetcher, pause)
