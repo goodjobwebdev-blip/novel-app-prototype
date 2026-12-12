@@ -1,0 +1,19 @@
+/* Keep the same editor mounted when moving the page scroll into the lower pane. */
+.writing-surfaces { display: contents; }
+.writing-surfaces.is-pinned {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding-top: var(--shell-header-height);
+  height: calc(var(--arc-viewport, 100dvh) - var(--composer-height, 64px));
+  overflow: hidden;
+}
+.workspace-screen .writing-surfaces.is-pinned > .story-editor {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-block: 0;
+  padding-block: 12px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}

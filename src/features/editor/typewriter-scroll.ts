@@ -22,13 +22,19 @@ function measure(view: EditorView, position: Position) {
     ? drawer?.querySelector('.generate-control-shell:not([inert])')
     : drawer
   if (footer) bottom = Math.min(bottom, footer.getBoundingClientRect().top)
+  const pane = view.dom.closest<HTMLElement>('.writing-surfaces.is-pinned > .story-editor')
+  if (pane) {
+    const bounds = pane.getBoundingClientRect()
+    top = Math.max(top, bounds.top)
+    bottom = Math.min(bottom, bounds.bottom)
+  }
   if (bottom <= top) return
   const line = (caret.top + caret.bottom) / 2
   const guide = top + (bottom - top) * fractions[position]
   // Let early lines reach the guide naturally. A caret above the viewport
   // after reading ahead can return to the guide on the next edit.
   if (line >= top && line <= guide + 2) return
-  const page = document.scrollingElement ?? document.documentElement
+  const page = pane ?? document.scrollingElement ?? document.documentElement
   const start = page.scrollTop
   const end = Math.max(0, Math.min(page.scrollHeight - page.clientHeight, start + line - guide))
   return { page, start, end, view, outside: caret.top < top || caret.bottom > bottom }

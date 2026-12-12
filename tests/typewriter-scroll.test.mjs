@@ -97,3 +97,15 @@ test('normal movement eases over 120 ms and reading interrupts it until the next
   scroll.destroy()
   assert.equal(frames.size, 0)
 })
+
+test('pinned references constrain follow typing to the lower scrolling surface', t => {
+  const { page, typeAt, view } = setup(t, 'center')
+  const pane = view.dom
+  pane.parentElement.classList.add('writing-surfaces', 'is-pinned')
+  pane.className = 'story-editor'
+  pane.getBoundingClientRect = () => ({ top: 220, bottom: 420 })
+  Object.defineProperties(pane, { scrollHeight: { value: 2600 }, clientHeight: { value: 200 } })
+  typeAt(360)
+  assert.equal(pane.scrollTop, 40)
+  assert.equal(page.scrollTop, 0)
+})

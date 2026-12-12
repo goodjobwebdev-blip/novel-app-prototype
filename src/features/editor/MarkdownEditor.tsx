@@ -884,7 +884,13 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
         EditorView.domEventHandlers({
           // Navigate before CodeMirror moves the cursor onto the linked line and
           // removes its preview decoration. Physical clicks are handled here.
-          mousedown: event => event.button === 0 && openPreviewLink(event),
+          pointerdown: (event, view) => {
+            // Let the browser pan on a drag, but don't relocate the writing caret on a tap.
+            return event.button === 0 && view.state.selection.main.empty && !!onMentionClickRef.current &&
+              event.target instanceof Element && !!event.target.closest('.cm-codex-mention')
+          },
+          mousedown: (event, view) => event.button === 0 && (openPreviewLink(event) ||
+            (view.state.selection.main.empty && !!onMentionClickRef.current && event.target instanceof Element && !!event.target.closest('.cm-codex-mention'))),
           compositionstart: () => {
             cancelCompositionInput()
             composingRef.current = true
@@ -923,7 +929,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
             if (!element || !term || !onMentionClickRef.current) return false
             const bounds = element.getBoundingClientRect()
             onMentionClickRef.current({ term, rect: { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom, width: bounds.width, height: bounds.height } })
-            return false
+            return true
           },
         }),
         EditorView.lineWrapping,
