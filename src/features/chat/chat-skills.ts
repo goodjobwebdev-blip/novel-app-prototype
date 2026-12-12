@@ -16,7 +16,7 @@ export function skillFromNote(note: NoteEntity): CapturedChatSkill | null {
   const content = projectProse(note.content).text
   return note.useAsChatSkill && content.trim() ? { id: note.id, title: note.title, content } : null
 }
-export async function listSkillNotes(bookId: string, selected?: ReadonlySet<string>) {
+export async function listSkillNotes(bookId: string, selected?: ReadonlySet<string>): Promise<NoteEntity[]> {
   const db = await database()
   const table = db.table('entities')
   // The settings picker also refreshes on chat writes. Only hydrate local Notes,
@@ -34,7 +34,7 @@ export async function listSkillNotes(bookId: string, selected?: ReadonlySet<stri
     return rows.filter((row): row is NoteEntity => row?.type === 'note' && entityAvailableInOwner(row, owner))
   })
 }
-export async function captureChatSkills(bookId: string, noteIds: string[] = []) {
+export async function captureChatSkills(bookId: string, noteIds: string[] = []): Promise<CapturedChatSkill[]> {
   if (!noteIds.length) return []
   const selected = new Set(noteIds)
   const notes = await listSkillNotes(bookId, selected)
