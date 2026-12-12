@@ -2,21 +2,30 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { build } from 'esbuild'
+import { build, stop } from 'esbuild'
 import { chromium } from 'playwright-core'
 import { readFile, mkdir } from 'node:fs/promises'
 
 // Temporary, synthetic visual acceptance run on the GitHub-hosted Chrome image.
 test('character views fit narrow through desktop layouts with both theme tones', async t => {
+  const stage = async name => {
+    const group = (await readFile('/proc/self/cgroup', 'utf8')).trim().split('::').at(-1)
+    const current = await readFile('/sys/fs/cgroup' + group + '/pids.current', 'utf8').catch(() => '?')
+    console.log('LAYOUT', name, current.trim())
+  }
+  await stage('bundle')
   const bundle = await build({
     stdin: { contents: await readFile('.github/release-view.jsx', 'utf8'), resolveDir: process.cwd(), loader: 'jsx' },
     write: false, bundle: true, outfile: 'ui.js', jsx: 'automatic', format: 'iife',
     define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.woff2': 'dataurl', '.woff': 'dataurl' },
-  })
+  }).finally(() => stop())
   const js = bundle.outputFiles.find(file => file.path.endsWith('.js')).contents
   const css = bundle.outputFiles.find(file => file.path.endsWith('.css')).contents
-  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', chromiumSandbox: true, headless: true })
+  await stage('browser')
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', chromiumSandbox: true,
+    headless: true, timeout: 8000, args: ['--disable-gpu'] })
   t.after(() => browser.close())
+  await stage('page')
   const page = await browser.newPage({ hasTouch: true, serviceWorkers: 'block' })
   page.setDefaultTimeout(4000)
   const errors = []
@@ -30,14 +39,17 @@ test('character views fit narrow through desktop layouts with both theme tones',
     return route.abort()
   })
   await mkdir('release-images', {recursive:true})
+  await stage('navigate')
   await page.goto('https://fixture.invalid/')
   assert.deepEqual(errors, [])
   t.after(async () => { if (!page.isClosed()) await page.evaluate(() => window.disposeFixture?.()) })
   try {
+    await stage('storage')
     await page.evaluate(() => window.prepareFixture())
     for (const [view, selector] of [['timeline','.plan-scene-toggle'],['voice','.voice-sheet select'],['map','.map-node'],['list','.map-relation-link']]) {
-      await page.evaluate(name => window.showView(name), view)
+      await stage(view)
       if (view === 'list') await page.getByText('List', {exact:true}).click()
+      else await page.evaluate(name => window.showView(name), view)
       await page.locator(selector).first().waitFor()
       if (view === 'timeline') await page.locator(selector).first().click()
       if (view === 'voice') {
