@@ -109,6 +109,7 @@ import {
   ownsChatGeneration,
   registerChatGeneration,
   setChatGenerationPhase,
+  withChatGenerationLock,
   type ChatGenerationOwner,
 } from './chat-generation-owner'
 import { runChatSendPipeline } from './chat-send-pipeline'
@@ -1303,9 +1304,12 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     const owner = reserveGeneration(sourceChat)
     if (!owner) return
     try {
-      const captured = await claimChatContinuation(sourceChat.bookId, sourceChat.id, message.id)
-      assertGenerationOwnerCurrent(owner, sourceChat)
-      await runAssistantGeneration(sourceChat, captured.history, owner, undefined, captured.continuation)
+      await withChatGenerationLock(sourceChat, async () => {
+        assertGenerationOwnerCurrent(owner, sourceChat)
+        const captured = await claimChatContinuation(sourceChat.bookId, sourceChat.id, message.id)
+        assertGenerationOwnerCurrent(owner, sourceChat)
+        await runAssistantGeneration(sourceChat, captured.history, owner, undefined, captured.continuation)
+      })
       await reloadMessages()
     } catch (error) {
       finishReply(owner, owner.controller.signal.aborted ? 'stopped' : 'failed', sourceChat.title)
@@ -1333,7 +1337,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     let persisted = false
 
     try {
-      await runChatSendPipeline({
+      await withChatGenerationLock(sourceChat, () => runChatSendPipeline({
         preflight: async () => {
           const durableHistory = await listChatMessages(sourceChat.bookId, sourceChat.id)
           assertGenerationOwnerCurrent(owner, sourceChat)
@@ -1383,7 +1387,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             onToast(error instanceof Error ? error.message : 'Chat generation stopped unexpectedly.')
           }
         },
-      })
+      }))
     } catch (error) {
       finishReply(owner, owner.controller.signal.aborted ? 'stopped' : 'failed', sourceChat.title)
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
@@ -1421,6 +1425,16 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     if (generating) { onToast('Stop the current response before editing Chat history.'); return }
     setEditingId(message.id)
     setEditingValue(message.content)
+  }
+
+  async function saveAndRegenerate(message: ChatMessageEntity) {
+    if (!chat || !isCurrentChat(chat)) return
+    try {
+      // Refuse the edit before it can truncate history in another tab's chat.
+      await withChatGenerationLock(chat, () => saveEdit(message, true))
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : 'Could not start regeneration.')
+    }
   }
 
   async function saveEdit(message: ChatMessageEntity, regenerate: boolean) {
@@ -1482,11 +1496,13 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     if (!chat || !isCurrentChat(chat) || message.role !== 'assistant' || generating) return
     const sourceChat = chat
     try {
-      const expected = await listChatMessages(sourceChat.bookId, sourceChat.id)
-      const index = expected.findIndex(item => item.id === message.id)
-      if (index < 0 || !isCurrentChat(sourceChat)) return
-      await runAssistantGeneration(sourceChat, expected.slice(0, index), undefined, undefined, undefined,
-        { expected, firstId: message.id })
+      await withChatGenerationLock(sourceChat, async () => {
+        const expected = await listChatMessages(sourceChat.bookId, sourceChat.id)
+        const index = expected.findIndex(item => item.id === message.id)
+        if (index < 0 || !isCurrentChat(sourceChat)) return
+        await runAssistantGeneration(sourceChat, expected.slice(0, index), undefined, undefined, undefined,
+          { expected, firstId: message.id })
+      })
     } catch (error) {
       onToast(error instanceof Error ? error.message : 'Could not regenerate the message.')
     }
@@ -1670,7 +1686,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
   function renderUserMessage(message: ChatMessageEntity) {
     return <article className="message user" key={message.id} data-message-id={message.id}>
-      {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} onSaveAndRegenerate={message.imageGenerations?.length ? undefined : () => { void saveEdit(message, true) }} /> : <>
+      {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} onSaveAndRegenerate={message.imageGenerations?.length ? undefined : () => { void saveAndRegenerate(message) }} /> : <>
         <div className="bubble chat-markdown-bubble">
           {message.discussion?.bookId === bookId && <PassageQuote passage={message.discussion} onOpen={onOpenDiscussion} />}
           {message.hasChatAttachments && <MessageAttachments message={message} onAttach={attachFromChat} />}
