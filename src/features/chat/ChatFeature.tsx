@@ -1246,6 +1246,7 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
           if (submitted?.text === draft) clearDraft(key, submitted.revision)
           const history = [...durableHistory, userMessage]
           publishTurn(owner, userMessage)
+          if (media && isCurrentChat(sourceChat)) await attachments.refresh().catch(() => onToast('Reopen the chat to refresh the attachments.'))
           return { history }
         },
         generate: async ({ prepared, proposal }, { history }) => {

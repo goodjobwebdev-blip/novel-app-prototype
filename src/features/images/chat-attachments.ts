@@ -21,9 +21,13 @@ export function attachBookSources(profile: GenerationContextProfile, refs: BookR
 
 // Drafts and original pixels are device-local. Keep them out of text history,
 // localStorage, recovery journals and provider diagnostic records.
-const keyFor = (id: string) => 'chat-attachments:' + id
+export const attachmentKey = (id: string) => 'chat-attachments:' + id
 export async function readAttachmentDraft(bookId: string, chatId: string): Promise<AttachmentDraft> {
-  const row = await (await database()).table('meta').get(keyFor(chatId))
+  const row = await (await database()).table('meta').get(attachmentKey(chatId))
+  return attachmentDraftForChat(row, bookId, chatId)
+}
+
+export function attachmentDraftForChat(row: AttachmentDraft | undefined, bookId: string, chatId: string): AttachmentDraft {
   return row?.bookId === bookId && row.chatId === chatId ? row
     : { bookId, chatId, revision: '', items: [], references: emptyReferences }
 }
@@ -34,9 +38,9 @@ export async function saveAttachmentDraft(draft: AttachmentDraft): Promise<Attac
   return db.transaction('rw', db.table('entities'), db.table('meta'), async () => {
     const chat = await db.table('entities').get(chatId)
     if (chat?.type !== 'chat' || chat.bookId !== bookId) throw new Error('This conversation is no longer available.')
-    const row = await db.table('meta').get(keyFor(chatId))
+    const row = await db.table('meta').get(attachmentKey(chatId))
     if ((row?.revision ?? '') !== draft.revision) throw new Error('The attachments changed. Please try again.')
-    const next = { ...draft, revision: crypto.randomUUID(), key: keyFor(chatId) }
+    const next = { ...draft, revision: crypto.randomUUID(), key: attachmentKey(chatId) }
     await db.table('meta').put(next)
     return next
   })
@@ -74,23 +78,23 @@ export function attachmentProposal(text: string, selection: SentAttachments, set
 // Called inside the same transaction that persists the user message and preview.
 export async function commitAttachments(draft: AttachmentDraft, messageId: string, selection: SentAttachments) {
   const meta = (await database()).table('meta')
-  const key = keyFor(draft.chatId)
+  const key = attachmentKey(draft.chatId)
   const row = await meta.get(key)
   if (row?.revision !== draft.revision || row.bookId !== draft.bookId) throw new Error('The attachments changed. Check them before sending again.')
-  await meta.add({ key: keyFor(messageId), bookId: draft.bookId, chatId: draft.chatId, selection })
+  await meta.add({ key: attachmentKey(messageId), bookId: draft.bookId, chatId: draft.chatId, selection })
   const items = draft.items.filter(item => item.pinned).map(item => ({ ...item, standby: true }))
   if (items.length) await meta.put({ ...row, revision: crypto.randomUUID(), items, references: emptyReferences })
   else await meta.delete(key)
 }
 
 export async function readSentAttachments(bookId: string, chatId: string, messageId: string): Promise<SentAttachments> {
-  const row = await (await database()).table('meta').get(keyFor(messageId))
+  const row = await (await database()).table('meta').get(attachmentKey(messageId))
   if (row?.bookId !== bookId || row.chatId !== chatId || !row.selection) throw new Error('The original attachments are unavailable on this device.')
   return row.selection
 }
 
 export async function copySentAttachments(sourceId: string, messageId: string, bookId: string, chatId: string) {
   const meta = (await database()).table('meta')
-  const row = await meta.get(keyFor(sourceId))
-  if (row?.bookId === bookId && row.selection) await meta.add({ ...row, key: keyFor(messageId), chatId })
+  const row = await meta.get(attachmentKey(sourceId))
+  if (row?.bookId === bookId && row.selection) await meta.add({ ...row, key: attachmentKey(messageId), chatId })
 }
