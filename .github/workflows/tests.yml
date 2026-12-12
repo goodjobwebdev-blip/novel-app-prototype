@@ -26,7 +26,6 @@ jobs:
       - name: Run isolated Chromium layout checks on synthetic content
         run: |
           npm install --no-package-lock --no-save --ignore-scripts playwright-core@1.54.2
-          npx --yes @puppeteer/browsers@2.10.6 install "chrome-headless-shell@$(google-chrome --product-version)" --path .browser
           trap 'rm -f tests/release-viewport.test.mjs' EXIT
           cp .github/release-viewport.test.mjs tests/release-viewport.test.mjs
           npm test -- tests/release-viewport.test.mjs

@@ -4,15 +4,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build, stop } from 'esbuild'
 import { chromium } from 'playwright-core'
-import { readFile, mkdir, glob } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { readFile, mkdir } from 'node:fs/promises'
 
-// Temporary, synthetic visual acceptance using Chromium's headless shell.
+// Temporary synthetic visual acceptance using the runner's installed browser.
 test('character views fit narrow through desktop layouts with both theme tones', async t => {
   const stage = async name => {
     const group = (await readFile('/proc/self/cgroup', 'utf8')).trim().split('::').at(-1)
     const current = await readFile('/sys/fs/cgroup' + group + '/pids.current', 'utf8').catch(() => '?')
-    console.log('LAYOUT', name, current.trim())
+    const events = await readFile('/sys/fs/cgroup' + group + '/pids.events', 'utf8').catch(() => '?')
+    console.log('LAYOUT', name, current.trim(), events.trim())
   }
   await stage('bundle')
   const bundle = await build({
@@ -23,12 +23,17 @@ test('character views fit narrow through desktop layouts with both theme tones',
   const js = bundle.outputFiles.find(file => file.path.endsWith('.js')).contents
   const css = bundle.outputFiles.find(file => file.path.endsWith('.css')).contents
   await stage('browser')
-  const [shell] = await Array.fromAsync(glob('.browser/**/chrome-headless-shell-linux64/chrome-headless-shell'))
-  assert.ok(shell, 'Chrome headless shell installation')
-  const browser = await chromium.launch({ executablePath: resolve(shell), chromiumSandbox: true, headless: true, timeout: 8000 })
+  const timer = setTimeout(() => stage('launch pending'), 4000)
+  t.after(() => clearTimeout(timer))
+  const browser = await chromium.launchPersistentContext('', {
+    executablePath: '/usr/bin/google-chrome', chromiumSandbox: true, headless: true, timeout: 8000,
+    hasTouch: true, serviceWorkers: 'block', args: ['--disable-gpu', '--disable-component-extensions-with-background-pages']
+  })
   t.after(() => browser.close())
+  clearTimeout(timer)
   await stage('page')
-  const page = await browser.newPage({ hasTouch: true, serviceWorkers: 'block' })
+  const [page] = browser.pages()
+  assert.ok(page, 'Use the initial tab in the disposable profile')
   page.setDefaultTimeout(4000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
