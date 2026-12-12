@@ -690,6 +690,44 @@ test('a passage is sent once and its manuscript link works while the reply conti
   assert.deepEqual((await chatService.getChat(f.chat.id)).contextProfile, f.chat.contextProfile)
 })
 
+test('streaming and typing with the request preview closed never reserialize the sent payload', async t => {
+  const f = await fixture(1)
+  const gate = Promise.withResolvers()
+  let push
+  api.configure('complete', (_, onChunk) => { push = onChunk; return gate.promise })
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { gate.resolve(); await act(async () => root.unmount()) })
+  await act(async () => root.render(view(f)))
+  const prompt = 'Preview sentinel ' + 'sample '.repeat(64).trim()
+  await typeDraft(prompt)
+
+  // Count this request only, without collecting serialized values or mock call graphs.
+  const stringify = JSON.stringify
+  let payloads = 0
+  JSON.stringify = function (value, ...args) {
+    if (Array.isArray(value?.messages) && value.messages.some(message => message?.content === prompt)) payloads++
+    return stringify(value, ...args)
+  }
+  try {
+    await click('Send')
+    await settle(() => Boolean(push))
+    assert.ok(payloads > 0, 'observed the initial request diagnostics')
+    payloads = 0
+    await act(async () => { push({ thoughts: 'Planning' }) })
+    await act(async () => { push({ content: 'First chunk' }) })
+    await typeDraft('Next question')
+    await act(async () => { push({ content: ' and second chunk' }) })
+    assert.ok(document.querySelector('.streaming')?.textContent.includes('First chunk and second chunk'))
+    assert.equal(payloads, 0)
+  } finally {
+    JSON.stringify = stringify
+  }
+  await act(async () => { gate.resolve() })
+  await settle(() => Boolean(button('Send')))
+  assert.equal(api.calls.length, 1)
+  assert.equal(composer().value, 'Next question')
+})
+
 test('two live chats reconnect after editor navigation and can stop or finish independently', async t => {
   const first = await fixture(1)
   const otherChat = await chatService.createChat(first.book.id, 'Second chat')

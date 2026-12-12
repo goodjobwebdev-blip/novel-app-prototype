@@ -294,7 +294,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const [promptPreviewSkills, setPromptPreviewSkills] = useState<CapturedChatSkill[]>([])
   const [promptPreviewContext, setPromptPreviewContext] = useState<Awaited<ReturnType<typeof buildContextValues>> | null>(null)
   const [promptPreviewMedia, setPromptPreviewMedia] = useState<{ bookId: string; chatId: string; settings: ImageSettings } | null>(null)
-  const [lastNormalizedRequest, setLastNormalizedRequest] = useState<NormalizedAssembledRequest | null>(null)
   const [lastFinalizedRequest, setLastFinalizedRequest] = useState<FinalizedChatProviderRequest | null>(null)
   const [lastCacheUsage, setLastCacheUsage] = useState<ChatCompletionUsage | null>(null)
   const [limitDraft, setLimitDraft] = useState('')
@@ -419,7 +418,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     setEditingId('')
     setChat(null)
     setMessages([])
-    setLastNormalizedRequest(null)
     setLastFinalizedRequest(null)
     setLastCacheUsage(null)
     setPromptOpen(false)
@@ -1122,7 +1120,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         const normalizedRequest = appendChatRuntimeMessages(baseRequest, runtimeParts)
         const finalizedRequest = finalizeChatProviderRequest(normalizedRequest, prepared.vision)
         if (generationOwnsCurrentUi(owner)) {
-          setLastNormalizedRequest(normalizedRequest)
           if (prepared.vision) setLastFinalizedRequest({ ...finalizedRequest, messages: JSON.parse(finalizedRequest.diagnosticText).messages })
           else setLastFinalizedRequest(finalizedRequest)
         }
@@ -1509,7 +1506,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       setFollowOutput(false)
       setEditingId('')
       setPreviewMention(undefined)
-      setLastNormalizedRequest(null)
       setLastFinalizedRequest(null)
       setLastCacheUsage(null)
       setChat(branch.chat)
@@ -1799,18 +1795,19 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
   const previewMediaSettings = chat && isCurrentChat(chat) && promptPreviewMedia?.bookId === bookId && promptPreviewMedia.chatId === chatId ? promptPreviewMedia.settings : undefined
   const previewContext = previewMediaSettings ? promptPreviewContext : null
-  const compositionTemplates = [compositionDraft.systemPrompt, ...compositionDraft.predefinedMessages.filter((message) => message.enabled).map((message) => message.template)]
+  // Only the open composer preview needs a freshly assembled request. Replaying
+  // the last request here would clone and serialize its full history on each token.
+  const compositionTemplates = promptOpen ? [compositionDraft.systemPrompt, ...compositionDraft.predefinedMessages.filter((message) => message.enabled).map((message) => message.template)] : []
   const safeBookPromptValues = chat?.character || chat?.worldId ? emptyCharacterBook : bookPromptValues
   const compositionDiagnostics = compositionTemplates.flatMap((template) => promptTemplateDiagnostics(template, 'assistant', previewContext ? chatRequestValues(safeBookPromptValues, previewContext, previewCharacter?.instructions, previewMediaSettings) : bookTemplateValues(safeBookPromptValues)))
-  const draftNormalizedRequest = chat && previewContext
+  const previewRequest = promptOpen && chat && previewContext
     ? assembleChatGenerationRequest({ scope: chat.worldId ? 'world' : 'book', composition: compositionDraft, book: safeBookPromptValues, context: previewContext, mediaSettings: previewMediaSettings, skills: promptPreviewSkills, loreTypes: promptPreviewTypes, history: messages, chatMemory: chat.chatMemory, restrictedInstructions: previewCharacter?.instructions, tools: availableChatTools(Boolean(chat.character), messages, chat.worldId ? 'world' : 'book') })
     : null
-  const previewRequest = promptOpen ? draftNormalizedRequest : lastNormalizedRequest
   const previewFinalizedRequest = previewRequest ? finalizeChatProviderRequest(previewRequest) : null
   const previewDiagnostics = chat && previewRequest
     ? generationContextDiagnostics(chat.model, chat.modelContextLength, chat.effectiveContextLimit, previewFinalizedRequest?.diagnosticText ?? '')
     : null
-  const workspaceWarning = chat?.character ? '' : chatWorkspaceInstructionsWarning(compositionDraft)
+  const workspaceWarning = !promptOpen || chat?.character ? '' : chatWorkspaceInstructionsWarning(compositionDraft)
   const generationContinuesAnswer = generating && messages.at(-1)?.role === 'assistant'
 
   if (!chatId) return <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><strong>No chat selected</strong><p>Create or open a chat from the Chat panel.</p></section>
