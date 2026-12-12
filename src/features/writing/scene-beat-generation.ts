@@ -7,7 +7,7 @@ import { sceneWritingValues } from './scene-writing'
 import { buildContextValues, generationContextDiagnostics } from '../../shared/context/context-service'
 import { fetchTextProviderModelContextLength, streamTextProviderCompletion, textProviderRequestText } from '../../shared/ai/text-provider'
 
-export async function prepareSceneBeatRequest(input: { bookId: string; book: BookPromptValues; scene: StructuralEntity; source: string; from: number; to: number; instruction: string }, signal: AbortSignal) {
+export async function prepareSceneBeatRequest(input: { bookId: string; book: BookPromptValues; scene: StructuralEntity; alternateDraft?: boolean; source: string; from: number; to: number; instruction: string }, signal: AbortSignal) {
   const settings = await getBookAiSettings(input.bookId, loadAiSettings().favorites)
   signal.throwIfAborted()
   if (!['nanogpt', 'litellm', 'fake'].includes(settings.provider)) throw new Error('Choose a text provider in Book AI settings.')
@@ -18,7 +18,7 @@ export async function prepareSceneBeatRequest(input: { bookId: string; book: Boo
   for (const template of [composition.systemPrompt, ...composition.predefinedMessages.filter((message) => message.enabled).map((message) => message.template)]) assertPromptTemplateValid(template, 'story')
   const sceneText = input.source.slice(0, input.from) + input.source.slice(input.to)
   const contextSettings = await getBookContextSettings(input.bookId)
-  const context = await buildContextValues({ bookId: input.bookId, type: 'scene', currentSceneId: input.scene.id, currentSceneText: sceneText, currentDocumentId: input.scene.id, profile: contextSettings.profiles.scene })
+  const context = await buildContextValues({ bookId: input.bookId, type: 'scene', currentSceneId: input.scene.id, currentSceneText: sceneText, alternateDraft: input.alternateDraft, currentDocumentId: input.scene.id, profile: contextSettings.profiles.scene })
   signal.throwIfAborted()
   const request = assembleStoryGenerationRequest({ composition, book: input.book, sceneText, insertionPosition: input.from, sceneOverrides: sceneWritingValues(input.scene), responseLength: settings.responseLengths.story, context, instruction: input.instruction })
   const limit = settings.mainModelContextLength ?? await fetchTextProviderModelContextLength({ provider: settings.provider, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model }).catch(() => undefined)

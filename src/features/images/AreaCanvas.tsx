@@ -19,6 +19,7 @@ export default function AreaCanvas({ src, width, height, maskRef, disabled, onSe
   const [erase, setErase] = useState(false)
   const [size, setSize] = useState(24)
   const [preview, setPreview] = useState(false)
+  const [unavailable, setUnavailable] = useState(false)
   const [touching, setTouching] = useState(false)
   const [history, setHistory] = useState<AreaStep[]>([])
   const [cursor, setCursor] = useState(0)
@@ -64,7 +65,12 @@ export default function AreaCanvas({ src, width, height, maskRef, disabled, onSe
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }
   function down(event: PointerEvent<HTMLDivElement>) {
-    if (disabled || preview || event.button !== 0) return
+    if (disabled || preview || unavailable || event.button !== 0) return
+    if (!context()) {
+      setUnavailable(true)
+      onSelectionChange(false)
+      return
+    }
     event.currentTarget.setPointerCapture(event.pointerId)
     const p = position(event)
     pointers.current.set(event.pointerId, p)
@@ -100,7 +106,7 @@ export default function AreaCanvas({ src, width, height, maskRef, disabled, onSe
     draft.current = null
   }
 
-  const locked = disabled || touching || preview
+  const locked = disabled || touching || preview || unavailable
   const stopPreview = () => setPreview(false)
   return <div className="area-canvas">
     <div className="area-canvas-stage" ref={surface} role="group" aria-label="Paint with one finger. Pinch or pan with two fingers."
@@ -110,6 +116,7 @@ export default function AreaCanvas({ src, width, height, maskRef, disabled, onSe
         <canvas ref={maskRef} width={width} height={height} hidden={preview} aria-label="Selected area" />
       </div>
     </div>
+    {unavailable && <p role="alert">This browser could not open the selection canvas. Try a smaller image.</p>}
     <div className="area-canvas-tools" role="group" aria-label="Selection tools">
       <div>
         <Button disabled={locked} aria-pressed={!erase} onClick={() => setErase(false)} leadingIcon={<Paintbrush />}>Brush</Button>

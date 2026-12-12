@@ -1,4 +1,5 @@
 import type { ChatToolCall, ChatToolDefinition } from './chat-api'
+import { sceneDrafts } from '../scene-drafts/drafts'
 import {
   claimChatMessageProposal,
   transitionChatMessageProposal,
@@ -171,7 +172,9 @@ async function nonEmptyScenesInSubtree(bookId: string, rootId: string) {
     for (const child of children.get(id) ?? []) visit(child.id)
   }
   visit(rootId)
-  return structural.filter((entity) => ids.has(entity.id) && entity.type === 'scene' && String(entity.content ?? '').trim())
+  // Deleting an empty main draft would also delete its alternate prose.
+  return structural.filter((entity) => ids.has(entity.id) && entity.type === 'scene'
+    && sceneDrafts(entity).some(draft => draft.content.trim()))
 }
 
 async function validateBefore(bookId: string, entity: StructuralEntity, targetParentId: string, beforeId?: string) {

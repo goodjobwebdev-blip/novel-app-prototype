@@ -5,6 +5,7 @@ import type { ImageGenerationSpec } from './image-generation-types'
 import { modelTasks } from './image-generation-types'
 import { useImageQuery, useImageSettings, useImageUrl } from './image-hooks'
 import { decideImageJob, enqueueImageJob, getGalleryImage, getImageJob } from './image-store'
+import { MAX_IMAGE_PIXELS } from './illustration-image'
 import { resolveImageSpec } from './image-settings'
 import { areaInputs, supportsInpainting, type AreaSource } from './area-pixels'
 import AreaCanvas from './AreaCanvas'
@@ -15,10 +16,18 @@ import './area-editor.css'
 type Props = { source: AreaSource; bookId?: string; initialAlias?: string; initialPrompt?: string }
 
 export default function AreaEditButton({ disabled, ...props }: Props & { disabled?: boolean }) {
-  const [open, setOpen] = useState(false)
+  // A Gallery refresh returns a fresh Blob even for the same asset. Keep the
+  // opening snapshot so the URL and canvas stay mounted throughout the edit.
+  const [opened, setOpened] = useState<Props>()
+  const close = () => setOpened(undefined)
+  const { width, height } = props.source
+  const valid = width > 0 && height > 0 && width * height <= MAX_IMAGE_PIXELS
   return <>
-    <Button leadingIcon={<Paintbrush />} disabled={disabled} onClick={() => setOpen(true)}>Edit area</Button>
-    {open && <AreaEditor key={props.source.id} {...props} onClose={() => setOpen(false)} />}
+    <Button leadingIcon={<Paintbrush />} disabled={disabled} onClick={() => setOpened(props)}>Edit area</Button>
+    {opened && opened.source.id === props.source.id && (valid ? <AreaEditor {...opened} onClose={close} />
+      : <IllustrationModal title="Edit area" onClose={close}>
+        <p role="alert">Choose an image up to 40 megapixels for area editing.</p>
+      </IllustrationModal>)}
   </>
 }
 

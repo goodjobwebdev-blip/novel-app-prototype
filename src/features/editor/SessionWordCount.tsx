@@ -14,6 +14,7 @@ type Props = {
   includeAI: boolean
   sceneId: string
   markdown: string
+  mainMarkdown?: string
   outline: StructuralEntity[]
 }
 
@@ -103,7 +104,7 @@ function WritingHistory({ tracker, includeAI, outline, now }: Pick<Props, 'track
   </section>
 }
 
-function SessionSheet({ tracker, session, includeAI, sceneId, markdown, outline, close }: Props & {
+function SessionSheet({ tracker, session, includeAI, sceneId, markdown, mainMarkdown, outline, close }: Props & {
   session: WritingSession | null
   close: () => void
 }) {
@@ -116,8 +117,8 @@ function SessionSheet({ tracker, session, includeAI, sceneId, markdown, outline,
   const scene = useMemo(() => countWords(markdown), [markdown])
   // Opening the sheet is the only time we scan the rest of the manuscript.
   const book = useMemo(() => outline.reduce((total, item) =>
-    item.type === 'scene' && item.id !== sceneId ? total + countWords(item.content ?? '') : total, scene),
-  [outline, sceneId, scene])
+    item.type === 'scene' && item.id !== sceneId ? total + countWords(item.content ?? '') : total, mainMarkdown === undefined ? scene : countWords(mainMarkdown)),
+  [outline, sceneId, scene, mainMarkdown])
 
   useLayoutEffect(() => {
     const node = dialog.current!

@@ -4,6 +4,7 @@ import { resolveTimelineEntities, timelineOrderSignature } from '../../features/
 import { readTimelineWorld } from '../../features/codex/codex-timeline-service'
 import { textFingerprint } from '../text-fingerprint'
 import { sceneBeats } from '../../features/writing/scene-beats'
+import { sceneDraftPromotion } from '../../features/scene-drafts/drafts'
 import { proseText, proseEntities } from '../../features/editor/document-projection.ts'
 import { getOwner, getBookContextSettings, isCodexEntryArchived, listCodexDependencies, listEntitiesByBook, type ArcEntity, type CodexEntryEntity, type GenerationContextProfile, type GenerationContextType, type StructuralEntity, type SummaryEntity } from '../../data/persistence'
 import { automaticCodexCandidates, normalizeCodexTriggerList, triggerMatchesText, automaticCodexMatches, type CodexTriggerSceneMatch } from '../../features/codex/codex-trigger-service'
@@ -53,7 +54,7 @@ export type ContextDiagnostics = {
   limitError?: string
   wasClamped: boolean
 }
-type BuildOptions = { bookId: string; type: GenerationContextType; currentSceneId?: string | null; currentSceneText?: string; currentDocumentId?: string; previousScenesForCodexTriggers?: number; profile: GenerationContextProfile }
+type BuildOptions = { bookId: string; type: GenerationContextType; currentSceneId?: string | null; currentSceneText?: string; alternateDraft?: boolean; currentDocumentId?: string; previousScenesForCodexTriggers?: number; profile: GenerationContextProfile }
 type AdditionalContextSection = {
   text: string
   id: string
@@ -67,8 +68,20 @@ const codexScopeLabel = (entry: CodexEntryEntity) => entry.worldId ? 'World' : '
 export const tokenEstimate = (text: string) => Math.max(1, Math.ceil(text.length / 4))
 const section = (heading: string, content: string) => `## ${heading}\n\n${content.trim()}`
 
-function summaryMap(entities: ArcEntity[]) {
-  return new Map(entities.filter((item): item is SummaryEntity => item.type === 'summary' && Boolean(String(item.content ?? '').trim())).map((item) => [item.sourceEntityId, item]))
+function summaryMap(entities: ArcEntity[], outline: StructuralEntity[], alternateSceneId?: string) {
+  const summaries = new Map(entities.filter((item): item is SummaryEntity => item.type === 'summary' && Boolean(String(item.content ?? '').trim())).map((item) => [item.sourceEntityId, item]))
+  // A chapter or act may also describe a superseded draft. Visit children
+  // first so each ancestor inherits the latest promotion in its subtree.
+  const minimumRevision = new Map<string, number>()
+  for (let i = outline.length - 1; i >= 0; i--) {
+    const item = outline[i]
+    const revision = item.type !== 'scene' ? minimumRevision.get(item.id)
+      : item.id === alternateSceneId ? Infinity : sceneDraftPromotion(item)
+    if (revision === undefined) continue
+    if ((summaries.get(item.id)?.summarizedSourceRevision ?? 0) < revision) summaries.delete(item.id)
+    minimumRevision.set(item.parentId, Math.max(minimumRevision.get(item.parentId) ?? 0, revision))
+  }
+  return summaries
 }
 
 function descendantScenes(source: StructuralEntity, outline: StructuralEntity[]) {
@@ -79,12 +92,11 @@ function descendantScenes(source: StructuralEntity, outline: StructuralEntity[])
   return result
 }
 
-function automaticSummaries(bookId: string, entities: ArcEntity[], outline: StructuralEntity[], currentSceneId?: string, excludedSceneId?: string) {
+function automaticSummaries(bookId: string, summaries: Map<string, SummaryEntity>, outline: StructuralEntity[], currentSceneId?: string, excludedSceneId?: string) {
   if (!currentSceneId) return { text: '', ids: new Set<string>(), sources: [] as DynamicContextSource[] }
   const scenes = outline.filter((item) => item.type === 'scene')
   const currentIndex = scenes.findIndex((item) => item.id === currentSceneId)
   if (currentIndex < 0) return { text: '', ids: new Set<string>(), sources: [] as DynamicContextSource[] }
-  const summaries = summaryMap(entities)
   const chosen: SummaryEntity[] = []
   const visit = (item: StructuralEntity) => {
     const indices = descendantScenes(item, outline).map((scene) => scenes.findIndex((candidate) => candidate.id === scene.id)).filter((index) => index >= 0)
@@ -151,8 +163,9 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
   const previousSceneText = storyAnchorEnabled && options.profile.includePreviousSceneWhenEmpty && currentScene && !liveCurrentText.trim()
     ? String(previousScene?.content ?? '')
     : ''
+  const summaries = summaryMap(entities, outline, options.alternateDraft ? anchorSceneId : undefined)
   const automatic = storyAnchorEnabled
-    ? automaticSummaries(options.bookId, entities, outline, anchorSceneId, previousSceneText ? previousScene?.id : undefined)
+    ? automaticSummaries(options.bookId, summaries, outline, anchorSceneId, previousSceneText ? previousScene?.id : undefined)
     : { text: '', ids: new Set<string>(), sources: [] as DynamicContextSource[] }
   const automaticFullIds = new Set<string>()
   if (storyAnchorEnabled && anchorSceneId) automaticFullIds.add(anchorSceneId)
@@ -174,7 +187,6 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
       outlineIndex: outlineIndex.get(scene.id) ?? Number.MAX_SAFE_INTEGER,
     }))
 
-  const summaries = summaryMap(entities)
   const summarySections: AdditionalContextSection[] = outline.filter((item) => summaryMatches(item, outline, anchorSceneId, options.profile.summaryRange))
     .map((item) => summaries.get(item.id)).filter((item): item is SummaryEntity => Boolean(item) && !automatic.ids.has(item!.id))
     .map((summary) => ({

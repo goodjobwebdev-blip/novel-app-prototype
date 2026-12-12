@@ -115,6 +115,12 @@ test('area editing checks compatibility, compares against the original and keeps
     model.value = 'openai/gpt-image-1'
     model.dispatchEvent(new Event('change', { bubbles: true }))
   })
+  // Focus and Queue activity refresh Gallery rows with equivalent new Blobs.
+  await act(async () => root.render(createElement(AreaEditButton, {
+    source: { ...source, data: original.slice(0, original.size, original.type) }, bookId: 'book', initialPrompt: prompt,
+  })))
+  assert.equal(document.querySelector('img[alt="Original image"]').src, originalUrl)
+  assert.equal(button('Undo').disabled, false)
   const result = () => document.querySelector('dialog[aria-label="Review edit"] .area-compare img')
   await click('Generate')
   await waitFor(result, 'Generated result opened in review')
@@ -147,4 +153,14 @@ test('area editing checks compatibility, compares against the original and keeps
   await waitFor(() => !document.querySelector('dialog[open]'), 'Keeping the edit closes review')
   assert.deepEqual(jobs.map(job => job.decision), [undefined, 'discarded', 'kept'])
   assert.ok(source.data === original, 'The original is never replaced')
+})
+
+test('oversized uploads are rejected before allocating a selection canvas', async t => {
+  const source = { id: 'large', data: original, width: 8000, height: 6000 }
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(createElement(AreaEditButton, { source })))
+  await click('Edit area')
+  assert.match(document.querySelector('[role=alert]').textContent, /40 megapixels/)
+  assert.ok(!document.querySelector('canvas'))
 })
