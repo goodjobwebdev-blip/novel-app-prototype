@@ -217,3 +217,57 @@ test('Ask Chat preserves the exact visible selection through World snapshots and
     assert.equal(edited.text, discussion.text)
   }
 })
+
+test('Character Chat cutoffs follow expanding and shrinking references without exposing later prose or trusting old history', async t => {
+  const { createCharacterChat, captureCharacterFrame } = await import('../src/features/chat/character-chat.ts')
+  const { createChatMessage, getChat, listChatMessages } = await import('../src/features/chat/chat-service.ts')
+  const world = await w.createWorld('Character cutoff')
+  let ownerId, copiedId, sharedId
+  t.after(async () => {
+    if (copiedId) await p.deleteEntityTree(copiedId)
+    if (ownerId) await p.deleteEntityTree(ownerId)
+    if (sharedId) await p.deleteEntityTree(sharedId)
+    await w.deleteWorld(world.id)
+  })
+  const { book, scene } = await p.createBook(initialAiSettings, 'Character cutoff')
+  ownerId = book.id
+  await w.setBookWorld(book.id, world.id)
+  const shared = await p.createCodexEntry(world.id, 'Mara')
+  sharedId = shared.id
+  const hidden = '<!--arc:block {"id":"' + 'b'.repeat(96) + '","type":"beat","text":"Private beat"}-->'
+  const prefix = articleLink(shared.id, 'Mara') + ' '
+  const source = prefix + hidden + 'Arrival.' + ' Future event.'.repeat(16)
+  await p.saveDocumentContent(scene.id, source)
+  const start = position => createCharacterChat(book.id, [{ entryId: shared.id, label: 'Mara' }], { bookId: book.id, sceneId: scene.id, position })
+  const active = await start(source.indexOf(' Future'))
+  const inside = await start(source.indexOf('Private beat'))
+  const stale = await start(source.length)
+  await (await p.database()).table('entities').update(stale.id, { 'character.cutoff.position': source.length + 1 })
+  const { boundary } = await captureCharacterFrame(active, [])
+  await createChatMessage(active, 'assistant', 'A remembered turn', { characterBoundary: boundary })
+
+  const snapshot = await p.readBookArchive(book.id)
+  const copy = copyBookArchive(await decodeBookArchive(encodeBookArchive(snapshot)))
+  copiedId = copy.bookId
+  const chatIn = (data, original) => data.entities.find(row => row.character?.sessionId === original.character.sessionId)
+  const expanded = chatIn(snapshot, active).character.cutoff.position
+  const shortened = chatIn(copy.data, active).character.cutoff.position
+  assert.ok(expanded > active.character.cutoff.position)
+  assert.ok(shortened < expanded)
+  for (const data of [snapshot, copy.data]) {
+    const target = data.entities.find(row => row.type === 'scene')
+    assert.equal(chatIn(data, active).character.cutoff.position, target.content.indexOf(' Future'))
+    assert.equal(chatIn(data, inside).character.cutoff.position, target.content.indexOf('<!--'))
+    assert.equal(chatIn(data, stale).character.cutoff.position, -1)
+    const saved = data.entities.find(row => row.type === 'chatMessage').characterBoundary
+    assert.equal(saved.cutoff.position, target.content.indexOf(' Future'))
+    assert.equal(saved.fingerprint, boundary.fingerprint)
+  }
+  await p.writeBookArchive(copy.data)
+  const loaded = await getChat(chatIn(copy.data, active).id)
+  const copiedPrefix = articleLink(loaded.character.participants[0].entryId, 'Mara') + ' '
+  assert.equal((await captureCharacterFrame(loaded, [])).context.currentSceneText, copiedPrefix + 'Arrival.')
+  assert.equal((await captureCharacterFrame(await getChat(chatIn(copy.data, inside).id), [])).context.currentSceneText, copiedPrefix)
+  await assert.rejects(captureCharacterFrame(await getChat(chatIn(copy.data, stale).id), []), /position/)
+  await assert.rejects(captureCharacterFrame(loaded, await listChatMessages(copy.bookId, loaded.id)), /Restart/)
+})

@@ -7,6 +7,7 @@ import type { ChatToolExecution } from '../features/chat/chat-service'
 import { locateCitedSourceRange, type CitedSourcePassage } from '../features/chat/passage-location.ts'
 
 import { locateDiscussionPassage, type DiscussionPassage } from '../features/chat/discussion-passage.ts'
+import type { StoryCutoff } from '../features/codex/codex-timeline'
 import type { CodexEntryEntity } from './persistence'
 import { documentBlocks, protectedRanges, remapDocumentBlocks } from '../features/editor/document-projection.ts'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
@@ -86,6 +87,19 @@ function archiveScenePassages(source: string, ids: Map<string, string>) {
   }
 }
 
+function archiveCharacterPosition(source: string, ids: Map<string, string>) {
+  const hidden = protectedRanges(source)
+  const { offset, positions, content } = archiveScenePositions(source, ids)
+  return (position: number) => {
+    // A longer destination must never make an invalid old position valid.
+    if (!Number.isSafeInteger(position) || position < 0 || position > source.length) return -1
+    if (source === content) return position
+    // A caret inside a protected range has seen only the prose preceding it.
+    const block = hidden.find(range => range.from < position && position < range.to)
+    return positions.mapPos(offset(block?.from ?? position), -1)
+  }
+}
+
 function archiveChatPassages(entities: ArcEntity[], sourceBookId: string, ids: Map<string, string>) {
   const scenes = new Map(entities.filter(row => row.type === 'scene' && row.bookId === sourceBookId).map(row => [row.id, row]))
   const transforms = new Map<string, ReturnType<typeof archiveScenePassages>>()
@@ -111,11 +125,31 @@ function archiveChatPassages(entities: ArcEntity[], sourceBookId: string, ids: M
     return { ...execution, result: JSON.stringify({ ...payload, results }) }
   }
 
-  // Ask Chat selections use CodeMirror offsets, including when a selection
-  // crosses private blocks. Never search for the quote at another occurrence.
+  const cutoffs = new Map<string, ReturnType<typeof archiveCharacterPosition>>()
+  const cutoffOf = (row: ArcEntity) =>
+    ((row.type === 'chat' ? row.character : row.characterBoundary) as { cutoff?: StoryCutoff } | undefined)?.cutoff
   const positions = new Map<string, ReturnType<typeof archiveScenePositions>>()
   return (original: ArcEntity, copy: ArcEntity) => {
+    // Character Chat uses raw scene offsets. Retain the original fingerprint:
+    // moving a position does not authorize history from different sources.
+    const cutoff = cutoffOf(original)
+    const targetCutoff = cutoffOf(copy)
+    if (cutoff?.bookId === sourceBookId && typeof cutoff.position === 'number' && targetCutoff) {
+      const scene = scenes.get(cutoff.sceneId)
+      if (typeof scene?.content === 'string') {
+        let map = cutoffs.get(scene.id)
+        if (!map) {
+          map = archiveCharacterPosition(scene.content, ids)
+          cutoffs.set(scene.id, map)
+        }
+        targetCutoff.position = map(cutoff.position)
+      }
+    }
+    if (copy.type !== 'chatMessage') return
     if (Array.isArray(copy.toolExecutions)) copy.toolExecutions = copy.toolExecutions.map(copyExecution)
+
+    // Ask Chat selections use CodeMirror offsets, including when a selection
+    // crosses private blocks. Never search for the quote at another occurrence.
     const passage = original.discussion as DiscussionPassage | undefined
     if (!passage || passage.bookId !== sourceBookId || typeof passage.text !== 'string') return
     const scene = scenes.get(passage.sceneId)
@@ -212,7 +246,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     ...data,
     entities: data.entities.filter(entity => entity.type !== 'world').map(entity => {
       const copy = remap(entity) as ArcEntity
-      if (copy.type === 'chatMessage') copyPassages(entity, copy)
+      if (copy.type === 'chat' || copy.type === 'chatMessage') copyPassages(entity, copy)
       if (entity.worldId && entity.type === 'codexEntry') {
         copy.bookId = bookId; copy.parentId = bookId
         copy.autoIncludeTriggers = (entity.autoIncludeTriggers as string[] ?? []).filter(trigger => !localTriggers.has(trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase()))
@@ -429,9 +463,9 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
     const copy = remap(entity) as ArcEntity
     if (copy.type === 'settings' && copy.settingsType === 'profiles-book') copy.value = Object.fromEntries(BOOK_PROFILE_KINDS.map(kind => [kind, ids.get((entity.value as BookProfileSelections)[kind])]))
     if (copy.type === 'codexEntry') { delete copy.timelineSummaries; if (Array.isArray(copy.checkpoints)) copy.checkpoints = copy.checkpoints.map(point => ({ ...point, sceneId: point.sceneId || 'missing-scene', anchorBookId: point.anchorBookId || 'missing-book' })) }
+    if (copy.type === 'chat' || copy.type === 'chatMessage') copyPassages(entity, copy)
     if (copy.type === 'chatMessage') {
       delete copy.continuation; delete copy.continuedAt
-      copyPassages(entity, copy)
     }
     // Old chat proposals cannot safely apply to a newly imported book.
     if (copy.type === 'chatMessage') for (const key of ['documentEdits', 'codexCreations', 'outlineActions', 'entityActions', 'imageGenerations']) {
