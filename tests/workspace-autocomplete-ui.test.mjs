@@ -127,7 +127,7 @@ async function mount(t, collapsed = false) {
   }
   await waitFor(() => ui.view?.state.doc.toString() === initial && ui.composer, 'The real scene editor and GenerateControl mount')
   assert.equal(ui.composer.classList.contains('is-collapsed'), false)
-  if (collapsed) await quickAction(ui, 'Hide instruction drawer')
+  if (collapsed) await click(ui.composer.querySelector('button[aria-label="Hide Arc instructions"]'))
   assert.equal(ui.composer.classList.contains('is-collapsed'), collapsed)
   assert.equal(ai.loadAiSettings().autocomplete.enabled, false)
   assert.equal((await persistence.getBookProfileSelections(fixture.book.id)).text, text.id)

@@ -2697,7 +2697,7 @@ export default function Workspace() {
     onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />
   const generationControls = <GenerateControl focusMode={focus.active ? focusMode : undefined} sceneArc={sceneArc} hasDetails={Boolean(generationDetails)}
     autocompleteReady={Boolean(autocomplete.suggestion)} onAcceptAutocomplete={autocomplete.accept} onCancelAutocomplete={autocomplete.cancel}
-    drawerCollapsed={drawerCollapsed} onToggleDrawer={() => setDrawerCollapsed(value => !value)}
+    drawerCollapsed={drawerCollapsed} onToggleDrawer={sceneArc ? undefined : () => setDrawerCollapsed(value => !value)}
     onInsertImage={activeDocument ? () => setImageInsertRequest(activeDocument.id) : undefined}
     isGenerating={generationActive} phase={generationPhase} elapsedSeconds={generationElapsedSeconds} sttState={sttState}
     canUndo={editorHistory.canUndo} canRedo={editorHistory.canRedo} onOpenDetails={() => setGenerationDetailsOpen(true)}

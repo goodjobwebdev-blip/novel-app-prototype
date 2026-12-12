@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Bookmark, ChevronDown, ChevronUp } from 'lucide-react'
-import Button from '../../shared/ui/Button'
+import { IconButton } from '../../shared/ui/Button'
 import Composer from '../chat/Composer'
 import ArcPresetSheet from './ArcPresetSheet'
 import { useArcPress } from './useArcPress'
@@ -75,12 +75,14 @@ export default function ArcDrawer({ bookId, value, onChange, collapsed, onCollap
     rowClassName="scene-arc-grid" strip={null}>
     <div id={fieldId} className="arc-prompt-field" hidden={collapsed || busy} inert={focused}>{input}</div>
     <div className="scene-arc-tools" ref={row} hidden={busy} inert={focused}>
-      <Button size="small" className="scene-arc-toggle" aria-expanded={!collapsed} aria-controls={fieldId}
-        leadingIcon={collapsed ? <ChevronUp /> : <ChevronDown />} {...toggle}>Arc</Button>
+      <IconButton className="scene-arc-toggle" aria-label={collapsed ? 'Show Arc instructions' : 'Hide Arc instructions'}
+        aria-expanded={!collapsed} aria-controls={fieldId} {...toggle}>
+        {collapsed ? <ChevronUp /> : <ChevronDown />}
+      </IconButton>
       {collapsed ? value.trim() && <button className="scene-arc-preview" type="button" aria-label="Show current Arc"
         {...toggle}>{value.trim()}</button> :
-        <Button size="small" className="scene-arc-presets" aria-label="Arc presets" aria-haspopup="dialog"
-          leadingIcon={<Bookmark />} onClick={() => setPresets(true)}>Presets</Button>}
+        <IconButton className="scene-arc-presets" aria-label="Arc presets" aria-haspopup="dialog"
+          onClick={() => setPresets(true)}><Bookmark /></IconButton>}
     </div>
     {requesting && !busy && !focused && <span className="autocomplete-request-status" role="status">Auto completing…</span>}
     {children}

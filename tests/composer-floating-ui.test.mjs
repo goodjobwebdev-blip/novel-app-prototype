@@ -28,12 +28,12 @@ function styledDocument(t) {
 test('scene drawer uses the same compact buttons as the rest of the app in both states', t => {
   const document = styledDocument(t)
   document.body.innerHTML = `
-    <button class="arc-button arc-button--secondary arc-button--small">Reference</button>
+    <button class="arc-button arc-button--ghost arc-icon-button">Reference</button>
     <section class="composer-shell chat-composer functional-chat-composer workspace-composer scene-arc">
       <div class="scene-arc-grid">
         <div class="scene-arc-tools">
-          <button class="arc-button arc-button--secondary arc-button--small scene-arc-toggle">Arc</button>
-          <button class="arc-button arc-button--secondary arc-button--small scene-arc-presets">Presets</button>
+          <button class="arc-button arc-button--ghost arc-icon-button scene-arc-toggle" aria-label="Hide Arc instructions"></button>
+          <button class="arc-button arc-button--ghost arc-icon-button scene-arc-presets" aria-label="Arc presets"></button>
         </div>
       </div>
     </section>
