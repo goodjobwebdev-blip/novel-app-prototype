@@ -86,3 +86,23 @@ test('beat requests include only the active instruction once, and Chat planning 
   assert.notEqual(copiedBeat.block.id, 'beat-one')
   assert.ok(beatPassage(copiedScene.content, copiedBeat.block.id))
 })
+
+test('binding a beat cannot split a private block, image, or image reference definition', () => {
+  const beat = encodeDocumentBlock({ id: 'plan', type: 'beat', text: 'Raise the stakes' })
+  for (const hidden of [
+    '<!-- private words -->',
+    encodeDocumentBlock({ id: 'memo', type: 'comment', text: 'private words' }),
+    '![private words](https://example.test/image)',
+    '![illustration][ref]\n\n[ref]: https://example.test/private',
+    '<figure>private words</figure>',
+  ]) {
+    const source = [beat, 'Visible prose.', hidden].join('\n\n')
+    const from = source.indexOf('private')
+    assert.throws(() => bindBeatPassage(source, 'plan', from, from + 7), /outside other blocks/)
+    assert.throws(() => bindBeatPassage(source, 'plan', from, source.length), /outside other blocks/)
+    const visible = source.indexOf('Visible')
+    const rebound = bindBeatPassage(source, 'plan', visible, visible + 7)
+    assert.ok(rebound.includes(hidden))
+    assert.doesNotMatch(proseText(rebound), /private/)
+  }
+})

@@ -37,7 +37,12 @@ export function prepareAutomaticBeat(source: string, cursor: number, instruction
 }
 export function bindBeatPassage(source: string, beatId: string, from: number, to: number) {
   const beat = sceneBeats(source).find((item) => item.block.id === beatId)
-  if (!beat || from < beat.to || to <= from || to > source.length || protectedRanges(source.slice(from, to)).length) throw new Error('Select a prose passage after this beat, outside other blocks.')
+  // A substring of a private comment or image can look like ordinary prose.
+  // Check the whole document before inserting markers into the raw Markdown.
+  if (!beat || from < beat.to || to <= from || to > source.length
+    || rangeTouchesProtected(source, from, to) || protectedRanges(source.slice(from, to)).length) {
+    throw new Error('Select a prose passage after this beat, outside other blocks.')
+  }
   const otherPassages = sceneBeats(source).filter((item) => item.block.id !== beatId).map((item) => beatPassage(source, item.block.id))
   if (otherPassages.some((passage) => passage && passage.from < to && passage.to > from)) throw new Error('That selection overlaps another beat’s passage.')
   const edits = passageMarkers(source).filter((marker) => marker.beatId === beatId).map((marker) => ({ ...marker, insert: '' }))
