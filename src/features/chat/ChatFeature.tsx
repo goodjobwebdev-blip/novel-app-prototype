@@ -1,3 +1,9 @@
+import { ChatStatus } from './ChatActivity'
+import {
+  beginReply, clearReviewStatus, finishReply, generationOwners, liveReply, onSavedTurn,
+  publishTurn, subscribeActivity, updateReply, watchChat,
+} from './chat-activity'
+import { recoverInterruptedChat, startRecovery } from './chat-recovery'
 import { THINKING_EFFORT_OPTIONS, normalizeThinkingEffort, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import { availableChatTools } from './chat-tool-availability'
 import { executePassageSearch, type PassageCitation } from './chat-passages'
@@ -73,17 +79,13 @@ import PromptPresetControls from '../settings/PromptPresetControls'
 import { chatMatchesBookSelection, onlyChatsForBook, reloadMatchesBookSelection } from './chat-book-guard'
 import { chatHistoryPrefixMatches, chatHistorySignature } from './chat-history-guard'
 import {
-  abortAllChatGenerations,
   abortChatGeneration,
-  abortChatGenerationsOutsideSelection,
   createChatGenerationOwner,
   getChatGenerationOwner,
   ownsChatGeneration,
   registerChatGeneration,
-  releaseChatGeneration,
   setChatGenerationPhase,
   type ChatGenerationOwner,
-  type ChatGenerationOwners,
 } from './chat-generation-owner'
 import { runChatSendPipeline } from './chat-send-pipeline'
 import {
@@ -138,6 +140,7 @@ import '../../shared/context/context-limit-settings.css'
 type GenerationPhase = 'sending' | 'thinking' | 'using-tools' | 'writing' | 'stopping'
 
 type ChatViewProps = {
+  visible?: boolean
   bookId: string
   chatId: string
   bookPromptValues: BookPromptValues
@@ -208,7 +211,7 @@ function useDraftText(key: string) {
   return useSyncExternalStore(subscribeToDrafts, () => readDraft(key)?.text ?? '', () => '')
 }
 
-export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
+export function ChatView({ visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
   const [chat, setChat] = useState<ChatEntity | null>(null)
   const [messages, setMessages] = useState<ChatMessageEntity[]>([])
   const answerGroups = useMemo(() => groupChatAnswers(messages).map(group => ({
@@ -234,14 +237,16 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
   const [editingId, setEditingId] = useState('')
   const [editingValue, setEditingValue] = useState('')
   const [copiedMessageId, setCopiedMessageId] = useState('')
-  const [generating, setGenerating] = useState(false)
+  const reply = useSyncExternalStore(subscribeActivity, () => liveReply(bookId, chatId), () => undefined)
+  const generating = Boolean(reply)
+  const phase = reply?.phase ?? null
+  const roundProgress = reply?.progress ?? { round: 0, limit: 8 }
+  const streamedContent = reply?.content ?? ''
+  const streamedThoughts = reply?.thoughts ?? ''
+  const startedAt = reply?.startedAt
   const [summaryProposalId, setSummaryProposalId] = useState('')
   const summaryProposalOwnerRef = useRef<{ id: string; controller: AbortController } | null>(null)
-  const [phase, setPhase] = useState<GenerationPhase | null>(null)
   const [elapsed, setElapsed] = useState(0)
-  const [roundProgress, setRoundProgress] = useState({ round: 0, limit: 8 })
-  const [streamedContent, setStreamedContent] = useState('')
-  const [streamedThoughts, setStreamedThoughts] = useState('')
   const [liveThoughtsOpen, setLiveThoughtsOpen] = useState(false)
   const [openThoughtMessageIds, setOpenThoughtMessageIds] = useState<Set<string>>(new Set())
   const [followOutput, setFollowOutput] = useState(true)
@@ -259,8 +264,6 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     input.scrollTop = saved.scrollTop
   }, [key, chat?.id, bookId, chatId])
 
-  const generationOwnersRef = useRef<ChatGenerationOwners>(new Map())
-  const startedAtRef = useRef(0)
   const bottomRef = useRef<HTMLDivElement | null>(null)
   const messagesRef = useRef<HTMLDivElement | null>(null)
   const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -271,8 +274,26 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
   selectedBookIdRef.current = bookId
   selectedChatIdRef.current = chatId
 
+  const mounted = useRef(true)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!chatId || !visible) return
+    let end: (() => void) | undefined
+    const refresh = () => {
+      end?.()
+      end = document.visibilityState === 'hidden' ? undefined : watchChat(bookId, chatId)
+    }
+    refresh()
+    document.addEventListener('visibilitychange', refresh)
+    return () => { end?.(); document.removeEventListener('visibilitychange', refresh) }
+  }, [bookId, chatId, visible])
+
   function isCurrentChat(candidate: Pick<ChatEntity, 'id' | 'bookId'> | null | undefined) {
-    return chatMatchesBookSelection(candidate, selectedBookIdRef.current, selectedChatIdRef.current)
+    return mounted.current && chatMatchesBookSelection(candidate, selectedBookIdRef.current, selectedChatIdRef.current)
   }
 
   function applyIfCurrentChat(candidate: Pick<ChatEntity, 'id' | 'bookId'>, apply: () => void) {
@@ -287,14 +308,9 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
 
   useEffect(() => {
     let cancelled = false
-    abortChatGenerationsOutsideSelection(generationOwnersRef.current, bookId, chatId)
     summaryProposalOwnerRef.current?.controller.abort()
     summaryProposalOwnerRef.current = null
     setSummaryProposalId('')
-    setGenerating(false)
-    setPhase(null)
-    setStreamedContent('')
-    setStreamedThoughts('')
     setLiveThoughtsOpen(false)
     setOpenThoughtMessageIds(new Set())
     followOutputRef.current = true
@@ -309,6 +325,16 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     setModels([])
     setModelStatus('')
     if (!bookId || !chatId) return () => { cancelled = true }
+    // A turn can commit between the initial IndexedDB read and the view attaching.
+    // Buffer those updates until we have the full history, including edited rounds.
+    let loading = true
+    const pending = new Map<string, ChatMessageEntity>()
+    const unsubscribe = onSavedTurn(message => {
+      if (message.parentId !== chatId || message.bookId !== bookId) return
+      if (loading) pending.set(message.id, message)
+      else setMessages(current => current.some(item => item.id === message.id)
+        ? current.map(item => item.id === message.id ? message : item) : [...current, message])
+    })
     ;(async () => {
       try {
         const loadedChat = await getChat(chatId)
@@ -318,6 +344,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
           setMessages([])
           return
         }
+        if (!liveReply(bookId, chatId)) await recoverInterruptedChat(loadedChat)
         const [loadedMessages, settings] = await Promise.all([
           listChatMessages(loadedChat.bookId, loadedChat.id),
           getChatBookAiSettings(loadedChat.bookId),
@@ -326,7 +353,11 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
         setChat(loadedChat)
         setCompositionDraft(clonePromptComposition(loadedChat.promptComposition))
         setLimitDraft(loadedChat.effectiveContextLimit)
-        setMessages(loadedMessages)
+        const history = new Map(loadedMessages.map(item => [item.id, item]))
+        pending.forEach((item, id) => history.set(id, item))
+        pending.clear()
+        loading = false
+        setMessages([...history.values()])
         setModelStatus('Loading models…')
         try {
           const available = await fetchAvailableChatModels(settings)
@@ -341,7 +372,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
         if (!cancelled) onToast(error instanceof Error ? error.message : 'Could not load this chat.')
       }
     })()
-    return () => { cancelled = true }
+    return () => { cancelled = true; unsubscribe() }
   }, [bookId, chatId])
 
   useEffect(() => {
@@ -360,12 +391,12 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
   }, [bookId, chatId])
 
   useEffect(() => {
-    if (!generating) return
-    const update = () => setElapsed(Math.max(0, Math.floor((Date.now() - startedAtRef.current) / 1000)))
+    if (!startedAt) return
+    const update = () => setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)))
     update()
     const timer = window.setInterval(update, 250)
     return () => window.clearInterval(timer)
-  }, [generating])
+  }, [startedAt])
 
   useEffect(() => {
     lastScrollYRef.current = window.scrollY
@@ -408,7 +439,6 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
   }, [messages.length, streamedContent, streamedThoughts, phase])
 
   useEffect(() => () => {
-    abortAllChatGenerations(generationOwnersRef.current)
     summaryProposalOwnerRef.current?.controller.abort()
     if (copyResetRef.current) clearTimeout(copyResetRef.current)
   }, [])
@@ -455,6 +485,8 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     if (!chat || !isCurrentChat(chat)) return []
     const sourceChat = chat
     const next = await listChatMessages(sourceChat.bookId, sourceChat.id)
+    const last = next.at(-1)
+    if (!last || (!hasPendingApproval(last) && last.status !== 'failed')) clearReviewStatus(sourceChat.bookId, sourceChat.id)
     applyIfCurrentChat(sourceChat, () => setMessages(next))
     const refreshed = await getChat(sourceChat.id)
     if (refreshed?.bookId === sourceChat.bookId) applyIfCurrentChat(sourceChat, () => setChat(refreshed))
@@ -595,51 +627,38 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
   }
 
   function generationOwnsCurrentUi(owner: ChatGenerationOwner) {
-    return ownsChatGeneration(generationOwnersRef.current, owner)
+    return mounted.current && ownsChatGeneration(generationOwners, owner)
       && selectedBookIdRef.current === owner.bookId
       && selectedChatIdRef.current === owner.chatId
   }
 
   function setOwnedGenerationPhase(owner: ChatGenerationOwner, nextPhase: GenerationPhase) {
-    if (!setChatGenerationPhase(generationOwnersRef.current, owner, nextPhase)) return false
-    if (generationOwnsCurrentUi(owner)) setPhase(nextPhase)
+    if (owner.phase === nextPhase) return ownsChatGeneration(generationOwners, owner)
+    if (!setChatGenerationPhase(generationOwners, owner, nextPhase)) return false
+    updateReply(owner, { phase: nextPhase })
     return true
   }
 
   function beginGenerationUi(owner: ChatGenerationOwner) {
+    beginReply(owner)
     if (!generationOwnsCurrentUi(owner)) return
-    startedAtRef.current = Date.now()
     setElapsed(0)
-    setGenerating(true)
     setEditingId('')
-    setPhase('sending')
-    setStreamedContent('')
-    setStreamedThoughts('')
     setLiveThoughtsOpen(false)
     followOutputRef.current = true
     setFollowOutput(true)
   }
 
-  function finishGenerationOwner(owner: ChatGenerationOwner) {
-    const ownsUi = generationOwnsCurrentUi(owner)
-    const released = releaseChatGeneration(generationOwnersRef.current, owner)
-    if (!released || !ownsUi) return
-    setGenerating(false)
-    setPhase(null)
-    setElapsed(0)
-    setStreamedContent('')
-    setStreamedThoughts('')
-  }
-
   function reserveGeneration(activeChat: ChatEntity) {
     const owner = createChatGenerationOwner(activeChat.bookId, activeChat.id)
-    if (!registerChatGeneration(generationOwnersRef.current, owner)) return null
+    if (!registerChatGeneration(generationOwners, owner)) return null
     beginGenerationUi(owner)
     return owner
   }
 
   function assertGenerationOwnerCurrent(owner: ChatGenerationOwner, activeChat: ChatEntity) {
-    if (!ownsChatGeneration(generationOwnersRef.current, owner) || owner.controller.signal.aborted || !isCurrentChat(activeChat)) {
+    if (!ownsChatGeneration(generationOwners, owner) || owner.controller.signal.aborted
+        || owner.bookId !== activeChat.bookId || owner.chatId !== activeChat.id) {
       throw new DOMException('Chat generation was cancelled.', 'AbortError')
     }
   }
@@ -691,8 +710,10 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
       .flatMap((template) => promptTemplateDiagnostics(template, 'assistant'))
       .find((diagnostic) => diagnostic.severity === 'error')
     if (templateError) throw new Error(`Fix the invalid Chat composition: ${templateError.message}`)
-    const instructionsWarning = activeChat.character ? '' : chatWorkspaceInstructionsWarning(activeChat.promptComposition)
-    if (instructionsWarning) onToast(instructionsWarning)
+    if (generationOwnsCurrentUi(owner) && !activeChat.character) {
+      const instructionsWarning = chatWorkspaceInstructionsWarning(activeChat.promptComposition)
+      if (instructionsWarning) onToast(instructionsWarning)
+    }
 
     let character: CharacterFrame | undefined
     let loreTypes: LoreType[]
@@ -723,7 +744,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
       const dependencyTitles = context.automaticCodex.filter((item) => item.source === 'dependency').map((item) => item.title)
       throw new Error(`Context is too large: ~${diagnostics.requestTokens.toLocaleString()} input tokens for a ${diagnostics.usableInputTokens.toLocaleString()}-token usable Chat budget (${diagnostics.effectiveContextTokens.toLocaleString()} effective limit, ${diagnostics.responseReserveTokens.toLocaleString()} reserved for the response). Reduce Chat context, summarize older material, raise the cap, or choose a larger model.${dependencyTitles.length ? ` Dependency cascade includes: ${dependencyTitles.join(', ')}.` : ''}`)
     }
-    if (diagnostics.warning) {
+    if (diagnostics.warning && generationOwnsCurrentUi(owner)) {
       const dependencyTitles = context.automaticCodex.filter((item) => item.source === 'dependency').map((item) => item.title)
       onToast(`Chat context is near the configured limit (${Math.round(diagnostics.usageRatio * 100)}%). Consider reducing selected context or raising the cap.${dependencyTitles.length ? ` Dependency cascade includes: ${dependencyTitles.join(', ')}.` : ''}`)
     }
@@ -747,9 +768,11 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     const controller = owner.controller
     const sourceBookId = activeChat.bookId
     const maxRounds = normalizeChatRoundLimit(activeChat.maxModelRounds)
-    if (generationOwnsCurrentUi(owner)) setRoundProgress({ round: 0, limit: maxRounds })
+    updateReply(owner, { progress: { round: 0, limit: maxRounds } })
     const requestHistory = continuation ? history.filter(message => continuation.baseHistoryIds.includes(message.id)) : history
     let lastRoundMessage: ChatMessageEntity | null = null
+    let recovery: ReturnType<typeof startRecovery> | undefined
+    let awaitingApproval = false
     let completed = false
     let unexpectedFailure = false
     let generationError: string | undefined
@@ -818,19 +841,13 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     }
 
     function commitVisibleRound(saved: ChatMessageEntity | null, hadThoughts: boolean) {
-      if (!generationOwnsCurrentUi(owner)) return
       if (saved) {
-        setMessages((current) => current.some((message) => message.id === saved.id) ? current : [...current, saved])
-        if (hadThoughts && liveThoughtsOpen) {
-          setOpenThoughtMessageIds((current) => {
-            const next = new Set(current)
-            next.add(saved.id)
-            return next
-          })
+        publishTurn(owner, saved)
+        if (hadThoughts && liveThoughtsOpen && generationOwnsCurrentUi(owner)) {
+          setOpenThoughtMessageIds(current => new Set(current).add(saved.id))
         }
       }
-      setStreamedContent('')
-      setStreamedThoughts('')
+      updateReply(owner, { content: '', thoughts: '' })
     }
 
     async function persistInterruptedRound(status: Exclude<ChatMessageStatus, 'complete'>) {
@@ -839,7 +856,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
         const last = persisted.filter(message => message.responseId === responseId).at(-1)
         if (last) {
           const saved = await updateChatMessage(last.id, { status, generationError })
-          if (generationOwnsCurrentUi(owner)) setMessages(current => current.map(message => message.id === saved.id ? saved : message))
+          publishTurn(owner, saved)
         }
         return
       }
@@ -890,7 +907,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
         runtimeParts.push(normalizeRuntimeMessagePart({ id: `chat-continuation-${responseId}`, sourceKind: 'app-managed', ownership: 'app-managed', name: 'Continue with current proposal states', message: { role: 'user', content: `Continue the same response using the saved tool results. Do not repeat completed tool calls. Pending proposals are not applied; the following current proposal states supersede earlier tool summaries: ${projectProse(JSON.stringify(outcomes)).text}` } }))
       }
       for (const round of boundedChatRounds(maxRounds, controller.signal)) {
-        if (generationOwnsCurrentUi(owner)) setRoundProgress({ round: roundOffset + round + 1, limit: roundOffset + maxRounds })
+        updateReply(owner, { progress: { round: roundOffset + round + 1, limit: roundOffset + maxRounds } })
         const normalizedRequest = appendChatRuntimeMessages(baseRequest, runtimeParts)
         const finalizedRequest = finalizeChatProviderRequest(normalizedRequest)
         if (generationOwnsCurrentUi(owner)) {
@@ -908,6 +925,8 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
         activeRoundExtras = {}
         activeRoundPersisted = false
         activeRoundStartedAt = Date.now()
+        recovery?.finish()
+        recovery = startRecovery(activeChat, history, responseId, roundNumber)
         const result = await streamChatCompletion({
           apiKey: settings.apiKey.trim(),
           baseUrl: settings.baseUrl,
@@ -920,23 +939,24 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
           thinkingEffort: activeChat.thinkingEffort,
           tools: finalizedRequest.tools,
         }, (chunk) => {
-          if (!generationOwnsCurrentUi(owner)) return
+          if (!ownsChatGeneration(generationOwners, owner) || controller.signal.aborted) return
           if (chunk.thoughts) {
             activeRoundThoughts += chunk.thoughts
-            setStreamedThoughts(activeRoundThoughts)
+            updateReply(owner, { thoughts: activeRoundThoughts })
             if (!activeRoundContent) setOwnedGenerationPhase(owner, 'thinking')
           }
           if (chunk.content) {
             activeRoundContent += chunk.content
-            setStreamedContent(activeRoundContent)
+            updateReply(owner, { content: activeRoundContent })
             setOwnedGenerationPhase(owner, 'writing')
           }
+          recovery?.update(activeRoundContent, activeRoundThoughts)
         }, controller.signal, () => {
           if (!controller.signal.aborted) setOwnedGenerationPhase(owner, 'thinking')
         })
         if (result.usage && generationOwnsCurrentUi(owner)) setLastCacheUsage(result.usage)
 
-        if (controller.signal.aborted || !ownsChatGeneration(generationOwnersRef.current, owner)) break
+        if (controller.signal.aborted || !ownsChatGeneration(generationOwners, owner)) break
         if (result.toolCalls.length) {
           setOwnedGenerationPhase(owner, 'using-tools')
           runtimeParts.push(normalizeRuntimeMessagePart({
@@ -1013,6 +1033,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
           activeRoundPersisted = Boolean(saved)
           if (saved && hasInteractiveToolResult(saved)) {
             if (hasPendingApproval(saved)) {
+              awaitingApproval = true
               const persisted = await listChatMessages(sourceBookId, activeChat.id)
               saved = await updateChatMessage(saved.id, {
                 status: 'waiting',
@@ -1041,7 +1062,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
         const saved = await persistAssistantRound(activeRoundContent, activeRoundThoughts)
         activeRoundPersisted = Boolean(saved)
         commitVisibleRound(saved, Boolean(activeRoundThoughts))
-        if (saved?.content && settings.speech.readAloudAfterGeneration) {
+        if (saved?.content && settings.speech.readAloudAfterGeneration && generationOwnsCurrentUi(owner)) {
           void startTtsSession(settings.speech, saved.content, `Chat · ${activeChat.title}`, { bookId: sourceBookId, entityId: saved.id }).catch((error) => onToast(error instanceof Error ? error.message : 'Automatic read aloud failed.'))
         }
         completed = true
@@ -1050,16 +1071,16 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
       if (!completed && !controller.signal.aborted && lastRoundMessage) {
         const persisted = await listChatMessages(sourceBookId, activeChat.id)
         const saved = await updateChatMessage((lastRoundMessage as ChatMessageEntity).id, { status: 'limited', continuation: { baseHistoryIds: requestHistory.map(message => message.id), historySignature: chatHistorySignature(persisted), baseRequest: structuredClone(baseRequest), storyPosition, runtimeParts: structuredClone(runtimeParts), maxRounds, reason: 'round-limit', responseId } })
-        if (generationOwnsCurrentUi(owner)) setMessages(current => current.map(message => message.id === saved.id ? saved : message))
+        publishTurn(owner, saved)
       }
     } catch (error) {
       const aborted = controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')
       if (historyInvalidated) {
-        onToast(error instanceof Error ? error.message : 'Chat history changed while this response was generating. The streamed reply was not saved.')
+        if (generationOwnsCurrentUi(owner)) onToast(error instanceof Error ? error.message : 'Chat history changed while this response was generating. The streamed reply was not saved.')
       } else if (!aborted) {
         unexpectedFailure = true
         generationError = error instanceof Error ? error.message : 'Chat generation stopped unexpectedly.'
-        onToast(generationError)
+        if (generationOwnsCurrentUi(owner)) onToast(generationError)
       }
     } finally {
       const stopped = controller.signal.aborted
@@ -1070,8 +1091,11 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
           // Keep the already streamed partial visible until teardown even if persistence fails.
         }
       }
-      finishGenerationOwner(owner)
+      if (historyInvalidated || activeRoundPersisted || (!unexpectedFailure && !stopped)) recovery?.finish()
+      else recovery?.interrupt()
       const refreshed = await getChat(activeChat.id).catch(() => undefined)
+      const outcome = historyInvalidated || unexpectedFailure ? 'failed' : stopped ? 'stopped' : awaitingApproval ? 'approval' : 'ready'
+      finishReply(owner, outcome, refreshed?.title ?? activeChat.title)
       if (refreshed?.bookId === sourceBookId) applyIfCurrentChat(activeChat, () => setChat(refreshed))
     }
   }
@@ -1087,7 +1111,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
       await runAssistantGeneration(sourceChat, captured.history, owner, undefined, captured.continuation)
       await reloadMessages()
     } catch (error) {
-      finishGenerationOwner(owner)
+      finishReply(owner, owner.controller.signal.aborted ? 'stopped' : 'failed', sourceChat.title)
       onToast(error instanceof Error ? error.message : 'Could not continue this response.')
       await reloadMessages().catch(() => undefined)
     }
@@ -1100,7 +1124,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     if (!text) return false
 
     const owner = createChatGenerationOwner(sourceChat.bookId, sourceChat.id)
-    if (!registerChatGeneration(generationOwnersRef.current, owner)) {
+    if (!registerChatGeneration(generationOwners, owner)) {
       onToast('This Chat already has a generation finishing. Try again when it completes.')
       return false
     }
@@ -1119,28 +1143,30 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
         },
         persist: async ({ durableHistory }) => {
           assertGenerationOwnerCurrent(owner, sourceChat)
+          // Crossing book boundaries before the first write still cancels preflight.
+          if (selectedBookIdRef.current !== owner.bookId) {
+            owner.controller.abort()
+            throw new DOMException('Book changed during send.', 'AbortError')
+          }
           const userMessage = await createChatMessage(sourceChat, 'user', text)
           persisted = true
           if (submitted?.text === draft) clearDraft(key, submitted.revision)
           const history = [...durableHistory, userMessage]
-          if (generationOwnsCurrentUi(owner)) {
-            setMessages(history)
-            setChat(sourceChat)
-          }
+          publishTurn(owner, userMessage)
           return { history }
         },
         generate: async ({ prepared }, { history }) => {
           await runAssistantGeneration(sourceChat, history, owner, prepared)
         },
         onPostPersistError: (error) => {
-          finishGenerationOwner(owner)
+          finishReply(owner, owner.controller.signal.aborted ? 'stopped' : 'failed', sourceChat.title)
           if (!(error instanceof DOMException && error.name === 'AbortError')) {
             onToast(error instanceof Error ? error.message : 'Chat generation stopped unexpectedly.')
           }
         },
       })
     } catch (error) {
-      finishGenerationOwner(owner)
+      finishReply(owner, owner.controller.signal.aborted ? 'stopped' : 'failed', sourceChat.title)
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
         onToast(error instanceof Error ? error.message : 'Could not send the message.')
       }
@@ -1149,10 +1175,10 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
   }
 
   function stop() {
-    const owner = getChatGenerationOwner(generationOwnersRef.current, selectedBookIdRef.current, selectedChatIdRef.current)
+    const owner = getChatGenerationOwner(generationOwners, selectedBookIdRef.current, selectedChatIdRef.current)
     if (!owner) return
     setOwnedGenerationPhase(owner, 'stopping')
-    abortChatGeneration(generationOwnersRef.current, owner.bookId, owner.chatId)
+    abortChatGeneration(generationOwners, owner.bookId, owner.chatId)
   }
 
   async function deleteFrom(message: ChatMessageEntity) {
@@ -1748,7 +1774,7 @@ function ChatSidebarRow({ chat, selected, onOpen, onRename, onDelete }: { chat: 
   ]
   const draft = useDraftText(draftKey(chat.bookId, chat.id))
   const preview = draft ? <><b className="chat-draft-label">Draft</b> {draft}</> : chat.lastMessagePreview || 'No messages yet'
-  return <ResourceListRow selected={selected} icon={<MessageCircle />} title={chat.title} meta={<>{preview} · {formatChatEdited(chat.updatedAt)}</>} onOpen={onOpen} actions={<ActionMenu title={chat.title} open={menuOpen} onToggle={() => setMenuOpen(value => !value)} onClose={() => setMenuOpen(false)} actions={actions} />} />
+  return <ResourceListRow selected={selected} icon={<MessageCircle />} title={<><ChatStatus bookId={chat.bookId} chatId={chat.id} />{chat.title}</>} meta={<>{preview} · {formatChatEdited(chat.updatedAt)}</>} onOpen={onOpen} actions={<ActionMenu title={chat.title} open={menuOpen} onToggle={() => setMenuOpen(value => !value)} onClose={() => setMenuOpen(false)} actions={actions} />} />
 }
 
 export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, onBeforeCreate, currentSceneId, caret }: { ownerKind?: 'world' | 'book'; bookId: string; activeChatId: string; onOpen: (chatId: string, contextSourceTitle?: string) => void; onBeforeCreate?: () => Promise<boolean>; currentSceneId?: string; caret?: number }) {

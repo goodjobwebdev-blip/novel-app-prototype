@@ -39,7 +39,7 @@ export function configure(next, callback, count = 1) { calls = []; mode = next; 
 export function setMode(next) { mode = next; }
 export async function streamChatCompletion(request, onChunk, signal) {
   calls.push(structuredClone(request));
-  if (beforeReturn) await beforeReturn(calls.length);
+  if (beforeReturn) await beforeReturn(calls.length, onChunk, signal);
   signal.throwIfAborted();
   if (mode === 'failed-thoughts') { onChunk({ thoughts: 'Planning the new scene' }); throw new Error('The provider hit its output token limit (length).'); }
   if (mode === 'failed-empty') throw new Error('The provider did not complete the response.');
@@ -56,6 +56,8 @@ const profiles = await moduleAt('features/settings/settings-profiles')
 const chatService = await moduleAt('features/chat/chat-service')
 const api = await moduleAt('features/chat/chat-api')
 const { ChatView, ChatSidebar } = await moduleAt('features/chat/ChatFeature')
+const { ChatResponseToast, ChatWorkspaceButton } = await moduleAt('features/chat/ChatActivity')
+const { chatStatus, onResponseReady } = await moduleAt('features/chat/chat-activity')
 const { normalizeChatRoundLimit, validateChatRoundLimit } = await moduleAt('features/chat/chat-round-limit')
 after(async () => { (await p.database()).close(); dom.window.close(); rmSync(directory, { recursive: true, force: true }) })
 const h = React.createElement
@@ -187,6 +189,121 @@ test('sending does not discard newer edits during preflight or leak them to late
   assert.doesNotMatch(JSON.stringify(api.calls), /Newer draft|Next unsent question/)
   const messages = await chatService.listChatMessages(f.book.id, f.chat.id)
   assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.content), ['Please help'])
+})
+
+test('two live chats reconnect after editor navigation and can stop or finish independently', async t => {
+  const first = await fixture(1)
+  const otherChat = await chatService.createChat(first.book.id, 'Second chat')
+  const second = { book: first.book, chat: await chatService.updateChat(otherChat.id, { maxModelRounds: 1, modelContextLength: 100000 }) }
+  const status = f => chatStatus(f.book.id, f.chat.id)
+  const stop = () => document.querySelector('button[aria-label="Stop chat generation"]')
+  const streams = []
+  api.configure('complete', (count, push, signal) => {
+    const gate = Promise.withResolvers()
+    streams.push({ push, signal, finish: gate.resolve })
+    push({ content: count === 1 ? 'First reply' : 'Second reply' })
+    return gate.promise
+  })
+  const ready = []
+  t.after(onResponseReady(({ bookId, chatId, title }) => ready.push([bookId, chatId, title])))
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => {
+    for (const stream of streams) stream.finish()
+    await act(async () => root.unmount())
+  })
+  const open = async f => {
+    await act(async () => root.render(view(f)))
+    await settle(() => Boolean(composer()))
+  }
+  await open(first)
+  await send()
+  await settle(() => streams.length === 1)
+  await open(second)
+  await send()
+  await settle(() => streams.length === 2)
+  await act(async () => root.render(null))
+  assert.equal(status(first), 'generating')
+  assert.equal(status(second), 'generating')
+  await act(async () => {
+    streams[0].push({ content: ' from the editor' })
+    streams[1].push({ content: ' while away. ' })
+  })
+  for (const [chat, expected, other] of [
+    [first, 'First reply from the editor', 'Second reply'],
+    [second, 'Second reply while away.', 'First reply'],
+    [first, 'First reply from the editor', 'Second reply'],
+  ]) {
+    await open(chat)
+    await settle(() => Boolean(stop()) && document.body.textContent.includes(expected))
+    assert.ok(!document.body.textContent.includes(other), 'only this chat’s stream should be rendered')
+    assert.equal(api.calls.length, 2, 'reopening a live chat must not resend a request')
+  }
+  await act(async () => stop().click())
+  assert.equal(streams[0].signal.aborted, true)
+  assert.equal(streams[1].signal.aborted, false)
+  await act(async () => { streams[0].finish() })
+  await settle(() => Boolean(button('Send')))
+  assert.equal(status(second), 'generating')
+  const opened = []
+  await act(async () => root.render(h(React.Fragment, null,
+    h('textarea', { id: 'editor' }),
+    h(ChatWorkspaceButton, { bookId: first.book.id, world: false, focused: false, onOpen() {} }),
+    h(ChatResponseToast, { bookId: first.book.id, onOpen: id => opened.push(id) }),
+  )))
+  const editor = document.querySelector('#editor')
+  editor.focus()
+  const dot = () => document.querySelector('.chat-activity-dot')?.dataset.status
+  assert.equal(dot(), 'generating')
+  await act(async () => { streams[1].finish() })
+  await settle(() => status(second) === 'unread' && ready.length > 0)
+  assert.deepEqual(ready, [[second.book.id, second.chat.id, second.chat.title]])
+  await settle(() => Boolean(button('Open')) && dot() === 'unread')
+  assert.ok(document.activeElement === editor, 'completion should not take focus')
+  assert.match(document.querySelector('.arc-toast').textContent, /Response ready.*Second chat/)
+  await click('Open')
+  assert.deepEqual(opened, [second.chat.id])
+  const firstHistory = await chatService.listChatMessages(first.book.id, first.chat.id)
+  const secondHistory = await chatService.listChatMessages(second.book.id, second.chat.id)
+  assert.equal(firstHistory.at(-1).status, 'stopped')
+  assert.equal(firstHistory.at(-1).content, 'First reply from the editor')
+  assert.equal(secondHistory.at(-1).status, 'complete')
+  assert.match(secondHistory.at(-1).content, /^Second reply while away\./)
+  await open(first)
+  assert.equal(status(second), 'unread')
+  await open(second)
+  await settle(() => status(second) === undefined)
+  assert.equal(api.calls.length, 2)
+})
+
+test('a background proposal waits for an explicit decision before another provider request', async t => {
+  const f = await fixture(1)
+  const gate = Promise.withResolvers()
+  const ready = []
+  t.after(onResponseReady(event => ready.push(event.chatId)))
+  api.configure('tools', () => gate.promise)
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => {
+    gate.resolve()
+    await act(async () => root.unmount())
+  })
+  await act(async () => root.render(view(f)))
+  await send()
+  await settle(() => api.calls.length === 1)
+  await act(async () => root.render(null))
+  await act(async () => { gate.resolve() })
+  await settle(() => chatStatus(f.book.id, f.chat.id) === 'approval')
+  const history = await chatService.listChatMessages(f.book.id, f.chat.id)
+  assert.equal(history.at(-1).status, 'waiting')
+  assert.equal(history.at(-1).entityActions[0].status, 'proposed')
+  await act(async () => root.render(view(f)))
+  await settle(() => Boolean(button('Reject')))
+  assert.equal(api.calls.length, 1)
+  assert.equal(ready.length, 0)
+  api.setMode('complete')
+  await click('Reject')
+  await settle(() => api.calls.length === 2 && Boolean(button('Send')))
+  assert.equal(chatStatus(f.book.id, f.chat.id), undefined)
+  assert.equal(ready.length, 0, 'a visible response should not send a background notification')
 })
 
 test('a continued passage search keeps the writing scene from the original request', async t => {

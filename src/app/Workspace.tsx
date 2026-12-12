@@ -80,7 +80,6 @@ import {
   NotebookPen,
   PanelBottomOpen,
   PanelLeftOpen,
-  PanelRightOpen,
   Palette,
   Pause,
   Pencil,
@@ -206,6 +205,7 @@ import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleEnt
 import { dismissTtsState, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
 import { cancelSttSession, dismissSttState, getSttState, normalizeTranscriptForInsertion, startSttSession, stopSttSession, subscribeSttState, type SttState } from '../features/speech/stt-service'
 import { ChatSidebar, ChatView } from '../features/chat/ChatFeature'
+import { ChatResponseToast, ChatWorkspaceButton } from '../features/chat/ChatActivity'
 import type { PassageCitation } from '../features/chat/chat-passages'
 import { locateCitedPassage, type EditorPassage } from '../features/chat/passage-location'
 import '../shared/ui/generation-controls.css'
@@ -1906,13 +1906,25 @@ export default function Workspace() {
     } catch (error) { showToast(error instanceof Error ? error.message : 'The last book could not be opened.') }
   }
 
-  async function openChat(chatId: string, contextSourceTitle?: string) {
+  function openReadyChat(chatId: string) {
+    const ownerId = currentBookIdRef.current
+    const open = () => {
+      if (currentBookIdRef.current !== ownerId || screenRef.current !== screen) return
+      setLeftOpen(false)
+      void openChat(chatId, undefined, true).catch(() => showToast('Could not open the completed conversation.'))
+    }
+    // Both Settings surfaces own their pending saves and leave confirmation.
+    if (leftOpen || screen === 'settings') settingsPanelRef.current?.requestLeave(open)
+    else open()
+  }
+
+  async function openChat(chatId: string, contextSourceTitle?: string, settingsChecked = false) {
     const ownerId = currentBookIdRef.current
     const isCurrent = () => ownerId === currentBookIdRef.current && screenRef.current === screen
     const chat = await getChat(chatId)
     if (!ownerId || !isCurrent()) return
     if (!chat || chat.bookId !== ownerId) { showToast('That chat is unavailable in this workspace.'); return }
-    if (!await saveSidebarContext() || !isCurrent()) return
+    if ((!settingsChecked && !await saveSidebarContext()) || !isCurrent()) return
     if (screen === 'editor' && !canUnmountEditor(Boolean(generationAbortRef.current || generationPreflightRef.current))) {
       showToast('Stop generation before opening Chat.')
       return
@@ -2752,7 +2764,10 @@ export default function Workspace() {
   const autotitleOverlay = autotitle && <AutotitlePanel state={autotitle} onAccept={() => { void acceptAutotitle() }} onRegenerate={() => { void regenerateAutotitle() }} onStop={stopAutotitle} onCancel={() => { autotitleAbortRef.current?.abort(); setAutotitle(null) }} />
   const workspaceToast = toast && !toastOutsideChat && <Toast fixed key={toast.id} variant={toast.variant} title={toast.title} onDismiss={() => setToast(null)}>{toast.message}</Toast>
 
-  if (screen === 'settings') return <AiSettingsScreen initialTab={settingsInitialTab}
+  const responseToast = currentBook && !focus.active &&
+    <ChatResponseToast key={`chat-ready-${currentBook.id}`} bookId={currentBook.id} onOpen={openReadyChat} />
+
+  if (screen === 'settings') return <>{responseToast}<AiSettingsScreen panelRef={settingsPanelRef} initialTab={settingsInitialTab}
     initialProfileId={settingsInitialProfileId}
     onLastBook={lastBook ? () => { void returnToLastBook() } : undefined}
     lastBookTitle={lastBook?.title}
@@ -2763,13 +2778,13 @@ export default function Workspace() {
     onSaved={(settings) => {
       if (returnScreen === 'home' || (returnScreen === 'images' && imageReturnScreen === 'home')) setAiReady(textAiIsConfigured(settings))
     }}
-  />
+  /></>
 
   if (uiKitOpen) return <UiKitScreen onHome={() => { setUiKitOpen(false); setRightOpen(false); setScreen('home') }} />
 
   if (screen === 'images') {
     const imageBook = imageReturnScreen === 'home' ? undefined : currentBook ?? undefined
-    return <ImageWorkspace
+    return <>{responseToast}<ImageWorkspace
       bookId={imageBook?.id}
       bookTitle={imageBook?.title}
       storageError={imageDraftError}
@@ -2777,13 +2792,13 @@ export default function Workspace() {
       onStateChange={setImageWorkspaceState}
       onBack={() => setScreen(imageReturnScreen)}
       onSettings={(kind = 'image') => { void openSettings('images', 'images', kind) }}
-    />
+    /></>
   }
 
   if (screen === 'worlds') return <WorldBuilding key={selectedWorldId ?? 'all-worlds'} initialWorldId={selectedWorldId} onOpen={openWorldBuilding} onHome={() => setScreen('home')} />
 
-    if (screen === 'home') return (
-    <main className="library-screen">
+  if (screen === 'home') return (
+    <>{responseToast}<main className="library-screen">
       {autotitleOverlay}
       {workspaceToast}
       <header className="library-top"><div className="arc-brand"><Feather aria-hidden="true" /> ARC</div><IconButton className="ui-kit-entry" type="button" onClick={() => setUiKitOpen(true)} aria-label="Open UI Kit" title="UI Kit"><Palette aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages('home') }} aria-label="Open images and gallery"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton><IconButton type="button" onClick={() => openSettings('home')} aria-label="Open default settings"><Settings2 aria-hidden="true" /></IconButton></header>
@@ -2804,11 +2819,12 @@ export default function Workspace() {
         </article>)}</div>
         {libraryState === 'ready' && <WorldsHomeSection onViewAll={() => { void openWorldBuilding() }} onOpen={openWorldBuilding} />}
       </section>
-    </main>
+    </main></>
   )
 
   return (
     <>
+    {responseToast}
     {currentBook?.type === 'book' && planContent?.bookId === currentBook.id &&
       <BookPlan key={currentBook.id} visible={screen === 'plan'} book={currentBook} entities={planContent.structural}
         entries={planContent.codexEntries} summaries={planContent.sceneSummaries} summaryStates={planContent.summaryStates}
@@ -2836,7 +2852,7 @@ export default function Workspace() {
         {manuscriptId && writingSession && uiSettings.showSessionWordCount !== false && (!focus.active || focusMode.keepWordCount) && !saveWarning &&
           <SessionWordCount key={manuscriptId} tracker={writingSession} includeAI={uiSettings.includeAIWords === true}
             sceneId={manuscriptId} markdown={storyMarkdown} outline={outlineEntities} />}
-        <IconButton inert={focus.active} type="button" onClick={() => setRightOpen(true)} aria-label={isWorldWorkspace ? 'Open World workspace' : 'Open book workspace'} title={isWorldWorkspace ? 'World workspace' : 'Book workspace'}><PanelRightOpen aria-hidden="true" /></IconButton>
+        <ChatWorkspaceButton bookId={currentBook?.id ?? ''} world={isWorldWorkspace} focused={focus.active} onOpen={() => setRightOpen(true)} />
       </header>
 
       {workspaceToast}
@@ -2903,7 +2919,7 @@ export default function Workspace() {
                   }
                 }} bookId={activeDocument.bookId} showBeats={showBeats} highlightDialogue={activeDocument.type === 'scene' && highlightDialogue} onBeatAction={actOnBeat} onEditBlock={(item) => { const snapshot = editorRef.current?.captureSelection(item.from, item.to); if (snapshot) setBlockEditRequest({ documentId: activeDocument.id, item, snapshot }) }} value={storyMarkdown} onChange={handleStoryChange} onHistoryChange={setEditorHistory} ariaLabel={`${activeDocument.title} Markdown editor`} readOnly={activeCodexArchived || activeSummarySourceArchived || (articleIssue?.documentId === activeDocument.id && articleIssue.kind === 'access')} mentionTerms={activeDocument.type === 'scene' ? codexMentionIndex : []} onMentionClick={activeDocument.type === 'scene' ? openLoreMention : undefined} /> : <div className="empty-editor"><FileText aria-hidden="true" /><strong>No document selected</strong><p>{isWorldWorkspace ? 'Create a Codex article to start building this World. Books are optional.' : 'Choose a Scene, Note, Codex entry, or Summary from the book workspace.'}</p>{isWorldWorkspace && <Button onClick={() => { void addCodexEntry() }}>Create first article</Button>}<button type="button" onClick={() => setRightOpen(true)}>{isWorldWorkspace ? 'Open World Workspace' : 'Open Book Workspace'}</button></div>}</div>
         {characterSetupEntry && currentBook && <CharacterChatSetup bookId={currentBook.id} initialEntryId={characterSetupEntry} currentSceneId={activeSceneId || undefined} onClose={() => setCharacterSetupEntry(null)} onOpen={openChat} />}
-      </article> : currentBook ? <ChatView key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenPassage={isWorldWorkspace ? undefined : openPassage} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
+      </article> : currentBook ? <ChatView visible={!leftOpen && !rightOpen} key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenPassage={isWorldWorkspace ? undefined : openPassage} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
 
 
       {screen === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions"><GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: () => setImageInsertRequest(activeDocument.id) }]} /></div>}
