@@ -2,6 +2,8 @@ import GenerationActivityStrip, { formatGenerationTime, generationPhaseLabel } f
 import { entityAvailableInWorkspace, worldPromptValues, type WorkspaceOwner } from './workspace-owner'
 import AuthorGoalsTasks from '../features/author-planning/AuthorGoalsTasks'
 import BookPlan from '../features/book-plan/BookPlan'
+import { useCharacterTimeline } from '../features/character-timeline/useCharacterTimeline'
+import { matchesTimelineScene, type CharacterEvent } from '../features/character-timeline/character-timeline'
 import { savePlotThread, saveThreadLinks } from '../features/plot-threads/thread-storage'
 import ArticleLinks from '../features/codex/ArticleLinks'
 import CodexEntryTitle from '../features/codex/CodexEntryTitle'
@@ -394,7 +396,7 @@ export default function Workspace() {
   const [activeDocument, setActiveDocument] = useState<EditableEntity | null>(null)
   // The last revision this editor accepted, never a fresh pre-save database read.
   const documentBaselineRef = useRef<EditableEntity | null>(null)
-  useEffect(() => { setGenerationDetails(null); setGenerationDetailsOpen(false); setQuickTool(null); setSelectedProse(null); setBeatRewrite(null) }, [activeDocument?.id, currentBook?.id])
+  useEffect(() => { setTimelineView(undefined); setGenerationDetails(null); setGenerationDetailsOpen(false); setQuickTool(null); setSelectedProse(null); setBeatRewrite(null) }, [activeDocument?.id, currentBook?.id])
   const [editorRevision, setEditorRevision] = useState(0)
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
@@ -1140,7 +1142,7 @@ export default function Workspace() {
     if (placeholder && (placeholder.scene.bookId !== expectedBookId || placeholder.scene.id !== documentId)) return false
     const intent = documentLoadIntentRef.current.begin()
     const isCurrent = () => documentLoadIntentRef.current.isCurrent(intent) && bookScopeMatches(expectedBookId, currentBookIdRef.current)
-      && (!planScene || (screenRef.current === 'plan' && planScene.bookId === expectedBookId))
+      && (!planScene || (screenRef.current === screen && planScene.bookId === expectedBookId))
       && (!citation || (screenRef.current === 'chat' && activeChatIdRef.current === activeChatId))
     if (!await saveSidebarContext() || !isCurrent()) return false
     // Even the active scene may have changed or disappeared while Plan was open.
@@ -1337,7 +1339,7 @@ export default function Workspace() {
     setScreen('editor')
   }
 
-  async function openBook(bookId: string, preferredSceneId?: string, options: { settingsChecked?: boolean; focusScene?: boolean } = {}) {
+  async function openBook(bookId: string, preferredSceneId?: string, options: { settingsChecked?: boolean; focusScene?: boolean; timelineEvent?: CharacterEvent } = {}) {
     if (leftOpen && !options.settingsChecked) { leaveSidebar(() => { void openBook(bookId, preferredSceneId, { ...options, settingsChecked: true }) }); return }
     const canLeaveEditor = captureEditorTransition()
     if (!canUnmountEditor(Boolean(generationAbortRef.current || generationPreflightRef.current))) {
@@ -1376,8 +1378,14 @@ export default function Workspace() {
     const scene = content.structural.find((entity) => entity.id === preferredSceneId && entity.type === 'scene')
       ?? chapters.flatMap((chapter) => children(chapter.id, 'scene')).at(-1)
       ?? content.structural.filter((entity) => entity.type === 'scene').sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).at(-1)
+    // A timeline target must never fall back to another scene or a reused ID.
+    if (options.timelineEvent && !matchesTimelineScene(scene, options.timelineEvent)) return false
     if (scene) {
       await rememberLastOpenedScene(book.id, scene.id)
+      if (options.timelineEvent) {
+        const latest = await getEntity<StructuralEntity>(scene.id)
+        if (!matchesTimelineScene(latest, options.timelineEvent) || latest?.updatedAt !== scene.updatedAt || latest.content !== scene.content) return false
+      }
       if (!bookOpenIntentRef.current.isCurrent(intent)) return
     }
 
@@ -1406,6 +1414,7 @@ export default function Workspace() {
     setSaveState('saved')
     setScreen('editor')
     setRightOpen(false)
+    return true
   }
 
   async function importedBook(bookId: string) {
@@ -3032,6 +3041,20 @@ export default function Workspace() {
   const autotitleOverlay = autotitle && <AutotitlePanel state={autotitle} onAccept={() => { void acceptAutotitle() }} onRegenerate={() => { void regenerateAutotitle() }} onStop={stopAutotitle} onCancel={() => { autotitleAbortRef.current?.abort(); setAutotitle(null) }} />
   const workspaceToast = toast && !toastOutsideChat && <Toast fixed key={toast.id} variant={toast.variant} title={toast.title} onDismiss={() => setToast(null)}>{toast.message}</Toast>
 
+  const characterTimeline = useCharacterTimeline({
+    bookId: currentBook?.type === 'book' ? currentBook.id : undefined, document: activeDocument, sceneId: activeSceneId,
+    disabled: editorBusy || Boolean(articleIssue || (activeDocument?.type === 'codexEntry' && triggerValidationMessage)),
+    prepare: async () => {
+      const current = captureEditorTransition()
+      await prepareBookExport()
+      if (manuscript.current?.querySelector('.codex-entry-title__input')) throw new Error('Finish editing the title before opening the timeline.')
+      if (!current() || screenRef.current !== 'editor') return false
+      setRightOpen(false)
+      return true
+    },
+    report: showToast, openLocal: scene => loadDocument(scene),
+    openRelated: event => openBook(event.bookId, event.sceneId, { timelineEvent: event }),
+  })
   const responseToast = currentBook && !focus.active &&
     <ChatResponseToast key={`chat-ready-${currentBook.id}`} bookId={currentBook.id} onOpen={openReadyChat} />
 
@@ -3093,6 +3116,7 @@ export default function Workspace() {
   return (
     <>
     {responseToast}
+    {characterTimeline.dialog}
     {currentBook?.type === 'book' && planContent?.bookId === currentBook.id &&
       <BookPlan key={currentBook.id} visible={screen === 'plan'} book={currentBook} entities={planContent.structural}
         entries={planContent.codexEntries} summaries={planContent.sceneSummaries} summaryStates={planContent.summaryStates}
@@ -3179,7 +3203,7 @@ export default function Workspace() {
           </>}><small>{activeCodexArchived ? `Archived · ${activeDocument.category}` : activeDocument.category}</small><CodexEntryTitle key={activeDocument.id} title={activeDocument.title} readOnly={activeCodexArchived} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></CodexIllustration> : <><div><small>Note</small><CodexEntryTitle key={activeDocument.id} kind="note" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></div><div className="document-title-actions"><IconButton className="document-icon-action autotitle-trigger" variant="secondary" onClick={() => { void startAutotitle(activeDocument) }} aria-label={`Autotitle ${activeDocument.title}`} title="Autotitle"><WandSparkles /></IconButton></div></>}
         </div>}
         {activeDocument?.type === 'codexEntry' && !isWorldWorkspace && <RoleplayParticipant entry={activeDocument} bookId={currentBook?.id} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onStart={() => { void beforeWorldCodexChange().then(() => setCharacterSetupEntry(activeDocument.id)).catch(error => showToast(error.message)) }} />}
-        {activeDocument?.type === 'codexEntry' && currentBook?.type === 'book' && <CodexTimeline key={`timeline-${activeDocument.id}`} bookId={currentBook.id} entry={activeDocument} currentSceneId={activeSceneId || undefined} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onViewChange={nonBaseline => setTimelineView({ entryId: activeDocument.id, nonBaseline })} />}
+        {activeDocument?.type === 'codexEntry' && currentBook?.type === 'book' && <CodexTimeline onShowTimeline={characterTimeline.open} timelineDisabled={characterTimeline.disabled} key={`timeline-${activeDocument.id}`} bookId={currentBook.id} entry={activeDocument} currentSceneId={activeSceneId || undefined} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onViewChange={nonBaseline => setTimelineView({ entryId: activeDocument.id, nonBaseline })} />}
         {activeDocument?.type === 'codexEntry' && <p className="codex-owner-notice">{activeDocument.worldId ? 'World entry · Changes are saved directly to World and shared with all linked Books.' : 'Book-only entry · Changes affect only this Book.'}{activeDocument.codexStatus === 'draft' ? ' Draft · Not automatically included in AI context.' : ''}</p>}
         {activeDocument?.type === 'note' && activeDocument.sourceChat && <NoteSourceLink key={activeDocument.id} note={activeDocument}
           onOpen={source => { void openChat(source.chatId, undefined, false, source) }} />}
@@ -3245,7 +3269,7 @@ export default function Workspace() {
       </aside>}
 
       {rightOpen && <aside className="book-panel">
-        <header><div><small>{formatSeries(currentBook, seriesList)}</small><strong>{currentBook?.title ?? 'Untitled Book'}</strong></div><div className="book-panel-header-actions">{activeSceneId && <IconButton type="button" onClick={() => { void loadScene(activeSceneId) }} aria-label="Return to Scene" title="Return to Scene"><CornerUpLeft aria-hidden="true" /></IconButton>}<IconButton type="button" onClick={() => setRightOpen(false)} aria-label={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'} title={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'}><X aria-hidden="true" /></IconButton></div></header>
+        <header><div><small>{formatSeries(currentBook, seriesList)}</small><strong>{currentBook?.title ?? 'Untitled Book'}</strong></div><div className="book-panel-header-actions">{(screen === 'editor' && characterTimeline.returnAction) || (activeSceneId && <IconButton type="button" onClick={() => { void loadScene(activeSceneId) }} aria-label="Return to Scene" title="Return to Scene"><CornerUpLeft aria-hidden="true" /></IconButton>)}<IconButton type="button" onClick={() => setRightOpen(false)} aria-label={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'} title={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'}><X aria-hidden="true" /></IconButton></div></header>
         <nav>{([['book', Settings2], ['outline', BookOpenText], ['notes', NotebookPen], ['codex', WandSparkles], ['chat', MessageCircle]] as const).map(([tab, Icon]) => <button type="button" className={rightTab === tab ? 'active' : ''} onClick={() => { setRightTab(tab); if (tab === 'chat') setChatPanel(screen === 'chat' ? 'settings' : 'list') }} key={tab}><Icon aria-hidden="true" /><span>{isWorldWorkspace ? tab === 'book' ? 'World' : tab === 'outline' ? 'Books' : tab[0].toUpperCase() + tab.slice(1) : tab}</span></button>)}</nav>
         <div className="panel-content">{isWorldWorkspace && currentBook?.type === 'world' && (rightTab === 'book' || rightTab === 'outline') ? <WorldWorkspacePanel world={currentBook} tab={rightTab === 'book' ? 'world' : 'books'} beforeChange={beforeWorldCodexChange} onOpenBook={id => { void openBook(id) }} onRefresh={refreshWorldCodexWorkspace} onHome={() => { void goHome() }} /> :
           rightTab === 'book' ? <BookSettings outline={outlineEntities} planning={<AuthorGoalsTasks key={`planning-${currentBook?.id}`} bookId={currentBook?.id ?? ''} liveScene={activeDocument?.type === 'scene' && !drafts.alternate ? { id: activeDocument.id, content: storyMarkdown } : undefined} onOpen={id => { void getEntity<EditableEntity>(id).then(entity => { if (!entity) return; if (entity.type === 'chapter') void openSummary(entity as unknown as StructuralEntity); else void loadDocument(id) }) }} />} onBeforeExport={prepareBookExport} onImported={importedBook} book={currentBook?.type === 'book' ? currentBook : null} books={bookList} series={seriesList} onSave={saveBookMetadata} onWorldChange={changeBookWorld} onOpenWorld={worldId => { void openWorldBuilding(worldId) }} onCreateSeries={addSeries} onRenameSeries={renameSeries} onDelete={removeCurrentBookFromSettings} /> :
