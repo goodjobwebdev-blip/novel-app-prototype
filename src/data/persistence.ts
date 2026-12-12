@@ -1993,6 +1993,8 @@ export async function dismissIllustrationUndo(entryId: string, expectedUndoId: s
 }
 
 async function deleteImageJobsWithDb(db: any, ids: string[]) {
+  // Drafts belong to chats and sent originals belong to individual messages.
+  await db.table('meta').bulkDelete(ids.map(id => 'chat-attachments:' + id))
   const removed = new Set(ids)
   const jobs = await db.table('imageJobs').toArray()
   for (const job of jobs) if (removed.has(job.bookId) || removed.has(job.chatId) || removed.has(job.messageId)) {

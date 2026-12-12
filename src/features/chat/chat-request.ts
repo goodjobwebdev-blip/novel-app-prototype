@@ -45,6 +45,7 @@ export const CHAT_WORLD_WORKSPACE_INSTRUCTIONS = `# World workspace tools
 Work only with the current World's canonical Codex articles and World Notes. Linked Books do not grant access to their manuscripts, scenes, private lore, metadata, or Notes. Search and read available entities before preparing changes. Use stable article IDs, not titles, for targets and Markdown links of the form [Article title](arc-codex:ARTICLE_ID). Mutating tools prepare review proposals only; no creation, append, replacement, or deletion happens until the user explicitly approves its card. Read the latest target and pass its updatedAt as expected_updated_at for document changes. Prefer localized edits; whole-document replacement requires the user's preview and approval. Scene, Outline, story-position, and Book metadata operations are unavailable in this workspace.`
 
 export type ChatRequestHistoryItem = {
+  hasChatAttachments?: boolean
   id?: string
   characterBoundary?: CharacterBoundary
   role: 'user' | 'assistant'

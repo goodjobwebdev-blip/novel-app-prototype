@@ -1,0 +1,65 @@
+.chat-attachment-options {
+  display: grid;
+  gap: var(--control-gap);
+}
+.chat-attachment-options .arc-button {
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: start;
+  padding-block: var(--space-2);
+}
+.chat-attachment-options .arc-button[aria-pressed="true"] { border-color: var(--accent); }
+.chat-attachment-options .arc-button > span:not(.arc-button__icon) { flex: 1; }
+.chat-attachment-options small {
+  display: block;
+  line-height: 1.4;
+  font-size: 12px;
+  color: var(--soft);
+  font-weight: 400;
+  margin-top: 3px;
+}
+.chat-attachment-strip {
+  display: flex;
+  gap: var(--control-gap);
+  list-style: none;
+  padding: 2px;
+  margin: 0 0 var(--control-gap);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  pointer-events: auto;
+}
+.chat-attachment-strip li { flex: none; position: relative; }
+.chat-attachment-strip .chat-attachment-thumb {
+  display: block;
+  width: 82px;
+  height: 66px;
+  padding: 0;
+  overflow: hidden;
+  position: relative;
+  background: var(--deep);
+}
+.chat-attachment-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.chat-attachment-thumb > span > span {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding-block: 4px;
+  gap: 2px;
+  font-size: 11px;
+  background: rgb(0 0 0 / 70%);
+  color: white;
+}
+.chat-attachment-strip .arc-icon-button.chat-attachment-remove {
+  position: absolute;
+  inset: 2px 2px auto auto;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  background: rgb(0 0 0 / 70%);
+  color: white;
+}

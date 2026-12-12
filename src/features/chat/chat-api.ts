@@ -26,6 +26,11 @@ export type ChatCompletionMessage = {
   tool_call_id?: string
 }
 
+export type ChatCompletionInput = ChatCompletionMessage | {
+  role: 'user'
+  content: Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>
+}
+
 export type ChatCompletionRequest = {
   apiKey: string
   baseUrl: string
@@ -37,7 +42,7 @@ export type ChatCompletionRequest = {
   validateChatResponse?: boolean
   /** Include safe per-request diagnostics in chat errors. */
   diagnosticRound?: number
-  messages: ChatCompletionMessage[]
+  messages: ChatCompletionInput[]
   thinking: boolean
   thinkingEffort?: ThinkingEffort
   tools?: ChatToolDefinition[]
@@ -200,6 +205,9 @@ async function streamChatCompletionRequest(
 ): Promise<ChatCompletionResult> {
   const providerMessages = request.messages
   if (request.provider === 'fake') {
+    if (!providerMessages.every((message): message is ChatCompletionMessage => !Array.isArray(message.content))) {
+      throw new Error('Choose a vision-capable Chat model to discuss images.')
+    }
     const result = await streamFakeProvider({
       task: 'chat',
       model: request.model,

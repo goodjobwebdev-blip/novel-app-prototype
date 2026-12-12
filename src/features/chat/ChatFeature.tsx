@@ -14,10 +14,18 @@ import { availableChatTools } from './chat-tool-availability'
 import { executePassageSearch, type PassageCitation } from './chat-passages'
 import { answerPassageLinks } from './chat-passage-links'
 import { captureCharacterFrame, executeCharacterRead, type CharacterFrame, type CharacterBoundary } from './character-chat'
-import { queueRequestedImage } from './chat-direct-images'
+import { explicitlyRequestsImage, queueRequestedImage } from './chat-direct-images'
 import { ChatImageReferences, CharacterChatSetup, CharacterPosition } from './CharacterChatControls'
 import CharacterMessage from './CharacterMessage'
 import ImageJobs from '../images/ImageResults'
+import { ChatAttachmentPicker, ChatAttachmentStrip } from '../images/ChatAttachmentPicker'
+import ChatBookReferences, { validateBookReferences } from '../images/ChatBookReferences'
+import MessageAttachments from '../images/MessageAttachments'
+import { attachBookSources, attachmentProposal, emptyReferences, prepareAttachments, readSentAttachments, referenceCount, type SentAttachments } from '../images/chat-attachments'
+import { useChatAttachments } from '../images/useChatAttachments'
+import { prepareChatVision } from '../images/chat-vision'
+import { sourceFromGallery } from '../images/generation-source'
+import type { ChatImageAttach } from '../images/chat-image-types'
 import { executeCodexCutoffRead } from './chat-codex-cutoff'
 import type { LoreType } from '../codex/lore-types'
 import ChatSkillsPicker from './ChatSkillsPicker'
@@ -221,6 +229,16 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
   })), [messages, bookId, chat?.character, chat?.worldId])
   const key = draftKey(bookId, chatId)
   const draft = useDraftText(key)
+  const attachments = useChatAttachments(bookId, chatId)
+  const [bookPicker, setBookPicker] = useState('')
+  const references = attachments.draft?.references ?? emptyReferences
+  const attachFromChat: ChatImageAttach = async (asset, mode) => {
+    if (!chat || !isCurrentChat(chat)) return
+    const source = await sourceFromGallery(asset)
+    if (!isCurrentChat(chat)) return
+    await attachments.add([source], mode)
+    if (isCurrentChat(chat)) collapse(false)
+  }
   const [models, setModels] = useState<ChatModel[]>([])
   const [modelStatus, setModelStatus] = useState('')
   const [promptOpen, setPromptOpen] = useState(false)
@@ -355,6 +373,7 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
     setFollowOutput(true)
     setEditingId('')
     setChat(null)
+    setBookPicker('')
     setMessages([])
     setLastNormalizedRequest(null)
     setLastFinalizedRequest(null)
@@ -657,6 +676,7 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
   }
 
   type PreparedAssistantGeneration = {
+    vision?: string[]
     settings: Awaited<ReturnType<typeof getChatBookAiSettings>>
     mediaSettings: ImageSettings
     context: Awaited<ReturnType<typeof buildContextValues>>
@@ -729,13 +749,23 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
     owner: ChatGenerationOwner,
     requestSnapshot?: NormalizedAssembledRequest,
     storyPosition?: ChatContinuation['storyPosition'],
+    selection?: SentAttachments,
   ): Promise<PreparedAssistantGeneration> {
     assertGenerationOwnerCurrent(owner, activeChat)
     if (await onBeforeGeneration?.() === false) throw new Error('Save Context in Settings before generating a reply.')
     assertGenerationOwnerCurrent(owner, activeChat)
     const persistedChat = onBeforeGeneration ? await getChat(activeChat.id) : undefined
     assertGenerationOwnerCurrent(owner, activeChat)
-    const contextChat = persistedChat ? { ...activeChat, contextProfile: persistedChat.contextProfile } : activeChat
+    let contextChat = persistedChat ? { ...activeChat, contextProfile: persistedChat.contextProfile } : activeChat
+    const turn = history.at(-1)
+    if (!selection && turn?.role === 'user' && turn.id && turn.hasChatAttachments) {
+      selection = await readSentAttachments(activeChat.bookId, activeChat.id, turn.id)
+    }
+    if (selection && referenceCount(selection.references)) {
+      if (activeChat.character) throw new Error('Book references are unavailable in character chats.')
+      await validateBookReferences(activeChat.bookId, contextChat.contextProfile, storyPosition?.sceneId ?? currentSceneId, selection.references)
+      contextChat = { ...contextChat, contextProfile: attachBookSources(contextChat.contextProfile, selection.references) }
+    }
     let settings: Awaited<ReturnType<typeof getChatBookAiSettings>>
     let mediaSettings: ImageSettings
     try {
@@ -776,10 +806,20 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
     }
     assertGenerationOwnerCurrent(owner, activeChat)
 
-    const prepared = { settings, mediaSettings, context, skills, loreTypes, character }
+    const vision = selection?.mode === 'discuss' ? await prepareChatVision(settings, activeChat.model, selection.sources) : undefined
+    const prepared = { settings, mediaSettings, context, skills, loreTypes, character, vision }
     const normalizedRequest = requestSnapshot ?? buildNormalizedRequest(activeChat, history, prepared)
+    if (selection && referenceCount(selection.references)) {
+      const included = new Set(normalizedRequest.parts.filter(part => !part.omitted).flatMap(part => [
+        part.sourceId, ...(part.dynamicVariables?.flatMap(variable => variable.sources.map(source => source.sourceId)) ?? []),
+      ]))
+      if (Object.values(selection.references).flat().some(id => !included.has(id))) {
+        throw new Error('Some book references have no available text or are omitted by the Chat prompt. Check the selection and request composition.')
+      }
+    }
     const finalizedRequest = finalizeChatProviderRequest(normalizedRequest)
-    const diagnostics = generationContextDiagnostics(activeChat.model, activeChat.modelContextLength, activeChat.effectiveContextLimit, finalizedRequest.diagnosticText)
+    const diagnosticText = vision ? finalizeChatProviderRequest(normalizedRequest, vision).diagnosticText : finalizedRequest.diagnosticText
+    const diagnostics = generationContextDiagnostics(activeChat.model, activeChat.modelContextLength, activeChat.effectiveContextLimit, diagnosticText)
     if (!diagnostics.limitValid) throw new Error(diagnostics.limitError ?? 'The Chat context cap is invalid.')
     if (!diagnostics.fits) {
       const dependencyTitles = context.automaticCodex.filter((item) => item.source === 'dependency').map((item) => item.title)
@@ -950,10 +990,11 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
       for (const round of boundedChatRounds(maxRounds, controller.signal)) {
         updateReply(owner, { progress: { round: roundOffset + round + 1, limit: roundOffset + maxRounds } })
         const normalizedRequest = appendChatRuntimeMessages(baseRequest, runtimeParts)
-        const finalizedRequest = finalizeChatProviderRequest(normalizedRequest)
+        const finalizedRequest = finalizeChatProviderRequest(normalizedRequest, prepared.vision)
         if (generationOwnsCurrentUi(owner)) {
           setLastNormalizedRequest(normalizedRequest)
-          setLastFinalizedRequest(finalizedRequest)
+          if (prepared.vision) setLastFinalizedRequest({ ...finalizedRequest, messages: JSON.parse(finalizedRequest.diagnosticText).messages })
+          else setLastFinalizedRequest(finalizedRequest)
         }
         const roundDiagnostics = generationContextDiagnostics(activeChat.model, activeChat.modelContextLength, activeChat.effectiveContextLimit, finalizedRequest.diagnosticText)
         if (!roundDiagnostics.limitValid) throw new Error(roundDiagnostics.limitError ?? 'The Chat context cap is invalid.')
@@ -1171,6 +1212,7 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
     }
     beginGenerationUi(owner)
     const submitted = textOverride === undefined ? readDraft(key) : undefined
+    const mediaDraft = textOverride === undefined ? attachments.draft : undefined
     let persisted = false
 
     try {
@@ -1179,24 +1221,41 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
           const durableHistory = await listChatMessages(sourceChat.bookId, sourceChat.id)
           assertGenerationOwnerCurrent(owner, sourceChat)
           const previewHistory: ChatRequestHistoryItem[] = [...durableHistory, { role: 'user', content: text }]
-          const prepared = await prepareAssistantGeneration(sourceChat, previewHistory, owner)
-          return { durableHistory, prepared }
+          if (textOverride === undefined && !mediaDraft) throw new Error(attachments.error || 'Wait for attachments to load before sending.')
+          const selection = mediaDraft && prepareAttachments(mediaDraft, explicitlyRequestsImage(text))
+          const media = mediaDraft && selection ? { draft: mediaDraft, selection } : undefined
+          if (selection?.mode === 'reference' || selection?.mode === 'modify') {
+            if (sourceChat.worldId) throw new Error('Image generation requires a book chat.')
+            const proposal = attachmentProposal(text, selection, await loadBookImageSettings(sourceChat.bookId))
+            return { durableHistory, media, proposal }
+          }
+          const prepared = await prepareAssistantGeneration(sourceChat, previewHistory, owner, undefined, undefined, selection)
+          return { durableHistory, prepared, media }
         },
-        persist: async ({ durableHistory }) => {
+        persist: async ({ durableHistory, media, proposal }) => {
           assertGenerationOwnerCurrent(owner, sourceChat)
           // Crossing book boundaries before the first write still cancels preflight.
           if (selectedBookIdRef.current !== owner.bookId) {
             owner.controller.abort()
             throw new DOMException('Book changed during send.', 'AbortError')
           }
-          const userMessage = await createChatMessage(sourceChat, 'user', text)
+          const userMessage = media
+            ? await createChatMessage(sourceChat, 'user', text, proposal ? { imageGenerations: [proposal] } : {}, media)
+            : await createChatMessage(sourceChat, 'user', text)
           persisted = true
           if (submitted?.text === draft) clearDraft(key, submitted.revision)
           const history = [...durableHistory, userMessage]
           publishTurn(owner, userMessage)
           return { history }
         },
-        generate: async ({ prepared }, { history }) => {
+        generate: async ({ prepared, proposal }, { history }) => {
+          if (proposal) {
+            // The generation tool previews the configured model and sources.
+            // Only its Generate action may approve a paid request.
+            finishReply(owner, 'ready', sourceChat.title)
+            if (isCurrentChat(sourceChat)) await reloadMessages()
+            return
+          }
           await runAssistantGeneration(sourceChat, history, owner, prepared)
         },
         onPostPersistError: (error) => {
@@ -1458,8 +1517,12 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
 
   function renderUserMessage(message: ChatMessageEntity) {
     return <article className="message user" key={message.id} data-message-id={message.id}>
-      {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} onSaveAndRegenerate={() => { void saveEdit(message, true) }} /> : <>
-        <div className="bubble chat-markdown-bubble"><MarkdownMessage onArticleLink={onOpenArticle} content={message.content} /></div>
+      {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} onSaveAndRegenerate={message.imageGenerations?.length ? undefined : () => { void saveEdit(message, true) }} /> : <>
+        <div className="bubble chat-markdown-bubble">
+          {message.hasChatAttachments && <MessageAttachments message={message} onAttach={attachFromChat} />}
+          <MarkdownMessage onArticleLink={onOpenArticle} content={message.content} />
+          {message.imageGenerations?.map(proposal => <ImageProposalCard key={proposal.id} message={message} proposal={proposal} onAttach={attachFromChat} />)}
+        </div>
         <div className="message-tools"><IconButton className="chat-icon-action" variant="ghost" aria-label={copiedMessageId === message.id ? 'Copied message' : 'Copy message'} title={copiedMessageId === message.id ? 'Copied' : 'Copy'} onClick={() => { void copyMessage(message) }}>{copiedMessageId === message.id ? <Check /> : <Copy />}</IconButton><IconButton className="chat-icon-action" variant="ghost" aria-label="Edit message" disabled={generating || Boolean(summaryProposalId)} title={summaryProposalId ? 'Stop summary generation before changing history' : generating ? 'Stop the current response before editing history' : 'Edit'} onClick={() => beginEdit(message)}><Pencil /></IconButton><IconButton className="chat-icon-action" variant="ghost" aria-label="Delete message and following messages" disabled={generating || Boolean(summaryProposalId)} title={summaryProposalId ? 'Stop summary generation before changing history' : generating ? 'Stop the current response before deleting history' : 'Delete'} onClick={() => { void deleteFrom(message) }}><Trash2 /></IconButton></div>
       </>}
     </article>
@@ -1496,8 +1559,8 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
             </Disclosure>)}</div> : null}
             {(message.brainstorms ?? []).map(brainstorm => <BrainstormCard key={brainstorm.id} message={message} brainstorm={brainstorm} disabled={generating} onSaved={reloadMessages} onSend={text => isCurrentChat({ id: message.parentId, bookId: message.bookId }) ? send(text) : Promise.resolve(false)} />)}
             {renderWorkspaceCards(message)}
-            {message.directImageRequest && <section className="chat-media-card image-ui"><strong>Requested image</strong><ImageJobs messageId={message.id} direct /></section>}
-            {(message.imageGenerations ?? []).map(proposal => <ImageProposalCard key={proposal.id} message={message} proposal={proposal} onResolved={() => { void reloadAndContinueAfterProposal(message) }} />)}
+            {message.directImageRequest && <section className="chat-media-card image-ui"><strong>Requested image</strong><ImageJobs messageId={message.id} direct onAttach={attachFromChat} /></section>}
+            {(message.imageGenerations ?? []).map(proposal => <ImageProposalCard key={proposal.id} message={message} proposal={proposal} onAttach={attachFromChat} onResolved={() => { void reloadAndContinueAfterProposal(message) }} />)}
           </section>
         })}
         {passages && passages.size > 0 && <Disclosure className="chat-passage-results" title={`Matching passages (${passages.size})`}>
@@ -1586,9 +1649,17 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
       </section>
     </dialog>
 
+    {bookPicker === key && !chat.character && <ChatBookReferences bookId={bookId} profile={chat.contextProfile}
+      currentSceneId={currentSceneId} value={references} onChange={references => attachments.change({ references })} onClose={() => setBookPicker('')} />}
     <ChatDrawer value={draft} collapsed={collapsed} onCollapse={collapse}
       onSettings={() => settingsDialog.current?.showModal()} inputRef={inputRef}
-      input={<ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
+      attachments={<ChatAttachmentPicker key={key} bookId={bookId} items={attachments.items} disabled={!attachments.draft || generating}
+        onAdd={attachments.add} onBookReferences={chat.character ? undefined : () => setBookPicker(key)} />}
+      input={<>
+        {attachments.error && <small role="alert">{attachments.error}</small>}
+        {referenceCount(references) > 0 && <Button disabled={generating} onClick={() => setBookPicker(key)}>Book references ({referenceCount(references)})</Button>}
+        <ChatAttachmentStrip key={key} items={attachments.items} disabled={generating} onChange={items => attachments.change({ items })} />
+        <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
           onSelect={event => rememberDraftPosition(key, event.currentTarget)}
           onBlur={event => rememberDraftPosition(key, event.currentTarget)}
           onScroll={event => rememberDraftPosition(key, event.currentTarget)}
@@ -1597,7 +1668,7 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
             event.preventDefault()
             void send()
           }
-        }} placeholder="Ask about the book…" aria-label="Chat message" dialogTitle="Write chat message" onDictate={dictateMessage} dictationStatus={sttState.target === 'chat' ? sttState.status : 'idle'} dictationError={sttState.target === 'chat' ? sttState.error : undefined} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />}>
+        }} placeholder="Ask about the book…" aria-label="Chat message" dialogTitle="Write chat message" onDictate={dictateMessage} dictationStatus={sttState.target === 'chat' ? sttState.status : 'idle'} dictationError={sttState.target === 'chat' ? sttState.error : undefined} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} /></>}>
       <ChatGenerateButton onFind={() => startFind()} sttState={sttState} phase={phase} elapsed={elapsed} onLatest={jumpToLatest} thinking={chat.thinking} onGenerate={() => { void send() }} onStop={stop} onMicro={() => { void dictateMessage() }} onThinking={setThinking} />
     </ChatDrawer>
 

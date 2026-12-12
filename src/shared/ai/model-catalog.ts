@@ -5,7 +5,10 @@ export type ProviderModel = {
   name?: string
   context_length?: number
   pricing?: { prompt?: string; completion?: string }
-  architecture?: { modality?: string }
+  architecture?: { modality?: string; input_modalities?: string[] }
+  supports_vision?: boolean
+  max_images?: number
+  capabilities?: { vision?: boolean; max_input_images?: number }
 }
 
 export type ModelCatalogCache = {
@@ -81,8 +84,16 @@ function normalizeModels(models: ProviderModel[]) {
         ? { prompt: model.pricing.prompt, completion: model.pricing.completion }
         : undefined,
       architecture: model.architecture && typeof model.architecture === 'object'
-        ? { modality: model.architecture.modality }
+        ? {
+          modality: typeof model.architecture.modality === 'string' ? model.architecture.modality : undefined,
+          input_modalities: Array.isArray(model.architecture.input_modalities)
+            ? model.architecture.input_modalities.filter(item => typeof item === 'string') : undefined,
+        }
         : undefined,
+      supports_vision: typeof model.supports_vision === 'boolean' ? model.supports_vision
+        : typeof model.capabilities?.vision === 'boolean' ? model.capabilities.vision : undefined,
+      max_images: Number.isSafeInteger(model.max_images) ? model.max_images
+        : Number.isSafeInteger(model.capabilities?.max_input_images) ? model.capabilities?.max_input_images : undefined,
     }))
 }
 

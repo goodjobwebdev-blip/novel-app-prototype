@@ -3,6 +3,8 @@ import { ChevronDown, ChevronRight, Download, Expand, Trash2 } from 'lucide-reac
 import Button from '../../shared/ui/Button'
 import IllustrationModal from './IllustrationModal'
 import GeneratedMedia from './GeneratedMedia'
+import ChatImageActions from './ChatImageActions'
+import type { ChatImageAttach } from './chat-image-types'
 import MediaReview from './MediaReview'
 import { reviewBatch, type ReviewItem } from './media-review'
 import { centeredImageView } from './image-gestures'
@@ -32,15 +34,17 @@ export function ImageAssetPreview({ asset, renderViewerActions, onOpen }: { asse
   const close = () => setOpen(false)
   return <><button type="button" className="image-result-preview" onClick={() => { onOpen?.(); setOpen(true) }} aria-label={`View ${kind} and prompt`}>{preview && <img loading="lazy" src={preview} alt={asset.prompt || (kind === 'video' ? 'Generated video' : 'Book illustration')} />}{kind === 'video' && <span className="image-video-badge">Video</span>}<Expand aria-hidden="true" size={20} /></button>{open && <GeneratedImageViewer asset={asset} onClose={close} actions={renderViewerActions?.(close)} />}</>
 }
-function JobResult({ job, chat }: { job: ImageJob; chat: boolean }) {
+function JobResult({ job, chat, onAttach }: { job: ImageJob; chat: boolean; onAttach?: ChatImageAttach }) {
   const { data: asset, error: loadError } = useImageQuery(() => job.assetId ? getGalleryImage(job.assetId) : Promise.resolve(undefined), [job.assetId], undefined)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const action = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn() } catch (e) { setError(e instanceof Error ? e.message : 'Image action failed.') } finally { setBusy(false) } }
   const kind = job.task?.endsWith('video') ? 'video' : 'image'
   if (job.decision === 'discarded') return <p className="image-help">{kind === 'video' ? 'Video' : 'Image'} discarded</p>
-  return <div className="image-job-result">{asset ? <ImageAssetPreview asset={asset} /> : <p className="image-job-placeholder">{loadError || `Loading ${kind}…`}</p>}<div className="image-actions">{!job.decision && asset && <><button disabled={busy} type="button" onClick={() => { void action(() => decideImageJob(job.id, true)) }}>Keep {kind}</button><button disabled={busy} type="button" onClick={() => { void action(async () => { await decideImageJob(job.id, false); if (!chat) await clearImageQueue([job.id]) }) }}>Discard</button></>}{job.decision === 'kept' && <span>Saved to gallery</span>}{chat && <button disabled={busy} type="button" onClick={() => { void action(() => hideImageFromChat(job.id)) }}><Trash2 size={16} /> Remove from chat</button>}</div>{error && <p role="alert">{error}</p>}</div>
+  const preview = asset && <ImageAssetPreview asset={asset} renderViewerActions={close =>
+    chat && onAttach && <ChatImageActions asset={asset} jobId={job.id} onAttach={onAttach} onClose={close} />} />
+  return <div className="image-job-result">{preview ?? <p className="image-job-placeholder">{loadError || `Loading ${kind}…`}</p>}<div className="image-actions">{!job.decision && asset && <><button disabled={busy} type="button" onClick={() => { void action(() => decideImageJob(job.id, true)) }}>Keep {kind}</button><button disabled={busy} type="button" onClick={() => { void action(async () => { await decideImageJob(job.id, false); if (!chat) await clearImageQueue([job.id]) }) }}>Discard</button></>}{job.decision === 'kept' && <span>Saved to gallery</span>}{chat && <button disabled={busy} type="button" onClick={() => { void action(() => hideImageFromChat(job.id)) }}><Trash2 size={16} /> Remove from chat</button>}</div>{error && <p role="alert">{error}</p>}</div>
 }
-export default function ImageJobs({ proposalId, messageId, direct = false, showPrompt = false }: { proposalId?: string; messageId?: string; direct?: boolean; showPrompt?: boolean }) {
+export default function ImageJobs({ proposalId, messageId, direct = false, showPrompt = false, onAttach }: { proposalId?: string; messageId?: string; direct?: boolean; showPrompt?: boolean; onAttach?: ChatImageAttach }) {
   const { data: jobs, error } = useImageQuery(listQueueRequests, [], [])
   const [limit, setLimit] = useState(30), [clearing, setClearing] = useState(false)
   const [expandedJobs, setExpandedJobs] = useState<Set<string>>(() => new Set())
@@ -52,7 +56,8 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
     return next
   })
   const [now, setNow] = useState(Date.now()), [actionError, setActionError] = useState('')
-  const [viewerAsset, setViewerAsset] = useState<GalleryImage>()
+  const [viewer, setViewer] = useState<{ asset: GalleryImage; jobId: string }>()
+  const closeViewer = () => setViewer(undefined)
   // Imported and forked chat history may have arrived without a local number.
   useEffect(() => {
     const missing = jobs.filter(job => job.requestNumber === undefined)
@@ -88,7 +93,7 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
     if (!latest?.assetId) return
     const asset = await getGalleryImage(latest.assetId)
     if (!asset) throw new Error('This result is no longer available.')
-    setViewerAsset(asset)
+    setViewer({ asset, jobId: latest.id })
   }
   const action = (fn: () => Promise<unknown>) => { setActionError(''); void fn().catch((e) => setActionError(e instanceof Error ? e.message : 'Could not update this job.')) }
   const clear = async () => {
@@ -126,7 +131,7 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
           <span>Waiting for preview</span>
           {job.status === 'running' && <small>Stopping does not guarantee the provider cancels its charge.</small>}
         </div></div>}
-        {job.status === 'completed' && <JobResult job={job} chat={chat} />}
+        {job.status === 'completed' && <JobResult job={job} chat={chat} onAttach={onAttach} />}
         <div className="image-actions">
           {pending && <button type="button" onClick={() => action(() => cancelImageJob(job.id))}>{job.status === 'running' ? 'Stop waiting' : 'Cancel queued image'}</button>}
           {['failed', 'interrupted', 'cancelled'].includes(job.status) && <button type="button" onClick={() => action(() => retryImageJob(job.id))}>{job.providerJobId ? 'Check existing result' : 'Retry as new generation'}</button>}
@@ -146,7 +151,8 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
       </>}
     </div>}
     {batch && <MediaReview batch={batch} onClose={() => setBatch(undefined)} />}
-    {viewerAsset && <GeneratedImageViewer asset={viewerAsset} onClose={() => setViewerAsset(undefined)} />}
+    {viewer && <GeneratedImageViewer asset={viewer.asset} onClose={closeViewer} actions={chat && onAttach &&
+      <ChatImageActions asset={viewer.asset} jobId={viewer.jobId} onAttach={onAttach} onClose={closeViewer} />} />}
     {(error || actionError) && <p role="alert">{error || actionError}</p>}
     {!visible.length && !chat && <p className="image-help">Your generation queue is empty.</p>}
     <div className="image-job-list">{visible.map(jobCard)}</div>

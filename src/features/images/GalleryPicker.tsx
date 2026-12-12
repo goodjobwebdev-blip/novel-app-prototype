@@ -48,7 +48,7 @@ export default function GalleryPicker({ bookId, excludeEntryId, attachedIds = []
     {(loadError || error) && <p className="illustration-error" role="alert">{loadError || error}</p>}
     {!loadError && !images && <p role="status">Loading gallery…</p>}
     {images?.length === 0 && <p className="illustration-help">No saved images to choose from. Keep a still image in the Gallery to use it here.</p>}
-    {Boolean(images?.length) && capacity > 1 && <p className="illustration-help" role="status">{selected.length} of {capacity} available slots selected</p>}
+    {Boolean(images?.length) && capacity > 1 && <p className="illustration-help" role="status">{Number.isFinite(capacity) ? `${selected.length} of ${capacity} available slots selected` : `${selected.length} selected`}</p>}
     <div className="gallery-picker-grid">{images?.slice(0, limit).map(asset => {
       const attached = attachedIds.includes(asset.id)
       const chosen = ids.includes(asset.id)
