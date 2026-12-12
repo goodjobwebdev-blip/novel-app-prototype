@@ -214,6 +214,9 @@ import { ChatSidebar, ChatView, type ChatSidebarSearch } from '../features/chat/
 import type { ChatSearchTarget } from '../features/chat/ChatSearchResults'
 import { ChatResponseToast, ChatWorkspaceButton } from '../features/chat/ChatActivity'
 import type { PassageCitation } from '../features/chat/chat-passages'
+import { captureDiscussionPassage, locateDiscussionPassage, type DiscussionPassage } from '../features/chat/discussion-passage'
+import { DiscussionPicker } from '../features/chat/DiscussionPicker'
+import { draftKey, setDraftPassage } from '../features/chat/chat-drafts'
 import { locateCitedPassage, type EditorPassage } from '../features/chat/passage-location'
 import '../shared/ui/generation-controls.css'
 import '../features/codex/codex-archive.css'
@@ -313,6 +316,8 @@ export default function Workspace() {
   activeChatIdRef.current = activeChatId
   const [storyMarkdown, setStoryMarkdown] = useState(initialStoryMarkdown)
   const [arcPrompt, setArcPrompt] = useState('')
+  const [discussion, setDiscussion] = useState<DiscussionPassage>()
+  const discussionInstructions = useRef(new Map<string, string>())
   const [drawerCollapsed, setDrawerCollapsed] = useState(false)
   const [lorePrompt, setLorePrompt] = useState('')
   const [codexTriggerDraft, setCodexTriggerDraft] = useState('')
@@ -388,7 +393,7 @@ export default function Workspace() {
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const editorRef = useRef<MarkdownEditorHandle | null>(null)
-  const pendingPassage = useRef<(EditorPassage & { bookId: string; sceneId: string }) | undefined>(undefined)
+  const pendingPassage = useRef<(EditorPassage & { bookId: string; sceneId: string }) | DiscussionPassage | undefined>(undefined)
   const resumeFocusScene = useRef<string | undefined>(undefined)
   useEffect(() => {
     const passage = pendingPassage.current
@@ -399,7 +404,11 @@ export default function Workspace() {
     const frame = requestAnimationFrame(() => {
       resumeFocusScene.current = undefined
       if (reveal) {
-        if (!editorRef.current?.revealPassage(passage.from, passage.to, passage.quote)) {
+        if ('text' in passage) {
+          if (!editorRef.current?.revealDiscussion(passage)) {
+            showToast('This passage was modified. The original quotation is still in Chat.', 'warning', 'Passage changed')
+          }
+        } else if (!editorRef.current?.revealPassage(passage.from, passage.to, passage.quote)) {
           showToast('The scene changed before the quotation could be selected.', 'warning', 'Passage changed')
         }
       } else editorRef.current?.focus()
@@ -582,7 +591,19 @@ export default function Workspace() {
     setCodexTriggerError('')
   }, [activeDocument?.id])
 
+  useEffect(() => {
+    // Restore only the source scene's unsent Arc instructions, even if another
+    // document was visited during the discussion. Never attach them to a message.
+    if (!manuscriptId) return
+    const saved = discussionInstructions.current.get(manuscriptId)
+    if (saved !== undefined) {
+      setArcPrompt(saved)
+      discussionInstructions.current.delete(manuscriptId)
+    }
+  }, [manuscriptId])
+
   useLayoutEffect(() => {
+    setDiscussion(undefined)
     referenceRequest.current++
     setLoreMention(null)
     setReference(null)
@@ -1016,7 +1037,7 @@ export default function Workspace() {
     } else destination()
   }
 
-  async function loadDocument(documentId: string, closePanel = true, citation?: PassageCitation,
+  async function loadDocument(documentId: string, closePanel = true, citation?: PassageCitation | DiscussionPassage,
     placeholder?: { scene: StructuralEntity; item: PlaceholderOccurrence }) {
     const expectedBookId = currentBookIdRef.current
     if (!expectedBookId) {
@@ -1080,7 +1101,10 @@ export default function Workspace() {
       return
     }
     const content = typeof editableDocument.content === 'string' ? editableDocument.content : ''
-    const passage = citation ? locateCitedPassage(content, citation) : placeholder ? placeholderPassage(content, placeholder.item) : undefined
+    // User quotations always return to their scene, including edited passages.
+    const passage = citation
+      ? 'quote' in citation ? locateCitedPassage(content, citation) : citation
+      : placeholder ? placeholderPassage(content, placeholder.item) : undefined
     if (placeholder && (!passage || placeholder.scene.content !== content)) {
       showToast('This placeholder moved. Refresh the Outline and choose it again.')
       return
@@ -1139,7 +1163,7 @@ export default function Workspace() {
     await loadDocument(sceneId, closePanel)
   }
 
-  async function openPassage(citation: PassageCitation) {
+  async function openPassage(citation: PassageCitation | DiscussionPassage) {
     try {
       await loadDocument(citation.sceneId, true, citation)
     } catch {
@@ -1985,8 +2009,31 @@ export default function Workspace() {
     else open()
   }
 
-  async function openChat(chatId: string, contextSourceTitle?: string, settingsChecked = false, target?: ChatSearchTarget | ReplySource) {
+  function askChat() {
+    if (currentBook?.type !== 'book' || activeDocument?.type !== 'scene' || selectedProse?.documentId !== activeDocument.id) return
+    const snapshot = selectedProse.selection.snapshot
+    const current = editorRef.current?.captureSelection()
+    if (!current || current.editorId !== snapshot.editorId || current.revision !== snapshot.revision) {
+      showToast('Select the passage again before asking Chat.', 'warning')
+      return
+    }
+    const page = pinned ? manuscript.current : document.scrollingElement ?? document.documentElement
+    const passage = captureDiscussionPassage({
+      bookId: currentBook.id, sceneId: activeDocument.id,
+      chapterTitle: activeChapter?.title ?? '', sceneTitle: activeDocument.title,
+      scrollTop: Math.max(0, page?.scrollTop ?? 0),
+    }, snapshot)
+    if (!passage) {
+      showToast('Select manuscript prose outside private comments, beats and images.', 'warning')
+      return
+    }
+    setDiscussion(passage)
+  }
+
+  async function openChat(chatId: string, contextSourceTitle?: string, settingsChecked = false, target?: ChatSearchTarget | ReplySource | DiscussionPassage) {
     const ownerId = currentBookIdRef.current
+    const passage = target && 'sceneId' in target ? target : undefined
+    const canLeave = passage && captureEditorTransition()
     const isCurrent = () => ownerId === currentBookIdRef.current && screenRef.current === screen
     const chat = await getChat(chatId)
     if (!ownerId || !isCurrent()) return
@@ -2001,14 +2048,24 @@ export default function Workspace() {
       () => flushDocument('navigation', true),
       () => {
         if (!isCurrent()) return
+        if (passage) {
+          if (!canLeave?.() || passage.bookId !== ownerId || activeDocumentIdRef.current !== passage.sceneId ||
+              chat.character || chat.worldId || !locateDiscussionPassage(storyRef.current, passage).length) {
+            throw new Error('The selected passage or conversation has changed. Please select the passage again.')
+          }
+          if (arcPrompt) discussionInstructions.current.set(passage.sceneId, arcPrompt)
+          setDraftPassage(draftKey(ownerId, chatId), passage)
+          setDiscussion(undefined)
+        }
         setActiveChatId(chatId)
-        setChatTarget(target)
+        setChatTarget(target && !('sceneId' in target) ? target : undefined)
         setChatPanel('list')
         setScreen('chat')
         setRightOpen(false)
         if (contextSourceTitle?.trim()) showToast(`Selections copied from ${contextSourceTitle}`, 'success', 'Chat created', chatId)
       },
     )
+    if (!opened && passage) throw new Error('Could not save the scene. The passage was not attached.')
     if (!opened) showToast('Could not save the current document. Chat was not opened because its context could be stale.')
   }
 
@@ -2943,9 +3000,11 @@ export default function Workspace() {
       {generationDetailsOpen && generationDetails && <GenerationDetailsDialog details={generationDetails} elapsedSeconds={generationElapsedSeconds} onClose={() => setGenerationDetailsOpen(false)} />}
       {loreMention && <LoreMentionPopover state={loreMention} onClose={() => setLoreMention(null)} onSelect={previewReference} />}
       {autotitleOverlay}
-      {screen === 'editor' && currentBook && activeDocument && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && !generationActive && !quickTool && !beatRewrite && !placeholders.busy && selectedProse?.documentId === activeDocument.id && <SelectionTools
-        onConvertPlaceholder={manuscriptId && !editorBusy ? placeholders.convert : undefined} selection={selectedProse.selection} open={(tool) => setQuickTool({ tool, capture: { bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), document: { ...activeDocument }, snapshot: selectedProse.selection.snapshot } })} />}
+      {screen === 'editor' && currentBook && activeDocument && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && !generationActive && !quickTool && !beatRewrite && !placeholders.busy && !discussion && selectedProse?.documentId === activeDocument.id && <SelectionTools
+        onAsk={manuscriptId && !editorBusy ? askChat : undefined} onConvertPlaceholder={manuscriptId && !editorBusy ? placeholders.convert : undefined} selection={selectedProse.selection} open={(tool) => setQuickTool({ tool, capture: { bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), document: { ...activeDocument }, snapshot: selectedProse.selection.snapshot } })} />}
       {placeholders.sheet}
+      {discussion && manuscriptId === discussion.sceneId && currentBook?.id === discussion.bookId && <DiscussionPicker bookId={discussion.bookId}
+        onChoose={id => openChat(id, undefined, false, discussion)} onClose={() => setDiscussion(undefined)} />}
       {quickTool?.tool.kind === 'synonyms' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <SynonymsDialog key={`${quickTool.capture.document.id}-${quickTool.capture.snapshot.revision}`} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
       {quickTool?.tool.kind === 'rewrite' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <QuickRewriteDialog key={`${quickTool.tool.id}-${quickTool.capture.snapshot.revision}`} tool={quickTool.tool} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
       {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title="Regenerate scene beat" original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => Boolean(editorRef.current?.replaceRange(beatRewrite.snapshot, `\n\n${text.trim()}\n\n`, false, 'ai'))} close={() => setBeatRewrite(null)} />}
@@ -2995,7 +3054,7 @@ export default function Workspace() {
         sourceMessageId={chatTarget && !('query' in chatTarget) && chatTarget.chatId === activeChatId ? chatTarget.messageId : undefined}
         onSourceHandled={() => setChatTarget(undefined)}
         searchTarget={chatTarget && 'query' in chatTarget ? chatTarget : undefined} onSearchHandled={() => setChatTarget(undefined)}
-        visible={!leftOpen && !rightOpen} key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenPassage={isWorldWorkspace ? undefined : openPassage} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
+        visible={!leftOpen && !rightOpen} key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenPassage={isWorldWorkspace ? undefined : openPassage} onOpenDiscussion={isWorldWorkspace ? undefined : openPassage} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
 
 
       {screen === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions"><GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: () => setImageInsertRequest(activeDocument.id) }]} /></div>}

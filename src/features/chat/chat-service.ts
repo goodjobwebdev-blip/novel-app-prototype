@@ -1,3 +1,4 @@
+import type { DiscussionPassage } from './discussion-passage'
 import { forgetConversation } from './chat-activity'
 import { clearChatRecovery } from './chat-recovery'
 import { clearDraft, draftKey } from './chat-drafts'
@@ -137,6 +138,7 @@ export type ChatDocumentEditProposal = ProposalDraft & {
 }
 export type ChatMessageEntity = ArcEntity & {
   type: 'chatMessage'
+  discussion?: DiscussionPassage
   bookId: string
   parentId: string
   order: number
@@ -415,7 +417,7 @@ function withPreview(current: ChatEntity, content: string, autoTitle?: string): 
   }
 }
 
-export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: Pick<ChatMessageEntity, 'thoughts' | 'status' | 'generationError' | 'responseId' | 'toolActivity' | 'toolExecutions' | 'roundNumber' | 'continuation' | 'continuedAt' | 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms' | 'characterBoundary'> = {}): Promise<ChatMessageEntity> {
+export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: Pick<ChatMessageEntity, 'discussion' | 'thoughts' | 'status' | 'generationError' | 'responseId' | 'toolActivity' | 'toolExecutions' | 'roundNumber' | 'continuation' | 'continuedAt' | 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms' | 'characterBoundary'> = {}): Promise<ChatMessageEntity> {
   const now = Date.now()
   const message: ChatMessageEntity = {
     id: makeId('chat-message'),
@@ -426,6 +428,8 @@ export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntit
     order: 0,
     role,
     content,
+    ...(role === 'user' && extra.discussion && !chat.worldId && !chat.character && extra.discussion.bookId === chat.bookId
+      ? { discussion: structuredClone(extra.discussion) } : {}),
     thoughts: extra.thoughts,
     status: extra.status ?? 'complete',
     generationError: extra.generationError,
