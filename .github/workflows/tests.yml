@@ -23,9 +23,10 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
-      - name: Run isolated Chrome layout checks on synthetic content
+      - name: Run isolated Chromium layout checks on synthetic content
         run: |
           npm install --no-package-lock --no-save --ignore-scripts playwright-core@1.54.2
+          ./node_modules/.bin/playwright-core install --only-shell chromium
           trap 'rm -f tests/release-viewport.test.mjs' EXIT
           cp .github/release-viewport.test.mjs tests/release-viewport.test.mjs
           npm test -- tests/release-viewport.test.mjs

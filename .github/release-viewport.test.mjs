@@ -6,7 +6,7 @@ import { build, stop } from 'esbuild'
 import { chromium } from 'playwright-core'
 import { readFile, mkdir } from 'node:fs/promises'
 
-// Temporary, synthetic visual acceptance run on the GitHub-hosted Chrome image.
+// Temporary, synthetic visual acceptance using Chromium's headless shell.
 test('character views fit narrow through desktop layouts with both theme tones', async t => {
   const stage = async name => {
     const group = (await readFile('/proc/self/cgroup', 'utf8')).trim().split('::').at(-1)
@@ -22,8 +22,7 @@ test('character views fit narrow through desktop layouts with both theme tones',
   const js = bundle.outputFiles.find(file => file.path.endsWith('.js')).contents
   const css = bundle.outputFiles.find(file => file.path.endsWith('.css')).contents
   await stage('browser')
-  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', chromiumSandbox: true,
-    headless: true, timeout: 8000, args: ['--disable-gpu'] })
+  const browser = await chromium.launch({ chromiumSandbox: true, headless: true, timeout: 8000 })
   t.after(() => browser.close())
   await stage('page')
   const page = await browser.newPage({ hasTouch: true, serviceWorkers: 'block' })
