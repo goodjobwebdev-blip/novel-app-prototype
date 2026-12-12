@@ -49,20 +49,49 @@ export async function listSyncLinks(): Promise<SyncLink[]> {
   return (await database()).table('syncLinks').toArray()
 }
 
+type BookConnection = { link: SyncLink; state: BookSyncState }
+
+function sameLink(current: SyncLink, expected: SyncLink) {
+  return current.endpoint === expected.endpoint && current.remoteBookId === expected.remoteBookId &&
+    current.createdAt === expected.createdAt && current.updatedAt === expected.updatedAt
+}
+
+// The link and acknowledged baseline must come from the same transaction.
+// Transient status updates (checking/syncing) do not change the baseline.
+async function readConnection(db: Dexie, bookId: string, expected?: BookConnection): Promise<BookConnection | undefined> {
+  const link = await db.table('syncLinks').get(bookId) as SyncLink | undefined
+  const state = await db.table('syncState').get(bookId) as BookSyncState | undefined
+  if (expected && (!link || !state || !sameLink(link, expected.link) ||
+    state.remoteETag !== expected.state.remoteETag || state.localContentHash !== expected.state.localContentHash ||
+    Boolean(state.unresolvedConflict || state.status === 'conflict') !== Boolean(expected.state.unresolvedConflict || expected.state.status === 'conflict'))) {
+    throw new Error('The sync connection or baseline changed. Review the current connection before retrying.')
+  }
+  return link && state ? { link, state } : undefined
+}
+
+export async function getBookSyncConnection(bookId: string, expected?: BookConnection): Promise<BookConnection | undefined> {
+  const db = await database()
+  return db.transaction('r', db.table('syncLinks'), db.table('syncState'), () => readConnection(db, bookId, expected))
+}
+
 export async function saveSyncConnection(link: SyncLink, state: BookSyncState): Promise<void> {
   const db = await database()
-  await db.transaction('rw', db.table('syncLinks'), db.table('syncState'), async () => {
-    await db.table('syncLinks').put(link)
+  await db.transaction('rw', db.table('entities'), db.table('syncLinks'), db.table('syncState'), async () => {
+    const book = await db.table('entities').get(link.bookId)
+    if (book?.type !== 'book') throw new Error('The local book no longer exists.')
+    if (await db.table('syncLinks').get(link.bookId)) throw new Error('The sync connection changed while connecting. Review the current connection.')
+    await db.table('syncLinks').add(link)
     await db.table('syncState').put(state)
   })
   notify(link.bookId)
 }
 
-export async function updateBookSyncState(bookId: string, patch: Partial<BookSyncState>): Promise<BookSyncState> {
+export async function updateBookSyncState(bookId: string, patch: Partial<BookSyncState>, expected?: BookConnection): Promise<BookSyncState> {
   const db = await database()
-  const next = await db.transaction('rw', db.table('syncState'), async () => {
-    const current = await db.table('syncState').get(bookId) as BookSyncState | undefined
-    const value: BookSyncState = { bookId, status: 'idle', remoteETag: '', localContentHash: '', ...current, ...patch, updatedAt: Date.now() }
+  const next = await db.transaction('rw', db.table('syncLinks'), db.table('syncState'), async () => {
+    const current = (await readConnection(db, bookId, expected))?.state
+    if (!current) throw new Error('This book is no longer connected to cloud sync.')
+    const value: BookSyncState = { ...current, ...patch, updatedAt: Date.now() }
     if (value.unresolvedConflict && patch.unresolvedConflict !== false) {
       value.status = 'conflict'
       value.message = patch.message ?? current?.message ?? 'Choose a recovery action for the different local and cloud copies.'
@@ -118,7 +147,7 @@ async function addArchiveRows(db: any, data: BookArchiveData, entities: ArcEntit
 async function acceptedArchiveState(db: any, book: BookEntity, state: BookSyncState): Promise<BookSyncState> {
   const selection = await db.table('entities').get(`settings-profiles-book-${book.id}`) as ArcEntity | undefined
   if (selection?.definitions === undefined) return state
-  const installed = importSettingsProfilesReceipt(selection.definitions as SettingsProfile[], selection.value as BookProfileSelections)
+  const installed = importSettingsProfilesReceipt(selection.definitions as SettingsProfile[], selection.value as BookProfileSelections, Dexie.currentTransaction!.idbtrans)
   const { definitions: _portable, ...local } = selection
   await db.table('entities').put({ ...local, value: installed.selections })
   const localContentHash = await Dexie.waitFor(archiveContentHash(encodeBookArchive(await currentArchive(db, book, installed.definitions))))
@@ -202,7 +231,7 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
   const result = await db.transaction('rw', ...archiveTables(db), db.table('meta'), db.table('illustrationUndo'), db.table('syncLinks'), db.table('syncState'), async () => {
     const link = await db.table('syncLinks').get(bookId) as SyncLink | undefined
     if (!link) throw new Error('This book is no longer connected to cloud sync.')
-    if (link.endpoint !== expectedLink.endpoint || link.remoteBookId !== expectedLink.remoteBookId || link.createdAt !== expectedLink.createdAt || link.updatedAt !== expectedLink.updatedAt) throw new Error('The sync connection changed. Retry sync before applying a cloud archive.')
+    if (!sameLink(link, expectedLink)) throw new Error('The sync connection changed. Retry sync before applying a cloud archive.')
     const currentBook = await db.table('entities').get(bookId) as BookEntity | undefined
     if (currentBook?.type !== 'book') throw new Error('The local book no longer exists.')
     const currentState = await db.table('syncState').get(bookId) as BookSyncState | undefined

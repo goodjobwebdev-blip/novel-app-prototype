@@ -167,7 +167,7 @@ type AiSettingsProps = {
   onHome?: () => void
   onBack?: () => void
   onSaved?: (settings: AiSettings) => void
-  book?: { id: string; title: string; contextType?: GenerationContextType; currentDocumentId?: string; currentDocumentText?: string; insertionPosition?: number; promptValues?: BookPromptValues; chatId?: string; currentSummary?: { id: string; sourceEntityId: string; sourceType: SummarySourceType; content: string } }
+  book?: { id: string; title: string; contextType?: GenerationContextType; currentDocumentId?: string; currentDocumentText?: string; alternateDraft?: boolean; insertionPosition?: number; promptValues?: BookPromptValues; chatId?: string; currentSummary?: { id: string; sourceEntityId: string; sourceType: SummarySourceType; content: string } }
 }
 
 function readProfileLibrary(): { library?: SettingsProfileLibrary; error?: string } {
@@ -556,7 +556,7 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
           {ownerKind === 'world' && <div><button disabled aria-describedby="world-story-settings-disabled">Story</button><p id="world-story-settings-disabled">Story settings are available only in Books · Настройки истории доступны только в книгах</p></div>}
           <SettingsSectionTabs tabs={ownerKind === 'world' ? contextSections.filter(([id]) => id !== 'scene') : contextSections} active={contextSection} onChange={setContextSection} idPrefix="context" label="Context type" />
           <div role="tabpanel" id={`context-panel-${contextSection}`} aria-labelledby={`context-tab-${contextSection}`}>
-            <ContextSettings embedded={embedded} ownerKind={ownerKind} bookId={book.id} bookTitle={book.title} bookPromptValues={book.promptValues} type={contextSection} currentDocumentId={(book.contextType ?? 'scene') === contextSection ? book.currentDocumentId : undefined} currentDocumentText={(book.contextType ?? 'scene') === contextSection ? book.currentDocumentText : undefined} insertionPosition={(book.contextType ?? 'scene') === contextSection ? book.insertionPosition : undefined} chatId={contextSection === 'chat' ? book.chatId : undefined} settings={settings} value={visibleContextSettings} sources={contextSources} saved={contextSaved} saveError={contextSaveError} onRetry={() => { void saveContextDefaults() }} onChange={(value) => updateContextDefaults(value, contextSection)} />
+            <ContextSettings embedded={embedded} ownerKind={ownerKind} bookId={book.id} bookTitle={book.title} bookPromptValues={book.promptValues} type={contextSection} alternateDraft={contextSection === 'scene' && book.contextType === 'scene' && book.alternateDraft} currentDocumentId={(book.contextType ?? 'scene') === contextSection ? book.currentDocumentId : undefined} currentDocumentText={(book.contextType ?? 'scene') === contextSection ? book.currentDocumentText : undefined} insertionPosition={(book.contextType ?? 'scene') === contextSection ? book.insertionPosition : undefined} chatId={contextSection === 'chat' ? book.chatId : undefined} settings={settings} value={visibleContextSettings} sources={contextSources} saved={contextSaved} saveError={contextSaveError} onRetry={() => { void saveContextDefaults() }} onChange={(value) => updateContextDefaults(value, contextSection)} />
           </div>
           {book.currentSummary && <BookSummaryPreview book={book} settings={settings} />}
         </>}
@@ -953,7 +953,7 @@ function GlobalContextDefaults({ value, saved, saveError, onRetry, onChange }: {
 }
 
 
-function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookPromptValues, type, currentDocumentId, currentDocumentText, insertionPosition, chatId, settings, value, sources, saved, saveError, onRetry, onChange }: { embedded?: boolean; ownerKind: 'book' | 'world'; bookId: string; bookTitle: string; bookPromptValues?: BookPromptValues; type: Exclude<GenerationContextType, 'note'>; currentDocumentId?: string; currentDocumentText?: string; insertionPosition?: number; chatId?: string; settings: AiSettings; value: BookContextSettings; sources: ArcEntity[]; saved: boolean; saveError: string; onRetry: () => void; onChange: (value: BookContextSettings) => void }) {
+function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookPromptValues, type, currentDocumentId, currentDocumentText, alternateDraft, insertionPosition, chatId, settings, value, sources, saved, saveError, onRetry, onChange }: { embedded?: boolean; ownerKind: 'book' | 'world'; bookId: string; bookTitle: string; bookPromptValues?: BookPromptValues; type: Exclude<GenerationContextType, 'note'>; currentDocumentId?: string; currentDocumentText?: string; alternateDraft?: boolean; insertionPosition?: number; chatId?: string; settings: AiSettings; value: BookContextSettings; sources: ArcEntity[]; saved: boolean; saveError: string; onRetry: () => void; onChange: (value: BookContextSettings) => void }) {
   const [previewPending, setPreviewPending] = useState(true)
   const [preview, setPreview] = useState<PreparedContextValues | null>(null)
   const [previewError, setPreviewError] = useState('')
@@ -970,7 +970,7 @@ function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookP
   const archivedSelectedIds = new Set(archivedSelectedCodex.map((item) => item.id))
   useEffect(() => {
     let cancelled = false
-    const scope = JSON.stringify([bookId, type, currentDocumentId, chatId])
+    const scope = JSON.stringify([bookId, type, currentDocumentId, alternateDraft, chatId])
     setPreviewPending(true)
     if (!embedded || previewScopeRef.current !== scope) {
       setPreview(null)
@@ -996,7 +996,7 @@ function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookP
         const character = chat?.character ? await captureCharacterFrame(chat, history, profile) : undefined
         if (cancelled) return
         const chatContext = chat && !character ? await prepareChatSkillContext({ ...chat, contextProfile: profile }, currentSceneId, chat.worldId ? history.filter(item => item.role === 'user').at(-1)?.content : undefined) : undefined
-        const prepared = character?.context ?? chatContext?.context ?? await buildContextValues({ bookId, type, currentSceneId, currentSceneText: type === 'scene' ? currentDocumentText : undefined, currentDocumentId, previousScenesForCodexTriggers: value.previousScenesForCodexTriggers, profile })
+        const prepared = character?.context ?? chatContext?.context ?? await buildContextValues({ bookId, type, currentSceneId, alternateDraft, currentSceneText: type === 'scene' || (type === 'codex' && ownerKind === 'world') ? currentDocumentText : undefined, currentDocumentId, previousScenesForCodexTriggers: value.previousScenesForCodexTriggers, profile })
         if (!cancelled) {
           setPreviewChatOptions(chatContext ? { skills: chatContext.skills, loreTypes: chatContext.loreTypes } : undefined)
           setPreviewCharacter(character)
@@ -1020,7 +1020,7 @@ function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookP
     const timer = embedded ? window.setTimeout(() => { void prepare() }, 200) : undefined
     if (!embedded) void prepare()
     return () => { cancelled = true; if (timer !== undefined) window.clearTimeout(timer) }
-  }, [embedded, bookId, chatId, currentDocumentId, currentDocumentText, profile, sources, type, value.lastOpenedSceneId, value.previousScenesForCodexTriggers, settings])
+  }, [embedded, ownerKind, bookId, chatId, currentDocumentId, currentDocumentText, alternateDraft, profile, sources, type, value.lastOpenedSceneId, value.previousScenesForCodexTriggers, settings])
 
   const currentDocument = sources.find((item) => item.id === currentDocumentId)
   const anchor = sources.find(item => item.id === (type === 'scene' ? currentDocumentId : previewChat?.character?.cutoff.sceneId ?? value.lastOpenedSceneId) && item.type === 'scene')

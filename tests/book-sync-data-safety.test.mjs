@@ -723,3 +723,137 @@ test('device-local Book navigation remains outside sync hashes and does not caus
   assert.equal(transport.writes.length, 0)
   assert.equal((await p.getOwnerWorkspaceState(f.book.id)).lastOpenedCodexEntryId, entry.id)
 })
+
+test('late Book upload cannot clear the conflict on a replacement connection', async t => {
+  const f = await fixture(t)
+  await control.saveSyncConnection(f.link, f.state)
+  await p.saveDocumentContent(f.scene.id, 'Edited on this device')
+  const transport = await bookTransport(f, { archive: f.baseline, revision: 1 })
+  const newLink = { ...f.link, remoteBookId: 'other-remote', createdAt: 2, updatedAt: 2 }
+  const conflict = { ...f.state, status: 'conflict', unresolvedConflict: true, remoteETag: '"other-revision"' }
+  installTransport(t, { async fetch(url, init) {
+    const response = await transport.fetch(url, init)
+    if (init.method === 'PUT') {
+      await service.disconnectBookSync(f.book.id)
+      await control.saveSyncConnection(newLink, conflict)
+    }
+    return response
+  } })
+  await assert.rejects(service.syncBookNow(f.book.id, noPendingSave), /connection or baseline changed/)
+  assert.equal(transport.writes.length, 1)
+  assert.deepEqual(await control.getSyncLink(f.book.id), newLink)
+  assert.deepEqual(await control.getBookSyncState(f.book.id), conflict)
+  assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'conflict')
+  assert.equal((await p.getEntity(f.scene.id)).content, 'Edited on this device')
+})
+
+test('a stale Keep local action cannot upload after another tab resolves the conflict', async t => {
+  const f = await fixture(t)
+  await control.saveSyncConnection(f.link, { ...f.state, status: 'conflict', unresolvedConflict: true })
+  const transport = await bookTransport(f, { archive: await incomingArchive(f) })
+  installTransport(t, transport)
+  await assert.rejects(service.forceOverwriteRemote(f.book.id, async () => {
+    await control.updateBookSyncState(f.book.id, { status: 'synced', unresolvedConflict: false })
+  }), /connection or baseline changed/)
+  assert.equal(transport.writes.length, 0)
+  assert.equal((await control.getBookSyncState(f.book.id)).status, 'synced')
+})
+
+for (const operation of ['first upload', 'metadata check']) {
+  test(`deleting a Book during ${operation} leaves no stale connection to block reimport`, async t => {
+    const f = await fixture(t)
+    const enabling = operation === 'first upload'
+    if (!enabling) await control.saveSyncConnection(f.link, f.state)
+    const transport = await bookTransport(f, enabling ? {} : { archive: f.baseline, revision: 1 })
+    installTransport(t, { async fetch(url, init) {
+      const response = await transport.fetch(url, init)
+      if (enabling ? init.method === 'PUT' : !url.endsWith('/state')) await p.deleteEntityTree(f.book.id)
+      return response
+    } })
+    if (enabling) await assert.rejects(service.enableBookSync(f.book.id, f.book.title, noPendingSave), /no longer exists/)
+    else await assert.rejects(service.checkRemoteBook(f.book.id), /connection or baseline changed/)
+    assert.equal(await control.getSyncLink(f.book.id), undefined)
+    assert.equal(await control.getBookSyncState(f.book.id), undefined)
+    assert.equal(await service.importCloudBook({ id: f.remoteId, clientBookId: f.book.id }), f.book.id)
+    assert.equal((await p.getEntity(f.scene.id)).content, 'BASELINE manuscript')
+  })
+}
+
+test('editing the manuscript during upload leaves the newer content dirty for the next sync', async t => {
+  const f = await fixture(t)
+  await control.saveSyncConnection(f.link, f.state)
+  const transport = await bookTransport(f, { archive: f.baseline, revision: 1 })
+  await p.saveDocumentContent(f.scene.id, 'First edit')
+  installTransport(t, { async fetch(url, init) {
+    const response = await transport.fetch(url, init)
+    if (init.method === 'PUT' && transport.writes.length === 1) await p.saveDocumentContent(f.scene.id, 'Second edit')
+    return response
+  } })
+  assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'uploaded')
+  assert.equal((await control.getBookSyncState(f.book.id)).localContentHash, await archiveContentHash(transport.stored))
+  assert.equal((await p.getEntity(f.scene.id)).content, 'Second edit')
+  assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'uploaded')
+  assert.equal(transport.writes.length, 2)
+  assert.equal((await archives.decodeBookArchive(transport.stored)).entities.find(row => row.id === f.scene.id).content, 'Second edit')
+})
+
+test('changing sync servers while flushing the first upload never sends the title or archive to a different server', async t => {
+  const f = await fixture(t)
+  const transport = await bookTransport(f)
+  installTransport(t, transport)
+  cleanup(t, configure)
+  await assert.rejects(service.enableBookSync(f.book.id, f.book.title, async () => {
+    settings.saveSyncSettings({ ...settings.loadSyncSettings(), endpoint: 'https://other.example.test' })
+  }), /server settings changed/)
+  assert.equal(transport.calls.length, 0)
+  assert.equal(await control.getSyncLink(f.book.id), undefined)
+})
+
+test('Book recovery does not send a remote ID to a different server or import another Book', async t => {
+  const f = await fixture(t)
+  await control.saveSyncConnection(f.link, { ...f.state, status: 'conflict', unresolvedConflict: true })
+  const other = await p.createBook(initialAiSettings, 'Another Book')
+  cleanup(t, () => p.deleteEntityTree(other.book.id))
+  const transport = await bookTransport(f, { archive: await capture(other.book.id) })
+  installTransport(t, transport)
+  cleanup(t, configure)
+  settings.saveSyncSettings({ ...settings.loadSyncSettings(), endpoint: 'https://other.example.test' })
+  await assert.rejects(service.importRemoteRecoveryCopy(f.book.id), /different sync server/)
+  await assert.rejects(service.downloadRemoteBackup(f.book.id), /different sync server/)
+  assert.equal(transport.calls.length, 0)
+  configure()
+  const books = (await p.listBooks()).length
+  await assert.rejects(service.importRemoteRecoveryCopy(f.book.id), /different book/)
+  assert.equal((await p.listBooks()).length, books)
+})
+
+test('neither automatic sync nor Keep local can send a manuscript to a different cloud Book', async t => {
+  const f = await fixture(t)
+  await control.saveSyncConnection(f.link, f.state)
+  await p.saveDocumentContent(f.scene.id, 'Local changes')
+  const transport = await bookTransport({ ...f, book: { ...f.book, id: 'foreign-book' } }, { archive: f.baseline, revision: 1 })
+  installTransport(t, transport)
+  await assert.rejects(service.syncBookNow(f.book.id, noPendingSave), /identity/)
+  await control.updateBookSyncState(f.book.id, { status: 'conflict', unresolvedConflict: true })
+  await assert.rejects(service.forceOverwriteRemote(f.book.id, noPendingSave), /identity/)
+  assert.equal(transport.writes.length, 0)
+  assert.equal((await control.getBookSyncState(f.book.id)).status, 'conflict')
+})
+
+test('a mismatched upload receipt cannot become the acknowledged Book baseline', async t => {
+  const f = await fixture(t)
+  await control.saveSyncConnection(f.link, f.state)
+  await p.saveDocumentContent(f.scene.id, 'Updated manuscript')
+  const transport = await bookTransport(f, { archive: f.baseline, revision: 1 })
+  installTransport(t, { async fetch(url, init) {
+    const response = await transport.fetch(url, init)
+    if (init.method !== 'PUT') return response
+    return Response.json({ ...await response.json(), currentContentHash: f.hash }, { headers: response.headers })
+  } })
+  await assert.rejects(service.syncBookNow(f.book.id, noPendingSave), /does not match the uploaded book/)
+  const state = await control.getBookSyncState(f.book.id)
+  assert.equal(state.remoteETag, f.state.remoteETag)
+  assert.equal(state.localContentHash, f.hash)
+  assert.equal(state.status, 'error')
+  assert.equal((await p.getEntity(f.scene.id)).content, 'Updated manuscript')
+})

@@ -296,7 +296,7 @@ function sessionIsCurrent(session: ActiveSession) {
 
 function checkRecordingOwner(session: ActiveSession) {
   if (!sessionIsCurrent(session)) return false
-  if (session.target.kind !== 'memo' || session.target.isValid()) return true
+  if (session.target.isValid()) return true
   cancelSttSession()
   return false
 }
@@ -317,8 +317,8 @@ function sessionState(session: ActiveSession, status: SttStatus, patch: Partial<
 
 async function finalize(session: ActiveSession, transcript: string) {
   if (!checkRecordingOwner(session)) return
+  if (!transcript.trim()) throw new Error('The transcription provider returned no text.')
   if (session.target.kind === 'memo') {
-    if (!transcript.trim()) throw new Error('The transcription provider returned no text.')
     session.memo = transcript
     sessionState(session, 'finalizing')
     if (!session.target.isValid()) throw new Error('The original book is no longer available.')
@@ -332,8 +332,9 @@ async function finalize(session: ActiveSession, transcript: string) {
 }
 
 function failSession(session: ActiveSession, error: unknown) {
+  // Explicit cancellation already invalidates the session. A transport AbortError
+  // on a still-current request must release the microphone and the busy state.
   if (!sessionIsCurrent(session)) return
-  if (session.target.kind !== 'memo' && error instanceof DOMException && error.name === 'AbortError') return
   if (session.target.kind === 'memo' && !session.target.isValid()) {
     cleanupSession(session)
     sessionState(session, 'cancelled')
@@ -485,9 +486,9 @@ async function startOpenAiRealtime(session: ActiveSession) {
   }
   channel.onerror = () => failSession(session, new Error('The OpenAI realtime transcription connection failed.'))
   const offer = await peer.createOffer()
-  if (!sessionIsCurrent(session)) return
+  if (!checkRecordingOwner(session)) return
   await peer.setLocalDescription(offer)
-  if (!sessionIsCurrent(session)) return
+  if (!checkRecordingOwner(session)) return
   const sessionConfig: Record<string, unknown> = {
     type: 'transcription',
     audio: {
@@ -514,7 +515,7 @@ async function startOpenAiRealtime(session: ActiveSession) {
     signal: session.controller.signal,
   })
   const tokenPayload = await tokenResponse.json().catch(() => null)
-  if (!sessionIsCurrent(session)) return
+  if (!checkRecordingOwner(session)) return
   if (!tokenResponse.ok) throw new Error(safeError(tokenPayload, `OpenAI realtime session setup failed (${tokenResponse.status}).`))
   const token = tokenPayload && typeof tokenPayload === 'object' ? stringValue(tokenPayload.value) : undefined
   if (!token) throw new Error('OpenAI did not return a realtime session token.')
@@ -525,15 +526,15 @@ async function startOpenAiRealtime(session: ActiveSession) {
     body: offer.sdp,
     signal: session.controller.signal,
   })
-  if (!sessionIsCurrent(session)) return
+  if (!checkRecordingOwner(session)) return
   if (!response.ok) {
     const payload = await response.json().catch(() => null)
     throw new Error(safeError(payload, `OpenAI realtime transcription setup failed (${response.status}).`))
   }
   const answer = await response.text()
-  if (!sessionIsCurrent(session)) return
+  if (!checkRecordingOwner(session)) return
   await peer.setRemoteDescription({ type: 'answer', sdp: answer })
-  if (!sessionIsCurrent(session)) return
+  if (!checkRecordingOwner(session)) return
   sessionState(session, 'recording-live')
 }
 

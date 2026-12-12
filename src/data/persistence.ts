@@ -7,6 +7,7 @@ import { applyAuthorPlanOperation, authorPlanning } from '../features/author-pla
 import type { CodexCheckpoint, TimelineSummary } from '../features/codex/codex-timeline'
 import { ensureLoreTypesWithDb, resolveLoreType, type LoreType } from '../features/codex/lore-types.ts'
 import { buildSummarySource } from '../features/writing/summary-service.ts'
+import { compareOutlineSiblings } from './outline-order.ts'
 import { isPlannerCharacter } from '../features/book-plan/plan-character.ts'
 import { portableWorldBookSnapshot, referencedBookAssets } from './book-archive.ts'
 import { codexTriggerConflicts, entityAvailableInBook, entityAvailableInOwner } from '../features/worlds/world-service.ts'
@@ -412,12 +413,14 @@ function uniqueIds(ids: string[]) {
   return [...new Set(ids.filter((id) => typeof id === 'string' && id.trim()))]
 }
 
-async function touchAncestors(db: any, parentId: string | undefined, now: number, outlineChanged = false) {
+async function touchAncestors(db: any, parentId: string | undefined, now: number, invalidateSummaries = false) {
   let nextId = parentId
   while (nextId) {
     const parent = await db.table('entities').get(nextId) as ArcEntity | undefined
     if (!parent) return
-    if (outlineChanged) {
+    if (invalidateSummaries) {
+      // A child (or a restored book) can have a revision ahead of this
+      // device's clock. Affected summaries must never become current again.
       const summary = parent.type === 'chapter' || parent.type === 'act'
         ? await db.table('entities').get(summaryId(parent.id)) as SummaryEntity | undefined
         : undefined
@@ -832,7 +835,7 @@ async function readBookProfileSelectionsEntity(bookId: string): Promise<BookProf
         validatedBookModelMetadata(existing.modelMetadata)
         if (existing.definitions !== undefined) {
           if (!Array.isArray(existing.definitions)) throw new Error('Invalid portable profile definitions. Original data was preserved.')
-          const value = importSettingsProfiles(existing.definitions, existing.value)
+          const value = importSettingsProfiles(existing.definitions, existing.value, Dexie.currentTransaction!.idbtrans)
           const { definitions: _portable, ...local } = existing
           const installed = { ...local, value }
           await db.table('entities').put(installed)
@@ -1084,7 +1087,7 @@ export async function getWorldProfileSelections(ownerId: string): Promise<BookPr
     if (existing) {
       if (existing.settingsType !== 'profiles-world' || existing.bookId !== ownerId || existing.worldId !== ownerId) throw new Error('Invalid World profile selections. Original data was preserved.')
       if (existing.definitions) {
-        const value = importSettingsProfiles(existing.definitions, existing.value)
+        const value = importSettingsProfiles(existing.definitions, existing.value, Dexie.currentTransaction!.idbtrans)
         const { definitions: _portable, ...local } = existing
         await db.table('entities').put({ ...local, value })
         return value
@@ -1192,7 +1195,7 @@ async function insertStructuralEntity(
     if (!inBook || !validParent) throw new Error(`Cannot create ${type} under ${parent?.type ?? 'missing parent'} in this book.`)
 
     const children: ArcEntity[] = await entities.where('parentId').equals(parentId).toArray()
-    const siblings = children.filter((item): item is StructuralEntity => item.type === type).sort((a, b) => a.order - b.order)
+    const siblings = children.filter((item): item is StructuralEntity => item.type === type && item.bookId === bookId).sort(compareOutlineSiblings)
     const now = Date.now()
     let order = (siblings.at(-1)?.order ?? -1) + 1
     if (plan?.afterSceneId !== undefined) {
@@ -1309,6 +1312,26 @@ export async function createCodexEntry(bookId: string, title = 'Untitled Entry',
   })
 }
 
+async function storedSourceSummary(db: Dexie, source: ArcEntity): Promise<SummaryEntity | undefined> {
+  const entities = db.table('entities')
+  let row = await entities.get(summaryId(source.id)) as SummaryEntity | undefined
+  if (source.type === 'codexEntry') {
+    // A connected Book preserves a detached World summary's portable ID.
+    // Follow the indexed source link without renaming it or losing its history.
+    const linked = await entities.where('parentId').equals(source.id)
+      .filter(item => item.type === 'summary').limit(2).toArray() as SummaryEntity[]
+    if (linked.length > 1 || (row && linked.length && linked[0].id !== row.id)) {
+      throw new Error('This article has conflicting summaries. Both versions were preserved.')
+    }
+    row ??= linked[0]
+  }
+  if (row && (row.type !== 'summary' || row.bookId !== source.bookId || row.worldId !== source.worldId
+    || row.parentId !== source.id || row.sourceEntityId !== source.id || row.sourceType !== source.type)) {
+    throw new Error('The summary identity belongs to a different document. Nothing was changed.')
+  }
+  return row
+}
+
 export async function getOrCreateSummary(source: StructuralEntity | CodexEntryEntity): Promise<SummaryEntity> {
   const db = await database()
   return db.transaction('rw', db.table('entities'), async () => {
@@ -1316,8 +1339,8 @@ export async function getOrCreateSummary(source: StructuralEntity | CodexEntryEn
     if (!current || !['act', 'chapter', 'scene', 'codexEntry'].includes(current.type)) throw new Error('The summary source no longer exists.')
     source = current
     const id = summaryId(source.id)
-    const existing = await db.table('entities').get(id) as SummaryEntity | undefined
-    if (existing?.type === 'summary') return existing
+    const existing = await storedSourceSummary(db, source)
+    if (existing) return existing
     const now = Date.now()
     const summary: SummaryEntity = {
       id,
@@ -1332,7 +1355,7 @@ export async function getOrCreateSummary(source: StructuralEntity | CodexEntryEn
       createdAt: now,
       updatedAt: now,
     }
-    await db.table('entities').put(summary)
+    await db.table('entities').add(summary)
     return summary
   })
 }
@@ -1355,9 +1378,16 @@ export async function saveSummaryContent(summaryIdValue: string, content: string
       if (message?.type !== 'chatMessage' || message.bookId !== (requestingBookId ?? current.bookId) || !proposals?.some((item) => item.id === approval.proposalId && item.status === 'applying')) throw new Error('The summary approval is no longer active. The previous summary was kept.')
     }
     if (expected && (current.updatedAt !== expected.updatedAt || current.content !== expected.content)) throw Object.assign(new Error('The summary changed during generation. Its newer content was kept.'), { code: 'DOCUMENT_CONFLICT' })
-    const updated: SummaryEntity = { ...current, content, proseProjectionVersion: PROSE_PROJECTION_VERSION, summarizedSourceRevision: sourceRevision, updatedAt: Date.now() }
+    const updated: SummaryEntity = { ...current, content, proseProjectionVersion: PROSE_PROJECTION_VERSION, summarizedSourceRevision: sourceRevision, updatedAt: Math.max(Date.now(), current.updatedAt + 1) }
     await db.table('entities').put(updated)
-    await touchAncestors(db, current.bookId, updated.updatedAt)
+    // An edited or cleared child summary changes the input for its ancestors,
+    // but does not change the manuscript revision of the child itself.
+    const child = current.sourceType === 'scene' || current.sourceType === 'chapter'
+      ? await db.table('entities').get(current.sourceEntityId) as StructuralEntity | undefined
+      : undefined
+    if (child && child.type === current.sourceType && child.bookId === current.bookId) {
+      await touchAncestors(db, child.parentId, updated.updatedAt, true)
+    } else await touchAncestors(db, current.bookId, updated.updatedAt)
     return updated
   })
 }
@@ -1462,16 +1492,19 @@ export async function renameEntity(id: string, title: string): Promise<ArcEntity
   return db.transaction('rw', db.table('entities'), async () => {
     const entity = await db.table('entities').get(id) as ArcEntity | undefined
     if (!entity) throw new Error(`Cannot rename missing entity ${id}`)
-    const now = Date.now()
+    const structural = ['act', 'chapter', 'scene'].includes(entity.type)
+    const summary = structural || entity.type === 'codexEntry'
+      ? await storedSourceSummary(db, entity)
+      : undefined
+    const now = structural
+      ? Math.max(Date.now(), entity.updatedAt + 1, (summary?.summarizedSourceRevision ?? 0) + 1)
+      : Date.now()
     const nextTitle = title.trim() || entity.title || 'Untitled'
     const patch: Record<string, unknown> = { title: nextTitle, updatedAt: now }
     if (entity.type === 'codexEntry') patch.sourceRevision = now
     await db.table('entities').update(id, patch)
-    if (['act', 'chapter', 'scene', 'codexEntry'].includes(entity.type)) {
-      const summary = await db.table('entities').get(summaryId(entity.id)) as SummaryEntity | undefined
-      if (summary?.type === 'summary') await db.table('entities').update(summary.id, { title: `${nextTitle} summary`, updatedAt: now })
-    }
-    if (['act', 'chapter', 'scene'].includes(entity.type)) await touchAncestors(db, entity.parentId, now)
+    if (summary?.type === 'summary') await db.table('entities').update(summary.id, { title: `${nextTitle} summary`, updatedAt: now })
+    if (structural) await touchAncestors(db, entity.parentId, now, true)
     else if (entity.bookId) await touchAncestors(db, entity.bookId, now)
     const updated = await db.table('entities').get(id) as ArcEntity | undefined
     if (!updated) throw new Error(`Cannot rename missing entity ${id}`)
@@ -1535,17 +1568,21 @@ export async function moveStructuralEntity(id: string, direction: -1 | 1): Promi
     const entity = await db.table('entities').get(id) as StructuralEntity | undefined
     if (!entity?.parentId) throw new Error(`Cannot move missing entity ${id}`)
     const siblings: StructuralEntity[] = (await db.table('entities').where('parentId').equals(entity.parentId).toArray())
-      .filter((candidate: ArcEntity) => candidate.type === entity.type)
-      .sort((a: ArcEntity, b: ArcEntity) => (a.order ?? 0) - (b.order ?? 0))
+      .filter((candidate: ArcEntity) => candidate.type === entity.type && candidate.bookId === entity.bookId && !candidate.hiddenInBook)
+      .sort(compareOutlineSiblings)
     const index = siblings.findIndex((candidate) => candidate.id === id)
     const targetIndex = index + direction
     if (index < 0 || targetIndex < 0 || targetIndex >= siblings.length) return
-    const target = siblings[targetIndex]
+    // On older imports two siblings can share an order. Swapping their
+    // stored numbers alone would leave the visible order unchanged.
+    const positions = siblings.map(item => item.order)
+    const normalize = new Set(positions).size !== positions.length || positions.some(order => !Number.isFinite(order))
+    siblings.splice(index, 1)
+    siblings.splice(targetIndex, 0, entity)
     const now = Date.now()
-    await updateOutlinePositions(db, [
-      { item: entity, parentId: entity.parentId, order: target.order },
-      { item: target, parentId: entity.parentId, order: entity.order },
-    ], now)
+    await updateOutlinePositions(db, siblings.map((item, i) => ({
+      item, parentId: entity.parentId, order: normalize ? i : positions[i],
+    })), now)
     await touchAncestors(db, entity.parentId, now, true)
   })
 }
@@ -1565,14 +1602,14 @@ export async function placeStructuralEntity(id: string, targetParentId: string, 
 
     const sourceParentId = entity.parentId
     const sourceOrder = (await db.table('entities').where('parentId').equals(sourceParentId).toArray() as ArcEntity[])
-      .filter((candidate): candidate is StructuralEntity => candidate.type === entity.type)
-      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .filter((candidate): candidate is StructuralEntity => candidate.type === entity.type && candidate.bookId === entity.bookId)
+      .sort(compareOutlineSiblings)
     const sourceSiblings = sourceOrder.filter(candidate => candidate.id !== id)
     const targetSiblings = sourceParentId === targetParentId
       ? sourceSiblings
       : (await db.table('entities').where('parentId').equals(targetParentId).toArray() as ArcEntity[])
-          .filter((candidate): candidate is StructuralEntity => candidate.type === entity.type && candidate.id !== entity.id)
-          .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+          .filter((candidate): candidate is StructuralEntity => candidate.type === entity.type && candidate.bookId === entity.bookId && candidate.id !== entity.id)
+          .sort(compareOutlineSiblings)
 
     let targetIndex = targetSiblings.length
     if (beforeId) {
@@ -1626,11 +1663,20 @@ export async function collectEntityTreeIds(id: string): Promise<string[]> {
   return (await collectEntityTreeIdsWithDb(db, id)).ids
 }
 
-export async function deleteEntityTree(id: string): Promise<string[]> {
+export async function deleteEntityTree(
+  id: string,
+  beforeDelete?: (root: ArcEntity, ids: string[]) => Promise<void>,
+): Promise<string[]> {
   const db = await database()
   let deletedIds: string[] = []
   await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), async () => {
     const { root, ids, chatIds } = await collectEntityTreeIdsWithDb(db, id)
+    // Conditional deletions must check the final subtree under this write
+    // lock. Any approval update made here rolls back with a failed delete.
+    if (beforeDelete) {
+      if (!root) throw new Error('The item to delete is no longer available.')
+      await beforeDelete(root, ids)
+    }
     // Device drafts and running providers cannot be rolled back. Wait for the
     // underlying IndexedDB commit, including when nested in a larger write.
     if (root?.type === 'book') {
@@ -1648,20 +1694,16 @@ export async function deleteEntityTree(id: string): Promise<string[]> {
     deletedIds = ids
     await deleteImageJobsWithDb(db, ids)
     await db.table('illustrations').where('entryId').anyOf(ids).delete()
-    const removedIds = new Set(ids)
     await db.table('entities').bulkDelete(ids)
-    const snapshots: DocumentSnapshot[] = await db.table('snapshots').toArray()
-    const snapshotIds = snapshots.filter((snapshot) => removedIds.has(snapshot.entityId)).map((snapshot) => snapshot.id)
-    if (snapshotIds.length) await db.table('snapshots').bulkDelete(snapshotIds)
-    const dependencies = await db.table('codexDependencies').toArray() as CodexDependencyEdge[]
-    const dependencyIds = dependencies.filter((edge) => removedIds.has(edge.sourceId) || removedIds.has(edge.targetId)).map((edge) => edge.id)
-    if (dependencyIds.length) await db.table('codexDependencies').bulkDelete(dependencyIds)
+    await db.table('snapshots').where('entityId').anyOf(ids).delete()
+    await db.table('codexDependencies').where('sourceId').anyOf(ids).delete()
+    await db.table('codexDependencies').where('targetId').anyOf(ids).delete()
     if (root?.type === 'book') {
       await db.table('syncLinks').delete(root.id)
       await db.table('syncState').delete(root.id)
       await db.table('meta').delete(preservedAiId(root.id))
     }
-    await touchAncestors(db, root?.parentId, Date.now())
+    await touchAncestors(db, root?.parentId, Date.now(), root?.type === 'scene' || root?.type === 'chapter' || root?.type === 'act')
   })
   await deleteTtsCacheOwners(deletedIds).catch(() => undefined)
   return deletedIds
@@ -1684,9 +1726,8 @@ export async function deleteEntity(id: string) {
       await db.table('syncState').delete(id)
       await db.table('meta').delete(preservedAiId(id))
     }
-    const dependencies = await db.table('codexDependencies').toArray() as CodexDependencyEdge[]
-    const dependencyIds = dependencies.filter((edge) => edge.sourceId === id || edge.targetId === id).map((edge) => edge.id)
-    if (dependencyIds.length) await db.table('codexDependencies').bulkDelete(dependencyIds)
+    await db.table('codexDependencies').where('sourceId').equals(id).delete()
+    await db.table('codexDependencies').where('targetId').equals(id).delete()
   })
   await deleteTtsCacheOwners([id]).catch(() => undefined)
 }
@@ -1708,8 +1749,10 @@ export async function saveDocumentContent(entityId: string, content: string, exp
     const patch: Record<string, unknown> = { content, updatedAt: now }
     if (current.type === 'codexEntry') patch.sourceRevision = now
     await db.table('entities').update(entityId, patch)
-    if (current.type === 'scene') await touchAncestors(db, current.parentId, now)
-    if (current.bookId) {
+    // The ancestor walk already advances the book. Writing the scene's
+    // timestamp to it again here could undo the higher aggregate revision.
+    if (current.type === 'scene' && current.parentId) await touchAncestors(db, current.parentId, now, true)
+    else if (current.bookId) {
       const book = await db.table('entities').get(current.bookId) as ArcEntity | undefined
       if (book) await db.table('entities').update(book.id, { updatedAt: now })
     }
@@ -1740,7 +1783,10 @@ export async function createSnapshot(entityId: string, reason: SnapshotReason, c
     const content = contentOverride ?? String(entity.content ?? '')
     const snapshots: DocumentSnapshot[] = await db.table('snapshots').where('entityId').equals(entityId).toArray()
     snapshots.sort((a, b) => b.createdAt - a.createdAt)
-    if (snapshots[0]?.content === content) {
+    // A restore point must survive retention even when the previous automatic
+    // snapshot contains identical prose. Keep its own ID so an in-flight prune
+    // of the older row can never remove the manual point.
+    if (snapshots[0]?.content === content && (reason !== 'manual' || snapshots[0].reason === 'manual')) {
       result = snapshots[0]
       return
     }
@@ -1767,8 +1813,20 @@ export async function restoreSnapshot(snapshotId: string) {
   const entity = await db.table('entities').get(snapshot.entityId) as ArcEntity | undefined
   if (!entity) throw new Error(`Cannot restore missing entity ${snapshot.entityId}`)
 
-  await createSnapshot(entity.id, 'manual', String(entity.content ?? ''))
-  return saveDocumentContent(entity.id, snapshot.content)
+  // A queued restore must not replace an intervening edit or draft promotion.
+  // Read both records again under the same lock as the recovery point and save.
+  return db.transaction('rw', db.table('entities'), db.table('snapshots'), async () => {
+    const source = await readSnapshot(snapshotId)
+    const current = await db.table('entities').get(entity.id) as ArcEntity | undefined
+    if (!source || source.entityId !== entity.id || source.content !== snapshot.content || source.createdAt !== snapshot.createdAt
+      || (source.entityType !== undefined && source.entityType !== entity.type)
+      || !current || current.type !== entity.type || current.bookId !== entity.bookId || current.createdAt !== entity.createdAt
+      || current.updatedAt !== entity.updatedAt || current.content !== entity.content) {
+      throw Object.assign(new Error('The document or snapshot changed. Review it again before restoring.'), { code: 'DOCUMENT_CONFLICT' })
+    }
+    await createSnapshot(entity.id, 'manual')
+    return saveDocumentContent(entity.id, source.content)
+  })
 }
 
 export async function pruneSnapshots(entityId: string, now = Date.now()) {
@@ -1974,7 +2032,7 @@ export function prepareBookArchiveProfiles(data: BookArchiveData): BookArchiveDa
     if (entity.type !== 'settings' || entity.settingsType !== 'profiles-book') return entity
     const definitions = (entity.definitions ?? data.settingsProfiles) as SettingsProfile[] | undefined
     if (!definitions) throw new Error('This backup is missing its selected profile definitions.')
-    const value = importSettingsProfiles(definitions, entity.value as BookProfileSelections)
+    const value = importSettingsProfiles(definitions, entity.value as BookProfileSelections, Dexie.currentTransaction?.idbtrans)
     const { definitions: _definitions, ...local } = entity
     return { ...local, value }
   })
@@ -1985,15 +2043,15 @@ export function prepareBookArchiveProfiles(data: BookArchiveData): BookArchiveDa
 export async function writeBookArchive(data: BookArchiveData): Promise<void> {
   const db = await database()
   await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), async () => {
-    // Install definitions under the reference-writer lock, so deletion cannot remove a
-    // newly imported profile before the book that references it has been inserted.
-    data = prepareBookArchiveProfiles(data)
+    // Stage potentially large media and history writes before touching localStorage.
     await db.table('galleryImages').bulkAdd(data.galleryImages ?? [])
     await db.table('imageJobs').bulkAdd(data.imageJobs ?? [])
-    await db.table('entities').bulkAdd(data.entities)
     await db.table('snapshots').bulkAdd(data.snapshots)
-    await db.table('codexDependencies').bulkAdd(data.dependencies)
     await db.table('illustrations').bulkAdd(data.illustrations)
+    // Keep profile installation and its references under the same writer lock.
+    data = prepareBookArchiveProfiles(data)
+    await db.table('entities').bulkAdd(data.entities)
+    await db.table('codexDependencies').bulkAdd(data.dependencies)
   })
 }
 
@@ -2063,7 +2121,15 @@ async function deleteImageJobsWithDb(db: any, ids: string[], messagesOnly = fals
   // Drafts belong to chats and sent originals belong to individual messages.
   await db.table('meta').bulkDelete(ids.map(id => 'chat-attachments:' + id))
   const removed = new Set(ids)
-  const jobs = messagesOnly ? await db.table('imageJobs').where('messageId').anyOf(ids).toArray() : await db.table('imageJobs').toArray()
+  const table = db.table('imageJobs')
+  // Jobs can match a removed Book, chat and message at once. Deduplicate
+  // primary keys before materializing prompts and source attachments.
+  const jobs = messagesOnly ? await table.where('messageId').anyOf(ids).toArray()
+    : await table.bulkGet([...new Set<string>([
+      ...await table.where('bookId').anyOf(ids).primaryKeys(),
+      ...await table.where('chatId').anyOf(ids).primaryKeys(),
+      ...await table.where('messageId').anyOf(ids).primaryKeys(),
+    ])])
   for (const job of jobs) if (removed.has(job.bookId) || removed.has(job.chatId) || removed.has(job.messageId)) {
     if (job.assetId) {
       const asset = await db.table('galleryImages').get(job.assetId)

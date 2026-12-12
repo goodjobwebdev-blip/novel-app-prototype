@@ -1,3 +1,4 @@
+import { compareOutlineSiblings, orderedBookOutline } from '../../data/outline-order'
 import { proseText, proseEntities } from '../editor/document-projection.ts'
 import { generationContextDiagnostics, type ContextDiagnostics } from '../../shared/context/context-service'
 import { fetchTextProviderModelContextLength, streamTextProviderCompletion } from '../../shared/ai/text-provider'
@@ -34,14 +35,13 @@ export type AutotitleRequest = {
 }
 
 const supportedTypes = new Set<AutotitleTargetType>(['book', 'world', 'act', 'chapter', 'scene', 'note', 'codexEntry'])
-const structuralTypes = new Set(['act', 'chapter', 'scene'])
 
 function isSupported(entity: ArcEntity | undefined): entity is AutotitleEntity {
   return Boolean(entity && supportedTypes.has(entity.type as AutotitleTargetType))
 }
 
 function sorted<T extends ArcEntity>(items: T[]) {
-  return [...items].sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+  return [...items].sort(compareOutlineSiblings)
 }
 
 function bookMeta(book: BookEntity) {
@@ -57,17 +57,13 @@ function bookMeta(book: BookEntity) {
   return lines.join('\n')
 }
 
-function outlineTitles(bookId: string, entities: ArcEntity[]) {
-  const structural = entities.filter((entity): entity is StructuralEntity => structuralTypes.has(entity.type) && entity.bookId === bookId)
-  const lines: string[] = []
-  const visit = (parentId: string, depth: number) => {
-    sorted(structural.filter((entity) => entity.parentId === parentId)).forEach((entity) => {
-      lines.push(`${'  '.repeat(depth)}- ${entity.type}: ${entity.title}`)
-      if (entity.type !== 'scene') visit(entity.id, depth + 1)
-    })
-  }
-  visit(bookId, 0)
-  return lines.join('\n') || '_No outline titles yet._'
+function outlineTitles(outline: StructuralEntity[]) {
+  const depth = new Map<string, number>()
+  return outline.map(entity => {
+    const level = depth.get(entity.parentId) ?? 0
+    depth.set(entity.id, level + 1)
+    return `${'  '.repeat(level)}- ${entity.type}: ${entity.title}`
+  }).join('\n') || '_No outline titles yet._'
 }
 
 function summaryFor(source: StructuralEntity, entities: ArcEntity[]) {
@@ -84,30 +80,18 @@ async function structuralSource(source: StructuralEntity, entities: ArcEntity[])
 }
 
 function sameLevelSiblings(target: StructuralEntity, entities: ArcEntity[]) {
-  return sorted(entities.filter((entity): entity is StructuralEntity => entity.type === target.type && entity.parentId === target.parentId && entity.id !== target.id))
+  return sorted(entities.filter((entity): entity is StructuralEntity => !entity.hiddenInBook && entity.type === target.type && entity.parentId === target.parentId && entity.id !== target.id))
     .map((entity) => entity.title)
     .join(' · ') || '_No sibling titles yet._'
-}
-
-function orderedScenes(bookId: string, entities: ArcEntity[]) {
-  const structural = entities.filter((entity): entity is StructuralEntity => structuralTypes.has(entity.type) && entity.bookId === bookId)
-  const result: StructuralEntity[] = []
-  const visit = (parentId: string) => {
-    sorted(structural.filter((entity) => entity.parentId === parentId)).forEach((entity) => {
-      if (entity.type === 'scene') result.push(entity)
-      else visit(entity.id)
-    })
-  }
-  visit(bookId)
-  return result
 }
 
 async function contextForTarget(book: BookEntity, target: Exclude<AutotitleEntity, WorldEntity>, entities: ArcEntity[]) {
   const meta = bookMeta(book)
   if (target.type === 'book') {
-    const topLevel = sorted(entities.filter((entity): entity is StructuralEntity => (entity.type === 'act' || entity.type === 'chapter') && entity.parentId === book.id))
+    const outline = orderedBookOutline(book.id, entities)
+    const topLevel = outline.filter(entity => entity.parentId === book.id && entity.type !== 'scene')
     const summaries = await Promise.all(topLevel.map(async (entity) => `## ${entity.type}: ${entity.title}\n\n${await structuralSource(entity, entities)}`))
-    return `# Book metadata\n${meta}\n\n# Outline titles\n${outlineTitles(book.id, entities)}\n\n# High-level story state\n${summaries.join('\n\n') || '_No story material yet._'}`
+    return `# Book metadata\n${meta}\n\n# Outline titles\n${outlineTitles(outline)}\n\n# High-level story state\n${summaries.join('\n\n') || '_No story material yet._'}`
   }
   if (target.type === 'act') {
     return `# Book metadata\n${meta}\n\n# Act\n${await structuralSource(target, entities)}\n\n# Sibling Act titles\n${sameLevelSiblings(target, entities)}`
@@ -119,7 +103,7 @@ async function contextForTarget(book: BookEntity, target: Exclude<AutotitleEntit
   }
   if (target.type === 'scene') {
     const chapter = entities.find((entity): entity is StructuralEntity => entity.id === target.parentId && entity.type === 'chapter')
-    const scenes = orderedScenes(book.id, entities)
+    const scenes = orderedBookOutline(book.id, entities).filter(entity => entity.type === 'scene')
     const index = scenes.findIndex((scene) => scene.id === target.id)
     const previous = index > 0 ? scenes[index - 1] : undefined
     const previousState = previous ? summaryFor(previous, entities) || String(previous.content ?? '').trim() : '_No previous Scene._'

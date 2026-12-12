@@ -74,6 +74,23 @@ async function mount(t, beforeRender = async () => {}) {
 }
 function gate() { let release, enter; const entered = new Promise(r => enter = r), held = new Promise(r => release = r); return { entered, release, async wait() { enter(); await held } } }
 
+test('Outline chapter numbers span Acts, collapsed chapters and standalone chapters just like Plan', async t => {
+  await mount(t, async ({ book }) => {
+    for (const title of ['Departure', 'Homecoming']) {
+      const act = await p.createStructuralEntity('act', book.id, book.id, title)
+      await p.createStructuralEntity('chapter', book.id, act.id, 'Repeated title')
+    }
+  })
+  await click(button('Open book workspace'))
+  await click([...document.querySelectorAll('.book-panel nav button')].find(item => item.textContent.trim() === 'outline'))
+  await settle(() => button('Collapse Departure'))
+  const chapterLabels = () => [...document.querySelectorAll('.outline-row .tree-label small')]
+    .map(label => label.textContent.split(' · ')[0]).filter(label => label.startsWith('Chapter '))
+  assert.deepEqual(chapterLabels(), ['Chapter 1', 'Chapter 2', 'Chapter 3'])
+  await click(button('Collapse Departure'))
+  assert.deepEqual(chapterLabels(), ['Chapter 2', 'Chapter 3'])
+})
+
 test('a writer can plan from a dirty draft and return to the same scene card after drafting', async t => {
   const f = await mount(t)
   await edit('The ferry leaves at dawn.')
@@ -246,6 +263,28 @@ test('export with a divergent unsaved scene keeps both drafts and reports the co
   assert.equal(editor().value, 'Uncommitted local scene')
 })
 
+for (const removed of ['Book', 'scene']) {
+  test('a dirty scene stays recoverable when another tab removes its ' + removed, async t => {
+    const { book, scene } = await mount(t)
+    const remote = await otherTabEntities(t)
+    const local = 'Only this editor contains **the ending**.'
+    await edit(local)
+    await remote.delete(scene.id)
+    if (removed === 'Book') await remote.delete(book.id)
+    await act(async () => { window.dispatchEvent(new dom.window.Event('focus')) })
+    await settle(() => document.querySelector('[aria-label="Document unavailable"]'))
+    assert.equal(editor().value, local)
+    assert.equal(editor().readOnly, true)
+    await click(button('Recover draft'))
+    const recovered = () => document.querySelector('[aria-label="Unsaved scene draft"]')?.value
+    assert.equal(recovered(), local)
+    await click(button('Close unavailable document'))
+    assert.ok(!editor())
+    assert.equal(recovered(), local)
+    assert.equal(await remote.get(scene.id), undefined)
+  })
+}
+
 test('B1: edits made while loading another note are not discarded', async t => {
   let destination
   const f = await mount(t, async f => { destination = await p.createNote(f.book.id, 'Destination note') })
@@ -266,6 +305,37 @@ test('B1: edits made while loading another note are not discarded', async t => {
   await settle(() => editor()?.value !== 'Original manuscript')
   await act(async () => new Promise(r => setTimeout(r, 850)))
   assert.equal((await p.getEntity(f.scene.id)).content, 'Edit during destination read')
+})
+
+test('failed or blank summary streams keep the saved text and allow an immediate retry', async t => {
+  let summary
+  const f = await mount(t, async ({ scene }) => {
+    summary = await p.getOrCreateSummary(await p.getEntity(scene.id))
+    await p.saveDocumentContent(summary.id, 'Keep this summary')
+  })
+  await click(button('Open book workspace'))
+  await click([...document.querySelectorAll('.book-panel nav button')].find(row => row.textContent === 'outline'))
+  const row = [...document.querySelectorAll('.outline-row')].find(row => row.querySelector('strong')?.textContent === f.scene.title)
+  await click(row.querySelector('.summary-status'))
+  await settle(() => editor()?.value === 'Keep this summary')
+  const responses = [
+    'data: {"choices":[{"delta":{"content":"Only half"}}]}\n\n',
+    'data: {"choices":[{"delta":{"content":"  "}}]}\n\ndata: [DONE]\n\n',
+    'data: {"choices":[{"delta":{"content":"Finished summary"}}]}\n\ndata: [DONE]\n\n',
+  ]
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    const response = new Response(responses[calls++])
+    t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+    return response
+  })
+  for (const [index, expected] of ['Keep this summary', 'Keep this summary', 'Finished summary'].entries()) {
+    await click(button('Re-summarize'))
+    await settle(() => calls >= index + 1 && button('Re-summarize') && !button('Stop'))
+    assert.equal(calls, index + 1)
+    assert.equal(editor().value, expected)
+    assert.equal((await p.getEntity(summary.id)).content, expected)
+  }
 })
 
 test('B2: re-summarize retains a draft edited before autosave and keeps generated text in history', async t => {
@@ -305,4 +375,95 @@ test('B4: deleting the active dirty book from settings permits opening another b
   await settle(() => editor())
   assert.equal(await p.getEntity(f.scene.id), undefined)
   assert.equal(document.querySelector('.scene-title')?.textContent, other.scene.title)
+})
+
+const saveConflict = () => document.querySelector('[aria-label="Document save conflict"]')
+const pageHide = () => act(async () => { window.dispatchEvent(new dom.window.Event('pagehide')) })
+
+test('ordinary scene autosave keeps both divergent versions until an explicit reload', async t => {
+  const { scene } = await mount(t)
+  const remote = await otherTabEntities(t)
+  await remote.update(scene.id, { content: 'New ending from the other tab.', updatedAt: Date.now() })
+  await edit('My unsaved ending.')
+  await settle(saveConflict)
+  await pageHide()
+  assert.equal((await remote.get(scene.id)).content, 'New ending from the other tab.')
+  assert.equal(editor().value, 'My unsaved ending.')
+  await click(button('Recover draft'))
+  assert.equal(document.querySelector('[aria-label="Unsaved scene draft"]')?.value, 'My unsaved ending.')
+  await click(button('Reload latest document'))
+  await settle(() => !saveConflict() && editor()?.value === 'New ending from the other tab.')
+  await edit('Merged ending.')
+  await pageHide()
+  await settle(() => document.querySelector('.save-state.saved'))
+  assert.equal((await remote.get(scene.id)).content, 'Merged ending.')
+})
+
+test('a concurrent write after the scene pre-save read still wins inside the write lock', async t => {
+  const { scene } = await mount(t)
+  const remote = await otherTabEntities(t)
+  const db = await p.database(), original = db.transaction
+  const pause = gate()
+  let held = false
+  t.mock.method(db, 'transaction', function (...args) {
+    // Match the document write, excluding getEntity normalization transactions.
+    const scope = String(args.at(-1))
+    if (!held && args[0] === 'rw' && /\bentityId\b/.test(scope) && /\bexpected\b/.test(scope)) {
+      held = true
+      return pause.wait().then(() => original.apply(this, args))
+    }
+    return original.apply(this, args)
+  })
+  try {
+    await edit('Local change during navigation.')
+    await pageHide()
+    await settle(() => held)
+    await remote.update(scene.id, { content: 'Saved between read and write.', updatedAt: Date.now() })
+  } finally { await act(async () => pause.release()) }
+  await settle(saveConflict)
+  assert.equal((await remote.get(scene.id)).content, 'Saved between read and write.')
+  assert.equal(editor().value, 'Local change during navigation.')
+})
+
+test('a Note lifecycle save preserves a newer body while allowing metadata-only edits', async t => {
+  let note
+  await mount(t, async f => { note = await p.createNote(f.book.id, 'Ferry log', 'Original log.') })
+  const remote = await otherTabEntities(t)
+  await click(button('Open book workspace'))
+  await click([...document.querySelectorAll('.book-panel nav button')].find(row => row.textContent === 'notes'))
+  await click([...document.querySelectorAll('.notes-panel .arc-resource-row__open')].find(row => row.textContent.includes(note.title)))
+  await settle(() => editor()?.value === 'Original log.')
+  await remote.update(note.id, { title: 'Revised log', updatedAt: Date.now() })
+  await edit('Local log.')
+  await pageHide()
+  await settle(() => document.querySelector('.save-state.saved'))
+  assert.equal((await remote.get(note.id)).title, 'Revised log')
+  assert.equal((await remote.get(note.id)).content, 'Local log.')
+  await remote.update(note.id, { content: 'Remote log.', updatedAt: Date.now() })
+  await edit('Local changes.')
+  await pageHide()
+  await settle(saveConflict)
+  assert.equal((await remote.get(note.id)).content, 'Remote log.')
+  assert.equal(editor().value, 'Local changes.')
+})
+
+test('a stale summary cannot overwrite a newer manual edit on page hide', async t => {
+  const f = await mount(t)
+  let summary
+  await act(async () => {
+    summary = await p.getOrCreateSummary(await p.getEntity(f.scene.id))
+    await p.saveDocumentContent(summary.id, 'Saved summary.')
+  })
+  await click(button('Open book workspace'))
+  await click([...document.querySelectorAll('.book-panel nav button')].find(row => row.textContent === 'outline'))
+  const row = [...document.querySelectorAll('.outline-row')].find(row => row.querySelector('strong')?.textContent === f.scene.title)
+  await click(row.querySelector('.summary-status'))
+  await settle(() => editor()?.value === 'Saved summary.')
+  const remote = await otherTabEntities(t)
+  await remote.update(summary.id, { content: 'Remote summary.', updatedAt: Date.now() })
+  await edit('Local summary.')
+  await pageHide()
+  await settle(saveConflict)
+  assert.equal((await remote.get(summary.id)).content, 'Remote summary.')
+  assert.equal(editor().value, 'Local summary.')
 })

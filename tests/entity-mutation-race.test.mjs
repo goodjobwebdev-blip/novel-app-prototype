@@ -206,3 +206,67 @@ test('placing scenes retains current scene summaries, invalidates affected chapt
   await p.saveDocumentContent(moved.id, 'Revised after moving')
   assert.equal((await getSummaryStateMap(f.book.id))[moved.id], 'outdated')
 })
+
+test('editing or deleting a scene invalidates aggregate summaries even when a sibling is ahead of the clock', async t => {
+  const { book: { id }, chapter, scene } = await book(t)
+  const { buildSummarySource, getSummaryStateMap } = await import('../src/features/writing/summary-service.ts')
+  const act = await p.createStructuralEntity('act', id, id, 'First act')
+  await p.placeStructuralEntity(chapter.id, act.id)
+  const sibling = await p.createStructuralEntity('scene', id, chapter.id, scene.title)
+  // Simulate a saved sibling from a device with a later wall clock.
+  await p.updateEntityAtomically(sibling.id, row => ({ ...row, updatedAt: Date.now() + 60_000 }))
+  const summarize = async source => {
+    const summary = await p.getOrCreateSummary(source)
+    const { sourceRevision } = await buildSummarySource(source.id, id)
+    return p.saveSummaryContent(summary.id, 'Previous state', sourceRevision)
+  }
+  await summarize(sibling)
+  const expectParents = async state => {
+    const states = await getSummaryStateMap(id)
+    assert.equal(states[chapter.id], state)
+    assert.equal(states[act.id], state)
+    assert.equal(states[sibling.id], 'current')
+  }
+  const resummarize = async () => {
+    await summarize(chapter)
+    await summarize(act)
+    await expectParents('current')
+  }
+
+  await resummarize()
+  await p.saveOutlinePlan(id, scene.id, { planDescription: 'Only a plan' })
+  await expectParents('current')
+  await p.saveDocumentContent(scene.id, 'Revised scene')
+  await expectParents('outdated')
+
+  const child = await summarize(scene)
+  await resummarize()
+  await p.saveSummaryContent(child.id, '', child.summarizedSourceRevision)
+  await expectParents('outdated')
+
+  await resummarize()
+  await p.deleteEntityTree(scene.id)
+  await expectParents('outdated')
+  assert.ok(!await p.getEntity(child.id))
+  assert.ok((await buildSummarySource(act.id, id)).content.includes(sibling.title))
+
+  await resummarize()
+  await p.deleteEntityTree(chapter.id)
+  assert.equal((await getSummaryStateMap(id))[act.id], 'outdated')
+})
+
+test('renaming a restored scene advances the source beyond its own and its parent summaries', async t => {
+  const { book: { id }, chapter, scene } = await book(t)
+  const { buildSummarySource, getSummaryStateMap } = await import('../src/features/writing/summary-service.ts')
+  const ahead = Date.now() + 60_000
+  await p.updateEntityAtomically(scene.id, row => ({ ...row, updatedAt: ahead }))
+  for (const source of [scene, chapter]) {
+    const summary = await p.getOrCreateSummary(source)
+    await p.saveSummaryContent(summary.id, 'Old scene name', (await buildSummarySource(source.id)).sourceRevision)
+  }
+  const renamed = await p.renameEntity(scene.id, 'The return')
+  assert.ok(renamed.updatedAt > ahead)
+  const states = await getSummaryStateMap(id)
+  assert.equal(states[scene.id], 'outdated')
+  assert.equal(states[chapter.id], 'outdated')
+})

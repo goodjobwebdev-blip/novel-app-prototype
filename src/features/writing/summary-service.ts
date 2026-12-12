@@ -1,3 +1,4 @@
+import { compareOutlineSiblings } from '../../data/outline-order.ts'
 import { proseText, proseEntities } from '../editor/document-projection.ts'
 import {
   getEntity,
@@ -47,8 +48,8 @@ function isSummary(entity: ArcEntity): entity is SummaryEntity {
 
 function sortedChildren(entities: ArcEntity[], parentId: string, type: StructuralEntityType) {
   return entities
-    .filter((entity): entity is StructuralEntity => entity.parentId === parentId && entity.type === type)
-    .sort((left, right) => left.order - right.order)
+    .filter((entity): entity is StructuralEntity => !entity.hiddenInBook && entity.parentId === parentId && entity.type === type)
+    .sort(compareOutlineSiblings)
 }
 
 function summariesBySource(entities: ArcEntity[]) {

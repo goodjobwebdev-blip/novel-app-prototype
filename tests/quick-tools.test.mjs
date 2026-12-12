@@ -1,6 +1,6 @@
 import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
-import test from 'node:test'
+import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { existsSync } from 'node:fs'
@@ -10,6 +10,7 @@ registerHooks({ resolve(specifier, context, nextResolve) { if (specifier.startsW
 const storage = new Map()
 globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) }
 const db = await import('../src/data/persistence.ts')
+after(async () => (await db.database()).close())
 const ai = await import('../src/shared/ai/ai-settings.ts')
 const { initialAiSettings, copyAiSettings } = ai
 const profiles = await import('../src/features/settings/settings-profiles.ts')
@@ -94,4 +95,29 @@ test('focused prose transformations preserve constraints and distinguish automat
   assert.match(focused, /approximately the original length/)
   assert.throws(() => proseTransformationInstruction('sensory-detail', '', ['unknown']), /supported/)
   assert.equal(proseTransformationInstruction('make-more', 'Custom transformation'), 'Custom transformation')
+})
+
+test('synonym requests send the Support role thinking effort with its model', async t => {
+  const { generateSynonyms } = await import('../src/features/writing/synonyms.ts')
+  const settings = {
+    ...initialAiSettings, provider: 'litellm', apiKey: 'fixture-only', baseUrl: 'https://provider.invalid/v1',
+    mainModel: 'writer', mainThinkingEffort: 'high', supportModel: 'helper', supportThinkingEffort: 'low', supportModelContextLength: 32000,
+  }
+  const f = await db.createBook(settings, 'Synonym settings')
+  await assignBookTestProfiles({ persistence: db, ai, profiles }, f.book.id, settings)
+  const capture = { bookId: f.book.id, book, document: f.scene, snapshot: { editorId: 'editor', revision: 1, document: 'Quiet bells.', from: 0, to: 5, text: 'Quiet' } }
+  const abort = new AbortController()
+  t.after(() => abort.abort())
+  let body
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    body = JSON.parse(init.body)
+    const event = { choices: [{ delta: { content: '["Muted"]' } }] }
+    const response = new Response('data: ' + JSON.stringify(event) + '\n\ndata: [DONE]\n\n')
+    t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+    return response
+  })
+  const results = await generateSynonyms(capture, [], abort.signal)
+  assert.equal(results[0].text, 'Muted')
+  assert.equal(body.model, 'helper')
+  assert.equal(body.reasoning_effort, 'low')
 })

@@ -19,7 +19,7 @@ export async function prepareQuickToolRequest(capture: QuickToolCapture, instruc
   if (!model) throw new Error('Choose a Main model in Book AI settings.')
   const contextSettings = await getBookContextSettings(capture.bookId)
   const type = capture.document.type === 'scene' ? 'scene' : capture.document.type === 'codexEntry' ? 'codex' : 'note'
-  const context = await buildContextValues({ bookId: capture.bookId, type, currentDocumentId: capture.document.id, currentSceneId: type === 'scene' ? capture.document.id : undefined, alternateDraft: capture.alternateDraft, currentSceneText: type === 'scene' ? capture.snapshot.document : undefined, profile: contextSettings.profiles[type] })
+  const context = await buildContextValues({ bookId: capture.bookId, type, currentDocumentId: capture.document.id, currentSceneId: type === 'scene' ? capture.document.id : undefined, alternateDraft: capture.alternateDraft, currentSceneText: type === 'scene' || capture.document.worldId === capture.bookId ? capture.snapshot.document : undefined, profile: contextSettings.profiles[type] })
   signal.throwIfAborted()
   const effective = resolveSceneWriting(capture.book, type === 'scene' ? sceneWritingValues(capture.document) : undefined)
   const contextText = [context.summaryContext, context.lastSceneText || context.previousSceneText, context.automaticCodexContext, context.manualAdditionalContext].filter(Boolean).join('\n\n')

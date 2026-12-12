@@ -130,7 +130,7 @@ type ActiveGeneration = {
   trailingCarriageReturn: boolean
 }
 
-type ActiveDictation = { id: string; preDocument: string; from: number; to: number; provisional: string }
+type ActiveDictation = { id: string; expected: Text; preDocument: string; from: number; to: number; provisionalEnd?: number }
 const dictationProvisional = Annotation.define<boolean>()
 const externalValueUpdate = Annotation.define<boolean>()
 
@@ -418,16 +418,16 @@ function formattingKeymap() {
 function dictationInsertion(session: ActiveDictation, transcript: string) {
   const before = session.preDocument.slice(0, session.from)
   const after = session.preDocument.slice(session.to)
-  return normalizeTranscriptForInsertion(transcript, before, after)
+  return normalizeTranscriptForInsertion(transcript, before, after).replace(/\r\n?/g, '\n')
 }
 
-function dictationDocument(session: ActiveDictation, transcript: string) {
-  const insertion = dictationInsertion(session, transcript)
-  return {
-    insertion,
-    document: `${session.preDocument.slice(0, session.from)}${insertion}${session.preDocument.slice(session.to)}`,
-    cursor: session.from + insertion.length,
-  }
+function restoreDictationSelection(view: EditorView, session: ActiveDictation) {
+  if (session.provisionalEnd === undefined) return
+  view.dispatch({
+    changes: { from: session.from, to: session.provisionalEnd, insert: session.preDocument.slice(session.from, session.to) },
+    selection: { anchor: session.from, head: session.to },
+    annotations: [Transaction.addToHistory.of(false), dictationProvisional.of(true)],
+  })
 }
 
 function generationSeparators(document: string, position: number) {
@@ -585,6 +585,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     }
   }, [typewriterPosition, resumeSceneId, readOnly])
   const pendingLocalDocumentsRef = useRef<Text[]>([])
+  const labelCompartmentRef = useRef(new Compartment())
   const blockCompartmentRef = useRef(new Compartment())
   const dialogueCompartmentRef = useRef(new Compartment())
   const onBeatActionRef = useRef(onBeatAction)
@@ -688,6 +689,17 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     return view
   }
 
+  function currentDictation(view: EditorView, sessionId: string) {
+    const session = activeDictationRef.current
+    if (!session || session.id !== sessionId) return null
+    if (session.expected === view.state.doc) return session
+    // An external update or history command superseded the provisional text.
+    // Even cancellation must leave that newer document alone.
+    activeDictationRef.current = null
+    view.dispatch({ effects: editableCompartmentRef.current.reconfigure(EditorView.editable.of(!view.state.readOnly)) })
+    return null
+  }
+
   function reportSelection(view: EditorView) {
     view.requestMeasure({ key: onSelectionChangeRef, read: () => {
       const range = view.state.selection.main
@@ -700,6 +712,11 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
   }
 
   useEffect(() => { onChangeRef.current = onChange }, [onChange])
+  // A title edit changes the accessible label, while the draft, its current
+  // generation range and any pending dictation still belong to this editor.
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: labelCompartmentRef.current.reconfigure(EditorView.contentAttributes.of({ 'aria-label': ariaLabel })) })
+  }, [ariaLabel])
   useEffect(() => { viewRef.current?.dispatch({ effects: dialogueCompartmentRef.current.reconfigure(highlightDialogue ? dialogueHighlight : []) }) }, [highlightDialogue])
   useEffect(() => { onHistoryChangeRef.current = onHistoryChange }, [onHistoryChange])
   useEffect(() => { onMentionClickRef.current = onMentionClick }, [onMentionClick])
@@ -782,7 +799,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       const view = replacementView(snapshot)
       if (!view) return false
       if (!allowProtected && (rangeTouchesProtected(snapshot.document, snapshot.from, snapshot.to) || protectedRanges(insert).length)) return false
-      view.dispatch({ changes: { from: snapshot.from, to: snapshot.to, insert }, selection: { anchor: snapshot.from + insert.length }, annotations: [Transaction.userEvent.of(origin === 'ai' ? 'input.replace.ai' : 'input.replace'), isolateHistory.of('full')] })
+      const replacement = view.state.toText(insert)
+      view.dispatch({ changes: { from: snapshot.from, to: snapshot.to, insert: replacement }, selection: { anchor: snapshot.from + replacement.length }, annotations: [Transaction.userEvent.of(origin === 'ai' ? 'input.replace.ai' : 'input.replace'), isolateHistory.of('full')] })
       view.focus()
       return true
     },
@@ -887,14 +905,16 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       cancelCompositionInput()
       invalidateAutocomplete()
       const view = viewRef.current
-      if (!view || activeGenerationRef.current || activeDictationRef.current || readOnly) return null
+      if (!view || activeGenerationRef.current || activeDictationRef.current || view.state.readOnly) return null
       const selection = view.state.selection.main
+      const preDocument = view.state.doc.toString()
+      if (rangeTouchesProtected(preDocument, selection.from, selection.to)) return null
       const session: ActiveDictation = {
         id: `dictation-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        preDocument: view.state.doc.toString(),
+        expected: view.state.doc,
+        preDocument,
         from: selection.from,
         to: selection.to,
-        provisional: '',
       }
       activeDictationRef.current = session
       onSelectionChangeRef.current?.(null)
@@ -903,31 +923,31 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     },
     updateDictation: (sessionId, transcript) => {
       const view = viewRef.current
-      const session = activeDictationRef.current
-      if (!view || !session || session.id !== sessionId) return false
-      const next = dictationDocument(session, transcript)
+      const session = view && currentDictation(view, sessionId)
+      if (!view || !session) return false
+      if (!transcript.trim()) return true
+      const insertion = dictationInsertion(session, transcript)
+      const end = session.from + insertion.length
       view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: next.document },
-        selection: { anchor: next.cursor },
+        changes: { from: session.from, to: session.provisionalEnd ?? session.to, insert: insertion },
+        selection: { anchor: end },
         annotations: [Transaction.addToHistory.of(false), dictationProvisional.of(true)],
       })
-      session.provisional = transcript
+      session.expected = view.state.doc
+      session.provisionalEnd = end
       return true
     },
     finishDictation: (sessionId, transcript) => {
       const view = viewRef.current
-      const session = activeDictationRef.current
-      if (!view || !session || session.id !== sessionId) return false
-      if (session.provisional) view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: session.preDocument },
-        annotations: [Transaction.addToHistory.of(false), dictationProvisional.of(true)],
-      })
+      const session = view && currentDictation(view, sessionId)
+      if (!view || !session) return false
+      restoreDictationSelection(view, session)
       const insertion = dictationInsertion(session, transcript)
       view.dispatch({
         changes: { from: session.from, to: session.to, insert: insertion },
         selection: { anchor: session.from + insertion.length },
         annotations: [Transaction.userEvent.of('input.type.dictation'), isolateHistory.of('full')],
-        effects: editableCompartmentRef.current.reconfigure(EditorView.editable.of(!readOnly)),
+        effects: editableCompartmentRef.current.reconfigure(EditorView.editable.of(!view.state.readOnly)),
       })
       activeDictationRef.current = null
       view.focus()
@@ -935,14 +955,10 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     },
     cancelDictation: (sessionId) => {
       const view = viewRef.current
-      const session = activeDictationRef.current
-      if (!view || !session || session.id !== sessionId) return false
-      if (view.state.doc.toString() !== session.preDocument) view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: session.preDocument },
-        selection: { anchor: session.from, head: session.to },
-        annotations: [Transaction.addToHistory.of(false), dictationProvisional.of(true)],
-      })
-      view.dispatch({ effects: editableCompartmentRef.current.reconfigure(EditorView.editable.of(!readOnly)) })
+      const session = view && currentDictation(view, sessionId)
+      if (!view || !session) return false
+      restoreDictationSelection(view, session)
+      view.dispatch({ effects: editableCompartmentRef.current.reconfigure(EditorView.editable.of(!view.state.readOnly)) })
       activeDictationRef.current = null
       return true
     },
@@ -1041,7 +1057,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
           },
         }),
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ 'aria-label': ariaLabel, spellcheck: 'true' }),
+        labelCompartmentRef.current.of(EditorView.contentAttributes.of({ 'aria-label': ariaLabel })),
+        EditorView.contentAttributes.of({ spellcheck: 'true' }),
         EditorView.updateListener.of(update => {
           updatingRef.current = true
           try {
@@ -1138,7 +1155,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       view.destroy()
       if (viewRef.current === view) viewRef.current = null
     }
-  }, [ariaLabel, readOnly, historyKey, bookId, resumeSceneId, draftPositionId])
+  }, [readOnly, historyKey, bookId, resumeSceneId, draftPositionId])
 
   useEffect(() => {
     const view = viewRef.current

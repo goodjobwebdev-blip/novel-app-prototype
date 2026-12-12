@@ -1,5 +1,6 @@
 import { orderedBookOutline } from '../../data/outline-order.ts'
 import type { ArcEntity, StructuralEntity } from '../../data/persistence'
+import type { DraftMetadata } from '../scene-drafts/drafts'
 import { findPlaceholders, replaceOccurrences, validDescription, validReplacement, type PlaceholderOccurrence } from './placeholders.ts'
 
 export type PlaceholderGroup = { scene: StructuralEntity; occurrences: PlaceholderOccurrence[] }
@@ -8,7 +9,7 @@ export type PlaceholderPlan = {
   description: string
   replacement: string
   count: number
-  changes: Array<{ sceneId: string; before: string; after: string }>
+  changes: Array<{ sceneId: string; createdAt: number; draftId: string; promotedAt?: number; before: string; after: string }>
 }
 
 export function bookPlaceholders(bookId: string, entities: ArcEntity[]): PlaceholderGroup[] {
@@ -41,7 +42,14 @@ export function planPlaceholderReplacement(bookId: string, entities: ArcEntity[]
     const matches = occurrences.filter(item => item.description === plan.description)
     if (!matches.length) continue
     const before = scene.content ?? ''
-    plan.changes.push({ sceneId: scene.id, before, after: replaceOccurrences(before, matches, replacement) })
+    // A promoted copy can have exactly the same prose as its predecessor.
+    // Bind apply, undo and redo to the main draft seen at confirmation.
+    const metadata = scene.sceneDrafts as DraftMetadata | undefined
+    const draftId = metadata === undefined ? 'original' : metadata?.main?.id ?? ''
+    plan.changes.push({
+      sceneId: scene.id, createdAt: scene.createdAt, draftId, promotedAt: metadata?.promotedAt,
+      before, after: replaceOccurrences(before, matches, replacement),
+    })
     plan.count += matches.length
   }
   return plan

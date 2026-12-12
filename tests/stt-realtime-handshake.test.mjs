@@ -140,3 +140,33 @@ test('Stop handles a disconnected data channel without losing cleanup', async t 
   assert.ok(h.stopped > 0)
   assert.equal(h.peer.closed, true)
 })
+
+test('losing an instruction target while negotiating stops the microphone before the live call', async t => {
+  let valid = true
+  const h = harness(t, async () => {
+    valid = false
+    return json({ value: 'late-token' })
+  })
+  await startSttSession(settings, { ...target, isValid: () => valid })
+  assert.equal(h.calls.length, 1)
+  assert.equal(h.peer.closed, true)
+  assert.equal(h.stopped, 1)
+  assert.equal(getSttState().status, 'cancelled')
+})
+
+test('an aborted transport releases the microphone and lets the writer retry', async t => {
+  let failed = false
+  const h = harness(t, async url => {
+    if (!failed) {
+      failed = true
+      throw new DOMException('Connection interrupted', 'AbortError')
+    }
+    return url.endsWith('/client_secrets') ? json({ value: 'ephemeral' }) : new Response('answer')
+  })
+  await assert.rejects(startSttSession(settings, target), { name: 'AbortError' })
+  assert.equal(getSttState().status, 'failed')
+  assert.equal(h.stopped, 1)
+  assert.equal(h.peer.closed, true)
+  await startSttSession(settings, target)
+  assert.equal(getSttState().status, 'recording-live')
+})

@@ -243,6 +243,34 @@ test('an alternate supplies its own Story context and autosaves without entering
   assert.ok(!requests[2].includes(manuscript), 'The former main version stays out of later requests')
 })
 
+test('renaming a scene keeps alternative continuations usable only in their original draft', async t => {
+  const { scene, requests, stored } = await openStory(t, 'Harbor lights')
+  await outline()
+  await draftsFromOutline(scene)
+  await createDraft('North', 'blank', '')
+  await generate(replies[0])
+  await click('Open Generate actions')
+  await click([...document.querySelectorAll('.generation-action-row')].find(item => item.textContent.trim() === 'Regenerate'))
+  await waitFor(() => source() === replies[1] && button('Show alternatives')?.textContent === '2 / 2' &&
+    document.querySelector('.save-state.saved'), 'Both continuations are ready')
+  await click('Edit scene title: ' + scene.title)
+  const field = document.querySelector('input[aria-label="Scene title"]')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Lanterns')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => field.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
+  await waitFor(() => editor()?.contentDOM.getAttribute('aria-label') === 'Lanterns Markdown editor', 'The new title is accessible')
+  await click('Previous continuation')
+  assert.equal(source(), replies[0])
+  assert.equal(requests.length, 2, 'Switching remains local')
+  await header()
+  assert.equal((await stored())[0].content, manuscript)
+  await createDraft('Identical', 'copy', replies[0])
+  assert.ok(!button('Show alternatives'), 'A new draft with identical prose never inherits the passage')
+  assert.equal((await stored()).find(item => item.name === 'North').content, replies[0])
+})
+
 test('reopening the current alternate keeps regeneration attached to the same passage', async t => {
   const { scene, requests } = await openStory(t, 'Quiet sea')
   await outline()
@@ -295,4 +323,39 @@ test('renaming a scene cannot adopt a deleted alternate as the main document', a
   assert.equal(source(), 'Alternate prose.')
   assert.equal((await stored()).length, 1)
   assert.equal((await p.getEntity(scene.id)).content, manuscript)
+})
+
+test('Story preview and generation both exclude main summaries on an alternate with identical text', async t => {
+  const { scene, requests } = await openStory(t, 'Two currents')
+  const main = await p.getEntity(scene.id)
+  const summary = await p.getOrCreateSummary(main)
+  await p.saveSummaryContent(summary.id, 'Main-only ending', main.updatedAt)
+  const settings = await p.getBookContextSettings(scene.bookId)
+  settings.profiles.scene.summaryRange = 'all'
+  await p.saveBookContextSettings(scene.bookId, settings)
+
+  async function inspectStory() {
+    await click('Open current book settings')
+    await click(await waitFor(() => [...document.querySelectorAll('.settings-rail nav button')]
+      .find(item => item.textContent.trim() === 'Context'), 'Context tab is available'))
+    const preview = await waitFor(() => {
+      const value = [...document.querySelectorAll('.context-inspector section:not(.omitted) > .context-preview-copy')]
+        .map(item => item.textContent).join('\n')
+      return value.includes(manuscript) && value
+    }, 'Story message preview includes the live prose')
+    await click('Close settings')
+    await waitFor(() => !document.querySelector('.settings-sidebar'), 'Settings closed')
+    return preview
+  }
+
+  assert.match(await inspectStory(), /Main-only ending/)
+  await outline()
+  await draftsFromOutline(scene)
+  await createDraft('Across', 'copy', manuscript)
+  await position(manuscript.length, 0)
+  const alternate = await inspectStory()
+  assert.doesNotMatch(alternate, /Main-only ending/)
+  await generate(manuscript + '\n\n' + replies[0])
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0], alternate)
 })

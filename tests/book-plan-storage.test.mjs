@@ -114,3 +114,39 @@ test('archive decode validates planner field shapes and sync hashes include plan
   assert.equal(decoded.entities.find(entity => entity.id === f.scene.id).planDescription, fields.planDescription)
   assert.notEqual(await archiveContentHash(planned), await archiveContentHash(encodeBookArchive(original)))
 })
+
+test('Autotitle sends the previous scene in Plan order and keeps later standalone prose out of an earlier Act', async t => {
+  const { prepareAutotitleRequest, generateAutotitleSuggestion } = await import('../src/features/writing/autotitle-service.ts')
+  const { initialAiSettings } = await import('../src/shared/ai/ai-settings.ts')
+  const { orderedContextScenes } = await import('../src/shared/context/context-source-selection.ts')
+  const { book: { id }, scene: later } = await book(t)
+  await p.saveDocumentContent(later.id, 'The map was a forgery.')
+  await p.createStructuralEntity('act', id, id, 'Empty act')
+  const act = await p.createStructuralEntity('act', id, id, 'Opening act')
+  const chapter = await p.createStructuralEntity('chapter', id, act.id, 'Arrival')
+  const first = await p.createStructuralEntity('scene', id, chapter.id, later.title)
+  await p.saveDocumentContent(first.id, 'She opened the map.')
+  const rows = await p.listEntitiesByBook(id)
+  assert.deepEqual(orderedContextScenes(rows).map(item => item.id), [first.id, later.id])
+
+  const settings = { ...initialAiSettings, provider: 'nanogpt', apiKey: 'fixture', baseUrl: 'https://provider.invalid/v1',
+    supportModel: 'test', supportModelContextLength: 100000 }
+  const sent = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(String(url), 'https://provider.invalid/v1/chat/completions')
+    sent.push(JSON.parse(init.body).messages.at(-1).content)
+    const chunk = { choices: [{ delta: { content: 'A weathered map' }, finish_reason: 'stop' }] }
+    const response = new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n')
+    t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+    return response
+  })
+  for (const target of [first.id, later.id]) {
+    const request = await prepareAutotitleRequest(id, target, settings)
+    await generateAutotitleSuggestion(settings, request, new AbortController().signal)
+    assert.equal(sent.at(-1), request.userMessage)
+  }
+  assert.equal(sent.length, 2)
+  assert.doesNotMatch(sent[0], /forgery/)
+  assert.match(sent[0], /No previous Scene/)
+  assert.match(sent[1], /# Previous story state\nShe opened the map\./)
+})

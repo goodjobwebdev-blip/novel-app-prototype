@@ -36,7 +36,7 @@ import { useManuscriptFocus } from '../features/editor/useManuscriptFocus'
 import { SETTINGS_PROFILES_EVENT, defaultBookProfileSelections, resolveProfileSettings, resolveProfileUiSettings } from '../features/settings/settings-profiles'
 import { loadLastBookLocation, rememberLastBookLocation, type LastBookLocation } from './last-book'
 import ContinueWriting from './ContinueWriting'
-import { orderedBookChapters } from '../data/outline-order'
+import { compareOutlineSiblings, orderedBookOutline } from '../data/outline-order'
 import { getChat } from '../features/chat/chat-service'
 import { NoteSourceLink, type ReplySource } from '../features/chat/ReplyNotes'
 import { loadBookImageSettings } from '../features/images/book-image-settings'
@@ -454,6 +454,7 @@ export default function Workspace() {
   const codexMentionIndex = useMemo(() => buildCodexMentionIndex(codexEntries), [codexEntries])
   const lastBook = bookList.find(book => book.id === lastBookLocation?.bookId)
   const dictating = ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
+  const documentLabel = activeDocument?.type === 'codexEntry' ? 'article' : 'document'
   const manuscriptId = screen === 'editor' && !uiKitOpen && activeDocument?.type === 'scene' ? activeDocument.id : undefined
   const focus = useManuscriptFocus(dictating ? undefined : manuscriptId, focusMode)
   // Keep the end of the page stable when Focus mode hides or restores controls.
@@ -508,7 +509,7 @@ export default function Workspace() {
     promptValues: book => toBookPromptValues(book, seriesList),
     editor: editorRef, entities: outlineEntities, entries: codexEntries, disabled: editorBusy, report: showToast,
     session: uiSettings.showSessionWordCount !== false ? writingSession : null,
-    flush: () => flushDocument('manual', true, true), queue: documentSaveQueueRef.current,
+    flush: () => flushDocument('manual', true), queue: documentSaveQueueRef.current,
     onSaved: (active, updated) => {
       documentBaselineRef.current = active
       setActiveDocument(active)
@@ -744,8 +745,12 @@ export default function Workspace() {
         }
 
         if (!isCurrent()) return
+        if (documentId && detail.deletedIds?.includes(documentId) && hasUnsavedDocument(documentId)) {
+          reportArticleIssue(documentId, 'access')
+          return
+        }
         if (activeDocumentIdRef.current && detail.deletedIds?.includes(activeDocumentIdRef.current)) {
-          const fallback = structural.find((entity) => entity.type === 'scene')
+          const fallback = orderedBookOutline(expectedBookId, structural).find(entity => entity.type === 'scene')
           if (fallback) {
             await loadDocument(fallback.id, false)
           } else if (bookScopeMatches(expectedBookId, currentBookIdRef.current)) {
@@ -795,6 +800,14 @@ export default function Workspace() {
     storageReadyRef.current = libraryState === 'ready'
     if (libraryState === 'ready') setSaveState('saved')
   }, [libraryState])
+
+  function hasUnsavedDocument(documentId: string) {
+    // Snapshot bookkeeping stays dirty after autosave. Compare against the
+    // selected draft, since scene.content always holds the main manuscript.
+    const baseline = documentBaselineRef.current
+    const saved = drafts.active(baseline)?.content ?? String(baseline?.content ?? '')
+    return articleIssueRef.current?.documentId === documentId || storyRef.current !== saved
+  }
 
   function reportArticleIssue(documentId: string, kind: 'conflict' | 'access') {
     const issue = { documentId, kind }
@@ -847,13 +860,13 @@ export default function Workspace() {
     } catch (error) { showToast(error instanceof Error ? error.message : 'The latest article could not be loaded.') }
   }
 
-  async function flushDocument(reason: SnapshotReason = 'autosave', snapshot = false, verifyExportBaseline = false): Promise<boolean> {
+  async function flushDocument(reason: SnapshotReason = 'autosave', snapshot = false): Promise<boolean> {
     const documentId = activeDocumentIdRef.current
     if (!storageReadyRef.current || !documentId || deletingEntityIdsRef.current.has(documentId)) return false
     if (articleIssueRef.current?.documentId === documentId) return false
     const workspaceOwnerId = currentBookIdRef.current
     const draft = drafts.active(documentBaselineRef.current)
-    const ownsEditor = () => activeDocumentIdRef.current === documentId &&
+    const ownsEditor = () => currentBookIdRef.current === workspaceOwnerId && activeDocumentIdRef.current === documentId &&
       (!draft || drafts.active(documentBaselineRef.current)?.id === draft.id)
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current)
@@ -871,28 +884,33 @@ export default function Workspace() {
           if (articleIssueRef.current?.documentId === documentId) throw Object.assign(new Error('Resolve the article save conflict before retrying.'), { code: articleIssueRef.current.kind === 'access' ? 'ARTICLE_ACCESS_LOST' : 'DOCUMENT_CONFLICT' })
           const current = await getEntity<EditableEntity>(documentId)
           if (!current) throw Object.assign(new Error(`Cannot save missing document ${documentId}`), documentBaselineRef.current?.type === 'codexEntry' ? { code: 'ARTICLE_ACCESS_LOST' } : {})
-          if (draft && !ownsEditor()) return undefined
+          if (!ownsEditor()) return undefined
           const baseline = documentBaselineRef.current
-          if (draft && current.type === 'scene' && baseline?.type === 'scene' &&
+          if (!baseline || baseline.id !== documentId || baseline.type !== current.type || baseline.bookId !== current.bookId ||
+              baseline.worldId !== current.worldId || baseline.createdAt !== current.createdAt) {
+            throw Object.assign(new Error('The document was replaced in another editor.'), { code: 'DOCUMENT_CONFLICT' })
+          }
+          if (draft && current.type === 'scene' && baseline.type === 'scene' &&
               (current.sceneDrafts || baseline.sceneDrafts)) {
             const saved = await saveSceneDraft(baseline, draft.id, contentSnapshot)
             if (ownsEditor()) documentBaselineRef.current = saved
             return saved
           }
-          if (current.type === 'codexEntry' && baseline?.id !== documentId) throw Object.assign(new Error('The article baseline is no longer available.'), { code: 'DOCUMENT_CONFLICT' })
           // Late debounce/lifecycle saves may still owe a snapshot of an already saved draft.
           // Keep that history without writing the old draft back over a newer revision.
-          if ((current.type === 'scene' || current.type === 'note') && baseline?.id === documentId && contentSnapshot === String(baseline.content ?? '')) {
+          if (current.type !== 'codexEntry' && contentSnapshot === String(baseline.content ?? '')) {
             return String(current.content ?? '') === contentSnapshot ? current : baseline
           }
-          if (verifyExportBaseline && (baseline?.id !== documentId || (current.content !== baseline.content && current.content !== contentSnapshot))) {
+          // Compare against the editor's last accepted prose on every save. A
+          // metadata-only change can be merged, but a second write after this
+          // read must still fail the transaction's revision check.
+          if (current.content !== baseline.content && current.content !== contentSnapshot) {
             throw Object.assign(new Error('The document changed in another editor.'), { code: 'DOCUMENT_CONFLICT' })
           }
-          const expected = current.type === 'codexEntry' && baseline
-            ? { bookId: baseline.bookId, updatedAt: baseline.updatedAt, content: String(baseline.content ?? ''), workspaceOwnerId: workspaceOwnerId ?? undefined }
-            : verifyExportBaseline ? { bookId: current.bookId, updatedAt: current.updatedAt, content: String(current.content ?? '') } : undefined
+          const expectedRow = current.type === 'codexEntry' ? baseline : current
+          const expected = { bookId: expectedRow.bookId, updatedAt: expectedRow.updatedAt, content: String(expectedRow.content ?? ''), workspaceOwnerId: workspaceOwnerId ?? undefined }
           const saved = current.type === 'summary'
-            ? await saveSummaryContent(current.id, contentSnapshot, (await buildSummarySource(current.sourceEntityId, currentBookIdRef.current ?? undefined)).sourceRevision, verifyExportBaseline ? current : undefined, undefined, currentBookIdRef.current ?? undefined)
+            ? await saveSummaryContent(current.id, contentSnapshot, (await buildSummarySource(current.sourceEntityId, workspaceOwnerId ?? undefined)).sourceRevision, current, undefined, workspaceOwnerId ?? undefined)
             : await saveDocumentContent(documentId, contentSnapshot, expected) as EditableEntity
           // Advance only on our successful commit, before a second queued save.
           if (ownsEditor()) documentBaselineRef.current = saved
@@ -1369,13 +1387,10 @@ export default function Workspace() {
       return
     }
 
-    const children = (parentId: string, type: StructuralEntityType) => content.structural
-      .filter((entity) => entity.parentId === parentId && entity.type === type)
-      .sort((a, b) => a.order - b.order)
-    const chapters = orderedBookChapters(book.id, content.structural)
-    const scene = content.structural.find((entity) => entity.id === preferredSceneId && entity.type === 'scene')
-      ?? chapters.flatMap((chapter) => children(chapter.id, 'scene')).at(-1)
-      ?? content.structural.filter((entity) => entity.type === 'scene').sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).at(-1)
+    const scene = content.structural.find(entity => entity.id === preferredSceneId && entity.type === 'scene' && !entity.hiddenInBook)
+      ?? orderedBookOutline(book.id, content.structural).filter(entity => entity.type === 'scene').at(-1)
+      // Preserve access to older books whose scenes have no chapter.
+      ?? content.structural.filter(entity => entity.type === 'scene' && !entity.hiddenInBook).sort(compareOutlineSiblings).at(-1)
     if (scene) {
       await rememberLastOpenedScene(book.id, scene.id)
       if (!bookOpenIntentRef.current.isCurrent(intent)) return
@@ -1427,7 +1442,7 @@ export default function Workspace() {
     const baseline = documentBaselineRef.current
     // An autosave may already have committed the draft while a periodic snapshot is still due.
     if (baseline?.id === documentId && storyRef.current === (drafts.active(baseline)?.content ?? String(baseline.content ?? ''))) return
-    if (!await flushDocument('manual', true, true)) throw new Error('The current document could not be saved. Resolve the save issue before exporting.')
+    if (!await flushDocument('manual', true)) throw new Error('The current document could not be saved. Resolve the save issue before exporting.')
   }
 
   async function deleteWithSaveBarrier(rootId: string) {
@@ -1542,12 +1557,8 @@ export default function Workspace() {
     ])
     if (!isCurrent()) return
     setBookList(books)
-    // Snapshot bookkeeping can remain dirty after a successful autosave. Only
-    // text not in our committed baseline (or an existing conflict) needs recovery.
-    const hasArticleDraft = () => storyRef.current !== String(documentBaselineRef.current?.content ?? '')
-      || articleIssueRef.current?.documentId === documentId
     if (!book || !['book', 'world'].includes(book.type)) {
-      if (documentId && documentBaselineRef.current?.type === 'codexEntry' && hasArticleDraft()) { reportArticleIssue(documentId, 'access'); return }
+      if (documentId && hasUnsavedDocument(documentId)) { reportArticleIssue(documentId, 'access'); return }
       bookOpenIntentRef.current.invalidate(); documentLoadIntentRef.current.invalidate(); bookRefreshIntentRef.current.invalidate()
       currentBookIdRef.current = null; currentBookRef.current = null; activeDocumentIdRef.current = null; activeSceneIdRef.current = null
       setCurrentBook(null); setActiveDocument(null); setActiveSceneId(null); setCurrentArticleId(null); setActiveChatId('')
@@ -1564,10 +1575,12 @@ export default function Workspace() {
     applyBookContent(content)
     // Check availability even while dirty. Never silently discard that draft or
     // keep saving it through a Book that no longer has access to canonical lore.
-    if (documentId && documentBaselineRef.current?.type === 'codexEntry' && !entityAvailableInWorkspace(refreshed, book)) {
-      if (hasArticleDraft()) {
+    if (documentId && !entityAvailableInWorkspace(refreshed, book)) {
+      if (hasUnsavedDocument(documentId)) {
         reportArticleIssue(documentId, 'access')
-      } else {
+        return
+      }
+      if (documentBaselineRef.current?.type === 'codexEntry') {
         // A flushed/clean article has nothing to recover: retain the original
         // hide/disconnect/navigation behavior instead of showing an access error.
         setActiveDocument(null); activeDocumentIdRef.current = null; documentBaselineRef.current = null
@@ -1575,8 +1588,8 @@ export default function Workspace() {
         if (documentId === currentArticleId) setCurrentArticleId(null)
         if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
         setEditorRevision(value => value + 1); setSaveState('saved')
+        return
       }
-      return
     }
     if (articleIssueRef.current?.documentId === documentId) return
     if (dirtyAtStart || generationAbortRef.current || changedSinceSnapshotRef.current) return
@@ -1738,7 +1751,7 @@ export default function Workspace() {
     const canLeave = captureEditorTransition()
     const stillHere = () => currentBookIdRef.current === bookId && screenRef.current === screen
     try {
-      if (!await saveRequiredBeforeNavigation(changedSinceSnapshotRef.current, () => flushDocument('navigation', true, true))) {
+      if (!await saveRequiredBeforeNavigation(changedSinceSnapshotRef.current, () => flushDocument('navigation', true))) {
         if (stillHere()) showToast('Save the current draft before opening the book plan.')
         return
       }
@@ -1835,7 +1848,7 @@ export default function Workspace() {
     const entities = await reloadBookContent(currentBook.id)
     if (!entities) return
     if (activeDocumentIdRef.current && removedIds.includes(activeDocumentIdRef.current)) {
-      const nextScene = entities.find((candidate) => candidate.type === 'scene')
+      const nextScene = orderedBookOutline(currentBook.id, entities).find(candidate => candidate.type === 'scene')
       activeDocumentIdRef.current = null
       setActiveDocument(null)
       activeSceneIdRef.current = null
@@ -2358,8 +2371,8 @@ export default function Workspace() {
       let text = ''
       if (entity.type === 'scene') text = !drafts.alternate && activeDocument?.id === entity.id ? storyMarkdown : String(entity.content ?? '')
       else text = outlineEntities
-        .filter((item) => item.type === 'scene' && item.parentId === entity.id)
-        .sort((a, b) => a.order - b.order)
+        .filter((item) => item.type === 'scene' && item.parentId === entity.id && !item.hiddenInBook)
+        .sort(compareOutlineSiblings)
         .map((scene) => !drafts.alternate && activeDocument?.id === scene.id ? storyMarkdown : String(scene.content ?? ''))
         .filter((content) => content.trim())
         .join('\n\n')
@@ -2563,16 +2576,18 @@ export default function Workspace() {
           bookId: currentBook.id,
           type: contextType,
           currentSceneId,
-          currentSceneText: isCodex ? undefined : context.sceneText,
+          currentSceneText: !isCodex || currentBook.type === 'world' ? context.sceneText : undefined,
           alternateDraft: !isCodex && drafts.alternate,
           currentDocumentId: activeDocument.id,
           profile,
         })
-        const modelContextLength = (isCodex ? settings.codexModelContextLength || settings.mainModelContextLength : settings.mainModelContextLength)
+        const usesCodexModel = isCodex && Boolean(settings.codexModel.trim())
+        const knownContextLength = usesCodexModel ? settings.codexModelContextLength : settings.mainModelContextLength
+        const modelContextLength = knownContextLength
           ?? await fetchTextProviderModelContextLength({ provider: settings.provider, apiKey: settings.apiKey.trim(), baseUrl: settings.baseUrl, model: selectedModel }).catch(() => undefined)
-        if (modelContextLength) {
+        if (modelContextLength && modelContextLength !== knownContextLength) {
           // The metadata writer resolves live profiles; keep this operation's captured settings.
-          await saveBookAiSettings(currentBook.id, isCodex && settings.codexModel.trim()
+          await saveBookAiSettings(currentBook.id, usesCodexModel
             ? { ...settings, codexModelContextLength: modelContextLength }
             : { ...settings, mainModelContextLength: modelContextLength })
         }
@@ -2602,7 +2617,7 @@ export default function Workspace() {
         const systemPrompt = ''
         const contextMessage = ''
         const userMessage = ''
-        const effectiveLimit = isCodex && settings.codexModel.trim() ? settings.codexEffectiveContextLimit : settings.mainEffectiveContextLimit
+        const effectiveLimit = usesCodexModel ? settings.codexEffectiveContextLimit : settings.mainEffectiveContextLimit
         const messages = normalizedRequest.providerMessages
         const normalizedRequestText = textProviderRequestText({ systemPrompt, contextMessage, userMessage, messages })
         const diagnostics = generationContextDiagnostics(selectedModel, modelContextLength, effectiveLimit, normalizedRequestText)
@@ -2781,6 +2796,13 @@ export default function Workspace() {
         return
       }
 
+      const baseline = documentBaselineRef.current
+      if (baseline?.id !== summary.id || baseline.createdAt !== summary.createdAt || baseline.content !== summary.content) {
+        reportArticleIssue(summary.id, 'conflict')
+        status = 'error'
+        return
+      }
+
       const { settings, source, action, messages, diagnostics } = await prepareSummaryGeneration(book, summary, controller.signal, toBookPromptValues(book, seriesList))
       if (cancelledDuringPreflight()) return
       if (diagnostics.warning) showToast(`Summary context is near the model limit (${Math.round(diagnostics.usageRatio * 100)}%).`)
@@ -2824,6 +2846,7 @@ export default function Workspace() {
         return
       }
 
+      if (!generated.trim()) throw new Error('The summary model returned no text. The previous summary was kept.')
       await createSnapshot(summary.id, 'generation', summary.content)
       if (controller.signal.aborted) {
         status = 'cancelled'
@@ -2841,7 +2864,11 @@ export default function Workspace() {
         // Autosave and generation use the same queue. Never replace a manual
         // draft that arrived while this generated result was waiting to save.
         if (editorContentRevisionRef.current !== startingEditorRevision) return null
-        return saveSummaryContent(summary.id, generated, source.sourceRevision, summary, undefined, owner.bookId)
+        const committed = await saveSummaryContent(summary.id, generated, source.sourceRevision, summary, undefined, owner.bookId)
+        // Manual edits queued during this write must compare against our own
+        // commit, even if they prevent installing its result in the editor.
+        if (activeDocumentIdRef.current === summary.id && currentBookIdRef.current === owner.bookId) documentBaselineRef.current = committed
+        return committed
       })
       if (!saved || editorContentRevisionRef.current !== startingEditorRevision) {
         await retainGeneratedDraft()
@@ -3047,7 +3074,7 @@ export default function Workspace() {
     onLastBook={lastBook ? () => { void returnToLastBook() } : undefined}
     lastBookTitle={lastBook?.title}
     ownerKind={isWorldWorkspace ? 'world' : 'book'}
-    book={returnScreen === 'home' || (returnScreen === 'images' && imageReturnScreen === 'home') || !currentBook ? undefined : { id: currentBook.id, title: currentBook.title, contextType, currentDocumentId: activeDocument?.id, currentDocumentText: storyMarkdown, insertionPosition: storyMarkdown.length, promptValues: toBookPromptValues(currentBook, seriesList), chatId: contextType === 'chat' ? activeChatId || undefined : undefined, ...(activeDocument?.type === 'summary' ? { currentSummary: { id: activeDocument.id, sourceEntityId: activeDocument.sourceEntityId, sourceType: activeDocument.sourceType, content: activeDocument.content } } : {}) }}
+    book={returnScreen === 'home' || (returnScreen === 'images' && imageReturnScreen === 'home') || !currentBook ? undefined : { id: currentBook.id, title: currentBook.title, contextType, currentDocumentId: activeDocument?.id, currentDocumentText: storyMarkdown, alternateDraft: drafts.alternate, insertionPosition: storyMarkdown.length, promptValues: toBookPromptValues(currentBook, seriesList), chatId: contextType === 'chat' ? activeChatId || undefined : undefined, ...(activeDocument?.type === 'summary' ? { currentSummary: { id: activeDocument.id, sourceEntityId: activeDocument.sourceEntityId, sourceType: activeDocument.sourceType, content: activeDocument.content } } : {}) }}
     onHome={() => setScreen('home')}
     onBack={() => setScreen(returnScreen)}
     onSaved={(settings) => {
@@ -3137,18 +3164,20 @@ export default function Workspace() {
       <SttStatusBar />
       {memo.confirmation}
 
-      {articleIssue && articleIssue.documentId === activeDocument?.id && <section role="alert" aria-label={articleIssue.kind === 'access' ? 'Article access lost' : activeDocument.type === 'codexEntry' ? 'Article save conflict' : 'Document save conflict'}>
-        <strong>{articleIssue.kind === 'access' ? 'This article is no longer available in this workspace.' : activeDocument.type === 'codexEntry' ? 'This article was changed by another editor.' : 'This document was changed by another editor.'}</strong>
+      {articleIssue && articleIssue.documentId === activeDocument?.id && <section role="alert" aria-label={articleIssue.kind === 'access'
+        ? documentLabel === 'article' ? 'Article access lost' : 'Document unavailable'
+        : documentLabel === 'article' ? 'Article save conflict' : 'Document save conflict'}>
+        <strong>This {documentLabel} {articleIssue.kind === 'access' ? 'is no longer available in this workspace.' : 'was changed by another editor.'}</strong>
         <p>Your unsaved Markdown remains here. Recover it for copying before discarding or reloading; automatic saves are paused.</p>
         <Button onClick={() => setRecoveredDraft({ kind: activeDocument.type === 'codexEntry' ? 'article' : activeDocument.type, content: storyRef.current })}>Recover draft</Button>
-        {articleIssue.kind === 'conflict' ? <Button onClick={() => { void reloadLatestArticle() }}>Reload latest {activeDocument.type === 'codexEntry' ? 'article' : 'document'}</Button> : <Button onClick={() => {
-          setRecoveredDraft({ kind: 'article', content: storyRef.current })
+        {articleIssue.kind === 'conflict' ? <Button onClick={() => { void reloadLatestArticle() }}>Reload latest {documentLabel}</Button> : <Button onClick={() => {
+          setRecoveredDraft({ kind: activeDocument.type === 'codexEntry' ? 'article' : activeDocument.type, content: storyRef.current })
           bookRefreshIntentRef.current.invalidate(); editorContentRevisionRef.current += 1
           activeDocumentIdRef.current = null; documentBaselineRef.current = null
           articleIssueRef.current = null; setArticleIssue(null)
           setActiveDocument(null); setCurrentArticleId(null)
           changedSinceSnapshotRef.current = false; storyRef.current = ''; setStoryMarkdown(''); setSaveState('saved')
-        }}>Close unavailable article</Button>}
+        }}>Close unavailable {documentLabel}</Button>}
       </section>}
       {recoveredDraft && <section role="dialog" aria-label={`Recovered ${recoveredDraft.kind} draft`}>
         <h2>Unsaved {recoveredDraft.kind} draft</h2><p>Copy this Markdown to keep it.</p>
@@ -3243,7 +3272,7 @@ export default function Workspace() {
       {leftOpen && <aside className="settings-sidebar" aria-label="Workspace settings">
         <AiSettingsScreen embedded panelRef={settingsPanelRef} initialTab={settingsInitialTab}
           ownerKind={isWorldWorkspace ? 'world' : 'book'}
-          book={currentBook ? { id: currentBook.id, title: currentBook.title, contextType, currentDocumentId: activeDocument?.id, currentDocumentText: storyMarkdown, insertionPosition: settingsCaret && settingsCaret.documentId === activeDocument?.id ? Math.min(settingsCaret.position, storyMarkdown.length) : storyMarkdown.length, promptValues: toBookPromptValues(currentBook, seriesList), chatId: contextType === 'chat' ? activeChatId || undefined : undefined, ...(activeDocument?.type === 'summary' ? { currentSummary: { id: activeDocument.id, sourceEntityId: activeDocument.sourceEntityId, sourceType: activeDocument.sourceType, content: storyMarkdown } } : {}) } : undefined}
+          book={currentBook ? { id: currentBook.id, title: currentBook.title, contextType, currentDocumentId: activeDocument?.id, currentDocumentText: storyMarkdown, alternateDraft: drafts.alternate, insertionPosition: settingsCaret && settingsCaret.documentId === activeDocument?.id ? Math.min(settingsCaret.position, storyMarkdown.length) : storyMarkdown.length, promptValues: toBookPromptValues(currentBook, seriesList), chatId: contextType === 'chat' ? activeChatId || undefined : undefined, ...(activeDocument?.type === 'summary' ? { currentSummary: { id: activeDocument.id, sourceEntityId: activeDocument.sourceEntityId, sourceType: activeDocument.sourceType, content: storyMarkdown } } : {}) } : undefined}
           onHome={() => { void goHome(true) }}
           onBack={() => setLeftOpen(false)}
           onLastBook={lastBook ? currentBook?.id === lastBook.id ? () => setLeftOpen(false) : () => { void returnToLastBook() } : undefined}
@@ -3934,9 +3963,18 @@ function Outline({ onDrafts, onPlaceholder, onPlan, book, entities, activeSceneI
   const [movingSceneId, setMovingSceneId] = useState<string | null>(null)
   const movingScene = movingSceneId && entities.find(item => item.id === movingSceneId && item.type === 'scene' && item.bookId === book?.id)
   if (!book) return <section className="outline-empty"><BookOpenText aria-hidden="true" /><p>Create or open a book to see its outline.</p></section>
-  const children = (parentId: string, type: StructuralEntityType) => entities
-    .filter((entity) => entity.parentId === parentId && entity.type === type)
-    .sort((a, b) => a.order - b.order)
+  // Number every chapter, including those under collapsed Acts. Movement
+  // controls still use the local sibling index within each parent.
+  const chapterNumbers = new Map<string, number>()
+  const byParent = new Map<string, StructuralEntity[]>()
+  for (const item of orderedBookOutline(book.id, entities)) {
+    if (item.type === 'chapter') chapterNumbers.set(item.id, chapterNumbers.size + 1)
+    const siblings = byParent.get(item.parentId)
+    if (siblings) siblings.push(item)
+    else byParent.set(item.parentId, [item])
+  }
+  const children = (parentId: string, type: StructuralEntityType) =>
+    (byParent.get(parentId) ?? []).filter(entity => entity.type === type)
   const acts = children(book.id, 'act')
   const directChapters = children(book.id, 'chapter')
   const wordCounts = new Map<string, number>()
@@ -3954,7 +3992,7 @@ function Outline({ onDrafts, onPlaceholder, onPlan, book, entities, activeSceneI
     const scenes = children(chapter.id, 'scene')
     const open = expandedIds.has(chapter.id)
     return <li className="outline-branch" key={chapter.id}>
-      <OutlineRow entity={chapter} label={`Chapter ${index + 1}`} wordCount={wordCountFor(chapter)} summaryState={summaryStates[chapter.id] ?? 'missing'} expanded={open} expandable onToggle={onToggle} onOpenScene={onOpenScene} onOpenSummary={onOpenSummary} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onDelete={onDelete} first={index === 0} last={index === count - 1} />
+      <OutlineRow entity={chapter} label={`Chapter ${chapterNumbers.get(chapter.id)}`} wordCount={wordCountFor(chapter)} summaryState={summaryStates[chapter.id] ?? 'missing'} expanded={open} expandable onToggle={onToggle} onOpenScene={onOpenScene} onOpenSummary={onOpenSummary} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onDelete={onDelete} first={index === 0} last={index === count - 1} />
       {open && <ul className="outline-children" role="group">{scenes.map((scene, sceneIndex) => <li key={scene.id}><OutlineRow entity={scene} onDrafts={() => onDrafts(scene)} label={`Scene ${sceneIndex + 1}`} wordCount={wordCountFor(scene)} summaryState={summaryStates[scene.id] ?? 'missing'} selected={activeSceneId === scene.id} onToggle={onToggle} onOpenScene={onOpenScene} onOpenSummary={onOpenSummary} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onChooseMove={() => setMovingSceneId(scene.id)} onDelete={onDelete} first={sceneIndex === 0} last={sceneIndex === scenes.length - 1} /></li>)}{!scenes.length && <li className="outline-empty-item"><p className="tree-empty">No scenes yet</p></li>}<li className="outline-add-item"><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('scene', chapter.id)}>Add scene</Button></li></ul>}
     </li>
   }

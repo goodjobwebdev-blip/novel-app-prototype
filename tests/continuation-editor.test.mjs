@@ -127,6 +127,59 @@ test('switches preserve separators, normalize newlines and reject unsafe or busy
   })
 })
 
+for (const callback of ['updateDictation', 'finishDictation', 'cancelDictation']) {
+  test(callback + ' cannot reinstate old prose after an external document revision', async t => {
+    const { editor, render } = await mount(t, 'Before.')
+    let session
+    await act(async () => {
+      session = editor.beginDictation()
+      assert.ok(editor.updateDictation(session, 'Provisional'))
+    })
+    await render({ value: 'Newer manuscript text.' })
+    await act(async () => {
+      assert.equal(editor[callback](session, 'Late transcript'), false)
+      assert.equal(editor.captureSelection().document, 'Newer manuscript text.')
+      const retry = editor.beginDictation()
+      assert.ok(retry)
+      assert.ok(editor.cancelDictation(retry))
+    })
+  })
+}
+
+test('multiline dictation and rewrites normalize cursor offsets without changing surrounding prose', async t => {
+  const { editor, changes, ranges } = await mount(t, 'At dusk.')
+  await act(async () => {
+    assert.ok(editor.replaceRange(editor.captureSelection(3, 8), 'dawn.\r\nLater', false, 'ai'))
+    assert.equal(editor.captureSelection().from, 'At dawn.\nLater'.length)
+    const session = editor.beginDictation()
+    assert.ok(editor.updateDictation(session, 'One'))
+    assert.ok(editor.updateDictation(session, 'One\r\nTwo'))
+    assert.ok(editor.finishDictation(session, 'One\r\nTwo.'))
+    assert.equal(editor.captureSelection().document, 'At dawn.\nLater One\nTwo.')
+    assert.equal(editor.captureSelection().from, 'At dawn.\nLater One\nTwo.'.length)
+    assert.equal(changes.length, 2, 'Provisional text never triggers autosave')
+    assert.ok(ranges.slice(1).every(([from]) => from === 'At dawn.\nLater'.length))
+    assert.ok(editor.undo())
+    assert.equal(editor.captureSelection().document, 'At dawn.\nLater')
+    assert.ok(editor.undo())
+    assert.equal(editor.captureSelection().document, 'At dusk.')
+  })
+})
+
+test('dictation skips selections containing image data or private Markdown', async t => {
+  const prose = 'Before ![view](asset.png) <!--notes--> after.'
+  const { editor } = await mount(t, prose)
+  const view = EditorView.findFromDOM(document.querySelector('.cm-editor'))
+  await act(async () => {
+    for (const token of ['asset', 'notes']) {
+      const anchor = prose.indexOf(token)
+      view.dispatch({ selection: { anchor, head: anchor + token.length } })
+      assert.equal(editor.beginDictation(), null)
+    }
+    assert.equal(editor.captureSelection().document, prose)
+  })
+})
+
 test('manual changes inside or outside the passage and editor replacement invalidate the saved range', async t => {
   const { editor, render } = await mount(t, 'Original.')
   let first
@@ -168,5 +221,25 @@ test('cancelled and failed regeneration retain streamed prose but expose no comp
     const replacement = generate(editor, 'Whole scene.', 'generate', 'replace')
     assert.equal(editor.switchContinuation(replacement, 'Unsafe.'), null)
     assert.equal(editor.captureSelection().document, 'Whole scene.')
+  })
+})
+
+test('a scene title change preserves the current dictation and its undo boundary', async t => {
+  const { editor, render } = await mount(t, 'The ferry')
+  let session
+  await act(async () => {
+    session = editor.beginDictation()
+    assert.ok(session)
+    assert.ok(editor.updateDictation(session, 'left'))
+  })
+  await render({ ariaLabel: 'The crossing Markdown editor' })
+  assert.equal(document.querySelector('.cm-content')?.getAttribute('aria-label'), 'The crossing Markdown editor')
+  await act(async () => {
+    assert.ok(editor.finishDictation(session, 'left at dawn.'))
+    assert.equal(editor.captureSelection().document, 'The ferry left at dawn.')
+    assert.ok(editor.undo())
+    assert.equal(editor.captureSelection().document, 'The ferry')
+    assert.ok(editor.redo())
+    assert.equal(editor.captureSelection().document, 'The ferry left at dawn.')
   })
 })

@@ -101,3 +101,51 @@ test('Gallery deletion protects an alternate-only image and its job until the la
   assert.equal(Boolean(await db.table('galleryImages').get(assetId)), false)
   assert.equal((await db.table('imageJobs').get(jobId))?.decision, 'discarded')
 })
+
+test('legacy editor copies survive backup and restore independently of a deleted Codex original', async t => {
+  const { book: { id: bookId }, scene } = await book(t)
+  const image = new Blob([png], { type: 'image/png' })
+  const legacy = {
+    id: 'editor-image-legacy', bookId, kept: true, prompt: 'Editor image', width: 1, height: 1, createdAt: 1,
+    entryId: 'old-entry', illustrationId: 'old-illustration', image, thumbnail: image,
+  }
+  await db.table('galleryImages').add(legacy)
+  await addAlternate(scene, legacy.id)
+  const backup = await p.readBookArchive(bookId)
+  assert.equal(backup.galleryImages[0].entryId, undefined)
+  assert.equal(backup.galleryImages[0].illustrationId, undefined)
+  assert.equal((await db.table('galleryImages').get(legacy.id)).entryId, legacy.entryId)
+
+  // Simulate an existing backup from before the editor stopped copying the IDs.
+  const file = encodeBookArchive({ ...backup, galleryImages: [legacy] })
+  const decoded = await decodeBookArchive(file)
+  assert.equal(decoded.galleryImages[0].entryId, undefined)
+  assert.equal(decoded.galleryImages[0].illustrationId, undefined)
+  const copy = copyBookArchive(decoded)
+  t.after(() => p.deleteEntityTree(copy.bookId))
+  await p.writeBookArchive(copy.data)
+  const [restored] = await p.listEntitiesByBook(copy.bookId, 'scene')
+  const [{ block }] = documentBlocks(sceneDrafts(restored)[1].content)
+  assert.notEqual(block.assetId, legacy.id)
+  const asset = await db.table('galleryImages').get(block.assetId)
+  assert.equal(asset.bookId, copy.bookId)
+  assert.deepEqual(Buffer.from(await asset.image.arrayBuffer()), png)
+  await decodeBookArchive(encodeBookArchive(await p.readBookArchive(copy.bookId)))
+  await assert.rejects(decodeBookArchive(encodeBookArchive({
+    ...backup, galleryImages: [{ ...legacy, id: 'unrelated-record' }],
+  })), /invalid/)
+})
+
+test('import rejects a dangling alternate image even when an existing book owns that exact asset', async t => {
+  const { importBookArchiveBlob } = await import('../src/data/book-import.ts')
+  const { book: { id: bookId }, scene } = await book(t)
+  const assetId = await unkeptImage(bookId)
+  await addAlternate(scene, assetId)
+  const backup = await p.readBookArchive(bookId)
+  const damaged = encodeBookArchive({ ...backup, galleryImages: [] })
+  const before = await db.table('entities').count()
+  await assert.rejects(importBookArchiveBlob(damaged), /unavailable media/)
+  assert.equal(await db.table('entities').count(), before)
+  assert.equal((await db.table('galleryImages').get(assetId)).bookId, bookId)
+  assert.equal(sceneDrafts(await p.getEntity(scene.id))[1].name, 'Evening')
+})
