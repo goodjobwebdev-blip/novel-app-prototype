@@ -460,6 +460,9 @@ export default function Workspace() {
       documentBaselineRef.current = active
       setActiveDocument(active)
       const byId = new Map(updated.map(item => [item.id, item]))
+      // CodeMirror normalizes imported CRLF in the active document. Outline
+      // positions must follow that live version while the save baseline stays raw.
+      byId.set(active.id, { ...active, content: storyRef.current })
       setOutlineEntities(items => items.map(item => byId.get(item.id) ?? item))
     },
   })
