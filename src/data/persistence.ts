@@ -1311,6 +1311,26 @@ export async function createCodexEntry(bookId: string, title = 'Untitled Entry',
   })
 }
 
+async function storedSourceSummary(db: Dexie, source: ArcEntity): Promise<SummaryEntity | undefined> {
+  const entities = db.table('entities')
+  let row = await entities.get(summaryId(source.id)) as SummaryEntity | undefined
+  if (source.type === 'codexEntry') {
+    // A connected Book preserves a detached World summary's portable ID.
+    // Follow the indexed source link without renaming it or losing its history.
+    const linked = await entities.where('parentId').equals(source.id)
+      .filter(item => item.type === 'summary').limit(2).toArray() as SummaryEntity[]
+    if (linked.length > 1 || (row && linked.length && linked[0].id !== row.id)) {
+      throw new Error('This article has conflicting summaries. Both versions were preserved.')
+    }
+    row ??= linked[0]
+  }
+  if (row && (row.type !== 'summary' || row.bookId !== source.bookId || row.worldId !== source.worldId
+    || row.parentId !== source.id || row.sourceEntityId !== source.id || row.sourceType !== source.type)) {
+    throw new Error('The summary identity belongs to a different document. Nothing was changed.')
+  }
+  return row
+}
+
 export async function getOrCreateSummary(source: StructuralEntity | CodexEntryEntity): Promise<SummaryEntity> {
   const db = await database()
   return db.transaction('rw', db.table('entities'), async () => {
@@ -1318,8 +1338,8 @@ export async function getOrCreateSummary(source: StructuralEntity | CodexEntryEn
     if (!current || !['act', 'chapter', 'scene', 'codexEntry'].includes(current.type)) throw new Error('The summary source no longer exists.')
     source = current
     const id = summaryId(source.id)
-    const existing = await db.table('entities').get(id) as SummaryEntity | undefined
-    if (existing?.type === 'summary') return existing
+    const existing = await storedSourceSummary(db, source)
+    if (existing) return existing
     const now = Date.now()
     const summary: SummaryEntity = {
       id,
@@ -1334,7 +1354,7 @@ export async function getOrCreateSummary(source: StructuralEntity | CodexEntryEn
       createdAt: now,
       updatedAt: now,
     }
-    await db.table('entities').put(summary)
+    await db.table('entities').add(summary)
     return summary
   })
 }
@@ -1473,7 +1493,7 @@ export async function renameEntity(id: string, title: string): Promise<ArcEntity
     if (!entity) throw new Error(`Cannot rename missing entity ${id}`)
     const structural = ['act', 'chapter', 'scene'].includes(entity.type)
     const summary = structural || entity.type === 'codexEntry'
-      ? await db.table('entities').get(summaryId(entity.id)) as SummaryEntity | undefined
+      ? await storedSourceSummary(db, entity)
       : undefined
     const now = structural
       ? Math.max(Date.now(), entity.updatedAt + 1, (summary?.summarizedSourceRevision ?? 0) + 1)
