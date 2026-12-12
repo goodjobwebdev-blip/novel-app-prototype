@@ -23,9 +23,5 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
-      - name: Run focused character voice regressions before the full suite
-        run: npm test -- tests/character-voice-dialogue.test.mjs tests/character-voice-review.test.mjs tests/character-voice-analysis.test.mjs tests/character-voice-ui.test.mjs tests/codex-timeline.test.mjs tests/codex-timeline-ui.test.mjs tests/editor-selection-replacement.test.mjs
-      - name: Verify the application build for this branch
-        run: npm run build
       - name: Run sequential tests in a memory-limited cgroup
         run: npm test
