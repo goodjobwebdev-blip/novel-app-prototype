@@ -1,0 +1,143 @@
+/* Scene-only layout. Keep Chat and Codex on their original composer grid. */
+.workspace-composer.scene-arc {
+  bottom: var(--arc-keyboard, 0px);
+  grid-template-columns: minmax(0, 1fr);
+}
+.workspace-screen:has(.scene-arc) .story-editor {
+  padding-bottom: calc(var(--composer-height, 160px) + var(--arc-keyboard, 0px) + 48px);
+}
+.scene-arc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: min(100%, 760px);
+  margin: 0 auto;
+  align-items: center;
+  gap: var(--control-gap);
+}
+.scene-arc-grid .arc-prompt-field { grid-column: 1 / -1; }
+.scene-arc .arc-prompt-field .expandable-text-input textarea {
+  min-height: max(56px, 2lh + 10px);
+  max-height: min(6lh + 10px, var(--arc-viewport, 100dvh) * .38);
+  padding-block: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  overflow-y: auto;
+}
+.scene-arc-tools, .scene-arc .generate-control-shell, .scene-arc .generation-actions {
+  display: flex;
+  gap: var(--control-gap);
+  align-items: center;
+  min-width: 0;
+}
+.scene-arc-grid > .generate-control-shell { grid-column: 2; }
+.scene-arc-grid > :is(.generation-running, .collapsed-dictation-mode) { grid-column: 1 / -1; }
+.scene-arc .generation-actions .generation-more { display: grid; background: transparent; border-color: transparent; }
+.scene-arc .generation-actions .generation-more svg { width: 17px; height: 17px; }
+.scene-arc .generation-action-popover { max-height: calc(var(--arc-viewport, 100dvh) - 90px); overflow-y: auto; overscroll-behavior: contain; }
+.scene-arc .generation-action-list { flex-shrink: 0; }
+.scene-arc-tools .arc-button { flex: none; }
+.scene-arc-toggle, .scene-arc-preview { touch-action: pan-x; user-select: none; -webkit-touch-callout: none; }
+.scene-arc-toggle[aria-expanded="true"] { color: var(--accent-bright); }
+.scene-arc-preview {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  text-align: left;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+.scene-arc .autocomplete-request-status, .workspace-composer.scene-arc .autocomplete-action {
+  position: fixed;
+  bottom: calc(var(--composer-height, 76px) + var(--arc-keyboard, 0px) + 8px);
+  right: max(14px, env(safe-area-inset-right));
+}
+.scene-arc .autocomplete-request-status {
+  background: var(--surface);
+  padding: var(--space-1) var(--space-2);
+  font-size: 12px;
+  color: var(--soft);
+  border-radius: var(--radius);
+}
+@media (max-width: 347px) {
+  .scene-arc-tools .scene-arc-presets { width: var(--icon-button-size); padding: 0; }
+  .scene-arc-presets > span:last-child { display: none; }
+  .scene-arc-grid, .scene-arc-tools, .scene-arc .generation-actions, .scene-arc .generate-control-shell { gap: var(--space-1); }
+}
+
+dialog.arc-preset-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+}
+.arc-preset-backdrop[open] { display: grid; align-items: end; justify-items: center; grid-template-rows: minmax(0, 1fr); }
+.arc-preset-backdrop::backdrop { background: rgb(0 0 0 / 55%); }
+.arc-preset-sheet {
+  display: grid;
+  gap: var(--field-stack-gap);
+  width: min(100%, 540px);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 92%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--overlay-radius) var(--overlay-radius) 0 0;
+  padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+}
+.arc-preset-sheet header, .arc-preset-sheet footer, .arc-preset-sheet [role="group"], .arc-preset-sheet li {
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+  min-width: 0;
+}
+.arc-preset-sheet h2 { font-size: 18px; margin: 0 auto 0 0; overflow-wrap: anywhere; outline: none; }
+.arc-preset-sheet h3 { font-size: 12px; margin: 0 0 var(--space-2); color: var(--soft); }
+.arc-preset-sheet p { font-size: 14px; line-height: 1.5; color: var(--soft); margin: var(--space-2) 0; overflow-wrap: anywhere; }
+.arc-preset-sheet [role="alert"] { color: var(--danger); }
+.arc-preset-sheet [aria-pressed="true"], .arc-preset-preview.selected {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+  background: color-mix(in srgb, var(--surface) 92%, var(--accent));
+}
+.arc-preset-sheet [aria-pressed="true"] { color: var(--accent); }
+.arc-preset-sheet ul { margin: 0; padding: 0; list-style: none; max-height: 40dvh; overflow-y: auto; }
+.arc-preset-sheet li { border-bottom: 1px solid var(--line); }
+.arc-preset-pick {
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  border: none;
+  padding: var(--space-3) 0;
+  cursor: pointer;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.arc-preset-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.arc-preset-pick strong, .arc-preset-pick span { display: block; overflow: hidden; overflow-wrap: anywhere; }
+.arc-preset-pick strong { font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.arc-preset-pick svg { width: 15px; height: 15px; margin-right: 7px; color: var(--accent); vertical-align: middle; }
+.arc-preset-pick span { margin-top: 4px; color: var(--soft); font-size: 13px; line-height: 1.45; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.arc-preset-sheet form, .arc-preset-options { display: grid; gap: var(--field-stack-gap); grid-template-columns: minmax(0,1fr); }
+.arc-preset-options button { justify-content: flex-start; }
+.arc-preset-sheet textarea.arc-input { padding: var(--space-2); resize: vertical; line-height: 1.5; }
+.arc-preset-sheet .arc-input { font-size: 16px; }
+.arc-preset-preview { padding: var(--space-3); background: var(--canvas); border: 1px solid var(--line); border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22dvh; overflow: auto; font-size: 15px; line-height: 1.5; }
+.arc-preset-sheet footer { flex-wrap: wrap; }
+.arc-preset-sheet footer:has(> button + button) { justify-content: flex-end; }
+.arc-preset-sheet footer > span { margin-right: auto; color: var(--soft); font-size: 12px; }

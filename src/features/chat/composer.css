@@ -107,7 +107,7 @@ body:has([role="dialog"]) .selection-tools { display: none; }
 .workspace-composer .composer-status-body button { border-radius: var(--radius); }
 .workspace-composer .arc-prompt-field { padding-bottom: 0; }
 .workspace-composer [hidden] { display: none; }
-.workspace-composer.is-collapsed { left: auto; right: max(12px,env(safe-area-inset-right)); bottom: max(12px,env(safe-area-inset-bottom)); width: auto; padding: 7px; display: flex; align-items: center; gap: 7px; pointer-events: auto; }
+.workspace-composer.is-collapsed:not(.scene-arc) { left: auto; right: max(12px,env(safe-area-inset-right)); bottom: max(12px,env(safe-area-inset-bottom)); width: auto; padding: 7px; display: flex; align-items: center; gap: 7px; pointer-events: auto; }
 .workspace-composer.is-collapsed > .chat-compose-row { width: auto; margin: 0; display: flex; justify-content: flex-end; }
 .workspace-composer.is-collapsed .generate-control-shell { pointer-events: auto; }
 .workspace-composer .generate-control-shell:not(.mode) { height: 56px; min-height: 56px; }

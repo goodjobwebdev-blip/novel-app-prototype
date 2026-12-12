@@ -1,3 +1,4 @@
+import { arcPresets } from '../features/writing/arc-presets.ts'
 import { ChangeSet } from '@codemirror/state'
 import { validateAuthorPlanning, type AuthorPlanning } from '../features/author-planning/author-planning'
 import { BUILTIN_LORE_TYPES, storedLoreTypes } from '../features/codex/lore-types.ts'
@@ -215,6 +216,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   const books = entities.filter((entity) => entity.type === 'book')
   valid(books.length === 1 && typeof books[0].title === 'string')
   const book = books[0]
+  arcPresets(book.arcPresets)
   valid(!book.parentId && !book.bookId && !book.worldId)
   valid(entities.every(entity => !entity.worldId))
   for (const entity of entities) {

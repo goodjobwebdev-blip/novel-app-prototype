@@ -1,7 +1,7 @@
 /* Keep the composer's measured height, the editor and the scene header in place. */
 @media (max-width: 759px) and (prefers-reduced-motion: no-preference) {
   .workspace-screen > .floating-controls > *,
-  .workspace-screen .workspace-composer :is(.workspace-composer-header, .arc-prompt-field, .generate-control-shell, .generation-more, .collapsed-dictation-button, .autocomplete-action),
+  .workspace-screen .workspace-composer :is(.workspace-composer-header, .scene-arc-tools, .arc-prompt-field, .generate-control-shell, .generation-more, .collapsed-dictation-button, .autocomplete-action),
   .workspace-screen .story-editor :is(.document-path, .codex-entry-title, .scene-writing-settings, .editor-block button),
   .workspace-screen > .stt-status {
     transition: opacity 200ms ease, visibility 200ms;

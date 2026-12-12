@@ -155,16 +155,16 @@ async function suggest(ui) {
 for (const outcome of ['complete', 'aborted', 'failed']) {
   test(`drawer adds request status only while auto completing and clears it when ${outcome}`, async t => {
     const ui = await mount(t)
-    const status = () => ui.host.querySelector('.workspace-composer summary [role="status"]')
-    const activity = () => status()?.querySelector('.autocomplete-request-status')
-    assert.equal(status().textContent, 'Ready to generate')
+    const activity = () => ui.composer.querySelector('.autocomplete-request-status[role="status"]')
+    const generate = () => ui.composer.querySelector('button[aria-label="Generate"]')
+    assert.ok(generate(), 'Generate is available while idle')
     assert.ok(activity() === null, 'Idle drawer has no autocomplete activity')
     const directive = outcome === 'aborted' ? '[DELAY_MS:5000]' : '[DELAY_MS:150]'
     await type(ui, ` ${directive}${outcome === 'failed' ? ' [STREAM_FAIL]' : ''} Typed.`)
     assert.ok(activity() === null, 'Debounce does not show request activity')
     await waitFor(() => activity(), 'Drawer shows active autocomplete request')
-    assert.equal(activity().textContent, ' / Auto completing…')
-    assert.equal(status().textContent, 'Ready to generate / Auto completing…', 'Main status is preserved')
+    assert.equal(activity().textContent, 'Auto completing…')
+    assert.ok(generate(), 'Autocomplete keeps Generate available')
     noSuggestion(ui)
     if (outcome === 'aborted') {
       const event = new dom.window.KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true })
@@ -173,7 +173,7 @@ for (const outcome of ['complete', 'aborted', 'failed']) {
     }
     await waitFor(() => fake.getFakeProviderTrace().length === 1 && activity() === null, 'Request settles and drawer activity clears')
     assert.equal(fake.getFakeProviderTrace()[0].outcome, outcome)
-    assert.equal(status().textContent, 'Ready to generate')
+    assert.ok(generate(), 'Generate remains available')
     if (outcome === 'complete') {
       assert.ok(ui.ghost?.textContent, 'Completed request leaves a visible suggestion')
       assert.equal(ui.ghost.textContent, fake.getFakeProviderTrace()[0].emittedContent)
