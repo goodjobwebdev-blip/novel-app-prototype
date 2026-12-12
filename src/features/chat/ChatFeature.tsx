@@ -2143,10 +2143,11 @@ function ChatSidebarRow({ chat, selected, onOpen, onRename, onDelete }: { chat: 
 
 export type ChatSidebarSearch = { bookId: string; query: string; tab: 'chats' | 'messages' }
 
-export function ChatSidebar({ initialSearch, onSearchChange, onOpenMessage, ownerKind = 'book', bookId, activeChatId, onOpen, onBeforeCreate, currentSceneId, caret }: {
+export function ChatSidebar({ initialSearch, onSearchChange, onOpenMessage, onDeleted, ownerKind = 'book', bookId, activeChatId, onOpen, onBeforeCreate, currentSceneId, caret }: {
   initialSearch?: ChatSidebarSearch
   onSearchChange?: (search: ChatSidebarSearch) => void
   onOpenMessage?: (target: ChatSearchTarget) => void
+  onDeleted?: (chatId: string) => void
   ownerKind?: 'world' | 'book'; bookId: string; activeChatId: string; onOpen: (chatId: string, contextSourceTitle?: string) => void; onBeforeCreate?: () => Promise<boolean>; currentSceneId?: string; caret?: number }) {
   const [characterSetup, setCharacterSetup] = useState(false)
   const [items, setItems] = useState<ChatEntity[]>([])
@@ -2237,8 +2238,8 @@ export function ChatSidebar({ initialSearch, onSearchChange, onOpenMessage, owne
     const sourceBookId = chat.bookId
     if (sourceBookId !== bookIdRef.current || !window.confirm(`Delete “${chat.title}” and its messages?`)) return
     await deleteChat(chat.id)
+    if (bookIdRef.current === sourceBookId) onDeleted?.(chat.id)
     await reload(sourceBookId)
-    if (bookIdRef.current === sourceBookId && activeChatIdRef.current === chat.id) onOpen('')
   }
 
   return <section className="chat-sidebar"><PanelHeader eyebrow="Conversations" title="Chats" actions={<><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => { void add() }}>New</Button>{ownerKind === 'book' && <Button size="small" variant="secondary" leadingIcon={<MessageCircle />} aria-label="New character chat" onClick={() => setCharacterSetup(true)}>Character</Button>}</>} />

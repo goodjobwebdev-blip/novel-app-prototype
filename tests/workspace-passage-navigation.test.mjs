@@ -78,6 +78,35 @@ async function openWorkspaceChat(t, book, conversation) {
   return { host, button }
 }
 
+test('deleting the selected conversation retires its messages and composer without closing other chats', async t => {
+  await p.ensurePrototypeSeed('demo')
+  const { book } = await p.createBook(initialAiSettings, 'Deleting conversations')
+  const selected = await chat.createChat(book.id, 'Current conversation')
+  const other = await chat.createChat(book.id, 'Another conversation')
+  await chat.createChatMessage(selected, 'assistant', 'An answer to remove.')
+  const { host, button } = await openWorkspaceChat(t, book, selected)
+  const composer = () => host.querySelector('textarea[aria-label="Chat message"]')
+  const key = drafts.draftKey(book.id, selected.id)
+  await typeValue(await waitFor(composer, 'Chat opens'), 'An unsent question')
+  await click(host.querySelector('[aria-label="Open book workspace"]'))
+  await click(button('chat', '.book-panel nav button'))
+  t.mock.method(window, 'confirm', () => true)
+  async function remove(conversation) {
+    const actions = () => host.querySelector(`.chat-sidebar-list [aria-label="Actions for ${conversation.title}"]`)
+    await click(await waitFor(actions, 'Chat actions are available'))
+    await click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === 'Delete'))
+    await waitFor(() => !actions(), 'Deleted chat disappears from the list')
+    assert.ok(!await chat.getChat(conversation.id))
+  }
+  await remove(other)
+  assert.equal(composer()?.value, 'An unsent question')
+  assert.equal(drafts.readDraft(key)?.text, 'An unsent question')
+  await remove(selected)
+  await waitFor(() => host.querySelector('.chat-empty')?.textContent.includes('No chat selected'), 'The deleted chat closes')
+  assert.ok(!composer() && !host.querySelector('.chat-answer-group'))
+  assert.ok(!drafts.readDraft(key))
+})
+
 test('saved Chat citations keep ambiguous sources in Chat and open a relocated quote in the real scene editor', async t => {
   await p.ensurePrototypeSeed('demo')
   const { book, chapter } = await p.createBook(initialAiSettings, 'Citation navigation')
