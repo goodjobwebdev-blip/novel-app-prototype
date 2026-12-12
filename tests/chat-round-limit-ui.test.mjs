@@ -233,6 +233,9 @@ test('preflight failure keeps the original untrimmed draft and saves no message'
 
 test('sending does not discard newer edits during preflight or leak them to later model rounds', async t => {
   const f = await fixture(2)
+  const { draftKey, readDraft, setDraftPassage } = await moduleAt('features/chat/chat-drafts')
+  const key = draftKey(f.book.id, f.chat.id)
+  setDraftPassage(key, { bookId: f.book.id, sceneId: 'original', text: 'Once in the snow.', wordCount: 4 })
   const preflight = Promise.withResolvers()
   const stream = Promise.withResolvers()
   api.configure('reads', async count => {
@@ -251,6 +254,8 @@ test('sending does not discard newer edits during preflight or leak them to late
   await act(async () => { preflight.resolve(true) })
   await settle(() => api.calls.length === 1)
   assert.equal(composer().value, 'Newer draft')
+  assert.equal(readDraft(key).discussion, undefined)
+  assert.match(JSON.stringify(api.calls[0].messages), /Once in the snow/)
   assert.ok(!composer().disabled && !composer().readOnly, 'the next draft remains editable while streaming')
   await typeDraft('Next unsent question')
   await act(async () => { stream.resolve() })
@@ -259,6 +264,9 @@ test('sending does not discard newer edits during preflight or leak them to late
   assert.doesNotMatch(JSON.stringify(api.calls), /Newer draft|Next unsent question/)
   const messages = await chatService.listChatMessages(f.book.id, f.chat.id)
   assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.content), ['Please help'])
+  await click('Send')
+  await settle(() => api.calls.length === 3 && button('Send'))
+  assert.doesNotMatch(JSON.stringify(api.calls[2].messages), /Once in the snow/)
 })
 
 test('a chat reopened during regeneration receives the newly committed branch', async t => {
