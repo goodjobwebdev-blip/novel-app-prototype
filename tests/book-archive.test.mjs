@@ -181,3 +181,39 @@ test('Book backup after persisted workspace navigation roundtrips without export
   await decodeBookArchive(encodeBookArchive(copied.data))
   assert.equal((await p.getOwnerWorkspaceState(book.id)).lastOpenedCodexEntryId, entry.id)
 })
+
+test('Ask Chat preserves the exact visible selection through World snapshots and Book imports without relocating edited passages', async () => {
+  const { captureDiscussionPassage, locateDiscussionPassage } = await import('../src/features/chat/discussion-passage.ts')
+  const { portableWorldBookSnapshot } = await import('../src/data/book-archive.ts')
+  const book = { id: 'book', type: 'book', worldId: 'world', title: 'Source' }
+  const shared = { id: 'lore', bookId: 'world', worldId: 'world', parentId: 'world', type: 'codexEntry', title: 'Bird', category: 'Character', content: '' }
+  const chapter = { id: 'chapter', type: 'chapter', title: 'Start', bookId: book.id, parentId: book.id }
+  const hidden = '<!--arc:block {"id":"b","type":"beat","text":"Never quote this"}-->'
+  const quote = 'A ' + hidden + articleLink(shared.id, 'bird') + ' landed.'
+  const document = [articleLink(shared.id, 'Opening'), quote.replace('"b"', '"a"'), quote].join('\n\n')
+  const scene = { id: 'scene', type: 'scene', title: 'Flight', content: document.replaceAll('\n', '\r\n'), bookId: book.id, parentId: chapter.id }
+  const chat = { id: 'chat', type: 'chat', title: 'Chat', bookId: book.id, parentId: book.id }
+  const origin = { bookId: book.id, sceneId: scene.id, chapterTitle: chapter.title, sceneTitle: scene.title, scrollTop: 4 }
+  const discussion = captureDiscussionPassage(origin, { document, from: document.lastIndexOf(quote), to: document.length })
+  const message = { id: 'user', type: 'chatMessage', bookId: book.id, parentId: chat.id, role: 'user', content: 'Why?', discussion }
+  const stale = { ...message, id: 'old', content: 'Earlier', discussion: { ...discussion, from: 0, to: quote.length } }
+  const entities = [book, shared, chapter, scene, chat, message, stale].map(row => ({ ...row, createdAt: 1, updatedAt: 1 }))
+  const snapshot = portableWorldBookSnapshot({ entities, snapshots: [], dependencies: [], illustrations: [] }, book.id)
+  const imported = copyBookArchive(await decodeBookArchive(encodeBookArchive(snapshot))).data
+  for (const data of [snapshot, imported]) {
+    const target = data.entities.find(row => row.type === 'scene')
+    const entry = data.entities.find(row => row.type === 'codexEntry')
+    const selected = data.entities.find(row => row.content === 'Why?').discussion
+    const edited = data.entities.find(row => row.content === 'Earlier').discussion
+    const normalized = target.content.replaceAll('\r\n', '\n')
+    assert.equal(selected.bookId, target.bookId)
+    assert.equal(selected.sceneId, target.id)
+    assert.equal(selected.text, 'A ' + articleLink(entry.id, 'bird') + ' landed.')
+    const ranges = locateDiscussionPassage(target.content, selected)
+    assert.equal(ranges.length, 2)
+    assert.equal(ranges[0].from, normalized.lastIndexOf('A '))
+    assert.equal(ranges[1].to, normalized.length)
+    assert.equal(locateDiscussionPassage(target.content, edited).length, 0)
+    assert.equal(edited.text, discussion.text)
+  }
+})
