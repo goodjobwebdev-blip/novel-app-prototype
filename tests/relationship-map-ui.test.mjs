@@ -205,3 +205,30 @@ test('a World has its own viewport and can open a shared relationship without a 
   await click('Close relationship map')
   assert.ok(localStorage.getItem('arc-relationship-map-world-' + world.id))
 })
+
+test('empty map routes back to the Codex without a dangling editor', async t => {
+  const { book } = await p.createBook(initialAiSettings)
+  await mount(t, book, [], null, [])
+  assert.match(map().textContent, /Start with a Codex entry/)
+  assert.ok(!control('Connect'))
+  await click('Back to Codex')
+  assert.ok(!map())
+})
+
+test('list pages keep isolated entries reachable without mounting the entire graph', async t => {
+  const { book } = await p.createBook(initialAiSettings)
+  const entries = Array.from({ length: 85 }, (_, i) => ({
+    id: 'list-' + i, bookId: book.id, title: 'Person ' + i, type: 'codexEntry',
+    category: 'Character', content: '', createdAt: i, updatedAt: i,
+  }))
+  const opened = await mount(t, book, entries, entries[0].id, [])
+  await click('List')
+  await click('Show all')
+  assert.equal(map().querySelectorAll('li').length, 40)
+  await click('Next')
+  await click('Next')
+  assert.equal(map().querySelectorAll('li').length, 5)
+  await click(find('.map-entry-link'))
+  await click('Open Codex article')
+  assert.deepEqual(opened, ['list-80'])
+})
