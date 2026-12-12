@@ -1896,7 +1896,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           onBlur={event => rememberDraftPosition(key, event.currentTarget)}
           onScroll={event => rememberDraftPosition(key, event.currentTarget)}
           readOnly={sttState.target === 'chat' && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)} onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !generating) {
+          if (event.key === 'Enter' && !event.currentTarget.readOnly && !event.shiftKey && !event.nativeEvent.isComposing && !generating) {
             event.preventDefault()
             void send()
           }

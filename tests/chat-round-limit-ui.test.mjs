@@ -941,6 +941,17 @@ test('the chat drawer shares the Story toolbar and opens quick actions, fullscre
   const page = document.querySelector('main')
   assert.equal(page.style.getPropertyValue('--arc-keyboard'), `${window.innerHeight - visualViewport.height}px`)
   await typeDraft('Before the storm')
+  // While dictation is pending, hardware Enter can still reach a read-only
+  // textarea. Exercise the keyboard path without starting a microphone.
+  const field = composer()
+  const enter = new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  field.readOnly = true
+  try {
+    await act(async () => { field.dispatchEvent(enter) })
+    assert.equal(enter.defaultPrevented, false, 'read-only input did not invoke the Send handler')
+    assert.equal(api.calls.length, 0)
+    assert.equal((await chatService.listChatMessages(f.book.id, f.chat.id)).length, 0)
+  } finally { field.readOnly = false }
   await click('Dictate message')
   await settle(() => toasts.some(text => /Speech settings/.test(text)))
   assert.equal(composer().value, 'Before the storm', 'unconfigured dictation keeps the draft intact')
