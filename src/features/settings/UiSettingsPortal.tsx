@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy, Palette, Plus, Search, Trash2 } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import {
@@ -23,7 +23,9 @@ import {
 import Button, { IconButton } from '../../shared/ui/Button'
 import Checkbox from '../../shared/ui/Checkbox'
 import Input from '../../shared/ui/Input'
+import SegmentedControl from '../../shared/ui/SegmentedControl'
 import Select from '../../shared/ui/Select'
+import { TextRevealPreview } from '../../shared/ui/TextRevealPreview'
 import ThemeChoice from '../../shared/ui/ThemeChoice'
 import Toast from '../../shared/ui/Toast'
 import { contrastWarnings } from './appearance-utils'
@@ -175,13 +177,41 @@ function FocusModeFields({ value, onChange }: { value: FocusModeSettings; onChan
   </section>
 }
 
-const appearanceSections = [['theme', 'Theme'], ['typography', 'Typography'], ['editor', 'Editor']] as const
+function TextRevealFields({ value, onChange, error }: { value: string; onChange: (delay: string) => void; error?: string }) {
+  return <section className="ui-reveal-settings">
+    <h3>Text reveal speed</h3>
+    <SegmentedControl label="Text reveal speed" value={value} onChange={onChange} options={[
+      { value: '120', label: 'Slow' },
+      { value: '40', label: 'Normal' },
+      { value: '10', label: 'Fast' },
+    ]} />
+    <Input label="Custom reveal speed" description={error ? undefined : 'Milliseconds per word, 1–2000.'} error={error} type="number" min="1" max="2000" value={value} onChange={event => onChange(event.target.value)} />
+    <TextRevealPreview delay={Number(value)} />
+  </section>
+}
 
-export function UiSettingsPanel({ value, onChange }: { value?: UiSettings; onChange?: (settings: UiSettings) => void } = {}) {
+const appearanceSections = [['theme', 'Theme'], ['typography', 'Typography'], ['editor', 'Editor']] as const
+export type AppearanceSection = typeof appearanceSections[number][0]
+type UiSettingsPanelProps = {
+  value?: UiSettings
+  onChange?: (settings: UiSettings) => void
+  profile?: {
+    header: ReactNode
+    section: AppearanceSection
+    onSectionChange: (section: AppearanceSection) => void
+    revealSpeed: string
+    revealSpeedError?: string
+    onRevealSpeedChange: (delay: string) => void
+  }
+}
+
+export function UiSettingsPanel({ value, onChange, profile }: UiSettingsPanelProps = {}) {
   const controlled = value !== undefined && onChange !== undefined
   const [localSettings, setSettings] = useState<UiSettings>(() => pendingSettings ?? loadUiSettings())
   const settings = controlled ? value : localSettings
-  const [section, setSection] = useState<'theme' | 'typography' | 'editor'>('theme')
+  const [localSection, setLocalSection] = useState<AppearanceSection>('theme')
+  const section = profile?.section ?? localSection
+  const setSection = profile?.onSectionChange ?? setLocalSection
   const [saveError, setSaveError] = useState(Boolean(pendingSettings))
   const [draft, setDraft] = useState<CustomUiTheme | null>(controlled ? null : pendingTheme)
   const [deleted, setDeleted] = useState<{ theme: CustomUiTheme; wasActive: boolean } | null>(null)
@@ -259,32 +289,48 @@ export function UiSettingsPanel({ value, onChange }: { value?: UiSettings; onCha
   }
 
   return <section className="ui-settings-panel" aria-labelledby="page-title">
-    <header className="page-heading"><div><p>{controlled ? 'UI profile draft' : 'Global UI'}</p><h1 id="page-title">Appearance</h1><span>{controlled ? 'Preview changes here, then Save profile to update linked books. Drafts do not change the application appearance.' : 'Applies to every book on this device.'}</span></div>{!controlled && <div className={`save-state ${saveError ? 'error' : 'saved'}`} role="status" aria-live="polite"><i />{saveError ? 'Not saved' : 'Saved'}{saveError && <Button size="small" onClick={() => persist(pendingSettings ?? settings)}>Retry</Button>}</div>}</header>
-
-    {!controlled && saveError && <p className="ui-save-error" role="alert">Changes could not be saved on this device. They are kept here for retry; a reload will use the last saved appearance.</p>}
-    <div className="ui-appearance-tools"><span className="ui-scope-summary">{controlled ? 'Local preview · Save profile to apply' : `All books on this device · ${saveError ? 'Not saved' : 'Saved automatically'}`}</span><Button className="ui-safe-reset" onClick={resetTheme}>Reset to readable theme</Button></div>
-    <SettingsSectionTabs tabs={appearanceSections} active={section} onChange={setSection} idPrefix="appearance" label="Appearance sections" />
-    <section hidden={section !== 'editor'} role="tabpanel" id="appearance-panel-editor" aria-labelledby="appearance-tab-editor" className="settings-card ui-editor-settings"><h2>Editor</h2>
-      <Checkbox label="Highlight dialogue" description="Use the theme’s accent color for text inside quotation marks in story scenes." checked={settings.highlightDialogue === true} onChange={event => commit(current => ({ ...current, highlightDialogue: event.target.checked }))} />
-      <div className="ui-dialogue-preview" style={controlled ? { color: activeTheme.palette.text, background: activeTheme.palette.editor } : undefined} aria-label="Dialogue styling preview">She paused. “<span style={controlled && settings.highlightDialogue ? { color: activeTheme.palette.accent } : undefined} className={settings.highlightDialogue ? 'cm-dialogue' : undefined}>Tell me what happened.</span>” The room fell silent.</div>
-      <div className="ui-editor-toggles" role="group" aria-label="Scene beat settings"><Checkbox label="Show scene beats" checked={settings.sceneBeats !== false} onChange={(event) => commit((current) => ({ ...current, sceneBeats: event.target.checked }))} /><Checkbox label="Save ARC as a beat" description="Affects content: stores generation instructions as scene beats, not just their appearance." checked={settings.saveArcAsBeat !== false} onChange={(event) => commit((current) => ({ ...current, saveArcAsBeat: event.target.checked }))} /></div><p>Save nonempty drawer instructions above their generated prose. Visibility is independent; hiding beats keeps them in the book. Write private comments directly as <code>{'<!-- Your comment -->'}</code>; comments stay out of AI context and read aloud.</p>
-      <FocusModeFields value={settings.focusMode} onChange={focusMode => commit(current => ({ ...current, focusMode }))} />
-    </section>
-    <div hidden={section !== 'typography'} role="tabpanel" id="appearance-panel-typography" aria-labelledby="appearance-tab-typography">
-    <TypographySection onReset={() => commit(current => ({ ...current, editor: { ...defaultUiSettings.editor } }))} number="01" title="Main editor" description="Typography for Scenes, Notes, Codex entries, and summaries." value={settings.editor} onChange={(editor) => commit((current) => ({ ...current, editor }))} />
-    <TypographySection onReset={() => commit(current => ({ ...current, inputs: { ...defaultUiSettings.inputs } }))} number="02" title="Expandable inputs" description="Typography for scalable drawer and chat/context text inputs." value={settings.inputs} onChange={(inputs) => commit((current) => ({ ...current, inputs }))} />
-
-    </div><section hidden={section !== 'theme'} className="settings-card ui-themes-card" role="tabpanel" id="appearance-panel-theme" aria-labelledby="appearance-tab-theme">
-      <div className="card-heading"><div><span>03</span><h2>Themes</h2></div><p>Typography stays independent when the theme changes.</p></div>
-      <div className="ui-theme-group"><h3>Built in</h3><div className="ui-theme-grid">
-        {builtInThemes.map((theme) => <ThemeOption key={theme.id} name={theme.name} palette={theme.palette} active={settings.activeThemeId === theme.id} onSelect={() => selectTheme(theme.id)} onDuplicate={() => duplicate(theme.id)} />)}
-      </div></div>
-
-      <div className="ui-theme-group ui-custom-themes"><header><h3>Custom</h3><div className="ui-custom-theme-actions">{activeCustom && <Button size="small" variant="ghost" onClick={() => beginEdit(activeCustom)}>Edit active</Button>}<Button className="ui-create-theme" size="small" leadingIcon={<Plus />} onClick={() => duplicate(activeTheme.id)}>Create theme</Button></div></header>
-        {settings.customThemes.length ? <div className="ui-theme-grid">{settings.customThemes.map((theme) => <ThemeOption key={theme.id} name={theme.name} palette={theme.palette} active={settings.activeThemeId === theme.id} custom onSelect={() => selectTheme(theme.id)} onDuplicate={() => duplicate(theme.id)} onDelete={() => removeCustomTheme(theme)} />)}</div> : <p className="ui-custom-empty">Create a theme from the active palette, or copy any built-in theme to customize it.</p>}
+    {controlled ? <h1 className="ui-profile-title" id="page-title">Appearance</h1> : <header className="page-heading">
+      <div><p>Global UI</p><h1 id="page-title">Appearance</h1><span>Applies to every book on this device.</span></div>
+      <div className={`save-state ${saveError ? 'error' : 'saved'}`} role="status" aria-live="polite">
+        <i />{saveError ? 'Not saved' : 'Saved automatically'}
+        {saveError && <Button size="small" onClick={() => persist(pendingSettings ?? settings)}>Retry</Button>}
       </div>
-      {draft && <ThemeEditor key={draft.id} theme={draft} onChange={editDraft} onApply={applyDraft} onCancel={cancelThemeDraft} />}
-    </section>
+    </header>}
+    {!controlled && saveError && <p className="ui-save-error" role="alert">Changes could not be saved on this device. They are kept here for retry; a reload will use the last saved appearance.</p>}
+    <SettingsSectionTabs tabs={appearanceSections} active={section} onChange={setSection} idPrefix="appearance" label="Appearance sections" />
+    <div hidden={section !== 'editor'} role="tabpanel" id="appearance-panel-editor" aria-labelledby="appearance-tab-editor">
+      {section === 'editor' && profile?.header}
+      <section className="settings-card ui-editor-settings">
+        <div className="card-heading"><h2>Editor</h2></div>
+        <Checkbox label="Highlight dialogue" description="Use the theme’s accent color for text inside quotation marks in story scenes." checked={settings.highlightDialogue === true} onChange={event => commit(current => ({ ...current, highlightDialogue: event.target.checked }))} />
+        <div className="ui-dialogue-preview" style={controlled ? { color: activeTheme.palette.text, background: activeTheme.palette.editor } : undefined} aria-label="Dialogue styling preview">She paused. “<span style={controlled && settings.highlightDialogue ? { color: activeTheme.palette.accent } : undefined} className={settings.highlightDialogue ? 'cm-dialogue' : undefined}>Tell me what happened.</span>” The room fell silent.</div>
+        <div className="ui-editor-toggles" role="group" aria-label="Scene beat settings"><Checkbox label="Show scene beats" checked={settings.sceneBeats !== false} onChange={(event) => commit((current) => ({ ...current, sceneBeats: event.target.checked }))} /><Checkbox label="Save ARC as a beat" description="Affects content: stores generation instructions as scene beats, not just their appearance." checked={settings.saveArcAsBeat !== false} onChange={(event) => commit((current) => ({ ...current, saveArcAsBeat: event.target.checked }))} /></div><p>Save nonempty drawer instructions above their generated prose. Visibility is independent; hiding beats keeps them in the book. Write private comments directly as <code>{'<!-- Your comment -->'}</code>; comments stay out of AI context and read aloud.</p>
+        <FocusModeFields value={settings.focusMode} onChange={focusMode => commit(current => ({ ...current, focusMode }))} />
+        {profile && <TextRevealFields value={profile.revealSpeed} onChange={profile.onRevealSpeedChange} error={profile.revealSpeedError} />}
+      </section>
+    </div>
+    <div hidden={section !== 'typography'} role="tabpanel" id="appearance-panel-typography" aria-labelledby="appearance-tab-typography">
+      {section === 'typography' && profile?.header}
+      <TypographySection onReset={() => commit(current => ({ ...current, editor: { ...defaultUiSettings.editor } }))} number="01" title="Main editor" description="Typography for Scenes, Notes, Codex entries, and summaries." value={settings.editor} onChange={(editor) => commit((current) => ({ ...current, editor }))} />
+      <TypographySection onReset={() => commit(current => ({ ...current, inputs: { ...defaultUiSettings.inputs } }))} number="02" title="Expandable inputs" description="Typography for scalable drawer and chat/context text inputs." value={settings.inputs} onChange={(inputs) => commit((current) => ({ ...current, inputs }))} />
+    </div>
+    <div hidden={section !== 'theme'} role="tabpanel" id="appearance-panel-theme" aria-labelledby="appearance-tab-theme">
+      {section === 'theme' && profile?.header}
+      <section className="settings-card ui-themes-card">
+        <div className="card-heading ui-theme-heading">
+          <h2>Themes</h2>
+          <Button className="ui-safe-reset" onClick={resetTheme}>Reset to readable theme</Button>
+        </div>
+        <div className="ui-theme-group"><h3>Built in</h3><div className="ui-theme-grid">
+          {builtInThemes.map((theme) => <ThemeOption key={theme.id} name={theme.name} palette={theme.palette} active={settings.activeThemeId === theme.id} onSelect={() => selectTheme(theme.id)} onDuplicate={() => duplicate(theme.id)} />)}
+        </div></div>
+
+        <div className="ui-theme-group ui-custom-themes"><header><h3>Custom</h3><div className="ui-custom-theme-actions">{activeCustom && <Button size="small" variant="ghost" onClick={() => beginEdit(activeCustom)}>Edit active</Button>}<Button className="ui-create-theme" size="small" leadingIcon={<Plus />} onClick={() => duplicate(activeTheme.id)}>Create theme</Button></div></header>
+          {settings.customThemes.length ? <div className="ui-theme-grid">{settings.customThemes.map((theme) => <ThemeOption key={theme.id} name={theme.name} palette={theme.palette} active={settings.activeThemeId === theme.id} custom onSelect={() => selectTheme(theme.id)} onDuplicate={() => duplicate(theme.id)} onDelete={() => removeCustomTheme(theme)} />)}</div> : <p className="ui-custom-empty">Create a theme from the active palette, or copy any built-in theme to customize it.</p>}
+        </div>
+        {draft && <ThemeEditor key={draft.id} theme={draft} onChange={editDraft} onApply={applyDraft} onCancel={cancelThemeDraft} />}
+      </section>
+    </div>
     {deleted && <Toast fixed variant="success" title={`Deleted “${deleted.theme.name}”`} onDismiss={() => setDeleted(null)} action={{ label: 'Undo', onClick: () => { if (themeOriginalRef.current) { const original = themeOriginalRef.current; themeOriginalRef.current = { ...original, customThemes: [...original.customThemes.filter(theme => theme.id !== deleted.theme.id), deleted.theme], activeThemeId: deleted.wasActive ? deleted.theme.id : original.activeThemeId } } commit(current => ({ ...current, customThemes: [...current.customThemes.filter(theme => theme.id !== deleted.theme.id), deleted.theme], activeThemeId: deleted.wasActive ? deleted.theme.id : current.activeThemeId })); setDeleted(null) } }}>The custom theme was removed from this device.</Toast>}
   </section>
 }

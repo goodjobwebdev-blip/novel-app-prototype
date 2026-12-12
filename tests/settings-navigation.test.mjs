@@ -160,7 +160,10 @@ test('library/global settings use default UI; book settings, inline UI Edit and 
   assert.deepEqual(railLabels(), ['Profiles', 'Context'])
   await assertUi(bookUi)
   const legacyUi = localStorage.getItem(ui.UI_SETTINGS_STORAGE_KEY)
+  const sidebar = document.querySelector('.settings-sidebar')
+  sidebar.scrollTop = 500
   await openInlineProfile('UI', selections.ui, 'UI profile')
+  assert.equal(sidebar.scrollTop, 0, 'The appearance tabs start in view when opening UI from the bottom of Profiles')
   assert.deepEqual(railLabels(), ['AI', 'UI', 'Application', 'Sync'])
   await assertUi(defaultUi)
   assert.equal(field('UI profile').value, selections.ui, 'Edit opens the linked book profile, not the global default')

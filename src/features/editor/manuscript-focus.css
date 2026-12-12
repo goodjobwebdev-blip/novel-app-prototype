@@ -42,6 +42,15 @@
   border-radius: var(--radius);
   background: var(--canvas);
 }
+/* Use the hidden workspace button's column without moving it during the fade. */
+.workspace-screen[data-focus-mode] .floating-controls > button {
+  grid-area: 1 / -2;
+}
+.workspace-screen[data-focus-mode] .floating-controls > .save-state:not([inert]) {
+  grid-area: 1 / 2 / 2 / -1;
+  justify-self: end;
+  text-align: right;
+}
 .workspace-screen[data-focus-mode] .floating-controls > .save-state[role="alert"] {
   color: var(--danger);
 }

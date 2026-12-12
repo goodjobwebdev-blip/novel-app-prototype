@@ -584,6 +584,7 @@ test('controlled UI editor reports changes without autosaving or applying docume
   assert.ok(changed)
   assert.equal(localStorage.getItem(ui.UI_SETTINGS_STORAGE_KEY), savedBefore)
   assert.equal(document.documentElement.getAttribute('data-ui-theme'), themeBefore)
+  await click(button(mounted.host, 'Theme'))
   await click(button(mounted.host, 'Reset to readable theme'))
   assert.equal(document.documentElement.getAttribute('data-ui-theme'), themeBefore)
   assert.equal(localStorage.getItem(ui.UI_SETTINGS_STORAGE_KEY), savedBefore)
@@ -754,6 +755,7 @@ test('editing another provider connection never activates it or replaces profile
 
 test('UI to AI navigation is guarded and never renders a UI kind in the Models pane', async (t) => {
   const mounted = await mount(t, App, { initialProfileId: library().defaults.ui })
+  await click(button(mounted.host, 'Editor'))
   await change(field(mounted.host, 'Custom reveal speed'), '72')
   await click(button(mounted.host, 'AI'))
   assert.ok(mounted.host.querySelector('[role="alertdialog"]'))
@@ -764,6 +766,44 @@ test('UI to AI navigation is guarded and never renders a UI kind in the Models p
   assert.equal(mounted.host.querySelectorAll('#ai-panel-models').length, 1)
   assert.equal(mounted.host.querySelector('#ai-panel-models').getAttribute('aria-labelledby'), 'ai-tab-models')
   await mounted.close()
+})
+
+test('the UI profile header follows the active tab and reveal speed stays inside Editor', async t => {
+  const custom = profiles.createSettingsProfile('ui', 'Tabbed appearance')
+  const { host } = await mount(t, App, { initialProfileId: custom.id })
+  await waitForProfileUsage(host)
+  function checkSection(section) {
+    const active = host.querySelector('.ui-settings-panel [role="tabpanel"]:not([hidden])')
+    assert.equal(active?.id, `appearance-panel-${section}`)
+    assert.equal(host.querySelectorAll('.profile-library-controls').length, 1)
+    assert.equal(field(active, 'UI profile').value, custom.id)
+    assert.equal(Boolean(button(host, 'Reset to readable theme').closest('[hidden]')), section !== 'theme')
+    for (const control of [host.querySelector('[aria-label="Text reveal speed"]'), field(host, 'Custom reveal speed'), button(host, 'Preview speed')]) {
+      assert.equal(control?.closest('[role="tabpanel"]')?.id, 'appearance-panel-editor')
+      assert.equal(Boolean(control.closest('[hidden]')), section !== 'editor')
+    }
+  }
+  checkSection('theme')
+  await click(button(host, 'Editor'))
+  checkSection('editor')
+  await click(button(host, 'Fast'))
+  assert.equal(field(host, 'Custom reveal speed').value, '10')
+  await change(field(host, 'Custom reveal speed'), '87')
+  await click(button(host, 'Typography'))
+  checkSection('typography')
+  await click(button(host, 'Editor'))
+  assert.equal(field(host, 'Custom reveal speed').value, '87')
+  await click(button(host, 'Save profile'))
+  checkSection('editor')
+  assert.equal(profile(custom.id).settings.generationWordDelayMs, '87')
+  await change(field(host, 'Custom reveal speed'), '2001')
+  await click(button(host, 'Theme'))
+  await click(button(host, 'Save profile'))
+  checkSection('editor')
+  assert.equal(field(host, 'Custom reveal speed').getAttribute('aria-invalid'), 'true')
+  await click(button(host, 'Discard'))
+  checkSection('editor')
+  assert.equal(field(host, 'Custom reveal speed').value, '87')
 })
 
 test('focus mode is a UI profile draft with automatic-only delay and independent visibility choices', async t => {
