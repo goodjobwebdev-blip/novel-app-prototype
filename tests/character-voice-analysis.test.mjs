@@ -141,6 +141,139 @@ test('context cap rejects a single oversized target without truncation or genera
   assert.equal(requests.length, 0)
 })
 
+test('a speaker archived during a scene check cannot be sent in a later batch', async t => {
+  const text = Array.from({ length: 9 }, (_, i) => '“Words ' + i + '.”').join('\n')
+  const { capture, line, signal, john, ada } = await fixture(t, text)
+  const targets = Array.from({ length: 9 }, (_, i) => line('Words ' + i + '.', i === 8 ? ada : john))
+  await persistence.saveDocumentContent(ada.id, 'PRIVATE profile')
+  const requests = [], completed = []
+  const respond = provider(requests)
+  const stream = async (...args) => {
+    const response = await respond(...args)
+    if (requests.length === 1) await persistence.archiveCodexEntry(ada.id)
+    return response
+  }
+  await assert.rejects(analyzeVoice(capture, targets, signal, offset => completed.push(offset), stream), /speaker/)
+  assert.equal(requests.length, 1)
+  assert.doesNotMatch(JSON.stringify(requests), /PRIVATE/)
+  assert.equal(completed.length, 0)
+})
+
+test('hiding a World speaker drops an outstanding voice result even if the entry itself is unchanged', async t => {
+  const worlds = await import('../src/features/worlds/world-service.ts')
+  const { book, capture, line, signal } = await fixture(t, '“Hello.”')
+  const world = await worlds.createWorld('Harbor')
+  t.after(async () => {
+    for (const entry of await worlds.listWorldEntries(world.id)) await persistence.deleteEntityTree(entry.id)
+    await worlds.deleteWorld(world.id)
+  })
+  await worlds.setBookWorld(book.id, world.id)
+  const shared = await persistence.createCodexEntry(world.id, 'Mara')
+  const requests = [], completed = []
+  const respond = provider(requests)
+  const stream = async (...args) => {
+    const response = await respond(...args)
+    await worlds.setWorldEntryHidden(book.id, shared.id, true)
+    return response
+  }
+  await assert.rejects(analyzeVoice(capture, [line('Hello.', shared)], signal, offset => completed.push(offset), stream), /speaker/)
+  assert.equal(requests.length, 1)
+  assert.equal(completed.length, 0)
+})
+
+test('promotion of an identical draft invalidates an in-flight voice check and its retry', async t => {
+  const { changeSceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
+  const { capture, scene, line, signal } = await fixture(t, '“Hello.”')
+  const saved = await persistence.saveDocumentContent(scene.id, capture.snapshot.document)
+  capture.document = await changeSceneDrafts(saved, { type: 'create', name: 'North', fromId: 'original' })
+  const id = capture.document.sceneDrafts.alternatives[0].id
+  const requests = [], completed = []
+  const respond = provider(requests)
+  const stream = async (...args) => {
+    const response = await respond(...args)
+    await changeSceneDrafts(capture.document, { type: 'promote', id })
+    return response
+  }
+  const check = () => analyzeVoice(capture, [line('Hello.')], signal, offset => completed.push(offset), stream)
+  await assert.rejects(check(), /draft/)
+  await assert.rejects(check(), /draft/)
+  assert.equal(requests.length, 1)
+  assert.equal(completed.length, 0)
+  assert.equal((await persistence.getEntity(scene.id)).sceneDrafts.main.id, id)
+})
+
+test('reordering a checkpoint scene during analysis blocks the stale next request', async t => {
+  const text = Array.from({ length: 9 }, (_, i) => '“Words ' + i + '.”').join('\n')
+  const { capture, line, signal, john, ada, book, prior, scene } = await fixture(t, text)
+  const targets = Array.from({ length: 9 }, (_, i) => line('Words ' + i + '.', i === 8 ? ada : john))
+  await saveCodexCheckpoints(book.id, ada.id, [], [{
+    id: 'moved', label: 'Before', anchorBookId: book.id, sceneId: prior.id, content: 'SECRET', revision: 1,
+  }])
+  const requests = []
+  const respond = provider(requests)
+  const stream = async (...args) => {
+    const response = await respond(...args)
+    if (requests.length === 1) await persistence.moveStructuralEntity(scene.id, -1)
+    return response
+  }
+  await assert.rejects(analyzeVoice(capture, targets, signal, undefined, stream), /story position/)
+  assert.equal(requests.length, 1)
+  await analyzeVoice(capture, targets.slice(-1), signal, undefined, respond)
+  assert.equal(requests.length, 2)
+  assert.doesNotMatch(JSON.stringify(requests), /SECRET/)
+})
+
+test('an earlier volume becoming protected during a request invalidates pending checks', async t => {
+  const { metadataValues } = await import('../src/features/chat/chat-management-schema.ts')
+  const worlds = await import('../src/features/worlds/world-service.ts')
+  const { book, capture, line, signal } = await fixture(t, '“Hello.”')
+  const early = await persistence.createBook(ai.initialAiSettings, 'First crossing')
+  const series = await persistence.createSeries(t.name)
+  const world = await worlds.createWorld('Harbor')
+  t.after(async () => {
+    for (const entry of await worlds.listWorldEntries(world.id)) await persistence.deleteEntityTree(entry.id)
+    await worlds.deleteWorld(world.id)
+    await persistence.deleteEntityTree(early.book.id)
+    await persistence.deleteEntityTree(book.id)
+    await persistence.deleteEntityTree(series.id)
+  })
+  for (const [member, seriesOrder] of [[early.book, '2'], [book, '10']]) {
+    await persistence.updateBookMetadata(member.id, { ...metadataValues(member), seriesId: series.id, seriesOrder })
+    await worlds.setBookWorld(member.id, world.id)
+  }
+  const shared = await persistence.createCodexEntry(world.id, 'Mara')
+  const later = await persistence.createStructuralEntity('scene', early.book.id, early.chapter.id)
+  await saveCodexCheckpoints(early.book.id, shared.id, [], [{
+    id: 'voyage', label: 'Aboard', anchorBookId: early.book.id, sceneId: later.id, content: 'Aboard', revision: 1,
+  }])
+  const requests = [], completed = []
+  const respond = provider(requests)
+  const stream = async (...args) => {
+    const response = await respond(...args)
+    const settings = await persistence.getBookContextSettings(early.book.id)
+    settings.profiles.codex.loreAtCurrentScene = true
+    settings.lastOpenedSceneId = early.scene.id
+    await persistence.saveBookContextSettings(early.book.id, settings)
+    return response
+  }
+  await assert.rejects(analyzeVoice(capture, [line('Hello.', shared)], signal, offset => completed.push(offset), stream), /story position/)
+  assert.equal(requests[0].speakers[0].profile, 'Aboard')
+  assert.equal(completed.length, 0)
+})
+
+test('autosave without a timeline change keeps a valid voice result', async t => {
+  const { capture, line, signal, scene } = await fixture(t, '“Hello.”')
+  const requests = []
+  const respond = provider(requests)
+  const stream = async (...args) => {
+    const response = await respond(...args)
+    await persistence.saveDocumentContent(scene.id, capture.snapshot.document)
+    return response
+  }
+  assert.equal((await analyzeVoice(capture, [line('Hello.')], signal, undefined, stream)).length, 1)
+  assert.equal(requests.length, 1)
+})
+
 test('cancellation stops subsequent batches, and even a late completed response is discarded', async t => {
   const text = Array.from({ length: 10 }, (_, i) => '“Words ' + i + '.”').join('\n')
   const { capture, line, signal, controller } = await fixture(t, text)
