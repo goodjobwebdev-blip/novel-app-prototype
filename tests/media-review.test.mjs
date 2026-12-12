@@ -1,0 +1,213 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { JSDOM } from 'jsdom'
+import 'fake-indexeddb/auto'
+import { transpileSourceTree } from './transpile-source-tree.mjs'
+
+const dom = new JSDOM('<div id="root"></div>', { url: 'https://arc.test/' })
+after(() => dom.window.close())
+for (const key of ['window', 'document', 'Element', 'HTMLElement', 'HTMLDialogElement', 'HTMLVideoElement', 'sessionStorage', 'localStorage', 'Event', 'CustomEvent']) globalThis[key] = dom.window[key]
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => 320 })
+Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => 360 })
+HTMLElement.prototype.setPointerCapture = function () {}
+HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', '') }
+HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
+globalThis.ResizeObserver = class { observe() {} disconnect() {} }
+
+const { act, createElement } = await import('react')
+const { createRoot } = await import('react-dom/client')
+const directory = mkdtempSync(new URL('../node_modules/.arc-media-review-', import.meta.url))
+after(() => rmSync(directory, { recursive: true, force: true }))
+transpileSourceTree(directory)
+const moduleAt = name => import(pathToFileURL(`${directory}/${name}.mjs`))
+const { database } = await moduleAt('data/persistence')
+const db = await database()
+after(() => db.close())
+const { default: ImageJobs } = await moduleAt('features/images/ImageResults')
+const jobs = db.table('imageJobs')
+const assets = db.table('galleryImages')
+
+const dialog = () => document.querySelector('dialog[open][aria-label="Review"]')
+const button = (label, scope = dialog() ?? document) => [...scope.querySelectorAll('button')]
+  .find(item => item.textContent.trim() === label || item.getAttribute('aria-label') === label)
+async function click(label) {
+  const target = button(label)
+  assert.ok(target && !target.disabled, `Expected enabled ${label} button`)
+  await act(async () => target.click())
+}
+async function waitFor(predicate, message) {
+  for (let i = 0; i < 100 && !predicate(); i++) await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
+  assert.ok(Boolean(predicate()), message)
+}
+const progress = () => dialog()?.querySelector('.media-review-progress')?.textContent.trim()
+async function current(position, prompt) {
+  const selector = prompt === 'Waves' ? 'video[controls][src]' : `.image-gesture-surface img[alt="${prompt}"][src]`
+  await waitFor(() => progress() === position && dialog().querySelector(selector) && button('Keep')?.disabled === false,
+    `Expected ${prompt} at ${position}`)
+}
+
+function result(prompt, createdAt, extra = {}) {
+  const kind = prompt === 'Waves' ? 'video' : 'image'
+  const image = new Blob([prompt], { type: kind === 'video' ? 'video/mp4' : 'image/png' })
+  const common = { prompt, createdAt, task: `text-to-${kind}`, provider: 'nanogpt', model: 'coast', modelAlias: 'Seascapes' }
+  const asset = { ...common, id: `media-${prompt}`, kind, width: 640, height: 480, image, thumbnail: image, kept: extra.decision === 'kept' }
+  const job = { ...common, id: prompt, size: { value: '640x480', width: 640, height: 480 }, status: 'completed', assetId: asset.id, ...extra }
+  return { job, asset }
+}
+async function openReview(t) {
+  await jobs.clear()
+  await assets.clear()
+  const batch = [result('Dawn', 3), result('Waves', 2), result('Pier', 1),
+    result('Saved', 4, { decision: 'kept' }), result('Hidden', 5, { hiddenInQueue: true })]
+  await assets.bulkAdd(batch.map(row => row.asset))
+  await jobs.bulkAdd([...batch.map(row => row.job), { ...result('Storm', 6).job, status: 'queued', assetId: undefined }])
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(createElement(ImageJobs)))
+  await waitFor(() => button('Review (3)'), 'Only visible, undecided, completed results are eligible')
+  await click('Review (3)')
+  await current('1 / 3', 'Dawn')
+}
+
+test('review buttons use a fixed batch, undo from either screen, and leave all decisions pending on close', async t => {
+  await openReview(t)
+  await click('Generation details')
+  assert.match(dialog().textContent, /Dawn/)
+  assert.match(dialog().textContent, /Seascapes/)
+  await click('Generation details')
+  await click('Keep')
+  await current('2 / 3', 'Waves')
+  const late = result('Storm', 6)
+  await act(async () => {
+    await assets.add(late.asset)
+    await jobs.put(late.job)
+  })
+  await waitFor(() => button('Review (4)', document), 'Queue count reflects the new completion')
+  await current('2 / 3', 'Waves')
+  await click('Discard')
+  await current('3 / 3', 'Pier')
+  await click('Undo')
+  await current('2 / 3', 'Waves')
+  await click('Discard')
+  await current('3 / 3', 'Pier')
+  await click('Decide later')
+  assert.match(dialog().textContent, /1 kept · 1 discarded · 1 postponed/)
+  await click('Undo')
+  await current('3 / 3', 'Pier')
+  await click('Keep')
+  assert.match(dialog().textContent, /2 kept · 1 discarded · 0 postponed/)
+  await click('Close review')
+  assert.ok(!dialog())
+  for (const id of ['Dawn', 'Waves', 'Pier', 'Storm']) {
+    assert.equal((await jobs.get(id)).decision, undefined)
+    assert.equal((await assets.get(`media-${id}`)).kept, false)
+  }
+  await click('Review (4)')
+  await current('1 / 4', 'Storm')
+})
+
+function pointer(target, type, id, x, y) {
+  const event = new window.MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y })
+  Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: 'touch' }, isPrimary: { value: id === 1 } })
+  target.dispatchEvent(event)
+}
+async function drag(target, dx, dy, feedback) {
+  await act(async () => {
+    pointer(target, 'pointerdown', 1, 150, 150)
+    pointer(target, 'pointermove', 1, 150 + dx, 150 + dy)
+  })
+  if (feedback) assert.equal(dialog().querySelector('.media-review-stage').dataset.decision, feedback)
+  await act(async () => pointer(target, 'pointerup', 1, 150 + dx, 150 + dy))
+}
+
+test('swiping a mixed batch protects video controls and applies only confirmed decisions', async t => {
+  await openReview(t)
+  await drag(dialog().querySelector('.image-gesture-surface'), 90, 0, 'keep')
+  await current('2 / 3', 'Waves')
+  await drag(dialog().querySelector('video'), -90, 0)
+  assert.equal(progress(), '2 / 3')
+  await drag(dialog().querySelector('.media-review-video-swipe'), -90, 0, 'discard')
+  await current('3 / 3', 'Pier')
+  await drag(dialog().querySelector('.image-gesture-surface'), 0, -90)
+  assert.match(dialog().textContent, /1 kept · 1 discarded · 1 postponed/)
+  assert.equal((await assets.get('media-Dawn')).kept, false)
+  assert.equal((await assets.get('media-Waves')).image.type, 'video/mp4')
+  await click('Finish review')
+  await waitFor(() => !dialog() && button('Review (1)'), 'Only the postponed item awaits review')
+  assert.equal((await assets.get('media-Dawn')).kept, true)
+  assert.equal((await jobs.get('Dawn')).decision, 'kept')
+  assert.equal(await assets.count(), 4)
+  assert.ok(!(await assets.get('media-Waves')))
+  assert.equal((await assets.get('media-Saved')).kept, true)
+  assert.equal((await assets.get('media-Pier')).kept, false)
+  assert.equal((await jobs.get('Pier')).decision, undefined)
+  await click('Review (1)')
+  await current('1 / 1', 'Pier')
+})
+
+test('pinching, panning, cancelled swipes and short drags never make review decisions', async t => {
+  await openReview(t)
+  const surface = dialog().querySelector('.image-gesture-surface')
+  await act(async () => {
+    pointer(surface, 'pointerdown', 1, 100, 150)
+    pointer(surface, 'pointerdown', 2, 200, 150)
+    pointer(surface, 'pointermove', 2, 250, 150)
+    pointer(surface, 'pointerup', 2, 250, 150)
+    pointer(surface, 'pointerup', 1, 100, 150)
+  })
+  assert.equal(dialog().querySelector('[aria-label="Zoom level"]').textContent, '150%')
+  await drag(surface, 100, 0)
+  assert.equal(progress(), '1 / 3')
+  await click('Reset')
+  // A second finger cancels the gesture even if the zoom stays at 100%.
+  await act(async () => {
+    pointer(surface, 'pointerdown', 1, 100, 150)
+    pointer(surface, 'pointerdown', 2, 200, 150)
+    pointer(surface, 'pointerup', 2, 200, 150)
+    pointer(surface, 'pointermove', 1, 210, 150)
+    pointer(surface, 'pointerup', 1, 210, 150)
+  })
+  assert.equal(progress(), '1 / 3')
+  await act(async () => {
+    pointer(surface, 'pointerdown', 1, 150, 150)
+    pointer(surface, 'pointermove', 1, 50, 150)
+    pointer(surface, 'pointercancel', 1, 50, 150)
+    pointer(surface, 'pointerup', 1, 50, 150)
+  })
+  await drag(surface, 20, 0)
+  assert.equal(progress(), '1 / 3')
+  await drag(surface, -90, 0)
+  await current('2 / 3', 'Waves')
+  await act(async () => dialog().dispatchEvent(new window.Event('cancel', { cancelable: true })))
+  assert.ok(!dialog())
+  assert.equal((await assets.get('media-Dawn')).kept, false)
+  assert.equal((await jobs.get('Dawn')).decision, undefined)
+})
+
+test('finishing a stale review protects decisions and replacements made in another tab', async t => {
+  await openReview(t)
+  await click('Discard')
+  await current('2 / 3', 'Waves')
+  await click('Discard')
+  await current('3 / 3', 'Pier')
+  await click('Decide later')
+  const replacement = result('Storm', 6)
+  await act(async () => {
+    await assets.update('media-Dawn', { kept: true })
+    await jobs.update('Dawn', { decision: 'kept' })
+    await assets.add(replacement.asset)
+    await jobs.update('Waves', { assetId: replacement.asset.id })
+  })
+  await click('Finish review')
+  await waitFor(() => !dialog(), 'Review saved')
+  assert.equal((await jobs.get('Dawn')).decision, 'kept')
+  assert.equal((await assets.get('media-Dawn')).kept, true)
+  assert.equal((await jobs.get('Waves')).assetId, 'media-Storm')
+  assert.equal((await assets.get('media-Storm')).kept, false)
+  assert.equal((await assets.get('media-Waves')).kept, false)
+})

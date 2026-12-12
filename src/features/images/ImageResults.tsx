@@ -2,7 +2,9 @@ import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Download, Expand, Trash2 } from 'lucide-react'
 import Button from '../../shared/ui/Button'
 import IllustrationModal from './IllustrationModal'
-import IllustrationGestures from './IllustrationGestures'
+import GeneratedMedia from './GeneratedMedia'
+import MediaReview from './MediaReview'
+import { reviewBatch, type ReviewItem } from './media-review'
 import { centeredImageView } from './image-gestures'
 import { useImageQuery, useImageUrl } from './image-hooks'
 import { cancelImageJob, clearImageQueue, clearSavedImageJobs, decideImageJob, getGalleryImage, hideImageFromChat, retryImageJob } from './image-store'
@@ -15,7 +17,7 @@ export function GeneratedImageViewer({ asset, onClose, actions }: { asset: Galle
   const kind = asset.kind ?? 'image'
   const extension = asset.image.type === 'image/jpeg' ? 'jpg' : asset.image.type === 'image/webp' ? 'webp' : asset.image.type === 'video/webm' ? 'webm' : kind === 'video' ? 'mp4' : 'png'
   return <IllustrationModal title={kind === 'video' ? 'Video' : 'Image'} fullScreen onClose={onClose}>
-    {url && (kind === 'video' ? <video className="image-video-player" src={url} controls playsInline preload="metadata" /> : <IllustrationGestures src={url} alt={asset.prompt || 'Book illustration'} image={asset} value={view} onChange={setView} />)}
+    {url && <GeneratedMedia asset={asset} url={url} view={view} onChange={setView} />}
     <div className="image-viewer-actions">
       {url && <a className="image-download" href={url} download={`arc-${kind}-${asset.id}.${extension}`}><Download size={18} /> Download {kind}</a>}
       {actions}
@@ -62,6 +64,8 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
     if (proposalId) return job.proposalId === proposalId && job.messageId === messageId && !job.hiddenInChat
     return !job.hiddenInQueue
   }).sort((a, b) => b.createdAt - a.createdAt || (b.requestNumber ?? -1) - (a.requestNumber ?? -1) || b.id.localeCompare(a.id)), [jobs, direct, messageId, proposalId])
+  const pendingReview = useMemo(() => chat ? [] : reviewBatch(matching), [chat, matching])
+  const [batch, setBatch] = useState<ReviewItem[]>()
   const running = matching.some(job => job.status === 'running')
   useEffect(() => {
     if (!running) return
@@ -136,10 +140,12 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
       <span>{matching.length} {matching.length === 1 ? 'generation' : 'generations'}</span>
       <Button variant="primary" disabled={!latest} onClick={() => action(openLatest)}>Open latest result</Button>
       {!chat && <>
+        <Button disabled={clearing || !pendingReview.length} onClick={() => setBatch(pendingReview)}>Review ({pendingReview.length})</Button>
         <Button disabled={clearing || !saved.length} onClick={() => action(() => clearSavedImageJobs(saved.map(job => job.id)))}>Clear saved from queue</Button>
         <Button variant="ghost" disabled={clearing} onClick={() => { void clear() }}>Clear queue</Button>
       </>}
     </div>}
+    {batch && <MediaReview batch={batch} onClose={() => setBatch(undefined)} />}
     {viewerAsset && <GeneratedImageViewer asset={viewerAsset} onClose={() => setViewerAsset(undefined)} />}
     {(error || actionError) && <p role="alert">{error || actionError}</p>}
     {!visible.length && !chat && <p className="image-help">Your generation queue is empty.</p>}
