@@ -1,0 +1,80 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
+
+const { p, db, book } = await persistenceTestEnvironment()
+const { sceneDrafts, changeSceneDrafts, saveSceneDraft } = await import('../src/features/scene-drafts/drafts.ts')
+const { encodeDocumentBlock, documentBlocks } = await import('../src/features/editor/document-projection.ts')
+const { encodeBookArchive, decodeBookArchive, copyBookArchive } = await import('../src/data/book-archive.ts')
+const { replaceConnectedBookArchive, saveSyncConnection } = await import('../src/features/sync/sync-persistence.ts')
+const { archiveContentHash } = await import('../src/features/sync/sync-hash.ts')
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')
+async function unkeptImage(bookId) {
+  const id = crypto.randomUUID()
+  const image = new Blob([png], { type: 'image/png' })
+  await db.table('galleryImages').add({
+    id, bookId, kept: false, prompt: 'The coast', width: 1, height: 1, createdAt: 1, image, thumbnail: image,
+  })
+  return id
+}
+
+async function addAlternate(scene, assetId) {
+  const updated = await changeSceneDrafts(scene, { type: 'create', name: 'Evening' })
+  const id = sceneDrafts(updated).at(-1).id
+  const block = encodeDocumentBlock({ id: 'alternate-block', type: 'image', assetId, caption: 'Sunset' })
+  return saveSceneDraft(updated, id, 'At dusk.\n' + block)
+}
+
+test('backups preserve an alternate-only image and import with independent asset and block IDs', async t => {
+  const { book: { id: bookId }, scene } = await book(t)
+  const assetId = await unkeptImage(bookId)
+  await unkeptImage(bookId)
+  const jobId = crypto.randomUUID()
+  await db.table('imageJobs').add({
+    id: jobId, bookId, assetId, status: 'completed', createdAt: 1, prompt: 'The coast',
+    provider: 'pruna', model: 'synthetic', modelAlias: 'synthetic', size: { value: '1x1', width: 1, height: 1 },
+  })
+  const saved = await addAlternate(scene, assetId)
+  assert.equal(saved.content ?? '', '')
+  const backup = await p.readBookArchive(bookId)
+  assert.deepEqual(backup.galleryImages.map(item => item.id), [assetId])
+  assert.equal(backup.imageJobs.length, 0, 'unreviewed jobs stay on the original device')
+  const archive = await decodeBookArchive(encodeBookArchive(backup))
+  const copy = copyBookArchive(archive)
+  t.after(() => p.deleteEntityTree(copy.bookId))
+  await p.writeBookArchive(copy.data)
+  const [imported] = await p.listEntitiesByBook(copy.bookId, 'scene')
+  const draft = sceneDrafts(imported).at(-1)
+  assert.equal(draft.name, 'Evening')
+  assert.equal(draft.main, false)
+  const [{ block }] = documentBlocks(draft.content)
+  assert.notEqual(block.id, 'alternate-block')
+  assert.notEqual(block.assetId, assetId)
+  assert.equal(block.caption, 'Sunset')
+  const copied = await db.table('galleryImages').get(block.assetId)
+  assert.equal(copied.bookId, copy.bookId)
+  assert.deepEqual(Buffer.from(await copied.image.arrayBuffer()), png)
+  assert.equal((await db.table('galleryImages').get(assetId)).kept, false)
+  assert.equal((await db.table('imageJobs').get(jobId)).decision, undefined)
+})
+
+test('an alternate cannot pull in a different book’s image', async t => {
+  const { book: owner, scene } = await book(t)
+  const foreign = await book(t)
+  await addAlternate(scene, await unkeptImage(foreign.book.id))
+  await assert.rejects(p.readBookArchive(owner.id), /unavailable media/)
+})
+
+test('the sync replacement guard hashes the same alternate assets as backup', async t => {
+  const { book: { id: bookId }, scene } = await book(t)
+  const remote = await decodeBookArchive(encodeBookArchive(await p.readBookArchive(bookId)))
+  await addAlternate(scene, await unkeptImage(bookId))
+  const localContentHash = await archiveContentHash(encodeBookArchive(await p.readBookArchive(bookId)))
+  const state = { bookId, status: 'synced', remoteETag: 'r1', updatedAt: 1, localContentHash }
+  const link = { bookId, remoteBookId: bookId, endpoint: 'https://sync.invalid', createdAt: 1, updatedAt: 1 }
+  await saveSyncConnection(link, state)
+  assert.equal(await replaceConnectedBookArchive(bookId, remote, state), 'replaced')
+})
