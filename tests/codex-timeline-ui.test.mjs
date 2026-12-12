@@ -138,13 +138,19 @@ test('character voice is optional, editable in a compact disclosure and independ
   assert.equal(disclosure.querySelectorAll('textarea').length, 6)
   assert.equal(button('Save voice').disabled, true)
   const changes = []
-  const record = event => changes.push(event.detail.entityId)
+  // The persistence notification is scoped to the owner. Check the exact
+  // character record observable by the sync listener at notification time.
+  const record = event => changes.push({ detail: event.detail, entry: p.getEntity(f.entry.id) })
   window.addEventListener('arc-entity-changed', record)
   t.after(() => window.removeEventListener('arc-entity-changed', record))
   await input('Typical expressions', 'Easy now')
   await click('Save voice')
   await settle(() => !button('Discard draft'))
-  assert.deepEqual(changes, [f.entry.id])
+  assert.deepEqual(changes.map(change => change.detail), [{ bookId: f.book.id }])
+  const notified = await changes[0].entry
+  assert.equal(notified.id, f.entry.id)
+  assert.equal(notified.voiceProfile.expressions, 'Easy now')
+  window.removeEventListener('arc-entity-changed', record)
   assert.equal((await p.getEntity(f.entry.id)).voiceProfile.expressions, 'Easy now')
   await input('Typical expressions', 'Unsaved')
   await click('Discard draft')
