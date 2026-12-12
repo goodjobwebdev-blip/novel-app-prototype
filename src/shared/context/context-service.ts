@@ -64,7 +64,7 @@ type AdditionalContextSection = {
 }
 
 const codexScopeLabel = (entry: CodexEntryEntity) => entry.worldId ? 'World' : 'Book-only'
-const tokenEstimate = (text: string) => Math.max(1, Math.ceil(text.length / 4))
+export const tokenEstimate = (text: string) => Math.max(1, Math.ceil(text.length / 4))
 const section = (heading: string, content: string) => `## ${heading}\n\n${content.trim()}`
 
 function summaryMap(entities: ArcEntity[]) {
