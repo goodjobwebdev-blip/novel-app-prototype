@@ -481,7 +481,11 @@ async function startOpenAiRealtime(session: ActiveSession) {
   const channel = peer.createDataChannel('oai-events')
   session.channel = channel
   channel.onmessage = (event) => {
-    try { handleRealtimeEvent(session, JSON.parse(event.data)) } catch { /* ignore malformed provider events */ }
+    let payload: unknown
+    try { payload = JSON.parse(event.data) } catch { return }
+    // A provisional edit can be rejected after a document revision. Never
+    // treat a lost target as malformed JSON and keep the microphone live.
+    try { handleRealtimeEvent(session, payload) } catch (error) { failSession(session, error) }
   }
   channel.onerror = () => failSession(session, new Error('The OpenAI realtime transcription connection failed.'))
   const offer = await peer.createOffer()
