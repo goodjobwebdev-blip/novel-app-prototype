@@ -7,7 +7,7 @@ export type DraftAction =
   | { type: 'delete' | 'promote'; id: string }
 
 type DraftMutation = DraftAction | { type: 'save'; id: string; content: string }
-type DraftMetadata = {
+export type DraftMetadata = {
   main: Pick<SceneDraft, 'id' | 'name'>
   alternatives: Omit<SceneDraft, 'main'>[]
   promotedAt?: number
