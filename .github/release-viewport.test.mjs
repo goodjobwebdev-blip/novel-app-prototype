@@ -4,7 +4,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build, stop } from 'esbuild'
 import { chromium } from 'playwright-core'
-import { readFile, mkdir } from 'node:fs/promises'
+import { readFile, mkdir, glob } from 'node:fs/promises'
+import { resolve } from 'node:path'
 
 // Temporary, synthetic visual acceptance using Chromium's headless shell.
 test('character views fit narrow through desktop layouts with both theme tones', async t => {
@@ -22,7 +23,9 @@ test('character views fit narrow through desktop layouts with both theme tones',
   const js = bundle.outputFiles.find(file => file.path.endsWith('.js')).contents
   const css = bundle.outputFiles.find(file => file.path.endsWith('.css')).contents
   await stage('browser')
-  const browser = await chromium.launch({ chromiumSandbox: true, headless: true, timeout: 8000 })
+  const [shell] = await Array.fromAsync(glob('.browser/**/chrome-headless-shell-linux64/chrome-headless-shell'))
+  assert.ok(shell, 'Chrome headless shell installation')
+  const browser = await chromium.launch({ executablePath: resolve(shell), chromiumSandbox: true, headless: true, timeout: 8000 })
   t.after(() => browser.close())
   await stage('page')
   const page = await browser.newPage({ hasTouch: true, serviceWorkers: 'block' })
