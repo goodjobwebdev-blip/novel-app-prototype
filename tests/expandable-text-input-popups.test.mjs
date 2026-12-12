@@ -167,3 +167,50 @@ test('a submitted chat draft cleared during fullscreen editing stays cleared on 
   await click('Apply')
   assert.deepEqual(updates, [])
 })
+
+test('expanding a streaming rewrite follows later chunks without replacing the final preview', async t => {
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  let push, finish
+  const pending = new Promise(resolve => { finish = resolve })
+  t.after(() => finish())
+  await act(async () => root.render(h(RewriteDialog, {
+    title: 'Rewrite', original: 'Before', instruction: 'Shorten',
+    generate: async (_, chunk) => { push = chunk; chunk('First'); await pending },
+    apply: () => true, close: () => {},
+  })))
+  await click('Generate preview')
+  await click('Expand Replacement preview')
+  assert.equal(expanded().value, 'First')
+  assert.equal(button('Apply').disabled, true)
+  await act(async () => { push(' and last.'); finish(); await pending })
+  assert.equal(expanded().value, 'First and last.')
+  await click('Apply')
+  await frame()
+  const compact = document.querySelector('[aria-label="Replacement preview"]')
+  assert.equal(compact.value, 'First and last.')
+  assert.ok(document.activeElement === compact, 'Focus returns to the preview')
+})
+
+test('a concurrent parent change preserves a local expanded draft for copying and blocks stale Apply', async t => {
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const updates = []
+  const render = (value, disabled = false) => act(async () => root.render(h(ExpandableTextInput, {
+    value, disabled, onChange: text => updates.push(text), 'aria-label': 'Instructions',
+  })))
+  await render('Opening')
+  await click('Expand Instructions')
+  await input(expanded(), 'My changes')
+  await render('Updated elsewhere')
+  assert.equal(expanded().value, 'My changes')
+  assert.match(document.querySelector('.expandable-text-dialog [role=alert]').textContent, /Copy your draft/)
+  assert.equal(button('Apply').disabled, true)
+  await click('Apply')
+  assert.deepEqual(updates, [])
+  await key(expanded(), 'Escape')
+  await frame()
+  assert.equal(document.querySelector('[aria-label="Instructions"]').value, 'Updated elsewhere')
+  await render('Locked', true)
+  assert.equal(button('Expand Instructions').disabled, true)
+})

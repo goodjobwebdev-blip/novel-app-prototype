@@ -68,11 +68,21 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
   const edited = useRef(false)
   function editDraft(text: string, field: HTMLTextAreaElement | null = null) {
     setDraft(text)
-    if (!liveDraft) return
     edited.current = true
+    if (!liveDraft) return
     if (onLiveDraftInput) onLiveDraftInput(text, field)
     else onChange(text)
   }
+  // A rewrite preview can keep streaming behind the expanded editor.
+  // Follow it until the writer starts a local edit. Never apply an older
+  // snapshot over a newer value supplied by the owner.
+  const changedBehindDraft = !liveDraft && edited.current && value !== openingValue.current && value !== draft
+  const blocked = changedBehindDraft || textareaProps.disabled || textareaProps.readOnly
+  useEffect(() => {
+    if (!open || liveDraft || edited.current) return
+    openingValue.current = value
+    setDraft(value)
+  }, [open, liveDraft, value])
   useEffect(() => {
     // A pending send may commit while the expanded editor is already open.
     if (!liveDraft || !open || value === draft) return
@@ -198,8 +208,8 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
   }
 
   function applyDraft() {
-    if (expandedDictationRef.current) return
-    if (!liveDraft) onChange(draft)
+    if (expandedDictationRef.current || blocked) return
+    if (!liveDraft && edited.current && value !== draft) onChange(draft)
     openRef.current = false
     onOpenChange?.(false)
     setOpen(false)
@@ -270,7 +280,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
         onChange={(event) => onChange(event.target.value)}
         aria-label={ariaLabel}
       />
-      <IconButton className="expandable-text-trigger" type="button" onClick={openDialog} aria-label={`Expand ${ariaLabel}`} title={`Expand ${ariaLabel}`}>
+      <IconButton className="expandable-text-trigger" type="button" disabled={textareaProps.disabled} onClick={openDialog} aria-label={`Expand ${ariaLabel}`} title={`Expand ${ariaLabel}`}>
         <Expand aria-hidden="true" />
       </IconButton>
     </div>
@@ -297,6 +307,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
             </IconButton>
           </header>
           <textarea ref={expandedRef} value={draft} onChange={(event) => editDraft(event.currentTarget.value, event.currentTarget)} aria-label={`Expanded ${ariaLabel}`} placeholder={textareaProps.placeholder} maxLength={textareaProps.maxLength} readOnly={textareaProps.readOnly || expandedDictation} disabled={textareaProps.disabled} spellCheck={textareaProps.spellCheck} />
+          {changedBehindDraft && <p className="expandable-dictation-error" role="alert">This field changed while you were editing. Copy your draft before closing to review the latest text.</p>}
           {error && <p className="expandable-dictation-error" role="alert">{error}</p>}
           <footer>
             {onDictate && (expandedDictation ? <div className="expandable-dictation-status" role="status" aria-live="polite">
@@ -304,7 +315,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
               {recording && <IconButton className="expandable-dictation-stop" type="button" onClick={stopExpandedDictation} aria-label="Stop dictation"><Square aria-hidden="true" fill="currentColor" /></IconButton>}
               {dictationActive && <IconButton ref={cancelDictationRef} className="expandable-dictation-cancel" type="button" onClick={cancelExpandedDictation} aria-label="Cancel dictation"><X aria-hidden="true" /></IconButton>}
             </div> : <Button leadingIcon={<Mic />} onClick={() => { void startExpandedDictation() }} disabled={dictationDisabled || textareaProps.disabled || textareaProps.readOnly}>Dictation</Button>)}
-            <Button variant="primary" onClick={applyDraft} disabled={expandedDictation}>Apply</Button>
+            <Button variant="primary" onClick={applyDraft} disabled={expandedDictation || blocked}>Apply</Button>
           </footer>
         </section>
       </dialog>,
