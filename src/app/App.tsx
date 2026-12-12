@@ -274,10 +274,13 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
     profileSavingRef.current = true; setProfileBusy(true); setProfileError('')
     const pending = (async () => {
       try {
-        await saveBookProfileSelections(book.id, next)
-        const effective = resolveProfileSettings(next, loadAiSettings().favorites)
-        setSelections(next); setSettings(effective); onSavedRef.current?.(effective)
-      } catch (error) { setProfileError(error instanceof Error ? error.message : 'Profile selection could not be saved. The previous selection is unchanged.') }
+        const saved = await saveBookProfileSelections(book.id, next, { kind, previous: selections[kind] })
+        if (activeContextScopeRef.current.bookId !== book.id) return
+        const effective = resolveProfileSettings(saved, loadAiSettings().favorites)
+        setSelections(saved); setSettings(effective); onSavedRef.current?.(effective)
+      } catch (error) {
+        if (activeContextScopeRef.current.bookId === book.id) setProfileError(error instanceof Error ? error.message : 'Profile selection could not be saved. The previous selection is unchanged.')
+      }
       finally { profileSavingRef.current = false; setProfileBusy(false) }
     })()
     profileSaveQueueRef.current = pending

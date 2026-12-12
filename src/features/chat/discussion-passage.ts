@@ -4,6 +4,7 @@ import { countWords } from '../editor/writing-session.ts'
 type PassageSource = {
   bookId: string
   sceneId: string
+  draftId?: string
   chapterTitle: string
   sceneTitle: string
   scrollTop: number

@@ -1243,7 +1243,10 @@ export default function Workspace() {
           const draft = drafts.active(latest)
           if (requested && (!draft || draft.id !== requested.id || draft.content !== requested.content)) return false
         }
+        // Alternate edits do not advance the main scene's timestamp.
+        const latestDraft = draftId && latest?.type === 'scene' ? sceneDrafts(latest).find(item => item.id === draftId) : undefined
         if (latest?.type !== 'scene' || latest.bookId !== expectedBookId || latest.hiddenInBook || latest.worldId !== editableDocument.worldId
+          || latest.createdAt !== editableDocument.createdAt || (draftId && latestDraft?.content !== content)
           || latest.updatedAt !== editableDocument.updatedAt || latest.content !== editableDocument.content) {
           if (planScene) return false
           showToast('The cited scene changed while opening. Open the passage again to check its current text.', 'warning', 'Passage changed', activeChatId)
@@ -1296,7 +1299,7 @@ export default function Workspace() {
 
   async function openPassage(citation: PassageCitation | DiscussionPassage) {
     try {
-      await loadDocument(citation.sceneId, true, citation)
+      await loadDocument(citation.sceneId, true, citation, undefined, 'text' in citation ? citation.draftId : undefined)
     } catch {
       if (currentBookIdRef.current === citation.bookId && screenRef.current === 'chat' && activeChatIdRef.current === activeChatId) {
         showToast('The cited scene could not be loaded. Try opening the passage again.', 'error', 'Passage unavailable', activeChatId)
@@ -1783,7 +1786,7 @@ export default function Workspace() {
     setBookList(items => items.map(item => item.id === updated.id ? { ...item, ...changes } : item))
   }
 
-  async function saveThreadChange(bookId: string, write: () => Promise<BookEntity | StructuralEntity>) {
+  async function savePlanChange(bookId: string, write: () => Promise<BookEntity | StructuralEntity>) {
     let updated
     try { updated = await write() }
     catch (error) {
@@ -1802,15 +1805,20 @@ export default function Workspace() {
   }
 
   async function savePlan(entity: StructuralEntity, changes: OutlinePlanFields) {
-    await saveOutlinePlan(entity.bookId, entity.id, changes, entity)
-    await refreshAfterPlanChange(entity.bookId)
+    await savePlanChange(entity.bookId, () => saveOutlinePlan(entity.bookId, entity.id, changes, entity))
   }
 
   async function editOutlineTitle(entity: StructuralEntity) {
     const title = window.prompt(`${entity.type[0].toUpperCase()}${entity.type.slice(1)} title`, entity.title)
     if (title === null || !title.trim() || !currentBook) return
-    await renameEntity(entity.id, title)
-    await reloadBookContent(currentBook.id)
+    try {
+      if (entity.type === 'scene') await saveDocumentTitle(entity, title)
+      else await renameEntity(entity.id, title)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not rename this item.')
+      return
+    }
+    if (currentBookIdRef.current === entity.bookId) await reloadBookContent(entity.bookId)
   }
 
   async function moveOutlineEntity(entity: StructuralEntity, direction: -1 | 1) {
@@ -2173,7 +2181,7 @@ export default function Workspace() {
     }
     const page = pinned ? manuscript.current : document.scrollingElement ?? document.documentElement
     const passage = captureDiscussionPassage({
-      bookId: currentBook.id, sceneId: activeDocument.id,
+      bookId: currentBook.id, sceneId: activeDocument.id, draftId: drafts.active(documentBaselineRef.current)?.id,
       chapterTitle: activeChapter?.title ?? '', sceneTitle: activeDocument.title,
       scrollTop: Math.max(0, page?.scrollTop ?? 0),
     }, snapshot)
@@ -3139,8 +3147,8 @@ export default function Workspace() {
           await createPlannedScene(currentBook.id, chapterId, description, afterSceneId)
           await refreshAfterPlanChange(currentBook.id)
         }}
-        onSaveThread={(thread, previous) => saveThreadChange(currentBook.id, () => savePlotThread(currentBook.id, thread, previous))}
-        onSaveThreadLinks={(scene, links) => saveThreadChange(scene.bookId, () => saveThreadLinks(scene, links))}
+        onSaveThread={(thread, previous) => savePlanChange(currentBook.id, () => savePlotThread(currentBook.id, thread, previous))}
+        onSaveThreadLinks={(scene, links) => savePlanChange(scene.bookId, () => saveThreadLinks(scene, links))}
         onSavePlan={savePlan} onMoveScene={placeOutlineScene} />}
     {screen === 'plan' && workspaceToast}
     {screen !== 'plan' && <main ref={workspaceRef} data-focus-mode={focus.active || undefined} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${screen === 'chat' ? 'chat-active' : ''}`}>
