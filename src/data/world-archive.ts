@@ -111,7 +111,11 @@ export function validateWorldArchive(data: WorldArchiveData): void {
     if (entity.type === 'summary') valid(byId.get(String(entity.sourceEntityId))?.type === 'codexEntry' && entity.parentId === entity.sourceEntityId)
   }
   for (const row of data.snapshots) valid(byId.has(row.entityId) && typeof row.content === 'string' && Number.isFinite(row.createdAt) && byId.get(row.entityId)?.type === row.entityType)
-  for (const row of data.dependencies) valid(row.bookId === data.worldId && row.sourceId !== row.targetId && byId.get(row.sourceId)?.type === 'codexEntry' && byId.get(row.targetId)?.type === 'codexEntry')
+  for (const row of data.dependencies) {
+    valid(row.bookId === data.worldId && row.sourceId !== row.targetId && byId.get(row.sourceId)?.type === 'codexEntry' && byId.get(row.targetId)?.type === 'codexEntry')
+    valid(row.includeWithSource === undefined || typeof row.includeWithSource === 'boolean')
+    valid(row.relationLabel === undefined || typeof row.relationLabel === 'string')
+  }
   const illustrated = new Set<string>()
   for (const row of data.illustrations) {
     valid(row.bookId === data.worldId && byId.get(row.entryId)?.type === 'codexEntry' && !illustrated.has(row.entryId) && byId.get(row.entryId)?.primaryImageId === row.id)
