@@ -1,5 +1,5 @@
 import { createWritingHistory } from './writing-history.ts'
-import { proseText } from './document-projection.ts'
+import { readingProse } from '../placeholders/placeholders.ts'
 
 export const pauseAfter = 5 * 60_000
 export const expireAfter = 30 * 60_000
@@ -14,7 +14,7 @@ export type WritingSession = {
 
 /** Use the same prose projection for the outline and all three writing totals. */
 export function countWords(markdown: string) {
-  const text = proseText(markdown)
+  const text = readingProse(markdown)
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/https?:\/\/\S+/g, ' ')
