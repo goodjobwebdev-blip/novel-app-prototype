@@ -54,7 +54,7 @@ const suggestion = ({ speakerId }) => ({
   explanation: 'A more natural phrase for ' + speakerId,
   alternative: speakerId === 'lena' ? 'Hang on.' : 'Wait.',
 })
-async function sheet(t, { characters = speakers, analyze, isCurrent = () => true, content = manuscript } = {}) {
+async function sheet(t, { characters = speakers, analyze, isCurrent = () => true, content = manuscript, initialSource = content } = {}) {
   const root = mount(t)
   const state = { text: content, revision: 1, edits: [], calls: [], marks: [], close: t.mock.fn() }
   function captureSelection(from = 0, to = from) {
@@ -83,7 +83,7 @@ async function sheet(t, { characters = speakers, analyze, isCurrent = () => true
     },
   }
   function Manuscript() {
-    const [source, setSource] = useState(content)
+    const [source, setSource] = useState(initialSource)
     state.change = text => { state.text = text; state.revision++; setSource(text) }
     return createElement(Sheet, { ...props, source })
   }
@@ -124,6 +124,10 @@ test('speaker correction rechecks the line and Try again and Dismiss cannot edit
 test('scene navigation highlights repeated dialogue and applies only the chosen replacements', async t => {
   const { state } = await sheet(t)
   await click('Entire scene')
+  assert.equal(state.marks[0].locating, true)
+  await click('Next dialogue')
+  assert.equal(state.marks[0].from, manuscript.lastIndexOf('Stay.'))
+  assert.equal(state.calls.length, 0)
   await click('Check 2 lines')
   assert.deepEqual(state.calls[0].map(line => line.speakerId), ['lena', 'ivan'])
   assert.deepEqual(state.marks.map(mark => mark.active), [true, false])
@@ -192,6 +196,15 @@ test('a concurrent edit cancels the request and a late provider response is igno
   assert.match(document.querySelector('[role="alert"]').textContent, /scene changed/i)
   assert.ok(!button('Replace'))
   assert.equal(state.text, 'Edited ' + manuscript)
+  assert.equal(state.edits.length, 0)
+})
+
+test('imported CRLF line breaks match the editor snapshot without weakening stale checks', async t => {
+  const { state } = await sheet(t, { initialSource: manuscript.replaceAll('\n', '\r\n') })
+  await click('Check dialogue')
+  assert.ok(button('Replace'))
+  await act(async () => state.change('Edited ' + manuscript))
+  assert.ok(!button('Replace'))
   assert.equal(state.edits.length, 0)
 })
 
@@ -265,4 +278,27 @@ test('missing character information does not trigger a request', async t => {
   assert.match(document.body.textContent, /active character.*Codex/)
   assert.equal(state.calls.length, 0)
   assert.ok(!button('Replace'))
+})
+
+test('the mobile sheet follows the keyboard viewport and cancel exits without a request', async t => {
+  const viewport = Object.assign(new window.EventTarget(), { height: 372, offsetTop: 16 })
+  const before = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  t.after(() => {
+    if (before) Object.defineProperty(window, 'visualViewport', before)
+    else delete window.visualViewport
+  })
+  const { state } = await sheet(t)
+  const dialog = document.querySelector('dialog')
+  assert.equal(dialog.style.height, '372px')
+  assert.equal(dialog.style.top, '16px')
+  viewport.height = 728
+  viewport.offsetTop = 0
+  viewport.dispatchEvent(new Event('resize'))
+  assert.equal(dialog.style.height, '728px')
+  assert.equal(dialog.style.top, '0px')
+  await act(async () => dialog.dispatchEvent(new Event('cancel', { cancelable: true })))
+  assert.equal(state.close.mock.callCount(), 1)
+  assert.equal(state.calls.length, 0)
+  assert.equal(state.edits.length, 0)
 })

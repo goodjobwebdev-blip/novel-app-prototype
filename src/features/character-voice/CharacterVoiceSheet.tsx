@@ -95,17 +95,26 @@ export default function CharacterVoiceSheet({ capture, editor, source, isCurrent
   }, [capture, loadSpeakers])
 
   useLayoutEffect(() => {
-    if (source !== review.snapshot.document) { cancel(); setStale(true) }
+    // CodeMirror normalizes imported CRLF text before taking snapshots.
+    const normalized = source.includes('\r') ? source.replace(/\r\n?/g, '\n') : source
+    if (normalized !== review.snapshot.document) { cancel(); setStale(true) }
   }, [source, review.snapshot])
 
   useLayoutEffect(() => {
     const view = editor.current
     if (!view || stale) return
-    const marks = review.lines.filter(line => line[scope] && line.result?.alternative)
-      .map(line => ({ from: line.from, to: line.to, active: line === active }))
+    // Locate the line during attribution, even if several turns have the same
+    // text. Only a provider suggestion gets a question underline.
+    const marks = review.lines.filter(line => line[scope] && (line.result?.alternative || (line === active && !line.result)))
+      .map(line => ({ from: line.from, to: line.to, active: line === active, locating: !line.result }))
     view.markVoiceDialogue(review.snapshot, marks)
     return () => view.markVoiceDialogue(review.snapshot, [])
   }, [editor, review, scope, active, stale])
+
+  useLayoutEffect(() => {
+    const sheet = dialog.current?.querySelector('section')
+    if (sheet) sheet.scrollTop = 0
+  }, [active?.id])
 
   async function check(items: VoiceLine[]) {
     if (request.current || !items.length || !valid()) return
@@ -195,11 +204,12 @@ export default function CharacterVoiceSheet({ capture, editor, source, isCurrent
                   onClick={() => navigate(visible[(index + 1) % visible.length].id)}><ChevronRight /></IconButton>
               </nav>}
               <Select label={active.attribution ? 'Suggested speaker' : 'Speaker'} aria-label="Speaker"
+                description={result ? 'Changing the speaker rechecks this line.' : undefined}
                 value={active.speakerId ?? ''} disabled={busy} onChange={event => chooseSpeaker(event.target.value)}>
                 <option value="">Choose a character</option>
                 {speakers.map(speaker => <option key={speaker.id} value={speaker.id}>{speaker.title}</option>)}
               </Select>
-              <div className="voice-passages" key={active.id}>
+              <div className="voice-passages" key={active.id} aria-live="polite">
                 <h3>Original dialogue</h3>
                 <blockquote>{active.text}</blockquote>
                 {result && <>
@@ -213,7 +223,7 @@ export default function CharacterVoiceSheet({ capture, editor, source, isCurrent
                 {lines.length > 1 && unknown.length > 0 && <Button variant="ghost" onClick={() => {
                   setFlaggedOnly(false); navigate(unknown.find(line => line.from > active.from)?.id ?? unknown[0].id)
                 }}>{unknown.length} {unknown.length === 1 ? 'line needs' : 'lines need'} a speaker</Button>}
-                {lines.length > 1 && !flagged.length && !pending.length && !unknown.length && <p role="status">All checked lines fit their speakers.</p>}
+                {lines.length > 1 && !flagged.length && !pending.length && !unknown.length && <p role="status">No remaining suggestions.</p>}
                 <footer>
                   <Button variant="ghost" onClick={() => finishLine(false)}>Dismiss</Button>
                   {result && <Button onClick={() => void check([active])}>Try again</Button>}

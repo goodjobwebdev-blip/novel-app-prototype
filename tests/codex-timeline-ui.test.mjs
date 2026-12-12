@@ -137,9 +137,14 @@ test('character voice is optional, editable in a compact disclosure and independ
   disclosure.open = true
   assert.equal(disclosure.querySelectorAll('textarea').length, 6)
   assert.equal(button('Save voice').disabled, true)
+  const changes = []
+  const record = event => changes.push(event.detail.entityId)
+  window.addEventListener('arc-entity-changed', record)
+  t.after(() => window.removeEventListener('arc-entity-changed', record))
   await input('Typical expressions', 'Easy now')
   await click('Save voice')
   await settle(() => !button('Discard draft'))
+  assert.deepEqual(changes, [f.entry.id])
   assert.equal((await p.getEntity(f.entry.id)).voiceProfile.expressions, 'Easy now')
   await input('Typical expressions', 'Unsaved')
   await click('Discard draft')

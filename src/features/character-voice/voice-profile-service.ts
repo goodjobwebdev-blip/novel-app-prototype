@@ -8,7 +8,7 @@ export async function saveVoiceProfile(ownerId: string, before: CodexEntryEntity
   const profile = readVoiceProfile(draft)
   const db = await database()
   const entities = db.table('entities')
-  return db.transaction('rw', entities, async () => {
+  const saved = await db.transaction('rw', entities, async () => {
     const owner = await entities.get(ownerId) as BookEntity | WorldEntity | undefined
     const current = await entities.get(before.id) as CodexEntryEntity | undefined
     if (!owner || !['book', 'world'].includes(owner.type) || current?.type !== 'codexEntry' ||
@@ -28,4 +28,11 @@ export async function saveVoiceProfile(ownerId: string, before: CodexEntryEntity
     await entities.update(current.bookId, { updatedAt })
     return next
   })
+  // Match checkpoint changes so the open timeline and automatic sync also
+  // observe metadata-only edits, including canonical World characters.
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('arc-entity-changed', { detail: { bookId: ownerId, entityId: saved.id, worldId: saved.worldId } }))
+    if (saved.worldId) window.dispatchEvent(new Event('arc-worlds-changed'))
+  }
+  return saved
 }

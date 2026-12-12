@@ -73,4 +73,7 @@ test('unsafe structure and injected Markdown are refused before dispatch', () =>
   assert.throws(() => replaceVoiceLine(editor, review, review.lines[0]), /Markdown/)
   assert.equal(state.writes, 0)
   assert.equal(voiceAlternative('A request.', 'Help me?'), 'Help me?')
+  assert.equal(voiceAlternative('Stay,', 'Bye,” she said. “Go,'), undefined)
+  assert.equal(voiceAlternative('Постой,', 'Иди, — сказал он.'), undefined)
+  assert.equal(voiceAlternative('Wait,', 'Don’t go.'), 'Don’t go,')
 })

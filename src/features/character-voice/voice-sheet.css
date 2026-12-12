@@ -65,6 +65,11 @@ dialog.voice-backdrop {
 }
 .voice-passages .voice-alternative { border-color: var(--accent); }
 body:has(.voice-backdrop[open]) .story-editor { padding-bottom: 76dvh; }
+.markdown-editor .cm-voice-location {
+  outline: 1px solid var(--soft);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
 .markdown-editor .cm-voice-question {
   text-decoration: underline dotted var(--accent);
   text-underline-offset: .22em;

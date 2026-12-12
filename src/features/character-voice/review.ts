@@ -59,7 +59,10 @@ export function sameRevision(snapshot: EditorSelectionSnapshot, current?: Editor
 }
 
 const endPunctuation = /[.,;:!?…]+$/u
-const formatting = (text: string) => text.match(/[*_~\x60\\[\]<>|]/g)?.join('') ?? ''
+// Keep dialogue delimiters, too. A response must not close and reopen a
+// quotation to introduce new narration. Apostrophes within words are fine.
+const formatting = (text: string) => text.replace(/(?<=\p{L})['’](?=\p{L})/gu, '')
+  .match(/[*_~\x60\\[\]<>|"“”‘’'«»‹›„‚]/g)?.join('') ?? ''
 
 // Keep the preview identical to what Replace will insert. In particular a
 // comma introducing a speech tag must not become a full stop.
@@ -70,7 +73,7 @@ export function voiceAlternative(original: string, proposal: string) {
   const insert = text.replace(endPunctuation, '').trimEnd() +
     (ending === '.' && suggested && /^[!?]+$/.test(suggested) ? suggested : ending)
   if (insert === original || !/[\p{L}\p{N}]/u.test(insert) || /[\p{Cc}\u2028\u2029]/u.test(insert)
-    || /^["“‘«„—–]|["”»]$/u.test(text) || formatting(insert) !== formatting(original)
+    || /^["“‘«„—–]|["”»]$|[.,;:!?…]\s*[—–]/u.test(text) || formatting(insert) !== formatting(original)
     || protectedRanges(insert).length) return undefined
   return insert
 }

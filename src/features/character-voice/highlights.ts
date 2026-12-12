@@ -2,11 +2,12 @@ import { RangeSet, StateEffect, StateField, Transaction } from '@codemirror/stat
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view'
 import { protectedRanges, type SourceRange } from '../editor/document-projection'
 
-export type VoiceHighlight = SourceRange & { active: boolean }
+export type VoiceHighlight = SourceRange & { active: boolean; locating?: boolean }
 
 const setHighlights = StateEffect.define<DecorationSet>()
 const question = Decoration.mark({ class: 'cm-voice-question' })
 const current = Decoration.mark({ class: 'cm-voice-question cm-voice-current' })
+const location = Decoration.mark({ class: 'cm-voice-location' })
 
 // These ranges belong to exactly one revision. The sheet supplies fresh
 // positions after each accepted change, including edits to repeated dialogue.
@@ -26,7 +27,8 @@ export function markVoiceDialogue(view: EditorView, ranges: VoiceHighlight[]) {
   const visible = ranges.filter(({ from, to }) =>
     Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && to > from && to <= doc.length
     && !hidden.some(range => range.from < to && range.to > from))
-  const marks = Decoration.set(visible.map(({ from, to, active }) => (active ? current : question).range(from, to)), true)
+  const marks = Decoration.set(visible.map(({ from, to, active, locating }) =>
+    (locating ? location : active ? current : question).range(from, to)), true)
   if (RangeSet.eq([view.state.field(voiceHighlights)], [marks])) return
   const active = visible.find(range => range.active)
   // Keep the passage above the mobile sheet without moving the caret,

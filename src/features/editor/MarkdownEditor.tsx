@@ -773,7 +773,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       return ranges.length > 0
     },
     markVoiceDialogue: (snapshot, ranges) => {
-      const view = replacementView(snapshot)
+      const view = !ranges.length && snapshot.editorId === editorIdRef.current && snapshot.revision === documentRevisionRef.current
+        ? viewRef.current : replacementView(snapshot)
       if (view) markVoiceDialogue(view, ranges)
     },
     captureSelection: (from, to) => {
