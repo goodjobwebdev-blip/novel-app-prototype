@@ -4,9 +4,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build, stop } from 'esbuild'
 import { chromium } from 'playwright-core'
-import { readFile, mkdir } from 'node:fs/promises'
+import { readFile, mkdir, glob } from 'node:fs/promises'
+import { resolve } from 'node:path'
 
-// Temporary synthetic visual acceptance using the runner's installed browser.
+// The standalone headless shell shares the matching installed Chrome sandbox.
 test('character views fit narrow through desktop layouts with both theme tones', async t => {
   const stage = async name => {
     const group = (await readFile('/proc/self/cgroup', 'utf8')).trim().split('::').at(-1)
@@ -25,15 +26,13 @@ test('character views fit narrow through desktop layouts with both theme tones',
   await stage('browser')
   const timer = setTimeout(() => stage('launch pending'), 4000)
   t.after(() => clearTimeout(timer))
-  const browser = await chromium.launchPersistentContext('', {
-    executablePath: '/usr/bin/google-chrome', chromiumSandbox: true, headless: true, timeout: 8000,
-    hasTouch: true, serviceWorkers: 'block', args: ['--disable-gpu', '--disable-component-extensions-with-background-pages']
-  })
+  const [shell] = await Array.fromAsync(glob('.browser/**/chrome-headless-shell-linux64/chrome-headless-shell'))
+  assert.ok(shell, 'Chrome headless shell installation')
+  const browser = await chromium.launch({executablePath: resolve(shell), chromiumSandbox: true, headless: true, timeout: 8000})
   t.after(() => browser.close())
   clearTimeout(timer)
   await stage('page')
-  const [page] = browser.pages()
-  assert.ok(page, 'Use the initial tab in the disposable profile')
+  const page = await browser.newPage({ hasTouch: true, serviceWorkers: 'block' })
   page.setDefaultTimeout(4000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
