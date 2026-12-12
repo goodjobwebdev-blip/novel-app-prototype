@@ -47,3 +47,21 @@ test('a passage and mentions coexist in an unsent draft and editing moves the ca
   writeDraft(key, 'See @Ava ', null)
   assert.equal(readDraft(key).mentions, undefined)
 })
+
+test('deleting either same-name mention keeps only the other source in the restored draft', t => {
+  const key = draftKey('book', 'names')
+  t.after(() => clearDraft(key))
+  const value = '@Mara '
+  const pair = [0, 6].map((from, i) => ({ from, to: from + 5, label: '@Mara', entityId: ['note', 'character'][i] }))
+  for (const [caret, expected] of [[0, 'character'], [6, 'note']]) {
+    writeDraft(key, value + value, null, pair)
+    writeDraft(key, value, { value, selectionStart: caret, selectionEnd: caret })
+    assert.deepEqual(readDraft(key).mentions.map(m => m.entityId), [expected])
+  }
+  writeDraft(key, value + value, null, [pair[0]])
+  writeDraft(key, value, { value, selectionStart: 0, selectionEnd: 0 })
+  assert.equal(readDraft(key).mentions, undefined, 'a manually typed name must not inherit the deleted reference')
+  assert.deepEqual(moveMentions(value + value, value, pair), [], 'ambiguous programmatic changes carry no guessed source')
+  assert.deepEqual(moveMentions(value, value + value, [pair[0]], 6), [{ ...pair[1], entityId: 'note' }])
+  assert.deepEqual(moveMentions(value, value + value, [pair[0]], 12), [pair[0]])
+})
