@@ -11,7 +11,7 @@ import 'fake-indexeddb/auto'
 import { assignBookTestProfiles } from './settings-profile-fixture.mjs'
 
 const dom = new JSDOM('<html><body><div id="root"></div></body></html>', { url: 'https://arc.test/', pretendToBeVisual: true })
-for (const key of ['window', 'document', 'HTMLElement', 'HTMLDialogElement', 'sessionStorage', 'localStorage', 'Event', 'CustomEvent']) globalThis[key] = dom.window[key]
+for (const key of ['window', 'document', 'Node', 'NodeFilter', 'Text', 'HTMLElement', 'HTMLDialogElement', 'sessionStorage', 'localStorage', 'Event', 'CustomEvent']) globalThis[key] = dom.window[key]
 globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window)
 globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(dom.window)
 dom.window.HTMLElement.prototype.scrollIntoView = function () {}
@@ -67,13 +67,15 @@ const button = text => [...document.querySelectorAll('button')].find(item => ite
 async function click(text) { assert.ok(button(text), `Missing ${text}: ${document.body.textContent}`); await act(async () => button(text).click()) }
 async function settle(predicate) { for (let i = 0; i < 500 && !predicate(); i++) await act(async () => new Promise(resolve => setTimeout(resolve, 10))); assert.ok(predicate(), document.body.textContent) }
 const composer = () => document.querySelector('textarea[aria-label="Chat message"]')
-async function typeDraft(text) {
-  await settle(() => Boolean(composer()))
-  const input = composer()
+async function typeValue(input, text) {
   await act(async () => {
-    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(input, text)
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, text)
     input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
   })
+}
+async function typeDraft(text) {
+  await settle(() => Boolean(composer()))
+  await typeValue(composer(), text)
 }
 async function send() {
   await typeDraft('Please help')
@@ -401,6 +403,113 @@ test('swiping or tapping the drawer keeps its state through Send, chat switches 
   assert.ok(document.activeElement === composer(), 'tapping the draft resumes editing')
   assert.equal(composer().value, 'Next question')
   assert.equal(api.calls.length, 1)
+})
+
+test('message search finds older replies and user turns across chats in just the current book', async t => {
+  const { book } = await fixture(1)
+  const first = await chatService.createChat(book.id, 'At the harbor')
+  const second = await chatService.createChat(book.id, 'On the road')
+  const other = await fixture(1)
+  await chatService.createChatMessage(first, 'user', 'Where did the quill go?')
+  const old = await chatService.createChatMessage(first, 'assistant', 'A Quill was left behind.')
+  await chatService.createChatMessage(first, 'user', 'Who put it there?')
+  const recent = await chatService.createChatMessage(second, 'user', 'Pack the QUILL.')
+  await chatService.createChatMessage(other.chat, 'assistant', 'Foreign quill')
+  const opened = []
+  let savedSearch
+  const search = () => document.querySelector('input[aria-label="Search chats"]')
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const sidebar = () => h(ChatSidebar, {
+    bookId: book.id, activeChatId: second.id, onOpen() {}, onOpenMessage: target => opened.push(target),
+    initialSearch: savedSearch, onSearchChange: value => { savedSearch = value },
+  })
+  await act(async () => root.render(sidebar()))
+  await settle(() => document.body.textContent.includes(first.title))
+  await typeValue(search(), 'quill')
+  await click('Chats')
+  assert.ok(!document.body.textContent.includes(second.title), 'the Chats tab only searches titles')
+  await click('Messages')
+  const matches = () => [...document.querySelectorAll('.chat-message-result mark')]
+  await settle(() => matches().length === 3)
+  assert.deepEqual(matches().map(mark => mark.textContent).sort(), ['QUILL', 'Quill', 'quill'])
+  assert.ok(!document.body.textContent.includes('Foreign'))
+  const row = message => document.querySelector(`button.chat-message-result[data-message-id="${message.id}"]`)
+  assert.match(row(recent).textContent, /You/)
+  const result = row(old)
+  assert.match(result.textContent, /AI/)
+  assert.ok(result.querySelector('time')?.textContent)
+  assert.match(result.textContent, /At the harbor/)
+  assert.match(result.textContent, /was left behind/)
+  await act(async () => result.click())
+  assert.equal(opened.length, 1)
+  const { bookId, chatId, messageId, query } = opened[0]
+  assert.deepEqual([bookId, chatId, messageId, query], [book.id, first.id, old.id, 'quill'])
+  await act(async () => root.render(React.cloneElement(view({ book, chat: first }), { searchTarget: opened[0] })))
+  await settle(() => document.querySelector('mark.chat-find-match[data-current="true"]')?.textContent === 'Quill')
+  await act(async () => root.render(sidebar()))
+  await settle(() => matches().length === 3)
+  assert.equal(search().value, 'quill')
+  await typeValue(search(), 'missing text')
+  await settle(() => document.body.textContent.includes('No matching messages.'))
+})
+
+test('Find in chat scrolls to each saved occurrence and protects the draft and reading position while streaming', async t => {
+  const f = await fixture(1)
+  await chatService.createChatMessage(f.chat, 'user', 'Who took the Lantern?')
+  await chatService.createChatMessage(f.chat, 'assistant', 'The LANTERN is missing. ' + 'They searched the quay. '.repeat(60) + 'Another lantern appeared.')
+  const gate = Promise.withResolvers()
+  let push
+  api.configure('complete', (_count, onChunk) => { push = onChunk; return gate.promise })
+  const marks = () => [...document.querySelectorAll('mark.chat-find-match')]
+  const current = () => marks().findIndex(mark => mark.dataset.current === 'true')
+  const scrolls = []
+  const originalScroll = dom.window.HTMLElement.prototype.scrollIntoView
+  t.after(() => { dom.window.HTMLElement.prototype.scrollIntoView = originalScroll })
+  dom.window.HTMLElement.prototype.scrollIntoView = function () { scrolls.push(marks().indexOf(this)) }
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => {
+    gate.resolve()
+    await act(async () => root.unmount())
+  })
+  await act(async () => root.render(view(f)))
+  await send()
+  await settle(() => Boolean(push))
+  await typeDraft('My next message')
+  await click('Open Send actions')
+  await click('Find in chat')
+  const search = () => document.querySelector('input[aria-label="Find in chat"]')
+  await settle(() => Boolean(search()))
+  await typeValue(search(), 'lantern')
+  const checkOccurrence = async index => {
+    await settle(() => current() === index && scrolls.at(-1) === index)
+    assert.ok(document.body.textContent.includes(`${index + 1}/3`))
+    assert.equal(marks().filter(mark => mark.dataset.current === 'true').length, 1)
+  }
+  await checkOccurrence(0)
+  assert.deepEqual(marks().map(mark => mark.textContent), ['Lantern', 'LANTERN', 'lantern'])
+  await click('Next match')
+  await checkOccurrence(1)
+  await click('Next match')
+  await checkOccurrence(2)
+  await click('Previous match')
+  await checkOccurrence(1)
+  await act(async () => { push({ content: 'New text from the provider.' }) })
+  await settle(() => document.body.textContent.includes('New text from the provider.'))
+  await act(async () => new Promise(resolve => requestAnimationFrame(resolve)))
+  assert.equal(current(), 1)
+  assert.equal(scrolls.at(-1), 1)
+  assert.equal(composer().value, 'My next message')
+  assert.ok(button('Stop chat generation'))
+  await click('Close search')
+  await act(async () => new Promise(resolve => requestAnimationFrame(resolve)))
+  assert.ok(!search())
+  assert.equal(marks().length, 0)
+  assert.equal(scrolls.at(-1), 1, 'closing search must not jump to the bottom')
+  await act(async () => { gate.resolve() })
+  await settle(() => Boolean(button('Send')))
+  assert.equal(api.calls.length, 1)
+  assert.equal(composer().value, 'My next message')
 })
 
 test('a continued passage search keeps the writing scene from the original request', async t => {

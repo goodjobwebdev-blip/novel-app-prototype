@@ -9,6 +9,7 @@ type Action = {
   onSelect: () => void
   disabled?: boolean
   pressed?: boolean
+  movesFocus?: boolean
 }
 
 /** Shared by Chat, the floating editor control, and the instruction drawer. */
@@ -81,6 +82,11 @@ export default function GenerationActions({ label, onGenerate, actions, primaryA
           className={`generation-action-row ${selected === action.id ? 'just-selected' : ''}`}
           disabled={action.disabled} aria-pressed={action.pressed}
           onClick={() => {
+            if (action.movesFocus) {
+              close()
+              action.onSelect()
+              return
+            }
             setSelected(action.id)
             if (feedbackRef.current) clearTimeout(feedbackRef.current)
             feedbackRef.current = setTimeout(() => {
