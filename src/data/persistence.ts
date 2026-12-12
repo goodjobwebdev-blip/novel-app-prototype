@@ -880,20 +880,34 @@ export async function getBookProfileSelections(bookId: string): Promise<BookProf
   return { ...(await readBookProfileSelectionsEntity(bookId)).value }
 }
 
-export async function saveBookProfileSelections(bookId: string, value: BookProfileSelections): Promise<BookProfileSelections> {
-  if (await getWorld(bookId)) return saveWorldProfileSelections(bookId, value)
+type ProfileSelectionChange = { kind: keyof BookProfileSelections; previous: string }
+
+// A dropdown changes one role. Read the other roles under the write lock so
+// a delayed Settings panel cannot put an older assignment back in another tab.
+function updatedSelections(current: BookProfileSelections, draft: BookProfileSelections, change?: ProfileSelectionChange) {
+  if (!change) return validateBookProfileSelections(draft)
+  const { kind, previous } = change
+  if (current[kind] !== previous && current[kind] !== draft[kind]) {
+    throw new Error('This profile selection changed in another editor. Reload the selections before choosing again.')
+  }
+  return validateBookProfileSelections({ ...current, [kind]: draft[kind] })
+}
+
+export async function saveBookProfileSelections(bookId: string, value: BookProfileSelections, change?: ProfileSelectionChange): Promise<BookProfileSelections> {
   const snapshot = structuredClone(value)
+  const edit = change && { ...change }
+  if (await getWorld(bookId)) return saveWorldProfileSelections(bookId, snapshot, edit)
   return withProfileReferenceLock(async () => {
     await getBookProfileSelections(bookId)
     const db = await database()
-    const clean = validateBookProfileSelections(snapshot)
-    await db.transaction('rw', db.table('entities'), async () => {
+    const clean = await db.transaction('rw', db.table('entities'), async () => {
       if ((await db.table('entities').get(bookId))?.type !== 'book') throw new Error('This book no longer exists.')
-      validateBookProfileSelections(clean)
       const existing = await db.table('entities').get(bookProfilesId(bookId)) as BookProfileSelectionsEntity | undefined
       if (!existing || existing.settingsType !== 'profiles-book') throw new Error('Book profile selections changed. Reopen Settings before saving.')
+      const clean = updatedSelections(existing.value, snapshot, edit)
       const { definitions: _portable, ...local } = existing
       await db.table('entities').put({ ...local, value: clean, updatedAt: Date.now() })
+      return clean
     })
     notifySettingsProfilesChanged(bookId)
     return clean
@@ -1096,16 +1110,17 @@ export async function getWorldProfileSelections(ownerId: string): Promise<BookPr
     return { ...value }
   })
 }
-export async function saveWorldProfileSelections(ownerId: string, value: BookProfileSelections): Promise<BookProfileSelections> {
+export async function saveWorldProfileSelections(ownerId: string, value: BookProfileSelections, change?: ProfileSelectionChange): Promise<BookProfileSelections> {
   const snapshot = structuredClone(value)
+  const edit = change && { ...change }
   return withProfileReferenceLock(async () => {
     await getWorldProfileSelections(ownerId)
     const db = await database()
     const clean = await db.transaction('rw', db.table('entities'), async () => {
       await requireWorldOwner(db, ownerId)
-      const clean = validateBookProfileSelections(snapshot)
       const existing = await db.table('entities').get(bookProfilesId(ownerId))
       if (!existing || existing.settingsType !== 'profiles-world' || existing.bookId !== ownerId || existing.worldId !== ownerId) throw new Error('World profiles changed. Reopen Settings.')
+      const clean = updatedSelections(existing.value, snapshot, edit)
       await db.table('entities').put({ ...existing, value: clean, updatedAt: Math.max(Date.now(), existing.updatedAt + 1) })
       return clean
     })
