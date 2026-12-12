@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, MessageCircle, Notebook } from 'lucide-react'
 import { createReplyNote, getEntity, type NoteEntity } from '../../data/persistence'
 import { IconButton } from '../../shared/ui/Button'
 import Toast from '../../shared/ui/Toast'
 import type { ChatEntity, ChatMessageEntity } from './chat-service'
+import { activateNoteReply } from './chat-versions'
 import { replyNoteText, replyNoteTitle } from './reply-note'
 
 const confirmationMs = 3000
@@ -59,6 +60,15 @@ export type ReplySource = NonNullable<NoteEntity['sourceChat']>
 export function NoteSourceLink({ note, onOpen }: { note: NoteEntity; onOpen: (source: ReplySource) => void }) {
   const source = note.sourceChat
   const [available, setAvailable] = useState(false)
+  const [error, setError] = useState('')
+  const opening = useRef<AbortController | null>(null)
+  useLayoutEffect(() => {
+    setError('')
+    return () => {
+      opening.current?.abort()
+      opening.current = null
+    }
+  }, [note.id, source?.chatId, source?.messageId, note.bookId, note.worldId])
   useEffect(() => {
     if (!source) return
     let revision = 0
@@ -75,8 +85,26 @@ export function NoteSourceLink({ note, onOpen }: { note: NoteEntity; onOpen: (so
     window.addEventListener('arc-chat-changed', check)
     return () => { revision++; window.removeEventListener('arc-chat-changed', check) }
   }, [source?.chatId, source?.messageId, note.bookId, note.worldId])
+  async function open() {
+    if (!source || opening.current) return
+    const controller = new AbortController()
+    opening.current = controller
+    setError('')
+    try {
+      await activateNoteReply(note, controller.signal)
+      if (!controller.signal.aborted) onOpen(source)
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not open this reply.')
+    } finally {
+      if (opening.current === controller) opening.current = null
+    }
+  }
+
   if (!source || !available) return null
-  return <button type="button" className="note-source-link" onClick={() => onOpen(source)}>
-    <MessageCircle aria-hidden="true" /> Open original conversation
-  </button>
+  return <>
+    <button type="button" className="note-source-link" onClick={() => { void open() }}>
+      <MessageCircle aria-hidden="true" /> Open original conversation
+    </button>
+    {error && <small role="alert">{error}</small>}
+  </>
 }

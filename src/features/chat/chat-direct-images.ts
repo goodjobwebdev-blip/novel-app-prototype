@@ -2,7 +2,7 @@ import { assignImageRequestNumbers } from '../images/image-request-numbers'
 import type { ChatToolDefinition } from './chat-api'
 import type { CharacterBoundary } from './character-chat'
 import { database, type ArcEntity } from '../../data/persistence'
-import type { ChatEntity, ChatMessageEntity } from './chat-service'
+import { assertChatAppendHistory, type ChatEntity, type ChatMessageEntity } from './chat-service'
 import { proseText } from '../editor/document-projection'
 import { resolveImageSpec } from '../images/image-settings'
 import { captureImageCredentials, imageConnectionFingerprint } from '../images/image-connection'
@@ -16,7 +16,7 @@ export function explicitlyRequestsImage(text: string) {
   return /^(?:(?:please|can you|could you|would you|will you|i'd like you to|i’d like you to)\s+)*(?:generate|create|draw|paint|render|make|show|send|give)\b.{0,100}\b(?:image|picture|photo|portrait|illustration|selfie)\b/s.test(input) || /^i (?:want|would like|need) (?:an?|the) (?:image|picture|photo|portrait|illustration|selfie)\b/.test(input)
 }
 export const directImageTools: ChatToolDefinition[] = [{ type: 'function', function: { name: 'generate_requested_image', description: 'Generate one still image for the current explicit user image request, especially a character/roleplay photo. Uses only the configured still-image model/size and the user-selected reference images. Queues directly without a proposal; one job per user turn. Never use for an unsolicited suggestion or invent a model/size. No automatic paid retries.', parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Visual prompt using only allowed context and the current request.' } }, required: ['prompt'], additionalProperties: false } } }]
-export async function queueRequestedImage(input: { chat: ChatEntity; userMessageId: string; userText: string; responseId: string; roundNumber: number; callId: string; prompt: string; mediaSettings: ImageSettings; boundary?: CharacterBoundary; signal?: AbortSignal }) {
+export async function queueRequestedImage(input: { chat: ChatEntity; userMessageId: string; userText: string; responseId: string; roundNumber: number; callId: string; prompt: string; mediaSettings: ImageSettings; boundary?: CharacterBoundary; signal?: AbortSignal; expectedHistory?: ChatMessageEntity[] }) {
   if (!explicitlyRequestsImage(input.userText)) throw new Error('Direct image generation requires an explicit image request in the current user turn.')
   if (!input.prompt.trim() || input.prompt.length > 16000) throw new Error('Provide a visual prompt of at most 16,000 characters.')
   if (!input.mediaSettings) throw new Error('The captured media settings are unavailable. Send a new request.')
@@ -44,9 +44,12 @@ export async function queueRequestedImage(input: { chat: ChatEntity; userMessage
     const user = await db.table('entities').get(input.userMessageId) as ChatMessageEntity | undefined
     const messages = await db.table('entities').where('parentId').equals(input.chat.id).toArray() as ArcEntity[]
     const latestUser = messages.filter(message => message.type === 'chatMessage' && !message.parkedUnder && message.role === 'user').sort((a, b) => Number(b.order) - Number(a.order))[0]
-    if (!chat || book?.type !== 'book' || chat.bookId !== input.chat.bookId || user?.role !== 'user' || user.parentId !== chat.id || user.bookId !== chat.bookId || latestUser?.id !== user.id || user.content !== input.userText || !explicitlyRequestsImage(user.content)) throw new Error('The originating user request changed or is unavailable.')
+    if (chat?.type !== 'chat' || book?.type !== 'book' || chat.bookId !== input.chat.bookId || user?.role !== 'user' || user.parentId !== chat.id || user.bookId !== chat.bookId || latestUser?.id !== user.id || user.content !== input.userText || !explicitlyRequestsImage(user.content)) throw new Error('The originating user request changed or is unavailable.')
     if (JSON.stringify(chat.character) !== JSON.stringify(input.chat.character) || JSON.stringify(chat.directImageReferenceIds ?? []) !== JSON.stringify(input.chat.directImageReferenceIds ?? [])) throw new Error('The chat’s boundary or image references changed. Send a new request.')
     if (user.directImageClaim) return { ...user.directImageClaim, reused: true }
+    // The latest user can remain unchanged while the selected answer changes
+    // during reference loading. Only queue a new job on the captured branch.
+    if (input.expectedHistory) assertChatAppendHistory(input.expectedHistory, messages, chat.bookId)
     const now = Date.now(), messageId = imageId('chat-image-message'), jobId = imageId('image-job')
     const claim = { jobId, messageId, callId: input.callId }
     const message: ChatMessageEntity = { id: messageId, type: 'chatMessage', bookId: chat.bookId, parentId: chat.id, order: Math.max(-1, ...messages.map(message => Number(message.order ?? -1))) + 1, role: 'assistant', generationModel: input.chat.model, content: '', status: 'complete', responseId: input.responseId, roundNumber: input.roundNumber, toolActivity: ['generate_requested_image'], directImageRequest: claim, characterBoundary: input.boundary, createdAt: now, updatedAt: now }

@@ -1,4 +1,5 @@
 import Dexie from 'dexie'
+import { guardChatReplacement } from './chat-replacement'
 import { database, type ArcEntity, type WorldEntity, type DocumentSnapshot, type CodexDependencyEdge, type Illustration } from './persistence'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
 import { documentBlocks } from '../features/editor/document-projection'
@@ -6,6 +7,7 @@ import { assertImageFile, checkStorageHeadroom } from '../features/images/illust
 import { deleteWorld, setBookWorld, entityAvailableInBook } from '../features/worlds/world-service'
 import { archiveContentHash } from '../features/sync/sync-hash'
 import { ensureLoreTypesWithDb } from '../features/codex/lore-types'
+import { validateArchiveChats } from './archive-chat.ts'
 import { BOOK_PROFILE_KINDS, importSettingsProfiles, sanitizeProfileSettings, sanitizeSettingsProfile, settingsProfilesForSelections, withProfileReferenceLock, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
 /** Same binary transport envelope as Book; a distinct canonical manifest contract. */
@@ -93,6 +95,7 @@ export function validateWorldArchive(data: WorldArchiveData): void {
   const byId = new Map(data.entities.map(entity => [entity.id, entity]))
   const world = byId.get(data.worldId)
   valid(world?.type === 'world' && typeof world.title === 'string' && !world.bookId && !world.parentId && !world.worldId)
+  validateArchiveChats(byId, world)
   for (const entity of data.entities) {
     valid(Number.isFinite(entity.createdAt) && Number.isFinite(entity.updatedAt))
     if (entity.id === data.worldId) continue
@@ -235,6 +238,7 @@ async function apply(db: any, data: WorldArchiveData) {
     await db.table('meta').delete(key('references', worldId))
     return
   }
+  const { checkDrafts, localRow } = await guardChatReplacement(db, oldEntities, new Map(data.entities.map(row => [row.id, row])))
   // Use the same collision-safe, retry-idempotent profile installer as Book import.
   data = { ...data, entities: data.entities.map(entity => {
     if (entity.type !== 'settings' || !['profiles-book', 'profiles-world'].includes(String(entity.settingsType))) return entity
@@ -252,7 +256,7 @@ async function apply(db: any, data: WorldArchiveData) {
   await db.table('entities').bulkDelete([...ids].filter(id => id !== worldId))
   // Root first: DBCore validates canonical owners during child insertion.
   await db.table('entities').put(data.entities.find(row => row.id === worldId))
-  const children = data.entities.filter(row => row.id !== worldId)
+  const children = data.entities.filter(row => row.id !== worldId).map(localRow)
   if (children.length) await db.table('entities').bulkAdd(children)
   // Finish legacy category/type migration before receipts or conflicts capture a
   // baseline. Otherwise getEntity() can install random custom type IDs on a read,
@@ -274,6 +278,7 @@ async function apply(db: any, data: WorldArchiveData) {
     if (!book.worldId) await setBookWorld(bookId, worldId)
   }
   await db.table('meta').put({ key: key('references', worldId), value: pending })
+  return checkDrafts
 }
 export async function importWorldArchiveBlob(file: Blob, options: { expectedLocalHash?: string; preserveConflict?: boolean; remoteETag?: string } = {}): Promise<WorldImportResult> {
   const data = await decodeWorldArchive(file), incoming = encodeWorldArchive(data)
@@ -287,9 +292,10 @@ export async function importWorldArchiveBlob(file: Blob, options: { expectedLoca
     if (options.preserveConflict || blockedDeletion || (current.data?.tombstone && !data.tombstone) || (current.data && options.expectedLocalHash !== current.hash) || (options.expectedLocalHash !== undefined && options.expectedLocalHash !== current.hash)) {
       return storeConflict(db, current, incoming, data.worldId, current.data?.tombstone ? 'This World was deleted locally.' : 'The canonical World versions differ.', options.remoteETag)
     }
-    await apply(db, data)
+    const checkDrafts = await apply(db, data)
     const applied = await snapshot(db, data.worldId)
     await db.table('meta').put({ key: key('receipt', data.worldId), value: { incomingHash, localHash: applied.hash } })
+    checkDrafts?.()
     return { kind: data.tombstone ? 'deleted' : 'imported', worldId: data.worldId, localContentHash: applied.hash } as WorldImportResult
   }))
   notifyWorldArchive(data.worldId); return result
@@ -321,10 +327,11 @@ export async function resolveWorldArchiveConflict(id: string, choice: 'local' | 
     if (!latest || latest.resolution || latest.supersededAt) throw new Error('This conflict was already resolved or superseded. Sync again.')
     const current = await snapshot(db, conflict.worldId)
     if (current.hash !== conflict.localHash) throw new Error('The local World changed after this conflict was captured. Sync again before resolving it.')
-    if (choice === 'incoming') await apply(db, incoming)
+    const checkDrafts = choice === 'incoming' ? await apply(db, incoming) : undefined
     await db.table('meta').put({ key: id, value: { ...latest, resolution: choice, resolvedAt: Date.now() } })
     const applied = await snapshot(db, conflict.worldId)
     if (choice === 'incoming') await db.table('meta').put({ key: key('receipt', conflict.worldId), value: { incomingHash: conflict.incomingHash, localHash: applied.hash } })
+    checkDrafts?.()
     return { worldId: conflict.worldId, kind: choice === 'local' ? 'unchanged' : incoming.tombstone ? 'deleted' : 'imported', localContentHash: applied.hash } as WorldImportResult
   }))
   notifyWorldArchive(conflict.worldId); return result

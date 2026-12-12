@@ -1,5 +1,6 @@
 import type { BookArchiveData, BookEntity, DocumentSnapshot, ArcEntity } from '../../data/persistence'
 import Dexie from 'dexie'
+import { guardChatReplacement } from '../../data/chat-replacement'
 import { database, listEntitiesByBook, listCodexDependencies, readBookArchive } from '../../data/persistence'
 import { encodeBookArchive, portableWorldBookSnapshot, referencedBookAssets } from '../../data/book-archive'
 import { storedLoreTypes } from '../codex/lore-types'
@@ -198,7 +199,7 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
   const db = await database()
   const incomingBook = archiveBook(data)
   if (incomingBook.id !== bookId) throw new Error('The remote archive belongs to a different book.')
-  const result = await db.transaction('rw', ...archiveTables(db), db.table('illustrationUndo'), db.table('syncLinks'), db.table('syncState'), async () => {
+  const result = await db.transaction('rw', ...archiveTables(db), db.table('meta'), db.table('illustrationUndo'), db.table('syncLinks'), db.table('syncState'), async () => {
     const link = await db.table('syncLinks').get(bookId) as SyncLink | undefined
     if (!link) throw new Error('This book is no longer connected to cloud sync.')
     if (link.endpoint !== expectedLink.endpoint || link.remoteBookId !== expectedLink.remoteBookId || link.createdAt !== expectedLink.createdAt || link.updatedAt !== expectedLink.updatedAt) throw new Error('The sync connection changed. Retry sync before applying a cloud archive.')
@@ -243,6 +244,7 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
       }
     }
     const currentEntities = await db.table('entities').where('bookId').equals(bookId).toArray() as ArcEntity[]
+    const { checkDrafts, localRow } = await guardChatReplacement(db, currentEntities, incomingById)
     const ids = new Set([bookId, ...currentEntities.map(entity => entity.id)])
     const snapshots = await db.table('snapshots').toArray() as DocumentSnapshot[]
     await db.table('snapshots').bulkDelete(snapshots.filter(row => ids.has(row.entityId)).map(row => row.id))
@@ -268,8 +270,9 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
     await db.table('entities').bulkDelete([...ids])
     const ordinaryEntities = data.entities.filter(entity => entity.id !== incomingSeries?.id)
     if (incomingSeries) await db.table('entities').put(incomingSeries)
-    await addArchiveRows(db, data, ordinaryEntities)
+    await addArchiveRows(db, data, ordinaryEntities.map(localRow))
     await db.table('syncState').put(await acceptedArchiveState(db, incomingBook, state))
+    checkDrafts()
     return 'replaced' as const
   })
   if (result === 'replaced' && data.entities.some(entity => entity.settingsType === 'profiles-book' && entity.definitions !== undefined)) notifySettingsProfilesChanged(bookId)

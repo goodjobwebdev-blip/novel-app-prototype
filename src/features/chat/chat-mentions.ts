@@ -1,3 +1,5 @@
+export const recentMentionKey = (bookId: string) => 'arc-chat-mentions:' + bookId
+
 /** Offsets use textarea UTF-16 positions. Only selected ranges carry a source ID. */
 export type ChatMention = { entityId: string; label: string; from: number; to: number }
 

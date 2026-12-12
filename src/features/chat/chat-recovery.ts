@@ -38,6 +38,11 @@ export function clearChatRecovery(bookId: string, chatId: string) {
   remove(key)
 }
 
+export function hasChatRecovery(bookId: string, chatId: string) {
+  const key = recoveryKey(bookId, chatId)
+  return active.has(key) || Boolean(read(key))
+}
+
 export function startRecovery(chat: ChatEntity, history: ChatMessageEntity[], responseId: string, roundNumber: number) {
   const key = recoveryKey(chat.bookId, chat.id)
   const progress: Progress = {

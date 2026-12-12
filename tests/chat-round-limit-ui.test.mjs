@@ -231,6 +231,50 @@ test('preflight failure keeps the original untrimmed draft and saves no message'
   assert.equal((await chatService.listChatMessages(f.book.id, f.chat.id)).length, 0)
 })
 
+test('another tab advancing history during preflight keeps the unsent draft and makes no request', async t => {
+  const f = await fixture(1)
+  api.configure('complete')
+  const toasts = []
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(React.cloneElement(view(f), {
+    onBeforeGeneration: async () => {
+      await chatService.createChatMessage(f.chat, 'user', 'From another tab')
+      return true
+    },
+    onToast: text => toasts.push(text),
+  })))
+  await send()
+  await settle(() => toasts.some(message => /history changed/i.test(message)) && Boolean(button('Send')))
+  assert.equal(composer().value, 'Please help')
+  assert.equal(api.calls.length, 0)
+  assert.deepEqual((await chatService.listChatMessages(f.book.id, f.chat.id)).map(row => row.content), ['From another tab'])
+})
+
+for (const interrupted of [false, true]) {
+  test('a ' + (interrupted ? 'failed' : 'completed') + ' stream cannot append to or mark another tab’s reply', async t => {
+    const f = await fixture(1)
+    const toasts = []
+    api.configure('complete', async (_, push) => {
+      push({ content: 'Shared text' })
+      await chatService.createChatMessage(f.chat, 'user', 'From another tab')
+      await chatService.createChatMessage(f.chat, 'assistant', 'Shared text', { responseId: 'other', roundNumber: 1 })
+      if (interrupted) throw new Error('Interrupted stream')
+    })
+    const root = createRoot(document.getElementById('root'))
+    t.after(async () => { await act(async () => root.unmount()) })
+    await act(async () => root.render(React.cloneElement(view(f), { onToast: text => toasts.push(text) })))
+    await send()
+    await settle(() => toasts.length > 0 && Boolean(button('Send')) && !button('Send').disabled)
+    assert.equal(api.calls.length, 1)
+    const rows = await chatService.listChatMessages(f.book.id, f.chat.id)
+    assert.deepEqual(rows.map(row => row.content), ['Please help', 'From another tab', 'Shared text'])
+    assert.equal(rows.at(-1).responseId, 'other')
+    assert.equal(rows.at(-1).status, 'complete')
+    assert.equal((await chatService.getChat(f.chat.id)).lastMessagePreview, 'Shared text')
+  })
+}
+
 test('sending does not discard newer edits during preflight or leak them to later model rounds', async t => {
   const f = await fixture(2)
   const { draftKey, readDraft, setDraftPassage } = await moduleAt('features/chat/chat-drafts')
@@ -289,6 +333,42 @@ test('a chat reopened during regeneration receives the newly committed branch', 
   assert.equal(document.querySelector('.chat-assistant-body').textContent, 'Round 1')
   assert.equal(document.querySelectorAll('.chat-answer-group').length, 1)
   assert.equal(api.calls.length, 1)
+})
+
+test('reply switching protects inline edits and cannot send a draft to the incoming branch', async t => {
+  const f = await fixture(1)
+  const { commitRegeneration } = await moduleAt('features/chat/chat-versions')
+  const prompt = await chatService.createChatMessage(f.chat, 'user', 'Where?')
+  const original = await chatService.createChatMessage(f.chat, 'assistant', 'By the river.')
+  const alternate = chatService.prepareChatMessage(f.chat, 'assistant', 'At the mill.')
+  await commitRegeneration(f.chat, [prompt, original], original.id, [alternate])
+  const warnings = []
+  api.configure('complete')
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(React.cloneElement(view(f), { onToast: text => warnings.push(text) })))
+  await settle(() => Boolean(button('Previous version')))
+  await typeDraft('An unsent follow-up')
+  await click('Edit answer')
+  const edit = () => document.querySelector('textarea[aria-label="Edit chat message"]')
+  await typeValue(edit(), 'An unfinished edit')
+  assert.ok(button('Previous version').disabled && button('Browse reply versions').disabled)
+  await click('Send')
+  assert.equal(edit()?.value, 'An unfinished edit')
+  assert.match(warnings.at(-1), /message edit/)
+  const cancel = [...document.querySelectorAll('.chat-inline-edit button')].find(item => item.textContent.trim() === 'Cancel')
+  assert.ok(cancel)
+  await act(async () => cancel.click())
+  await settle(() => !edit() && !button('Previous version').disabled)
+  await act(async () => {
+    button('Previous version').click()
+    button('Send').click()
+  })
+  await settle(() => document.querySelector('.chat-assistant-body')?.textContent === original.content)
+  assert.match(warnings.at(-1), /reply version/)
+  assert.equal(composer().value, 'An unsent follow-up')
+  assert.equal(api.calls.length, 0)
+  assert.deepEqual((await chatService.listChatMessages(f.book.id, f.chat.id)).map(row => row.id), [prompt.id, original.id])
 })
 
 test('reply versions preserve later turns and restore citations without sending another request', async t => {
@@ -525,6 +605,50 @@ test('the context warning waits for opt-in before automatically compressing at s
   assert.match(request, /Continue the story/)
 })
 
+test('expanded edits keep the surviving same-name mention and restore removed references only on Cancel', async t => {
+  const f = await fixture(1)
+  const { draftKey, readDraft, writeDraft, clearDraft } = await moduleAt('features/chat/chat-drafts')
+  const key = draftKey(f.book.id, f.chat.id)
+  const word = '@Mara '
+  const pair = [0, word.length].map((from, i) => ({ from, to: from + 5, label: '@Mara', entityId: ['first', 'second'][i] }))
+  const ids = () => readDraft(key)?.mentions?.map(item => item.entityId) ?? []
+  writeDraft(key, word + word, null, pair)
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { try { await act(async () => root.unmount()) } finally { clearDraft(key) } })
+  await act(async () => root.render(view(f)))
+  await settle(() => Boolean(composer()))
+  const input = async (value, caret) => {
+    const field = document.querySelector('textarea[aria-label="Expanded Chat message"]')
+    assert.ok(field)
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value)
+      field.setSelectionRange(caret, caret)
+      field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+  }
+  for (const [caret, survivor] of [[0, 'second'], [word.length, 'first']]) {
+    await click('Expand Chat message')
+    await input(word, caret)
+    assert.deepEqual(ids(), [survivor])
+    await click('Close expanded editor')
+    assert.deepEqual(ids(), ['first', 'second'])
+  }
+  for (const cancel of [true, false]) {
+    await click('Expand Chat message')
+    await input('', 0)
+    await input(word + word, word.length * 2)
+    assert.deepEqual(ids(), [])
+    if (cancel) await click('Close expanded editor')
+    else {
+      const apply = [...document.querySelectorAll('.expandable-text-dialog button')].find(item => item.textContent.trim() === 'Apply')
+      assert.ok(apply)
+      await act(async () => apply.click())
+    }
+    assert.deepEqual(ids(), cancel ? ['first', 'second'] : [])
+    assert.equal(composer().value, word + word)
+  }
+})
+
 test('inline mentions survive switching chats and attach only the missing references for one request', async t => {
   const f = await fixture(1)
   const other = { book: f.book, chat: await chatService.createChat(f.book.id, 'Other discussion') }
@@ -644,6 +768,44 @@ test('a passage is sent once and its manuscript link works while the reply conti
   await settle(() => api.calls.length === 2 && button('Send'))
   assert.doesNotMatch(JSON.stringify(api.calls[1].messages), /Bluebells bloom/)
   assert.deepEqual((await chatService.getChat(f.chat.id)).contextProfile, f.chat.contextProfile)
+})
+
+test('streaming and typing with the request preview closed never reserialize the sent payload', async t => {
+  const f = await fixture(1)
+  const gate = Promise.withResolvers()
+  let push
+  api.configure('complete', (_, onChunk) => { push = onChunk; return gate.promise })
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { gate.resolve(); await act(async () => root.unmount()) })
+  await act(async () => root.render(view(f)))
+  const prompt = 'Preview sentinel ' + 'sample '.repeat(64).trim()
+  await typeDraft(prompt)
+
+  // Count this request only, without collecting serialized values or mock call graphs.
+  const stringify = JSON.stringify
+  let payloads = 0
+  JSON.stringify = function (value, ...args) {
+    if (Array.isArray(value?.messages) && value.messages.some(message => message?.content === prompt)) payloads++
+    return stringify(value, ...args)
+  }
+  try {
+    await click('Send')
+    await settle(() => Boolean(push))
+    assert.ok(payloads > 0, 'observed the initial request diagnostics')
+    payloads = 0
+    await act(async () => { push({ thoughts: 'Planning' }) })
+    await act(async () => { push({ content: 'First chunk' }) })
+    await typeDraft('Next question')
+    await act(async () => { push({ content: ' and second chunk' }) })
+    assert.ok(document.querySelector('.streaming')?.textContent.includes('First chunk and second chunk'))
+    assert.equal(payloads, 0)
+  } finally {
+    JSON.stringify = stringify
+  }
+  await act(async () => { gate.resolve() })
+  await settle(() => Boolean(button('Send')))
+  assert.equal(api.calls.length, 1)
+  assert.equal(composer().value, 'Next question')
 })
 
 test('two live chats reconnect after editor navigation and can stop or finish independently', async t => {
@@ -779,6 +941,17 @@ test('the chat drawer shares the Story toolbar and opens quick actions, fullscre
   const page = document.querySelector('main')
   assert.equal(page.style.getPropertyValue('--arc-keyboard'), `${window.innerHeight - visualViewport.height}px`)
   await typeDraft('Before the storm')
+  // While dictation is pending, hardware Enter can still reach a read-only
+  // textarea. Exercise the keyboard path without starting a microphone.
+  const field = composer()
+  const enter = new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  field.readOnly = true
+  try {
+    await act(async () => { field.dispatchEvent(enter) })
+    assert.equal(enter.defaultPrevented, false, 'read-only input did not invoke the Send handler')
+    assert.equal(api.calls.length, 0)
+    assert.equal((await chatService.listChatMessages(f.book.id, f.chat.id)).length, 0)
+  } finally { field.readOnly = false }
   await click('Dictate message')
   await settle(() => toasts.some(text => /Speech settings/.test(text)))
   assert.equal(composer().value, 'Before the storm', 'unconfigured dictation keeps the draft intact')
@@ -1028,6 +1201,70 @@ test('malformed stored limits resolve to eight; explicit invalid saves are rejec
     assert.equal(normalizeChatRoundLimit(value), 8)
     assert.throws(() => validateChatRoundLimit(value), /whole number/)
   }
+})
+
+test('another tab cannot trigger a duplicate send or regeneration, or consume a continuation', async t => {
+  const f = await fixture(1)
+  const key = 'arc:chat-generation:v1:' + JSON.stringify([f.book.id, f.chat.id])
+  const held = new Set([key])
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'locks')
+  t.after(() => {
+    if (previous) Object.defineProperty(navigator, 'locks', previous)
+    else delete navigator.locks
+  })
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    async request(name, options, run) {
+      if (typeof options === 'function') { run = options; options = {} }
+      if (held.has(name)) {
+        assert.equal(options.ifAvailable, true)
+        return run(null)
+      }
+      held.add(name)
+      try { return await run({ name }) }
+      finally { held.delete(name) }
+    },
+  } })
+  let preflights = 0
+  const toasts = []
+  const busy = () => toasts.filter(text => text.includes('another tab')).length
+  const history = () => chatService.listChatMessages(f.book.id, f.chat.id)
+  api.configure('reads')
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(React.cloneElement(view(f), {
+    onToast: text => toasts.push(text), onBeforeGeneration: async () => { preflights++; return true },
+  })))
+  await send()
+  await settle(() => busy() === 1 && Boolean(button('Send')))
+  assert.equal(preflights, 0)
+  assert.equal(api.calls.length, 0)
+  assert.equal(composer().value, 'Please help')
+  assert.equal((await history()).length, 0)
+
+  held.delete(key)
+  await click('Send')
+  await settle(() => Boolean(button('Continue')) && !button('Continue').disabled && !held.has(key))
+  assert.equal(api.calls.length, 1)
+  held.add(key)
+  await click('Regenerate answer')
+  await settle(() => busy() === 2)
+  await click('Edit message')
+  await settle(() => Boolean(button('Save & regenerate')))
+  await click('Save & regenerate')
+  await settle(() => busy() === 3)
+  assert.equal((await history()).length, 2)
+  await click('Cancel')
+  await click('Continue')
+  await settle(() => busy() === 4 && Boolean(button('Continue')) && !button('Continue').disabled)
+  assert.equal((await history()).at(-1).continuedAt, undefined)
+  assert.equal(preflights, 1)
+  assert.equal(api.calls.length, 1)
+
+  held.delete(key)
+  api.setMode('complete')
+  await click('Continue')
+  await settle(() => api.calls.length === 2 && Boolean(button('Send')) && !held.size)
+  assert.equal((await history()).at(-1).status, 'complete')
 })
 
 test('limits 1, 8 and 32 stop actual ChatView sends exactly at the configured model count', async () => {

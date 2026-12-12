@@ -1,4 +1,5 @@
-import { database, type ArcEntity } from '../../data/persistence'
+import { database, type ArcEntity, type NoteEntity } from '../../data/persistence'
+import { liveReply } from './chat-activity'
 import { answerProse, groupChatAnswers } from './chat-answer-groups'
 import { chatHistoryPrefixMatches, chatHistorySignature } from './chat-history-guard'
 import { activeMemory } from './chat-memory'
@@ -45,7 +46,7 @@ type Change = { expected: ChatMessageEntity[]; generated: ChatMessageEntity[] } 
 // Only the selected path has no parkedUnder marker. When an earlier answer
 // changes, its entire *active* suffix moves together. Already parked, nested
 // alternatives keep their own markers and become reachable again on return.
-async function replaceSuffix(chat: ChatEntity, firstId: string, change: Change): Promise<{ chat: ChatEntity; messages: ChatMessageEntity[] }> {
+async function replaceSuffix(chat: ChatEntity, firstId: string, change: Change, notify = true): Promise<{ chat: ChatEntity; messages: ChatMessageEntity[] }> {
   const db = await database()
   const table = db.table('entities')
   const selected = await db.transaction('rw', table, async () => {
@@ -112,7 +113,7 @@ async function replaceSuffix(chat: ChatEntity, firstId: string, change: Change):
     await table.bulkPut([...parked, updated])
     return { chat: updated, messages: next }
   })
-  notifyChatChange(chat.bookId)
+  if (notify) notifyChatChange(chat.bookId)
   return selected
 }
 
@@ -122,4 +123,59 @@ export function commitRegeneration(chat: ChatEntity, expected: ChatMessageEntity
 
 export function switchReplyVersion(chat: ChatEntity, firstId: string, targetId: string) {
   return replaceSuffix(chat, firstId, { targetId })
+}
+
+// A Note can point to any follow-up, including one inside several inactive
+// branches. Restore the outermost branch first, then its selected descendants.
+export async function activateNoteReply(note: NoteEntity, signal: AbortSignal) {
+  const source = note.sourceChat
+  const unavailable = 'The original reply is no longer available.'
+  if (!source) throw new Error(unavailable)
+  const db = await database()
+  const table = db.table('entities')
+  const changed = await db.transaction('rw', table, async () => {
+    const [saved, chat, reply] = await table.bulkGet([note.id, source.chatId, source.messageId]) as
+      [NoteEntity | undefined, ChatEntity | undefined, ChatMessageEntity | undefined]
+    signal.throwIfAborted()
+    if (saved?.type !== 'note' || saved.bookId !== note.bookId || saved.worldId !== note.worldId ||
+        saved.sourceChat?.chatId !== source.chatId || saved.sourceChat.messageId !== source.messageId ||
+        chat?.type !== 'chat' || chat.bookId !== note.bookId || chat.worldId !== note.worldId ||
+        reply?.type !== 'chatMessage' || reply.role !== 'assistant' || reply.parentId !== chat.id ||
+        reply.bookId !== note.bookId || reply.worldId !== note.worldId) throw new Error(unavailable)
+    if (!reply.parkedUnder) return false
+
+    const check = () => {
+      signal.throwIfAborted()
+      if (liveReply(chat.bookId, chat.id)) throw new Error('Wait for the current response to finish before opening another version.')
+    }
+    check()
+    const rows = await conversationRows(chat)
+    const byId = new Map(rows.map(row => [row.id, row]))
+    const path: { firstId: string; targetId: string }[] = []
+    const seen = new Set<string>()
+    let cursor = reply
+    while (cursor.parkedUnder) {
+      const head = byId.get(cursor.parkedUnder)
+      if (!head?.versionSetId || head.role !== 'assistant' || head.worldId !== note.worldId ||
+          head.parkedUnder !== head.id || seen.has(head.id)) throw new Error(unavailable)
+      seen.add(head.id)
+      // The selected sibling may itself be parked under an earlier answer.
+      const siblings = rows.filter(row => row.versionSetId === head.versionSetId && row.parkedUnder !== row.id)
+      if (siblings.length !== 1 || siblings[0].role !== 'assistant' || siblings[0].worldId !== note.worldId) throw new Error(unavailable)
+      cursor = siblings[0]
+      path.push({ firstId: cursor.id, targetId: head.id })
+    }
+
+    // Dexie nests each swap under this transaction. A lost target, a stale
+    // reader or a failed child swap rolls back every previously restored level.
+    let selected: ChatMessageEntity[] = []
+    for (const { firstId, targetId } of path.reverse()) {
+      check()
+      selected = (await replaceSuffix(chat, firstId, { targetId }, false)).messages
+    }
+    check()
+    if (!selected.some(message => message.id === reply.id)) throw new Error(unavailable)
+    return true
+  })
+  if (changed) notifyChatChange(note.bookId)
 }

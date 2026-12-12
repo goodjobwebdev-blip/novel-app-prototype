@@ -1,6 +1,7 @@
 import { assertAreaEdit } from './area-pixels'
 import { assignImageRequestNumbers } from './image-request-numbers'
 import { selectedMediaPrompt } from './media-prompt'
+import { referencedBookAssets } from '../../data/book-archive'
 import { documentBlocks } from '../editor/document-projection'
 import { KeyedAsyncQueue } from '../../shared/utils/keyed-async-queue'
 import type { MediaGenerationDraft } from './image-generation-types'
@@ -215,10 +216,11 @@ export async function deleteGalleryImage(id: string) {
   const db = await database()
   await db.transaction('rw', db.table('galleryImages'), db.table('imageJobs'), db.table('entities'), db.table('snapshots'), async () => {
     // Check durable references under the same lock as deletion, including history.
-    const references = (content: string | undefined) => documentBlocks(content ?? '').some(item => item.block.assetId === id)
-    const entity = await db.table('entities').filter((entry: ArcEntity) => references(entry.content) || (Array.isArray(entry.checkpoints) && entry.checkpoints.some(checkpoint => references(checkpoint.content)))).first()
-    const snapshot = await db.table('snapshots').filter((snapshot: { content?: string }) => references(snapshot.content)).first()
-    if (entity || snapshot) throw new Error('This image is used in a document, snapshot, or checkpoint. Remove those references before deleting it.')
+    // Use the backup inventory so alternate scene drafts also protect their images.
+    const entity = await db.table('entities').filter((entry: ArcEntity) => referencedBookAssets([entry], []).has(id)).first()
+    const snapshot = entity ? undefined : await db.table('snapshots').filter((row: { content?: string }) =>
+      documentBlocks(row.content ?? '').some(item => item.block.assetId === id)).first()
+    if (entity || snapshot) throw new Error('This image is used in a document, alternate scene draft, snapshot, or checkpoint. Remove those references before deleting it.')
     await db.table('galleryImages').delete(id)
     await db.table('imageJobs').filter((j: ImageJob) => j.assetId === id).modify({ decision: 'discarded', assetId: undefined })
   })

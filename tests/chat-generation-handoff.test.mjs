@@ -12,6 +12,7 @@ import {
   registerChatGeneration,
   releaseChatGeneration,
   setChatGenerationPhase,
+  withChatGenerationLock,
 } from '../src/features/chat/chat-generation-owner.ts'
 import { runChatSendPipeline } from '../src/features/chat/chat-send-pipeline.ts'
 
@@ -33,6 +34,36 @@ test('Chat B can generate alongside A and release A independently', () => {
   assert.equal(ownsChatGeneration(owners, chatB), true, 'A teardown cannot clear B ownership')
   assert.equal(getChatGenerationOwner(owners, 'book-b', 'chat-b')?.phase, 'writing')
   assert.equal(chatB.controller.signal.aborted, false)
+})
+
+test('tab locks leave other chats free and release after cancellation', async t => {
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'locks')
+  t.after(() => {
+    if (previous) Object.defineProperty(navigator, 'locks', previous)
+    else delete navigator.locks
+  })
+  const held = new Set()
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    async request(name, options, run) {
+      assert.equal(options.ifAvailable, true)
+      if (held.has(name)) return run(null)
+      held.add(name)
+      try { return await run({ name }) }
+      finally { held.delete(name) }
+    },
+  } })
+  const chat = { bookId: 'book', id: 'one' }
+  const owner = createChatGenerationOwner(chat.bookId, chat.id)
+  const result = withChatGenerationLock(chat, async () => {
+    await assert.rejects(withChatGenerationLock(chat, async () => 'duplicate'), /another tab/)
+    assert.equal(await withChatGenerationLock({ ...chat, id: 'two' }, async () => 'second'), 'second')
+    assert.equal(await withChatGenerationLock({ ...chat, bookId: 'other' }, async () => 'other'), 'other')
+    owner.controller.abort()
+    owner.controller.signal.throwIfAborted()
+  })
+  await assert.rejects(result, { name: 'AbortError' })
+  assert.equal(held.size, 0)
+  assert.equal(await withChatGenerationLock(chat, async () => 'retry'), 'retry')
 })
 
 test('late teardown cannot release or mutate a newer generation token for the same Chat', () => {

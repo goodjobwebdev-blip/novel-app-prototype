@@ -12,7 +12,7 @@ import { entityAvailableInBook, entityAvailableInOwner } from '../worlds/world-s
 import { resolveLoreType } from '../codex/lore-types'
 import { updateBrainstormDraft, type ChatBrainstorm } from './chat-brainstorm'
 import { normalizeChatRoundLimit, validateChatRoundLimit } from './chat-round-limit'
-import { chatHistorySignature } from './chat-history-guard'
+import { chatHistoryPrefixMatches, chatHistorySignature } from './chat-history-guard'
 import type { NormalizedAssembledRequest, NormalizedRequestPart } from '../../shared/ai/prompt-composition'
 import { editProposalDraft, type EditableProposal, type EditableProposalField, type ProposalDraft } from './chat-proposal-draft'
 import type { ChatImageProposal, ImageJob } from '../images/image-generation-types'
@@ -34,6 +34,7 @@ import {
   isCodexEntryArchived,
   listEntitiesByBook,
   updateEntityAtomically,
+  writeChatHistory,
   type ArcEntity,
   type BookEntity,
   type WorldEntity,
@@ -216,10 +217,49 @@ function profileForNewChat(profile: GenerationContextProfile) {
 }
 
 export async function listChats(bookId: string): Promise<ChatEntity[]> {
-  const entities = await listEntitiesByBook(bookId)
-  return entities
-    .filter((entity): entity is ChatEntity => entity.type === 'chat')
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+  const db = await database()
+  const table = db.table('entities')
+  return db.transaction('r', table, async () => {
+    // Older Book chats may lack a parentId. Intersect index keys before
+    // reading values so a sidebar refresh never loads the manuscript or turns.
+    const [owner, localIds, chatIds]: [BookEntity | WorldEntity | undefined, string[], string[]] = await Promise.all([
+      table.get(bookId),
+      table.where('bookId').equals(bookId).primaryKeys(),
+      table.where('type').equals('chat').primaryKeys(),
+    ])
+    if (owner?.type !== 'book' && owner?.type !== 'world') return []
+    const conversations = new Set(chatIds)
+    const rows: ArcEntity[] = await table.bulkGet(localIds.filter(id => conversations.has(id)))
+    return rows.filter((row): row is ChatEntity => row?.type === 'chat' && entityAvailableInOwner(row, owner))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  })
+}
+
+export type ChatSearchMessage = Pick<ChatMessageEntity, 'id' | 'parentId' | 'role' | 'content' | 'createdAt'>
+
+export async function listChatSearchMessages(bookId: string, chats: readonly ChatEntity[]): Promise<ChatSearchMessage[]> {
+  const requested = chats.filter(chat => chat.bookId === bookId && chat.type === 'chat').map(chat => chat.id)
+  if (!requested.length) return []
+  const db = await database()
+  const table = db.table('entities')
+  return db.transaction('r', table, async () => {
+    // The sidebar may still hold a deleted chat. Check ownership and scan only
+    // the surviving parents within one snapshot, retaining just searchable text.
+    const owner = await table.get(bookId) as BookEntity | WorldEntity | undefined
+    if (owner?.type !== 'book' && owner?.type !== 'world') return []
+    const parents: ArcEntity[] = await table.bulkGet(requested)
+    const ids = parents.filter(row => row?.type === 'chat' && entityAvailableInOwner(row, owner)).map(row => row.id)
+    if (!ids.length) return []
+    const messages: ChatSearchMessage[] = []
+    await table.where('parentId').anyOf(ids).each((row: ChatMessageEntity) => {
+      if (row.type !== 'chatMessage' || !entityAvailableInOwner(row, owner) || row.parkedUnder ||
+          (row.role !== 'user' && row.role !== 'assistant') || !row.content) return
+      const { id, parentId, role, content, createdAt } = row
+      messages.push({ id, parentId, role, content, createdAt })
+    })
+    // The prior bookId index visited equal timestamps in primary-key order.
+    return messages.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  })
 }
 
 export async function getChat(chatId: string): Promise<ChatEntity | undefined> {
@@ -419,10 +459,20 @@ export async function deleteChat(chatId: string) {
   notifyChatChange(chat.bookId)
 }
 
+// History guards run before saving each tool round. Read only this conversation,
+// including its parked rows for pruning, without materializing the rest of the book.
+async function chatRows(bookId: string, chatId: string): Promise<ChatMessageEntity[]> {
+  const db = await database()
+  const table = db.table('entities')
+  return db.transaction('r', table, () => table.bulkGet([bookId, chatId]).then(([owner, chat]: [BookEntity | WorldEntity | undefined, ChatEntity | undefined]) => {
+    if (!owner || !['book', 'world'].includes(owner.type) || chat?.type !== 'chat' || !entityAvailableInOwner(chat, owner)) return []
+    return table.where('parentId').equals(chatId).toArray().then((rows: ArcEntity[]) =>
+      rows.filter((row: ArcEntity): row is ChatMessageEntity => row.type === 'chatMessage' && entityAvailableInOwner(row, owner)))
+  }))
+}
+
 export async function listChatMessages(bookId: string, chatId: string): Promise<ChatMessageEntity[]> {
-  const entities = await listEntitiesByBook(bookId)
-  return entities
-    .filter((entity): entity is ChatMessageEntity => entity.type === 'chatMessage' && entity.parentId === chatId && !entity.parkedUnder)
+  return (await chatRows(bookId, chatId)).filter(row => !row.parkedUnder)
     .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
 }
 
@@ -487,8 +537,25 @@ export function prepareChatMessage(chat: ChatEntity, role: ChatMessageEntity['ro
   return message
 }
 
+export class ChatHistoryChangedError extends Error {
+  constructor() {
+    super('Chat history changed. Reload the conversation before trying again.')
+  }
+}
+
+// Caller holds the entities write lock and supplies this conversation's siblings.
+export function assertChatAppendHistory(expected: ChatMessageEntity[], siblings: ArcEntity[], bookId: string) {
+  const active = siblings.filter((row): row is ChatMessageEntity =>
+    row.type === 'chatMessage' && row.bookId === bookId && !row.parkedUnder)
+    .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+  if (active.length !== expected.length || !chatHistoryPrefixMatches(expected, active)) {
+    throw new ChatHistoryChangedError()
+  }
+}
+
 export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: MessageExtras = {},
   attachments?: { draft: AttachmentDraft; selection: SentAttachments },
+  expectedHistory?: ChatMessageEntity[],
 ): Promise<ChatMessageEntity> {
   const message = prepareChatMessage(chat, role, content, extra)
   const db = await database()
@@ -496,8 +563,14 @@ export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntit
   // have both committed. A failed metadata update must roll back the insert.
   await chatWriteQueue.run(chat.id, () => db.transaction('rw', db.table('entities'), db.table('meta'), async () => {
     const current = await db.table('entities').get(chat.id) as ChatEntity | undefined
-    if (current?.type !== 'chat' || current.bookId !== chat.bookId) throw new Error('The Chat owner changed or no longer exists.')
+    if (current?.type !== 'chat' || current.bookId !== chat.bookId) {
+      if (expectedHistory) throw new ChatHistoryChangedError()
+      throw new Error('The Chat owner changed or no longer exists.')
+    }
     const siblings = await db.table('entities').where('parentId').equals(chat.id).toArray() as ArcEntity[]
+    // Another tab can change the active path during preflight or streaming.
+    // Compare the same snapshot used for ordering before consuming any draft.
+    if (expectedHistory) assertChatAppendHistory(expectedHistory, siblings, current.bookId)
     message.order = siblings.filter(row => row.type === 'chatMessage').reduce((maximum, row) => Math.max(maximum, Number(row.order ?? -1)), -1) + 1
     if (attachments) {
       if (role !== 'user' || attachments.draft.bookId !== chat.bookId || attachments.draft.chatId !== chat.id) throw new Error('These attachments belong to another conversation.')
@@ -607,9 +680,7 @@ export async function claimChatMessageProposal(messageId: string, field: ChatPro
   return result
 }
 
-export async function deleteMessageAndFollowing(bookId: string, chatId: string, order: number) {
-  const rows = (await listEntitiesByBook(bookId, 'chatMessage'))
-    .filter((row): row is ChatMessageEntity => row.parentId === chatId && row.type === 'chatMessage')
+function collectRemovedMessages(rows: ChatMessageEntity[], pending: ChatMessageEntity[]) {
   // Only the active suffix is targeted. Walk sibling versions and their parked
   // descendants when their branching point itself is being removed.
   const related = new Map<string, ChatMessageEntity[]>()
@@ -621,7 +692,6 @@ export async function deleteMessageAndFollowing(bookId: string, chatId: string, 
       related.set(key, children)
     }
   }
-  const pending = rows.filter(row => !row.parkedUnder && row.order >= order)
   const removed = new Set<string>()
   while (pending.length) {
     const row = pending.pop()!
@@ -633,8 +703,52 @@ export async function deleteMessageAndFollowing(bookId: string, chatId: string, 
       related.delete(key)
     }
   }
-  for (const id of removed) await deleteEntityTree(id)
-  await touchFromMessages(bookId, chatId)
+  return removed
+}
+
+type HistoryEdit = { id: string; content: string; regenerate: boolean }
+
+async function changeHistory(bookId: string, chatId: string, order: number, expected?: ChatMessageEntity[], edit?: HistoryEdit) {
+  const { chat, messages } = await chatWriteQueue.run(chatId, () => writeChatHistory(async db => {
+    const table = db.table('entities')
+    const current = await table.get(chatId) as ChatEntity | undefined
+    const rows = await chatRows(bookId, chatId)
+    const active = rows.filter(row => !row.parkedUnder).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+    // An order is not an identity: another tab may have switched branches or
+    // appended a turn since the user confirmed the cut.
+    const index = active.findIndex(row => row.order === order)
+    if (current?.type !== 'chat' || current.bookId !== bookId || index < 0 ||
+        (edit && active[index].id !== edit.id) || active[index + 1]?.order === order ||
+        (expected && (expected.length !== active.length || !chatHistoryPrefixMatches(expected, active) ||
+          expected.some((row, i) => row.updatedAt !== active[i].updatedAt || row.versionSetId !== active[i].versionSetId)))) {
+      throw new Error('Chat history changed. Reload the conversation and try again.')
+    }
+    if (edit) {
+      const target = active[index]
+      if (edit.regenerate && target.role !== 'user') throw new Error('Only a user message can regenerate its reply.')
+      if (target.mentions) target.mentions = moveMentions(target.content, edit.content, target.mentions)
+      target.content = edit.content
+      target.updatedAt = Date.now()
+      await table.put(target)
+    }
+    const keep = edit ? (edit.regenerate ? index + 1 : active.length) : index
+    const messages = active.slice(0, keep)
+    const removed = keep < active.length ? collectRemovedMessages(rows, active.slice(keep)) : new Set<string>()
+    if (messages.some(row => removed.has(row.id))) throw new Error('Invalid branch links overlap messages that must be kept.')
+    const chat = withPreview(current, messages.at(-1)?.content ?? '')
+    chat.chatMemory = activeMemory(messages, current.chatMemory)
+    return { chat, messages, removedIds: [...removed] }
+  }))
+  notifyChatChange(bookId)
+  return { chat, messages }
+}
+
+export function deleteMessageAndFollowing(bookId: string, chatId: string, order: number, expected?: ChatMessageEntity[]) {
+  return changeHistory(bookId, chatId, order, expected)
+}
+
+export function editChatMessage(message: ChatMessageEntity, expected: ChatMessageEntity[], content: string, regenerate: boolean) {
+  return changeHistory(message.bookId, message.parentId, message.order, expected, { id: message.id, content, regenerate })
 }
 
 export async function forkChat(selected: ChatEntity, throughOrder: number): Promise<ChatEntity> {
