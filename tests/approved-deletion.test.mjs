@@ -100,3 +100,28 @@ test('a failed delete rolls back its approval and an unchanged blank scene can s
   assert.ok(!await p.getEntity(scene.id))
   assert.ok(await p.getEntity(chapter.id))
 })
+
+test('a checkpoint note saved while an empty chapter deletion waits protects its scene and blocks a new proposal', async t => {
+  const { saveEventNote, readEventNote } = await import('../src/features/character-timeline/event-notes.ts')
+  const { saveCodexCheckpoints } = await import('../src/features/codex/codex-timeline-service.ts')
+  const { book: { id }, chapter, scene } = await book(t)
+  const entry = await p.createCodexEntry(id, 'Mara')
+  const point = { id: crypto.randomUUID(), label: 'Arrival', sceneId: scene.id, anchorBookId: id, content: 'At home.', revision: 1 }
+  await saveCodexCheckpoints(id, entry.id, [], [point])
+  const pending = await propose(chapter)
+  beforeDeletion(t, () => saveEventNote(id, scene.id, entry.id, point.id, 'First clue.', '', scene.createdAt))
+  await assert.rejects(pending.apply(), /event notes/)
+  assert.equal(await pending.status(), 'stale')
+  const saved = await p.getEntity(scene.id)
+  assert.equal(saved.updatedAt, scene.updatedAt)
+  assert.equal(readEventNote(saved, entry.id, point.id), 'First clue.')
+  assert.equal((await p.getEntity(chapter.id)).title, chapter.title)
+  const blocked = await executeChatOutlineTool(id, {
+    id: crypto.randomUUID(), type: 'function',
+    function: { name: 'propose_outline_delete', arguments: JSON.stringify({ entity_id: scene.id }) },
+  })
+  assert.equal(blocked.outlineAction, undefined)
+  assert.match(blocked.content, /saved work/)
+  await saveEventNote(id, scene.id, entry.id, point.id, '', 'First clue.')
+  await propose(scene)
+})

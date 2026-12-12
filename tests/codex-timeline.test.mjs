@@ -159,3 +159,86 @@ test('reference views share a cutoff and never substitute a different body or un
   const other = await p.createBook(initialAiSettings, 'Another book')
   await assert.rejects(readReference(other.book, null, note.id), /no longer available/)
 })
+
+test('character voice follows eligible checkpoints, carries across body-only edits, and can be cleared', async () => {
+  const { saveVoiceProfile } = await import('../src/features/character-voice/voice-profile-service.ts')
+  const f = await fixture(), { book, entry, scenes } = f
+  const at = i => service.resolveEntryAt(entry.id, { bookId: book.id, sceneId: scenes[i].id }, 'strict')
+  assert.equal((await at(0)).voiceProfile, undefined)
+  const baseline = { speakingStyle: 'Casual', examples: 'All right.<!-- private aside -->', accent: '   ' }
+  const saved = await saveVoiceProfile(book.id, entry, baseline)
+  assert.equal(saved.content, entry.content)
+  assert.deepEqual(saved.checkpoints, entry.checkpoints)
+  assert.deepEqual((await at(1)).voiceProfile, { speakingStyle: 'Casual', examples: 'All right.' })
+  const [first, future] = saved.checkpoints
+  const middle = { ...first, id: crypto.randomUUID(), sceneId: scenes[2].id, content: 'Recovering.' }
+  const updated = await service.saveCodexCheckpoints(book.id, entry.id, saved.checkpoints, [
+    { ...future, voiceProfile: { mannerisms: 'FUTURE_VOICE' } },
+    middle,
+    { ...first, voiceProfile: { vocabulary: 'Formal' } },
+  ])
+  assert.equal((await at(0)).voiceProfile.speakingStyle, 'Casual')
+  assert.deepEqual((await at(1)).voiceProfile, { vocabulary: 'Formal' })
+  assert.deepEqual((await at(2)).voiceProfile, { vocabulary: 'Formal' })
+  assert.doesNotMatch(JSON.stringify(await at(2)), /FUTURE_VOICE|private aside|FUTURE_SECRET/)
+  assert.equal((await at(3)).voiceProfile.mannerisms, 'FUTURE_VOICE')
+  await service.saveCodexCheckpoints(book.id, entry.id, updated.checkpoints, updated.checkpoints.map(point =>
+    point.id === middle.id ? { ...point, voiceProfile: {} } : point))
+  assert.equal((await at(2)).voiceProfile, undefined)
+  assert.equal((await at(3)).voiceProfile.mannerisms, 'FUTURE_VOICE')
+})
+
+test('voice metadata survives article edits, backup, restored copies, and connected book imports', async () => {
+  const { saveVoiceProfile } = await import('../src/features/character-voice/voice-profile-service.ts')
+  const { writeConnectedBookArchive } = await import('../src/features/sync/sync-persistence.ts')
+  const { book, entry, scenes } = await fixture()
+  const profile = {
+    speakingStyle: 'Clipped', vocabulary: 'Nautical terms', accent: 'Coastal', mannerisms: 'Pauses',
+    expressions: 'All aboard', examples: '— Пора.\n“Ready?”',
+  }
+  await p.saveDocumentContent(entry.id, 'Updated elsewhere')
+  const saved = await saveVoiceProfile(book.id, entry, profile)
+  assert.equal(saved.content, 'Updated elsewhere')
+  await assert.rejects(saveVoiceProfile(book.id, entry, {}), /saved voice changed/)
+  await service.saveCodexCheckpoints(book.id, entry.id, saved.checkpoints, saved.checkpoints.map(point =>
+    point.sceneId === scenes[1].id ? { ...point, voiceProfile: { accent: 'Inland' } } : point))
+  await p.saveDocumentContent(entry.id, 'Updated again')
+  const archive = await decodeBookArchive(encodeBookArchive(await p.readBookArchive(book.id)))
+  for (const connected of [false, true]) {
+    const { data, bookId } = copyBookArchive(archive)
+    if (connected) {
+      await writeConnectedBookArchive(data,
+        { bookId, remoteBookId: 'voice-remote', endpoint: 'https://sync.example.test', createdAt: 1, updatedAt: 1 },
+        { bookId, status: 'synced', remoteETag: 'voice-rev-1', localContentHash: '', updatedAt: 1 })
+    } else await p.writeBookArchive(data)
+    const copy = await p.getEntity(data.entities.find(item => item.type === 'codexEntry').id)
+    assert.equal(copy.content, 'Updated again')
+    assert.deepEqual(copy.voiceProfile, profile)
+    const sceneId = data.entities.find(item => item.type === 'scene' && item.title === scenes[1].title).id
+    assert.deepEqual((await service.resolveEntryAt(copy.id, { bookId, sceneId })).voiceProfile, { accent: 'Inland' })
+    await saveVoiceProfile(bookId, copy, {})
+    assert.equal((await p.getEntity(copy.id)).voiceProfile, undefined)
+    assert.deepEqual((await p.getEntity(entry.id)).voiceProfile, profile)
+  }
+})
+
+test('World voice edits respect canonical ownership, hidden entries and independent copies', async () => {
+  const { saveVoiceProfile } = await import('../src/features/character-voice/voice-profile-service.ts')
+  const { decodeWorldArchive, exportWorldArchiveBlob } = await import('../src/data/world-archive.ts')
+  const { book, entry } = await fixture()
+  const world = await worldService.createWorld('Voices')
+  await worldService.setBookWorld(book.id, world.id)
+  const canonical = await worldService.moveEntryToWorld(book.id, entry.id)
+  await assert.rejects(saveVoiceProfile(book.id, entry, {}), /no longer available/)
+  const edited = await saveVoiceProfile(world.id, canonical, { examples: 'Aye' })
+  const archive = await decodeWorldArchive(await exportWorldArchiveBlob(world.id))
+  assert.equal(archive.entities.find(row => row.id === canonical.id).voiceProfile.examples, 'Aye')
+  const copy = await worldService.copyWorldEntryToBook(book.id, canonical.id)
+  assert.deepEqual(copy.voiceProfile, edited.voiceProfile)
+  await saveVoiceProfile(book.id, copy, { examples: 'Yes' })
+  await worldService.setWorldEntryHidden(book.id, canonical.id, true)
+  await assert.rejects(saveVoiceProfile(book.id, edited, {}), /no longer available/)
+  assert.equal((await p.getEntity(canonical.id)).voiceProfile.examples, 'Aye')
+  await p.archiveCodexEntry(copy.id)
+  await assert.rejects(saveVoiceProfile(book.id, copy, {}), /no longer available/)
+})
