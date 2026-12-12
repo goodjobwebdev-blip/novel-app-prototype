@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { CornerUpLeft } from 'lucide-react'
 import { getEntity, type EditableEntity, type StructuralEntity } from '../../data/persistence'
 import Button from '../../shared/ui/Button'
+import { isPlannerCharacter } from '../book-plan/plan-character'
 import { matchesTimelineScene, type CharacterEvent, type TimelineRequest } from './character-timeline'
 import CharacterTimeline, { type TimelinePosition } from './CharacterTimeline'
 
@@ -51,11 +52,9 @@ export function useCharacterTimeline({ bookId, document, sceneId, disabled, prep
   const returning = resume && resume.sceneCreatedAt === document?.createdAt && document?.type === 'scene' && bookId === resume.request.bookId && document.id === resume.request.currentSceneId
   return {
     disabled,
-    open: (asOf: boolean) => {
-      if (bookId && document?.type === 'codexEntry') {
-        void show({ request: { bookId, entryId: document.id, currentSceneId: sceneId ?? undefined, asOf } })
-      }
-    },
+    open: bookId && document?.type === 'codexEntry' && isPlannerCharacter(document)
+      ? (asOf: boolean) => { void show({ request: { bookId, entryId: document.id, currentSceneId: sceneId ?? undefined, asOf } }) }
+      : undefined,
     dialog: visit && <CharacterTimeline {...visit} onClose={() => setVisit(undefined)} onOpenScene={openScene} />,
     returnAction: resume && returning && <Button aria-label="Return to character timeline" size="small" leadingIcon={<CornerUpLeft />}
       disabled={disabled} onClick={() => { void show(resume) }}>Timeline</Button>,

@@ -10,7 +10,6 @@ import ExpandableTextInput from '../../shared/ui/ExpandableTextInput'
 import Input from '../../shared/ui/Input'
 import Select from '../../shared/ui/Select'
 import { ListTree } from 'lucide-react'
-import { isPlannerCharacter } from '../book-plan/plan-character'
 import './codex-ui-kit.css'
 
 export default function CodexTimeline({ bookId, entry, currentSceneId, disabled, onBeforeChange, onRefresh, onViewChange, onShowTimeline, timelineDisabled }: { bookId: string; entry: CodexEntryEntity; currentSceneId?: string; disabled?: boolean; onBeforeChange: () => Promise<void>; onRefresh: () => Promise<void>; onViewChange?: (nonBaseline: boolean) => void; onShowTimeline?: (asOf: boolean) => void; timelineDisabled?: boolean }) {
@@ -26,7 +25,7 @@ export default function CodexTimeline({ bookId, entry, currentSceneId, disabled,
   const choose = (next: string) => { void run(async () => { setView(next); setDraft(undefined); onViewChange?.(next !== 'baseline') }) }
   const selected = points.find(point => point.id === view)
   return <>
-    {onShowTimeline && isPlannerCharacter(value) && <Button className="character-timeline-action" size="small"
+    {onShowTimeline && <Button className="character-timeline-action" size="small"
       leadingIcon={<ListTree />} disabled={timelineDisabled || readOnly || busy || Boolean(draft)} onClick={() => onShowTimeline(view === 'as-of')}>Timeline</Button>}
     <Disclosure className="codex-timeline" title={`Story checkpoints · ${points.length}`} description={resolved ? (resolved.checkpointId === 'baseline' ? 'Baseline active' : 'Checkpoint active') : undefined}>
     <p>Baseline contains facts valid at the start. Checkpoints take effect at the start of their scene. Inspecting or editing one does not move the AI’s story cutoff.</p>
