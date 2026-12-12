@@ -160,7 +160,7 @@ async function decodeOutput(data: any, provider: ImageProvider, key: string, sig
   } else media = await assertVideoFile(media)
   return { image: media, kind, ...(Number.isFinite(data.seed ?? item?.seed) ? { seed: data.seed ?? item.seed } : {}), ...(Number.isFinite(staticCost ?? data.cost) ? { cost: staticCost ?? data.cost } : {}), ...(typeof item?.revised_prompt === 'string' ? { revisedPrompt: item.revised_prompt } : {}) }
 }
-function dataUrl(source: GenerationSource) {
+export function dataUrl(source: GenerationSource) {
   return source.data.arrayBuffer().then((buffer) => {
     const bytes = new Uint8Array(buffer)
     let binary = ''

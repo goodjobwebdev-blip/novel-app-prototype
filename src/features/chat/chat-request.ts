@@ -50,6 +50,7 @@ Work only with the current World's canonical Codex articles and World Notes. Lin
 
 export type ChatRequestHistoryItem = {
   discussion?: DiscussionPassage
+  hasChatAttachments?: boolean
   mentions?: ChatMention[]
   id?: string
   characterBoundary?: CharacterBoundary

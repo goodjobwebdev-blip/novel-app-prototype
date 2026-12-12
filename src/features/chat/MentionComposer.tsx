@@ -16,6 +16,7 @@ import './mention-composer.css'
 type Scope = { chat: ChatEntity; currentSceneId?: string | null }
 type Draft = { value: string; mentions: ChatMention[]; inputRef: RefObject<HTMLTextAreaElement | null> }
 type ComposerProps = Scope & Draft & {
+  pickerRequest?: number
   onChange: (text: string, mentions: ChatMention[], caret: number) => void
   children: ReactElement<TextareaHTMLAttributes<HTMLTextAreaElement>>
 }
@@ -26,7 +27,7 @@ function estimate(source: MentionSource) {
   return '~' + source.tokens.toLocaleString() + (source.tokens === 1 ? ' token' : ' tokens')
 }
 
-export function MentionComposer({ chat, currentSceneId, value, mentions, inputRef, onChange, children }: ComposerProps) {
+export function MentionComposer({ chat, currentSceneId, value, mentions, inputRef, pickerRequest, onChange, children }: ComposerProps) {
   const listId = useId()
   const list = useRef<HTMLDivElement>(null)
   const composing = useRef(false)
@@ -43,6 +44,20 @@ export function MentionComposer({ chat, currentSceneId, value, mentions, inputRe
     ? sources?.filter(item => (item.title + ' ' + item.subtitle).toLocaleLowerCase().includes(query))
     : sources, [sources, query])
   const active = matches?.[index]
+
+  // The attachment sheet restores focus on close. Open the same suggestions
+  // as typing @ once that cleanup has run, preserving any earlier mentions.
+  const lastRequest = useRef(pickerRequest)
+  useEffect(() => {
+    if (pickerRequest === lastRequest.current) return
+    lastRequest.current = pickerRequest
+    if (!editable) return
+    const text = /(?:^|\s)@$/.test(value) ? value : value + (value && !/\s$/.test(value) ? ' @' : '@')
+    restoreCaret.current = text.length
+    setIndex(0)
+    setCaret(text.length)
+    if (text !== value) onChange(text, mentions, text.length)
+  }, [pickerRequest, editable, value, mentions, onChange])
 
   useEffect(() => {
     setSources(undefined)

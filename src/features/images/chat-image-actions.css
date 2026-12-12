@@ -1,0 +1,42 @@
+.chat-sent-images {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--control-gap);
+  margin-block: var(--space-2);
+}
+.chat-sent-images .image-result-preview {
+  position: relative;
+  width: min(112px, 30vw);
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--deep);
+  overflow: hidden;
+  cursor: pointer;
+}
+.chat-image-actions {
+  display: grid;
+  flex: 1 1 270px;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  gap: var(--control-gap);
+}
+.chat-image-actions [role=alert] {
+  grid-column: 1 / -1;
+  color: var(--danger);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.image-modal .chat-image-actions .arc-button {
+  min-height: var(--icon-button-size);
+  white-space: normal;
+  padding-inline: var(--space-2);
+}
+.image-modal-content:has(.chat-image-actions) {
+  overflow-y: auto;
+}
+.image-modal-content:has(.chat-image-actions) .image-gesture-view {
+  min-height: 160px;
+}

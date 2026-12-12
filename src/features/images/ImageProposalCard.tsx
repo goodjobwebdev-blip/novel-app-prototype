@@ -6,12 +6,13 @@ import { useImageQuery, useImageSettings } from './image-hooks'
 import ImageGenerationControls, { type ImageDraft } from './ImageGenerationControls'
 import IllustrationModal from './IllustrationModal'
 import ImageJobs from './ImageResults'
+import type { ChatImageAttach } from './chat-image-types'
 import { enqueueImageProposal, getEntity, listImageJobs, saveImageProposalDraft, setImageProposal } from './image-store'
 import { generationTaskNames } from './image-settings'
 import './image-generation.css'
 
 const proposalDraft = (value: ChatImageProposal): ImageDraft => structuredClone(value.draft ?? { prompt: value.prompt, alias: value.modelAlias, size: value.size, task: value.task ?? 'text-to-image', sources: [] })
-export default function ImageProposalCard({ message, proposal, onResolved }: { message: ChatMessageEntity; proposal: ChatImageProposal; onResolved?: () => void }) {
+export default function ImageProposalCard({ message, proposal, onResolved, onAttach }: { message: ChatMessageEntity; proposal: ChatImageProposal; onResolved?: () => void; onAttach?: ChatImageAttach }) {
   const { data: current, error: readError } = useImageQuery(() => getEntity<ChatMessageEntity>(message.id), [message.id], message as ChatMessageEntity | undefined)
   const value = current?.imageGenerations?.find(p => p.id === proposal.id) ?? proposal
   const settings = useImageSettings(message.bookId)
@@ -57,7 +58,7 @@ export default function ImageProposalCard({ message, proposal, onResolved }: { m
     <p className="image-prompt-preview">{value.draft ? selectedMediaPrompt(value.draft) : value.prompt}</p>
     {['proposed', 'accepted'].includes(value.status) && <button type="button" disabled={busy} onClick={open}>Open generation tool</button>}
     {(error || readError) && <p role="alert">{error || readError}</p>}
-    {!expanded && <ImageJobs proposalId={proposal.id} messageId={message.id} />}
+    {!expanded && <ImageJobs proposalId={proposal.id} messageId={message.id} onAttach={onAttach} />}
     {expanded && <IllustrationModal title="Generation tool" onClose={close} footer={<div className="image-actions">
       <button type="button" disabled={busy} onClick={close}>Close tool</button>
       {value.status === 'proposed' && <button type="button" disabled={busy} onClick={() => { void action(async () => { await pendingSave.current; await setImageProposal(message.id, value.id, 'rejected'); setExpanded(false); onResolved?.() }) }}>Reject</button>}
@@ -69,7 +70,10 @@ export default function ImageProposalCard({ message, proposal, onResolved }: { m
       <section className="image-proposal-queue" aria-label="Proposal generation queue">
         <h3>Generation queue</h3>
         {!ownedJobs.length && <p className="image-help">Your queued generations and results will appear here.</p>}
-        <ImageJobs proposalId={proposal.id} messageId={message.id} showPrompt />
+        <ImageJobs proposalId={proposal.id} messageId={message.id} showPrompt onAttach={onAttach && (async (asset, mode) => {
+          await onAttach(asset, mode)
+          close()
+        })} />
       </section></div>
     </IllustrationModal>}
   </section>

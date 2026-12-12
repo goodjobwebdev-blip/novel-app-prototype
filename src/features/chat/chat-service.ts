@@ -1,6 +1,7 @@
 import { activeMemory, type ChatMemory } from './chat-memory'
 import { moveMentions, validMentions, type ChatMention } from './chat-mentions'
 import type { DiscussionPassage } from './discussion-passage'
+import { commitAttachments, copySentAttachments, type AttachmentDraft, type SentAttachments } from '../images/chat-attachments'
 import { forgetConversation } from './chat-activity'
 import { clearChatRecovery } from './chat-recovery'
 import { clearDraft, draftKey } from './chat-drafts'
@@ -164,6 +165,7 @@ export type ChatMessageEntity = ArcEntity & {
   continuation?: ChatContinuation
   continuedAt?: number
   characterBoundary?: CharacterBoundary
+  hasChatAttachments?: boolean
   directImageRequest?: { jobId: string; messageId: string; callId: string }
   directImageClaim?: { jobId: string; messageId: string; callId: string }
   imageGenerations?: ChatImageProposal[]
@@ -486,16 +488,23 @@ export function prepareChatMessage(chat: ChatEntity, role: ChatMessageEntity['ro
   return message
 }
 
-export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: MessageExtras = {}): Promise<ChatMessageEntity> {
+export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: MessageExtras = {},
+  attachments?: { draft: AttachmentDraft; selection: SentAttachments },
+): Promise<ChatMessageEntity> {
   const message = prepareChatMessage(chat, role, content, extra)
   const db = await database()
   // The composer can acknowledge the submission only once the turn and preview
   // have both committed. A failed metadata update must roll back the insert.
-  await chatWriteQueue.run(chat.id, () => db.transaction('rw', db.table('entities'), async () => {
+  await chatWriteQueue.run(chat.id, () => db.transaction('rw', db.table('entities'), db.table('meta'), async () => {
     const current = await db.table('entities').get(chat.id) as ChatEntity | undefined
     if (current?.type !== 'chat' || current.bookId !== chat.bookId) throw new Error('The Chat owner changed or no longer exists.')
     const siblings = await db.table('entities').where('parentId').equals(chat.id).toArray() as ArcEntity[]
     message.order = siblings.filter(row => row.type === 'chatMessage').reduce((maximum, row) => Math.max(maximum, Number(row.order ?? -1)), -1) + 1
+    if (attachments) {
+      if (role !== 'user' || attachments.draft.bookId !== chat.bookId || attachments.draft.chatId !== chat.id) throw new Error('These attachments belong to another conversation.')
+      await commitAttachments(attachments.draft, message.id, attachments.selection)
+      message.hasChatAttachments = true
+    }
     await db.table('entities').add(message)
     const title = role === 'user' && chat.title === 'New chat' ? content.trim().replace(/\s+/g, ' ').slice(0, 54) : undefined
     await db.table('entities').put(withPreview(current, content, title))
@@ -664,8 +673,9 @@ export async function forkChat(source: ChatEntity, throughOrder: number): Promis
     })
     // Share kept originals, but never copy an active paid request into the fork.
     const db = await database()
-    await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('galleryImages'), async () => {
+    await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('galleryImages'), db.table('meta'), async () => {
       if (!await db.table('entities').get(messageId)) return
+      if (message.hasChatAttachments) await copySentAttachments(message.id, messageId, source.bookId, fork.id)
       const jobs: ImageJob[] = await db.table('imageJobs').where('messageId').equals(message.id).toArray()
       for (const job of jobs) {
         if (job.status !== 'completed' || job.decision !== 'kept' || job.hiddenInChat || !job.assetId || !(await db.table('galleryImages').get(job.assetId))?.kept) continue
