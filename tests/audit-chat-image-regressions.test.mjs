@@ -16,7 +16,7 @@ Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, co
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const { createRoot } = await import('react-dom/client')
 const compiled = await build({
-  stdin: { contents: `export * as persistence from './src/data/persistence.ts'; export * as ai from './src/shared/ai/ai-settings.ts'; export * as media from './src/features/images/image-settings.ts'; export * as profiles from './src/features/settings/settings-profiles.ts'; export * as store from './src/features/images/image-store.ts'; export * as chats from './src/features/chat/chat-service.ts'; export { queueRequestedImage } from './src/features/chat/chat-direct-images.ts'; export { ChatImageReferences } from './src/features/chat/CharacterChatControls.tsx';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
+  stdin: { contents: `export * as persistence from './src/data/persistence.ts'; export * as ai from './src/shared/ai/ai-settings.ts'; export * as media from './src/features/images/image-settings.ts'; export * as profiles from './src/features/settings/settings-profiles.ts'; export * as store from './src/features/images/image-store.ts'; export * as chats from './src/features/chat/chat-service.ts'; export { queueRequestedImage } from './src/features/chat/chat-direct-images.ts'; export { commitRegeneration } from './src/features/chat/chat-versions.ts'; export { ttsCacheDatabase } from './src/features/speech/tts-cache.ts'; export { ChatImageReferences } from './src/features/chat/CharacterChatControls.tsx';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', format: 'cjs', write: false,
   external: ['react', 'react-dom', 'react-dom/client'], jsx: 'automatic', loader: { '.css': 'empty' },
 })
@@ -92,6 +92,39 @@ test('BUG-04 Retry after Clear queue preserves image-to-image bytes or requires 
     assert.equal(retries[0].sources?.length, 1, 'Never turn a cleared image-to-image request into sources=[]')
     assert.deepEqual(await retries[0].sources[0].data.arrayBuffer(), await source.data.arrayBuffer(), 'A successful retry uses the original reference bytes')
   }
+  assert.equal(networkCalls, 0)
+})
+
+test('a stale image request cannot charge after the selected answer changes under the same user turn', async t => {
+  const { book, chat, settings, db } = await fixture()
+  t.after(async () => (await module.exports.ttsCacheDatabase())?.close())
+  const userText = 'Generate an image of a lighthouse'
+  const user = await chats.createChatMessage(chat, 'user', userText)
+  const answer = await chats.createChatMessage(chat, 'assistant', 'A lighthouse', { responseId: 'original', roundNumber: 1 })
+  const history = () => chats.listChatMessages(book.id, chat.id)
+  const expectedHistory = await history()
+  const alternate = chats.prepareChatMessage(chat, 'assistant', 'A lighthouse', { responseId: 'other', roundNumber: 1 })
+  await module.exports.commitRegeneration(chat, expectedHistory, answer.id, [alternate])
+  const request = { chat, userMessageId: user.id, userText, responseId: 'original', roundNumber: 2,
+    callId: 'direct', prompt: 'A lighthouse at sunrise', mediaSettings: settings, expectedHistory }
+  await assert.rejects(queueRequestedImage(request), /history changed/i)
+  assert.equal(await db.table('imageJobs').count(), 0)
+  assert.ok(!(await p.getEntity(user.id)).directImageClaim)
+
+  const current = { ...request, responseId: 'other', expectedHistory: await history() }
+  const queued = await queueRequestedImage(current)
+  const image = await p.getEntity(queued.messageId)
+  assert.equal(image.responseId, 'other')
+  const committed = [...current.expectedHistory, image]
+  const reused = await queueRequestedImage({ ...current, expectedHistory: committed })
+  assert.equal(reused.reused, true)
+  assert.equal(reused.jobId, queued.jobId)
+  await chats.createChatMessage(chat, 'assistant', 'Queued', { responseId: 'other', roundNumber: 2 }, undefined, committed)
+  assert.equal((await history()).at(-1).content, 'Queued')
+  assert.equal(await db.table('imageJobs').count(), 1)
+  await chats.deleteChat(chat.id)
+  await assert.rejects(queueRequestedImage(current), /unavailable/i)
+  assert.equal(await db.table('imageJobs').count(), 0)
   assert.equal(networkCalls, 0)
 })
 

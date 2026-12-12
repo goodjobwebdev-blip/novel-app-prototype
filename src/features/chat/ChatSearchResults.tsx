@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { listEntitiesByBook } from '../../data/persistence'
 import { IconButton } from '../../shared/ui/Button'
 import { findOffsets, firstOffset } from './chat-find'
 import { paginateChatList } from './chat-list-pagination'
-import type { ChatEntity, ChatMessageEntity } from './chat-service'
+import { listChatSearchMessages, type ChatEntity, type ChatSearchMessage } from './chat-service'
 import './chat-search-results.css'
 
 export type ChatSearchTarget = { bookId: string; chatId: string; messageId: string; query: string }
@@ -16,7 +15,6 @@ type Props = {
   onOpen: (target: ChatSearchTarget) => void
 }
 
-type SearchMessage = Pick<ChatMessageEntity, 'id' | 'parentId' | 'role' | 'content' | 'createdAt'>
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
 function Excerpt({ content, query, first }: { content: string; query: string; first: number }) {
@@ -33,7 +31,7 @@ function Excerpt({ content, query, first }: { content: string; query: string; fi
 }
 
 export default function ChatSearchResults({ bookId, chats, query, onOpen }: Props) {
-  const [history, setHistory] = useState<{ bookId: string; messages: SearchMessage[] | null }>()
+  const [history, setHistory] = useState<{ bookId: string; messages: ChatSearchMessage[] | null }>()
   const [page, setPage] = useState(1)
 
   // The sidebar refreshes its chat list on each durable chat update. Load all
@@ -41,14 +39,8 @@ export default function ChatSearchResults({ bookId, chats, query, onOpen }: Prop
   useEffect(() => {
     let cancelled = false
     if (!bookId || !chats.length) return
-    void listEntitiesByBook(bookId, 'chatMessage').then(rows => {
-      if (cancelled) return
-      const messages = rows
-        .filter((row): row is ChatMessageEntity => row.bookId === bookId && row.type === 'chatMessage' && !row.parkedUnder
-          && (row.role === 'user' || row.role === 'assistant') && Boolean(row.parentId) && Boolean(row.content))
-        .map(({ id, parentId, role, content, createdAt }) => ({ id, parentId, role, content, createdAt }))
-        .sort((a, b) => b.createdAt - a.createdAt)
-      setHistory({ bookId, messages })
+    void listChatSearchMessages(bookId, chats).then(messages => {
+      if (!cancelled) setHistory({ bookId, messages })
     }).catch(() => { if (!cancelled) setHistory({ bookId, messages: null }) })
     return () => { cancelled = true }
   }, [bookId, chats])

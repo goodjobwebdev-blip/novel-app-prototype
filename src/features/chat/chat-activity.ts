@@ -126,10 +126,21 @@ export function finishReply(owner: ChatGenerationOwner, outcome: Outcome, title:
   if (unread) ready.forEach(listener => listener({ bookId, chatId, title }))
 }
 
-export function forgetConversation(bookId: string, chatId: string) {
+function removeLiveReply(bookId: string, chatId: string) {
   abortChatGeneration(generationOwners, bookId, chatId)
   const key = chatGenerationKey(bookId, chatId)
   generationOwners.delete(key)
   live.delete(key)
+}
+
+export function forgetConversation(bookId: string, chatId: string) {
+  removeLiveReply(bookId, chatId)
   mark(bookId, chatId)
+}
+
+export function forgetBookActivity(bookId: string, chatIds: string[]) {
+  for (const id of chatIds) removeLiveReply(bookId, id)
+  states.delete(bookId)
+  try { localStorage.removeItem('arc:chat-status:' + bookId) } catch { /* Storage is disabled. */ }
+  notify()
 }

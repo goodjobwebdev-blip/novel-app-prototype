@@ -1,3 +1,7 @@
+import { forgetBookActivity } from '../features/chat/chat-activity.ts'
+import { clearChatRecovery } from '../features/chat/chat-recovery.ts'
+import { clearDraft, draftKey } from '../features/chat/chat-drafts.ts'
+import { recentMentionKey } from '../features/chat/chat-mentions.ts'
 import { clearTtsCache, deleteTtsCacheOwners } from '../features/speech/tts-cache.ts'
 import { applyAuthorPlanOperation, authorPlanning } from '../features/author-planning/author-planning'
 import type { CodexCheckpoint, TimelineSummary } from '../features/codex/codex-timeline'
@@ -256,7 +260,21 @@ function installWorldPersistenceValidation(db: Dexie) {
         if (request.type !== 'add' && request.type !== 'put') return table.mutate(request)
         const execute = async () => {
           // Dexie's update/modify middleware materializes full records before this layer.
-          const rows = (await table.query({ trans: request.trans, values: true, query: { index: table.schema.primaryKey, range: { type: 3, lower: undefined, upper: undefined } } })).result as ArcEntity[]
+          // A single Book chat or message needs only its old value, owner and
+          // parent. World context and notifications can depend on other books.
+          const item = request.values.length === 1 ? request.values[0] as ArcEntity : undefined
+          let rows: ArcEntity[] | undefined
+          if (item && item.worldId === undefined && typeof item.id === 'string' && typeof item.bookId === 'string' &&
+              (item.type === 'chat' || (item.type === 'chatMessage' && typeof item.parentId === 'string'))) {
+            const read = (key: string) => table.get({ trans: request.trans, key }) as Promise<ArcEntity | undefined>
+            const [previous, owner, parent] = await Promise.all([
+              read(item.id), read(item.bookId), item.type === 'chatMessage' ? read(item.parentId!) : undefined,
+            ])
+            if (owner?.type === 'book' && previous?.worldId === undefined) {
+              rows = [previous, owner, parent].filter((row): row is ArcEntity => row !== undefined)
+            }
+          }
+          rows ??= (await table.query({ trans: request.trans, values: true, query: { index: table.schema.primaryKey, range: { type: 3, lower: undefined, upper: undefined } } })).result as ArcEntity[]
           const next = new Map(rows.map(row => [row.id, row]))
           for (const row of request.values as ArcEntity[]) {
             if (row.type === 'codexEntry') {
@@ -278,6 +296,7 @@ function installWorldPersistenceValidation(db: Dexie) {
               if (!owner || !['book', 'world'].includes(owner.type)) throw new Error('This workspace owner no longer exists.')
               const previous = rows.find(item => item.id === row.id)
               if (previous && (previous.bookId !== row.bookId || previous.type !== row.type)) throw new Error('Notes and Chat cannot change owner.')
+              if (row.type === 'chat' && row.parentId !== undefined && row.parentId !== owner.id) throw new Error('The Chat parent must be its workspace owner.')
               if (row.type === 'chatMessage') {
                 const parent = next.get(String(row.parentId))
                 if (parent?.type !== 'chat' || parent.bookId !== owner.id || parent.worldId !== row.worldId) throw new Error('The Chat belongs to another owner or no longer exists.')
@@ -1577,21 +1596,29 @@ export async function placeStructuralEntity(id: string, targetParentId: string, 
   })
 }
 
-async function collectEntityTreeIdsWithDb(db: any, id: string): Promise<{ root?: ArcEntity; ids: string[] }> {
+async function collectEntityTreeIdsWithDb(db: any, id: string): Promise<{ root?: ArcEntity; ids: string[]; chatIds: string[] }> {
+  const chatIds: string[] = []
   const removedIds = new Set<string>()
+  const seen = new Set<string>()
   async function collect(entityId: string) {
-    if (removedIds.has(entityId)) return
+    seen.add(entityId)
     const children: ArcEntity[] = await db.table('entities').where('parentId').equals(entityId).toArray()
-    for (const child of children) await collect(child.id)
+    for (const child of children) if (!seen.has(child.id)) await collect(child.id)
     removedIds.add(entityId)
   }
   const root = await db.table('entities').get(id) as ArcEntity | undefined
   await collect(id)
   if (root?.type === 'book') {
     const bookEntities: ArcEntity[] = await db.table('entities').where('bookId').equals(id).toArray()
-    for (const entity of bookEntities) await collect(entity.id)
+    for (const entity of bookEntities) {
+      if (entity.type === 'chat') chatIds.push(entity.id)
+      // Most rows were reached through parentId already. Awaiting a resolved
+      // native promise per visited row can lose Dexie's transaction context
+      // before cleanup starts. Only await work that issues an IndexedDB read.
+      if (!seen.has(entity.id)) await collect(entity.id)
+    }
   }
-  return { root, ids: [...removedIds] }
+  return { root, ids: [...removedIds], chatIds }
 }
 
 export async function collectEntityTreeIds(id: string): Promise<string[]> {
@@ -1603,7 +1630,19 @@ export async function deleteEntityTree(id: string): Promise<string[]> {
   const db = await database()
   let deletedIds: string[] = []
   await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), async () => {
-    const { root, ids } = await collectEntityTreeIdsWithDb(db, id)
+    const { root, ids, chatIds } = await collectEntityTreeIdsWithDb(db, id)
+    // Device drafts and running providers cannot be rolled back. Wait for the
+    // underlying IndexedDB commit, including when nested in a larger write.
+    if (root?.type === 'book') {
+      Dexie.currentTransaction!.idbtrans.addEventListener('complete', () => {
+        forgetBookActivity(id, chatIds)
+        for (const chatId of chatIds) {
+          clearChatRecovery(id, chatId)
+          clearDraft(draftKey(id, chatId))
+        }
+        try { localStorage.removeItem(recentMentionKey(id)) } catch { /* Storage is disabled. */ }
+      }, { once: true })
+    }
     if (root?.type === 'world') throw new Error('Use deleteWorld to delete an empty World safely.')
     await db.table('illustrationUndo').bulkDelete(ids)
     deletedIds = ids
@@ -1992,11 +2031,39 @@ export async function dismissIllustrationUndo(entryId: string, expectedUndoId: s
   })
 }
 
-async function deleteImageJobsWithDb(db: any, ids: string[]) {
+// Chat messages are leaves. Keep the edit, all removed versions, their local
+// attachments and the new preview under one write lock. Invalidate speech only
+// after committing, since its cache lives in a separate database.
+export async function writeChatHistory<T extends { chat: ArcEntity; removedIds: string[] }>(change: (db: Dexie) => Promise<T>) {
+  const db = await database()
+  const result = await db.transaction('rw', [
+    'entities', 'meta', 'imageJobs', 'galleryImages', 'snapshots',
+    'illustrations', 'illustrationUndo', 'codexDependencies',
+  ], async () => {
+    const updated = await change(db)
+    const ids = updated.removedIds
+    if (ids.length) {
+      await deleteImageJobsWithDb(db, ids, true)
+      await db.table('snapshots').where('entityId').anyOf(ids).delete()
+      await db.table('illustrations').where('entryId').anyOf(ids).delete()
+      await db.table('illustrationUndo').bulkDelete(ids)
+      await db.table('codexDependencies').where('sourceId').anyOf(ids).delete()
+      await db.table('codexDependencies').where('targetId').anyOf(ids).delete()
+      await db.table('entities').bulkDelete(ids)
+      await touchAncestors(db, updated.chat.parentId, updated.chat.updatedAt)
+    }
+    await db.table('entities').put(updated.chat)
+    return updated
+  })
+  if (result.removedIds.length) await deleteTtsCacheOwners(result.removedIds).catch(() => undefined)
+  return result
+}
+
+async function deleteImageJobsWithDb(db: any, ids: string[], messagesOnly = false) {
   // Drafts belong to chats and sent originals belong to individual messages.
   await db.table('meta').bulkDelete(ids.map(id => 'chat-attachments:' + id))
   const removed = new Set(ids)
-  const jobs = await db.table('imageJobs').toArray()
+  const jobs = messagesOnly ? await db.table('imageJobs').where('messageId').anyOf(ids).toArray() : await db.table('imageJobs').toArray()
   for (const job of jobs) if (removed.has(job.bookId) || removed.has(job.chatId) || removed.has(job.messageId)) {
     if (job.assetId) {
       const asset = await db.table('galleryImages').get(job.assetId)

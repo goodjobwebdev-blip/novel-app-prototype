@@ -3,15 +3,19 @@ import { ChangeSet } from '@codemirror/state'
 import { validateAuthorPlanning, type AuthorPlanning } from '../features/author-planning/author-planning'
 import { BUILTIN_LORE_TYPES, storedLoreTypes } from '../features/codex/lore-types.ts'
 import { remapArticleLinkDocument, remapArticleLinks } from '../features/codex/codex-article-links.ts'
-import type { ChatToolExecution } from '../features/chat/chat-service'
+import type { ChatMessageEntity, ChatToolExecution } from '../features/chat/chat-service'
+import { activeMemory, createMemory, type ChatMemory } from '../features/chat/chat-memory.ts'
 import { locateCitedSourceRange, type CitedSourcePassage } from '../features/chat/passage-location.ts'
 
+import { locateDiscussionPassage, type DiscussionPassage } from '../features/chat/discussion-passage.ts'
+import type { StoryCutoff } from '../features/codex/codex-timeline'
 import type { CodexEntryEntity } from './persistence'
 import { documentBlocks, protectedRanges, remapDocumentBlocks } from '../features/editor/document-projection.ts'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
 import { buildLeonardoRequest } from '../features/images/leonardo-contracts'
 import type { ArcEntity, BookArchiveData, Illustration } from './persistence'
 import { assertImageFile } from '../features/images/illustration-image'
+import { validateArchiveChats } from './archive-chat.ts'
 import { BOOK_PROFILE_KINDS, sanitizeProfileSettings, sanitizeSettingsProfile, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
 const MAGIC = 'ARCBK001'
@@ -56,11 +60,19 @@ function remapDocumentContent(content: string, ids: Map<string, string>): string
   return remapArticleLinks(remapDocumentBlocks(content, ids), ids)
 }
 
-function archiveScenePassages(source: string, ids: Map<string, string>) {
-  const excluded = protectedRanges(source)
+function archiveScenePositions(source: string, ids: Map<string, string>) {
   const blocks = remapDocumentBlocks(source, ids)
   const links = remapArticleLinkDocument(blocks, ids)
   const positions = ChangeSet.of(links.changes, blocks.length)
+  // Call with visible boundaries only. A complete block before the boundary
+  // can change length, including when its ID is replaced during import.
+  const offset = (pos: number) => blocks === source ? pos : remapDocumentBlocks(source.slice(0, pos), ids).length
+  return { offset, positions, content: links.content }
+}
+
+function archiveScenePassages(source: string, ids: Map<string, string>) {
+  const excluded = protectedRanges(source)
+  const { offset, positions, content } = archiveScenePositions(source, ids)
   return (citation: CitedSourcePassage) => {
     const span = locateCitedSourceRange(source, citation, excluded)
     if (span === 'invalid') return
@@ -70,17 +82,30 @@ function archiveScenePassages(source: string, ids: Map<string, string>) {
       return { from: 0, to: quote.length, quote, requireUniqueMatch: true }
     }
     // A visible citation never crosses a block, so block edits can only shift its start.
-    const start = blocks === source ? span.from : remapDocumentBlocks(source.slice(0, span.from), ids).length
+    const start = offset(span.from)
     const from = positions.mapPos(start, -1)
     const to = positions.mapPos(start + citation.quote.length, 1)
-    return { from, to, quote: links.content.slice(from, to), requireUniqueMatch: undefined }
+    return { from, to, quote: content.slice(from, to), requireUniqueMatch: undefined }
   }
 }
 
-function archivePassageExecutions(entities: ArcEntity[], sourceBookId: string, ids: Map<string, string>) {
+function archiveCharacterPosition(source: string, ids: Map<string, string>) {
+  const hidden = protectedRanges(source)
+  const { offset, positions, content } = archiveScenePositions(source, ids)
+  return (position: number) => {
+    // A longer destination must never make an invalid old position valid.
+    if (!Number.isSafeInteger(position) || position < 0 || position > source.length) return -1
+    if (source === content) return position
+    // A caret inside a protected range has seen only the prose preceding it.
+    const block = hidden.find(range => range.from < position && position < range.to)
+    return positions.mapPos(offset(block?.from ?? position), -1)
+  }
+}
+
+function archiveChatPassages(entities: ArcEntity[], sourceBookId: string, ids: Map<string, string>) {
   const scenes = new Map(entities.filter(row => row.type === 'scene' && row.bookId === sourceBookId).map(row => [row.id, row]))
   const transforms = new Map<string, ReturnType<typeof archiveScenePassages>>()
-  return (execution: ChatToolExecution) => {
+  const copyExecution = (execution: ChatToolExecution) => {
     if (execution?.name !== 'search_passages' || typeof execution.result !== 'string') return execution
     let payload
     try { payload = JSON.parse(execution.result) } catch { return execution }
@@ -100,6 +125,55 @@ function archivePassageExecutions(entities: ArcEntity[], sourceBookId: string, i
       return { ...row, bookId: '', sceneId: '' }
     })
     return { ...execution, result: JSON.stringify({ ...payload, results }) }
+  }
+
+  const cutoffs = new Map<string, ReturnType<typeof archiveCharacterPosition>>()
+  const cutoffOf = (row: ArcEntity) =>
+    ((row.type === 'chat' ? row.character : row.characterBoundary) as { cutoff?: StoryCutoff } | undefined)?.cutoff
+  const positions = new Map<string, ReturnType<typeof archiveScenePositions>>()
+  return (original: ArcEntity, copy: ArcEntity) => {
+    // Character Chat uses raw scene offsets. Retain the original fingerprint:
+    // moving a position does not authorize history from different sources.
+    const cutoff = cutoffOf(original)
+    const targetCutoff = cutoffOf(copy)
+    if (cutoff?.bookId === sourceBookId && typeof cutoff.position === 'number' && targetCutoff) {
+      const scene = scenes.get(cutoff.sceneId)
+      if (typeof scene?.content === 'string') {
+        let map = cutoffs.get(scene.id)
+        if (!map) {
+          map = archiveCharacterPosition(scene.content, ids)
+          cutoffs.set(scene.id, map)
+        }
+        targetCutoff.position = map(cutoff.position)
+      }
+    }
+    if (copy.type !== 'chatMessage') return
+    if (Array.isArray(copy.toolExecutions)) copy.toolExecutions = copy.toolExecutions.map(copyExecution)
+
+    // Ask Chat selections use CodeMirror offsets, including when a selection
+    // crosses private blocks. Never search for the quote at another occurrence.
+    const passage = original.discussion as DiscussionPassage | undefined
+    if (!passage || passage.bookId !== sourceBookId || typeof passage.text !== 'string') return
+    const scene = scenes.get(passage.sceneId)
+    if (typeof scene?.content !== 'string') return
+    const source = scene.content.replace(/\r\n?/g, '\n')
+    let transform = positions.get(scene.id)
+    if (!transform) {
+      transform = archiveScenePositions(source, ids)
+      positions.set(scene.id, transform)
+    }
+    if (source === transform.content) return
+    const ranges = locateDiscussionPassage(source, passage)
+    const target = copy.discussion as DiscussionPassage
+    const moved = ranges.length ? {
+      ...target,
+      from: transform.positions.mapPos(transform.offset(ranges[0].from), -1),
+      to: transform.positions.mapPos(transform.offset(ranges.at(-1)!.to), 1),
+      text: remapArticleLinks(passage.text, ids),
+    } : undefined
+    // A stale selection could accidentally match different prose after a shift.
+    copy.discussion = moved && locateDiscussionPassage(transform.content, moved).length
+      ? moved : { ...target, from: 0, to: 0 }
   }
 }
 
@@ -156,7 +230,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
   for (const row of data.snapshots) if (sharedIds.has(row.entityId)) ids.set(row.id, snapshotId(row.id))
   for (const row of data.dependencies) if (row.bookId !== bookId) ids.set(row.id, snapshotId(row.id))
   for (const row of [...data.illustrations, ...(data.galleryImages ?? [])]) if (row.bookId !== bookId) ids.set(row.id, snapshotId(row.id))
-  const copyExecution = archivePassageExecutions(data.entities, bookId, ids)
+  const copyPassages = archiveChatPassages(data.entities, bookId, ids)
   const localTriggers = new Set(data.entities.filter(entity => entity.type === 'codexEntry' && !entity.worldId).flatMap(entity => (entity.autoIncludeTriggers as string[] ?? []).map(trigger => trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase())))
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This snapshot contains excessively nested data.')
@@ -174,7 +248,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     ...data,
     entities: data.entities.filter(entity => entity.type !== 'world').map(entity => {
       const copy = remap(entity) as ArcEntity
-      if (copy.type === 'chatMessage' && Array.isArray(copy.toolExecutions)) copy.toolExecutions = copy.toolExecutions.map(copyExecution)
+      if (copy.type === 'chat' || copy.type === 'chatMessage') copyPassages(entity, copy)
       if (entity.worldId && entity.type === 'codexEntry') {
         copy.bookId = bookId; copy.parentId = bookId
         copy.autoIncludeTriggers = (entity.autoIncludeTriggers as string[] ?? []).filter(trigger => !localTriggers.has(trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase()))
@@ -241,6 +315,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   const books = entities.filter((entity) => entity.type === 'book')
   valid(books.length === 1 && typeof books[0].title === 'string')
   const book = books[0]
+  validateArchiveChats(byId, book)
   arcPresets(book.arcPresets)
   valid(!book.parentId && !book.bookId && !book.worldId)
   valid(entities.every(entity => !entity.worldId))
@@ -256,6 +331,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     }
     if (entity.type === 'codexEntry') { valid(typeof entity.category === 'string'); if (entity.checkpoints !== undefined) { valid(Array.isArray(entity.checkpoints) && entity.checkpoints.length <= 500); const seen = new Set(); for (const point of entity.checkpoints) { valid(point && typeof point.id === 'string' && !seen.has(point.id) && typeof point.label === 'string' && typeof point.anchorBookId === 'string' && typeof point.sceneId === 'string' && typeof point.content === 'string' && Number.isFinite(point.revision)); seen.add(point.id) } } }
     if (entity.type === 'settings') valid(['ai', 'context-book', 'profiles-book'].includes(String(entity.settingsType)) && entity.value && typeof entity.value === 'object')
+    if (entity.type === 'chat' && entity.parentId === undefined) entity.parentId = book.id
     valid(entity.bookId === book.id && typeof entity.parentId === 'string' && byId.has(entity.parentId))
     const visited = new Set([entity.id])
     let parent = byId.get(entity.parentId)
@@ -333,6 +409,55 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   return { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations, galleryImages, imageJobs }
 }
 
+// A memory signs its original ordered prefix, including message IDs. Rebuild
+// that signature only after checking the exact path it was approved against.
+function copyChatMemories(source: ArcEntity[], copies: ArcEntity[]) {
+  if (!source.some(row => row.chatMemory || row.parkedMemory)) return
+  const bySourceId = new Map(source.map((row, i) => [row.id, copies[i]]))
+  const paths = new Map<string, ChatMessageEntity[]>()
+  const selected = new Map<string, ChatMessageEntity>()
+  for (const row of source) {
+    if (row.type !== 'chatMessage') continue
+    const message = row as ChatMessageEntity
+    const key = message.parkedUnder || message.parentId
+    const path = paths.get(key) ?? []
+    path.push(message)
+    paths.set(key, path)
+    if (message.versionSetId && message.parkedUnder !== message.id) selected.set(message.versionSetId, message)
+  }
+  for (const path of paths.values()) path.sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+
+  for (const owner of source) {
+    const field = owner.type === 'chat' ? 'chatMemory' : 'parkedMemory'
+    const memory = owner[field] as ChatMemory | undefined
+    if (!memory) continue
+    const copy = bySourceId.get(owner.id)!
+    delete copy[field]
+    const path = paths.get(owner.id)
+    if (!path || (owner.type !== 'chat' && path[0] !== owner)) continue
+
+    // A parked suffix shares everything before its selected sibling. That
+    // sibling can itself be inside another parked suffix.
+    const chatId = owner.type === 'chat' ? owner.id : owner.parentId
+    const segments = [path]
+    const seen = new Set<string>()
+    let head = path[0]
+    while (head.parkedUnder && !seen.has(head.id)) {
+      seen.add(head.id)
+      const sibling = head.versionSetId && selected.get(head.versionSetId)
+      if (!sibling || sibling.parentId !== chatId) break
+      const parent = paths.get(sibling.parkedUnder || sibling.parentId)!
+      segments.push(parent.slice(0, parent.indexOf(sibling)))
+      head = parent[0]
+    }
+    if (head.parkedUnder) continue
+    const history = segments.reverse().flat()
+    if (history.some(row => row.parentId !== chatId || row.bookId !== owner.bookId) || !activeMemory(history, memory)) continue
+    const imported = history.map(row => bySourceId.get(row.id) as ChatMessageEntity)
+    copy[field] = createMemory(imported, memory.count, memory.text)
+  }
+}
+
 /** Import as a new book; preserve prose while remapping structural and article references. */
 export function copyBookArchive(data: BookArchiveData, newId = () => crypto.randomUUID()): { data: BookArchiveData; bookId: string } {
   data = portableBookData(data)
@@ -340,6 +465,7 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
   const settingsProfiles = portableProfiles(data.entities.map(entity => ({ ...entity })), data.settingsProfiles)
   for (const profile of settingsProfiles ?? []) ids.set(profile.id, `profile-import-${newId()}`)
   const sourceBook = data.entities.find(entity => entity.type === 'book')!
+  validateArchiveChats(new Map(data.entities.map(row => [row.id, row])), sourceBook)
   const sourceSeries = data.entities.find(entity => entity.type === 'series' && entity.id === sourceBook.seriesId)
   // Series are organizational metadata, never a Codex/type inheritance source.
   const importedTypes = storedLoreTypes(sourceBook)
@@ -371,7 +497,7 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
   for (const { block } of archiveBlocks(data.entities, data.snapshots)) {
     if (!ids.has(block.id)) ids.set(block.id, `block-${newId()}`)
   }
-  const copyExecution = archivePassageExecutions(data.entities, sourceBook.id, ids)
+  const copyPassages = archiveChatPassages(data.entities, sourceBook.id, ids)
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This backup contains excessively nested data.')
     if (Array.isArray(value) && key === 'compatibleLoreTypeIds') return value.map(id => ids.get(id) ?? `missing-type-${id}`)
@@ -391,16 +517,20 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
     const copy = remap(entity) as ArcEntity
     if (copy.type === 'settings' && copy.settingsType === 'profiles-book') copy.value = Object.fromEntries(BOOK_PROFILE_KINDS.map(kind => [kind, ids.get((entity.value as BookProfileSelections)[kind])]))
     if (copy.type === 'codexEntry') { delete copy.timelineSummaries; if (Array.isArray(copy.checkpoints)) copy.checkpoints = copy.checkpoints.map(point => ({ ...point, sceneId: point.sceneId || 'missing-scene', anchorBookId: point.anchorBookId || 'missing-book' })) }
+    if (copy.type === 'chat' || copy.type === 'chatMessage') copyPassages(entity, copy)
     if (copy.type === 'chatMessage') {
       delete copy.continuation; delete copy.continuedAt
-      if (Array.isArray(copy.toolExecutions)) copy.toolExecutions = copy.toolExecutions.map(copyExecution)
-    }
-    // Old chat proposals cannot safely apply to a newly imported book.
-    if (copy.type === 'chatMessage') for (const key of ['documentEdits', 'codexCreations', 'outlineActions', 'entityActions', 'imageGenerations']) {
-      if (Array.isArray(copy[key])) copy[key] = (copy[key] as any[]).map((proposal) => ({ ...proposal, status: 'stale' }))
     }
     return copy.type === 'settings' ? withoutKeys(copy) : copy
   })
+  copyChatMemories(data.entities, entities)
+  // Old proposals cannot apply to the imported book. Mark them stale after
+  // rebinding so a changed outcome still invalidates any covering memory.
+  for (const copy of entities) if (copy.type === 'chatMessage') {
+    for (const key of ['documentEdits', 'codexCreations', 'outlineActions', 'entityActions', 'imageGenerations']) {
+      if (Array.isArray(copy[key])) copy[key] = (copy[key] as any[]).map((proposal) => ({ ...proposal, status: 'stale' }))
+    }
+  }
   const book = entities.find((entity) => entity.type === 'book')!
   book.title = `${book.title} (imported)`
   book.updatedAt = Date.now()

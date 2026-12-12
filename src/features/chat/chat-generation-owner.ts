@@ -16,6 +16,19 @@ export function chatGenerationKey(bookId: string, chatId: string) {
   return `${bookId}\u0000${chatId}`
 }
 
+// The recovery lock protects checkpoint storage only. Hold this separate lock
+// across preflight, any continuation claim, provider rounds and teardown.
+// Never queue a paid request behind one the writer may already have sent.
+export async function withChatGenerationLock<T>(chat: { bookId: string; id: string }, run: () => Promise<T>) {
+  const locks = globalThis.navigator?.locks
+  if (!locks) return run()
+  const key = 'arc:chat-generation:v1:' + JSON.stringify([chat.bookId, chat.id])
+  return locks.request(key, { ifAvailable: true }, lock => {
+    if (!lock) throw new Error('A response is already running in this chat in another tab. Wait for it to finish.')
+    return run()
+  })
+}
+
 export function createChatGenerationOwner(bookId: string, chatId: string): ChatGenerationOwner {
   return {
     requestId: ++nextRequestId,

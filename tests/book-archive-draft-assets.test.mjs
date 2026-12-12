@@ -78,3 +78,26 @@ test('the sync replacement guard hashes the same alternate assets as backup', as
   await saveSyncConnection(link, state)
   assert.equal(await replaceConnectedBookArchive(bookId, remote, state), 'replaced')
 })
+
+test('Gallery deletion protects an alternate-only image and its job until the last reference is removed', async t => {
+  const { deleteGalleryImage } = await import('../src/features/images/image-store.ts')
+  const { book: { id: bookId }, scene } = await book(t)
+  const assetId = await unkeptImage(bookId)
+  await db.table('galleryImages').update(assetId, { kept: true })
+  const jobId = crypto.randomUUID()
+  await db.table('imageJobs').add({
+    id: jobId, bookId, assetId, status: 'completed', decision: 'kept', createdAt: 1, prompt: 'The coast',
+    provider: 'pruna', model: 'synthetic', modelAlias: 'synthetic', size: { value: '1x1', width: 1, height: 1 },
+  })
+  const saved = await addAlternate(scene, assetId)
+  assert.equal(saved.content ?? '', '')
+  await assert.rejects(deleteGalleryImage(assetId), /alternate scene draft/)
+  assert.equal((await db.table('galleryImages').get(assetId))?.image.size, png.length)
+  assert.equal((await db.table('imageJobs').get(jobId))?.assetId, assetId)
+  const backup = await decodeBookArchive(encodeBookArchive(await p.readBookArchive(bookId)))
+  assert.equal(backup.galleryImages[0].id, assetId)
+  await changeSceneDrafts(saved, { type: 'delete', id: sceneDrafts(saved).at(-1).id })
+  await deleteGalleryImage(assetId)
+  assert.equal(Boolean(await db.table('galleryImages').get(assetId)), false)
+  assert.equal((await db.table('imageJobs').get(jobId))?.decision, 'discarded')
+})

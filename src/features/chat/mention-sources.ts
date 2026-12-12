@@ -1,3 +1,4 @@
+import { recentMentionKey } from './chat-mentions'
 import { getOwner, isCodexEntryArchived, listEntitiesByBook } from '../../data/persistence'
 import { buildContextValues, tokenEstimate, type PreparedContextValues } from '../../shared/context/context-service'
 import { proseText } from '../editor/document-projection'
@@ -15,11 +16,9 @@ export type MentionSource = {
   tokens: number
 }
 
-const recentKey = (bookId: string) => 'arc-chat-mentions:' + bookId
-
 function recentMentions(bookId: string): string[] {
   try {
-    const ids = JSON.parse(localStorage.getItem(recentKey(bookId)) ?? '[]')
+    const ids = JSON.parse(localStorage.getItem(recentMentionKey(bookId)) ?? '[]')
     return Array.isArray(ids) ? ids.filter(id => typeof id === 'string').slice(0, 32) : []
   } catch { return [] }
 }
@@ -27,7 +26,7 @@ function recentMentions(bookId: string): string[] {
 export function rememberMention(bookId: string, entityId: string): void {
   try {
     const ids = [entityId, ...recentMentions(bookId).filter(id => id !== entityId)]
-    localStorage.setItem(recentKey(bookId), JSON.stringify(ids.slice(0, 32)))
+    localStorage.setItem(recentMentionKey(bookId), JSON.stringify(ids.slice(0, 32)))
   } catch { /* Recency is optional when storage is disabled. */ }
 }
 

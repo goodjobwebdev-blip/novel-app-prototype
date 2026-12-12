@@ -109,6 +109,7 @@ import {
   ownsChatGeneration,
   registerChatGeneration,
   setChatGenerationPhase,
+  withChatGenerationLock,
   type ChatGenerationOwner,
 } from './chat-generation-owner'
 import { runChatSendPipeline } from './chat-send-pipeline'
@@ -116,10 +117,12 @@ import {
   createChatWithContextSource,
   claimChatContinuation,
   type ChatContinuation,
+  ChatHistoryChangedError,
   createChatMessage,
   prepareChatMessage,
   deleteChat,
   deleteMessageAndFollowing,
+  editChatMessage,
   fetchAvailableChatModels,
   forkChat,
   getChat,
@@ -291,7 +294,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const [promptPreviewSkills, setPromptPreviewSkills] = useState<CapturedChatSkill[]>([])
   const [promptPreviewContext, setPromptPreviewContext] = useState<Awaited<ReturnType<typeof buildContextValues>> | null>(null)
   const [promptPreviewMedia, setPromptPreviewMedia] = useState<{ bookId: string; chatId: string; settings: ImageSettings } | null>(null)
-  const [lastNormalizedRequest, setLastNormalizedRequest] = useState<NormalizedAssembledRequest | null>(null)
   const [lastFinalizedRequest, setLastFinalizedRequest] = useState<FinalizedChatProviderRequest | null>(null)
   const [lastCacheUsage, setLastCacheUsage] = useState<ChatCompletionUsage | null>(null)
   const [limitDraft, setLimitDraft] = useState('')
@@ -416,7 +418,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     setEditingId('')
     setChat(null)
     setMessages([])
-    setLastNormalizedRequest(null)
     setLastFinalizedRequest(null)
     setLastCacheUsage(null)
     setPromptOpen(false)
@@ -950,6 +951,9 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     // Regeneration is provisional. Neither streamed text nor earlier tool rounds
     // enter storage or start a recovery record before the whole answer succeeds.
     const staged: ChatMessageEntity[] = []
+    // Include only this request's own committed tool and image rows in the
+    // history accepted for its next round. Never adopt another tab's suffix.
+    const committed = [...history]
     function stageRound(...args: Parameters<typeof prepareChatMessage>) {
       const row = prepareChatMessage(...args)
       staged.push(row)
@@ -982,7 +986,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
     async function ensureSourceHistoryStillCurrent() {
       const durableHistory = await listChatMessages(sourceBookId, activeChat.id)
-      if (chatHistoryPrefixMatches(history, durableHistory)) return
+      const expected = regeneration?.expected ?? committed
+      if (expected.length === durableHistory.length && chatHistoryPrefixMatches(expected, durableHistory)) return
       historyInvalidated = true
       controller.abort()
       throw new Error('Chat history changed while this response was generating. The streamed reply was not saved.')
@@ -995,10 +1000,9 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       status: ChatMessageStatus = 'complete',
     ) {
       const hasWorkspaceProposal = Boolean(extras.brainstorms?.length || extras.imageGenerations?.length || extras.documentEdits?.length || extras.codexCreations?.length || extras.outlineActions?.length || extras.entityActions?.length)
-      await ensureSourceHistoryStillCurrent()
+      if (regeneration) await ensureSourceHistoryStillCurrent()
       if (!roundContent && !roundThoughts && !hasWorkspaceProposal && !toolExecutions.length && !toolActivity.length && status === 'complete') return null
-      const saveRound = regeneration ? stageRound : createChatMessage
-      lastRoundMessage = await saveRound(activeChat, 'assistant', roundContent, {
+      const extra = {
         thoughts: roundThoughts || undefined,
         status, generationError: status === 'failed' ? generationError : undefined, responseId, roundNumber, toolActivity, toolExecutions, characterBoundary: capturedBoundary,
         imageGenerations: extras.imageGenerations,
@@ -1007,8 +1011,20 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         codexCreations: extras.codexCreations,
         outlineActions: extras.outlineActions,
         entityActions: extras.entityActions,
-      })
-      return lastRoundMessage
+      }
+      try {
+        lastRoundMessage = regeneration
+          ? stageRound(activeChat, 'assistant', roundContent, extra)
+          : await createChatMessage(activeChat, 'assistant', roundContent, extra, undefined, committed)
+        if (!regeneration) committed.push(lastRoundMessage)
+        return lastRoundMessage
+      } catch (error) {
+        if (error instanceof ChatHistoryChangedError) {
+          historyInvalidated = true
+          controller.abort()
+        }
+        throw error
+      }
     }
 
     function workspaceProposalIds(extras: Pick<ChatMessageEntity, 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms'>) {
@@ -1026,6 +1042,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       const expectedProposalIds = workspaceProposalIds(activeRoundExtras)
       const persisted = await listChatMessages(sourceBookId, activeChat.id)
       return [...persisted].reverse().find((message) => message.role === 'assistant'
+        && message.responseId === responseId && message.roundNumber === roundNumber && !message.directImageRequest
         && message.createdAt >= activeRoundStartedAt
         && message.content === activeRoundContent
         && (message.thoughts ?? '') === activeRoundThoughts
@@ -1045,7 +1062,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     async function persistInterruptedRound(status: Exclude<ChatMessageStatus, 'complete'>) {
       if (activeRoundPersisted) {
         const persisted = await listChatMessages(sourceBookId, activeChat.id)
-        const last = persisted.filter(message => message.responseId === responseId).at(-1)
+        const last = persisted.find(message => message.responseId === responseId && message.roundNumber === roundNumber && !message.directImageRequest)
         if (last) {
           const saved = await updateChatMessage(last.id, { status, generationError })
           publishTurn(owner, saved)
@@ -1103,7 +1120,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         const normalizedRequest = appendChatRuntimeMessages(baseRequest, runtimeParts)
         const finalizedRequest = finalizeChatProviderRequest(normalizedRequest, prepared.vision)
         if (generationOwnsCurrentUi(owner)) {
-          setLastNormalizedRequest(normalizedRequest)
           if (prepared.vision) setLastFinalizedRequest({ ...finalizedRequest, messages: JSON.parse(finalizedRequest.diagnosticText).messages })
           else setLastFinalizedRequest(finalizedRequest)
         }
@@ -1166,7 +1182,26 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             if (!enabled) { appendToolResult(call, JSON.stringify({ ok: false, error: 'This tool is unavailable for this request.' })); continue }
             if (call.function.name === 'generate_requested_image') {
               let content: string
-              try { const args = JSON.parse(call.function.arguments || '{}'), user = [...requestHistory].reverse().find(message => message.role === 'user'); if (!user?.id || typeof args.prompt !== 'string') throw new Error('The explicit originating image request is unavailable.'); await ensureSourceHistoryStillCurrent(); const result = await queueRequestedImage({ chat: activeChat, userMessageId: user.id, userText: user.content, responseId, roundNumber, callId: call.id, prompt: args.prompt, mediaSettings: prepared.mediaSettings, boundary: capturedBoundary, signal: controller.signal }); commitVisibleRound((await listChatMessages(sourceBookId, activeChat.id)).find(message => message.id === result.messageId) ?? null, false); content = JSON.stringify({ ok: true, ...result, message: result.reused ? 'This turn already has one image request. No new job was queued.' : 'One image queued; its status and Keep/Discard controls appear in this answer.' }) } catch (error) { content = JSON.stringify({ ok: false, error: (error as Error).message }) }
+              try {
+                const args = JSON.parse(call.function.arguments || '{}')
+                const user = [...requestHistory].reverse().find(message => message.role === 'user')
+                if (!user?.id || typeof args.prompt !== 'string') throw new Error('The explicit originating image request is unavailable.')
+                await ensureSourceHistoryStillCurrent()
+                const result = await queueRequestedImage({ chat: activeChat, userMessageId: user.id, userText: user.content,
+                  responseId, roundNumber, callId: call.id, prompt: args.prompt, mediaSettings: prepared.mediaSettings,
+                  boundary: capturedBoundary, signal: controller.signal, expectedHistory: committed })
+                const image = (await listChatMessages(sourceBookId, activeChat.id)).find(message => message.id === result.messageId)
+                if (image && !result.reused) committed.push(image)
+                commitVisibleRound(image ?? null, false)
+                content = JSON.stringify({ ok: true, ...result, message: result.reused ? 'This turn already has one image request. No new job was queued.' : 'One image queued; its status and Keep/Discard controls appear in this answer.' })
+              } catch (error) {
+                if (error instanceof ChatHistoryChangedError) {
+                  historyInvalidated = true
+                  controller.abort()
+                  throw error
+                }
+                content = JSON.stringify({ ok: false, error: (error as Error).message })
+              }
               appendToolResult(call, content); continue
             }
             if (prepared.character && call.function.name !== 'propose_image_generation') { const content = executeCharacterRead(prepared.character, call); appendToolResult(call, content); continue }
@@ -1281,7 +1316,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       }
     } finally {
       const stopped = controller.signal.aborted
-      if (!regeneration && !historyInvalidated && (stopped || unexpectedFailure)) {
+      if (!regeneration && !historyInvalidated && ownsChatGeneration(generationOwners, owner) && (stopped || unexpectedFailure)) {
         try {
           await persistInterruptedRound(stopped ? 'stopped' : 'failed')
         } catch {
@@ -1303,9 +1338,12 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     const owner = reserveGeneration(sourceChat)
     if (!owner) return
     try {
-      const captured = await claimChatContinuation(sourceChat.bookId, sourceChat.id, message.id)
-      assertGenerationOwnerCurrent(owner, sourceChat)
-      await runAssistantGeneration(sourceChat, captured.history, owner, undefined, captured.continuation)
+      await withChatGenerationLock(sourceChat, async () => {
+        assertGenerationOwnerCurrent(owner, sourceChat)
+        const captured = await claimChatContinuation(sourceChat.bookId, sourceChat.id, message.id)
+        assertGenerationOwnerCurrent(owner, sourceChat)
+        await runAssistantGeneration(sourceChat, captured.history, owner, undefined, captured.continuation)
+      })
       await reloadMessages()
     } catch (error) {
       finishReply(owner, owner.controller.signal.aborted ? 'stopped' : 'failed', sourceChat.title)
@@ -1316,6 +1354,15 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
   async function send(textOverride?: string) {
     if (!chat || generating || !isCurrentChat(chat)) return false
+    // A swipe can start a database swap before React renders the busy state.
+    if (switchingVersion.current || switching) {
+      onToast('Wait for the reply version to open before sending.', 'warning')
+      return false
+    }
+    if (editingId) {
+      onToast('Save or cancel the message edit before sending.', 'warning')
+      return false
+    }
     const sourceChat = chat
     const text = (textOverride ?? draft).trim()
     if (!text) return false
@@ -1333,7 +1380,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     let persisted = false
 
     try {
-      await runChatSendPipeline({
+      await withChatGenerationLock(sourceChat, () => runChatSendPipeline({
         preflight: async () => {
           const durableHistory = await listChatMessages(sourceChat.bookId, sourceChat.id)
           assertGenerationOwnerCurrent(owner, sourceChat)
@@ -1359,7 +1406,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           }
           const userMessage = await createChatMessage(sourceChat, 'user', text, {
             discussion, mentions: attached, ...(proposal ? { imageGenerations: [proposal] } : {}),
-          }, media)
+          }, media, durableHistory)
           persisted = true
           if (submitted?.text === draft) clearDraft(key, submitted.revision)
           const history = [...durableHistory, userMessage]
@@ -1383,7 +1430,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             onToast(error instanceof Error ? error.message : 'Chat generation stopped unexpectedly.')
           }
         },
-      })
+      }))
     } catch (error) {
       finishReply(owner, owner.controller.signal.aborted ? 'stopped' : 'failed', sourceChat.title)
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
@@ -1409,7 +1456,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     if (!chat || !isCurrentChat(chat) || !window.confirm(warning)) return
     const sourceChat = chat
     try {
-      await deleteMessageAndFollowing(sourceChat.bookId, sourceChat.id, message.order)
+      await deleteMessageAndFollowing(sourceChat.bookId, sourceChat.id, message.order, messages)
       if (isCurrentChat(sourceChat)) await reloadMessages()
     } catch (error) {
       onToast(error instanceof Error ? error.message : 'Could not delete the message.')
@@ -1417,10 +1464,22 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   }
 
   function beginEdit(message: ChatMessageEntity) {
+    if (switchingVersion.current || switching) { onToast('Wait for the reply version to open before editing.', 'warning'); return }
+    if (editingId) { onToast('Save or cancel the current message edit first.', 'warning'); return }
     if (summaryProposalOwnerRef.current) { onToast('Stop summary generation before changing Chat history.'); return }
     if (generating) { onToast('Stop the current response before editing Chat history.'); return }
     setEditingId(message.id)
     setEditingValue(message.content)
+  }
+
+  async function saveAndRegenerate(message: ChatMessageEntity) {
+    if (!chat || !isCurrentChat(chat)) return
+    try {
+      // Refuse the edit before it can truncate history in another tab's chat.
+      await withChatGenerationLock(chat, () => saveEdit(message, true))
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : 'Could not start regeneration.')
+    }
   }
 
   async function saveEdit(message: ChatMessageEntity, regenerate: boolean) {
@@ -1429,15 +1488,15 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     if (!chat || !isCurrentChat(chat) || !editingValue.trim()) return
     const sourceChat = chat
     try {
-      const updated = await updateChatMessage(message.id, { content: editingValue.trim() })
+      if (regenerate && messages.some(item => item.order > message.order) &&
+          !window.confirm('Save this edit and delete all following messages, including alternate replies, before regenerating?')) return
+      const updated = await editChatMessage(message, messages, editingValue.trim(), regenerate)
       if (!isCurrentChat(sourceChat)) return
       setEditingId('')
       if (regenerate && message.role === 'user') {
-        await deleteMessageAndFollowing(sourceChat.bookId, sourceChat.id, message.order + 1)
-        const history = (await listChatMessages(sourceChat.bookId, sourceChat.id)).filter((item) => item.order <= updated.order)
-        if (!isCurrentChat(sourceChat)) return
-        setMessages(history)
-        await runAssistantGeneration(sourceChat, history)
+        setChat(updated.chat)
+        setMessages(updated.messages)
+        await runAssistantGeneration(updated.chat, updated.messages)
       } else {
         await reloadMessages()
       }
@@ -1447,7 +1506,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   }
 
   async function chooseVersion(firstId: string, targetId: string) {
-    if (!chat || !isCurrentChat(chat) || switchingVersion.current || generating || summaryProposalOwnerRef.current) return
+    if (!chat || !isCurrentChat(chat) || switchingVersion.current || editingId ||
+        generating || liveReply(chat.bookId, chat.id) || summaryProposalOwnerRef.current) return
     switchingVersion.current = true
     setSwitching(true)
     try {
@@ -1458,7 +1518,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       setFollowOutput(false)
       setEditingId('')
       setPreviewMention(undefined)
-      setLastNormalizedRequest(null)
       setLastFinalizedRequest(null)
       setLastCacheUsage(null)
       setChat(branch.chat)
@@ -1482,11 +1541,13 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     if (!chat || !isCurrentChat(chat) || message.role !== 'assistant' || generating) return
     const sourceChat = chat
     try {
-      const expected = await listChatMessages(sourceChat.bookId, sourceChat.id)
-      const index = expected.findIndex(item => item.id === message.id)
-      if (index < 0 || !isCurrentChat(sourceChat)) return
-      await runAssistantGeneration(sourceChat, expected.slice(0, index), undefined, undefined, undefined,
-        { expected, firstId: message.id })
+      await withChatGenerationLock(sourceChat, async () => {
+        const expected = await listChatMessages(sourceChat.bookId, sourceChat.id)
+        const index = expected.findIndex(item => item.id === message.id)
+        if (index < 0 || !isCurrentChat(sourceChat)) return
+        await runAssistantGeneration(sourceChat, expected.slice(0, index), undefined, undefined, undefined,
+          { expected, firstId: message.id })
+      })
     } catch (error) {
       onToast(error instanceof Error ? error.message : 'Could not regenerate the message.')
     }
@@ -1670,7 +1731,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
   function renderUserMessage(message: ChatMessageEntity) {
     return <article className="message user" key={message.id} data-message-id={message.id}>
-      {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} onSaveAndRegenerate={message.imageGenerations?.length ? undefined : () => { void saveEdit(message, true) }} /> : <>
+      {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} onSaveAndRegenerate={message.imageGenerations?.length ? undefined : () => { void saveAndRegenerate(message) }} /> : <>
         <div className="bubble chat-markdown-bubble">
           {message.discussion?.bookId === bookId && <PassageQuote passage={message.discussion} onOpen={onOpenDiscussion} />}
           {message.hasChatAttachments && <MessageAttachments message={message} onAttach={attachFromChat} />}
@@ -1738,7 +1799,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         </>}
         {first.versionSetId && <ReplyVersions activeId={first.id}
           versions={versions.filter(item => item.setId === first.versionSetId)}
-          disabled={switching || generating || Boolean(summaryProposalId)}
+          disabled={switching || generating || Boolean(editingId || summaryProposalId)}
           onSelect={targetId => { void chooseVersion(first.id, targetId) }} />}
       </div>
     </article>
@@ -1746,18 +1807,19 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
   const previewMediaSettings = chat && isCurrentChat(chat) && promptPreviewMedia?.bookId === bookId && promptPreviewMedia.chatId === chatId ? promptPreviewMedia.settings : undefined
   const previewContext = previewMediaSettings ? promptPreviewContext : null
-  const compositionTemplates = [compositionDraft.systemPrompt, ...compositionDraft.predefinedMessages.filter((message) => message.enabled).map((message) => message.template)]
+  // Only the open composer preview needs a freshly assembled request. Replaying
+  // the last request here would clone and serialize its full history on each token.
+  const compositionTemplates = promptOpen ? [compositionDraft.systemPrompt, ...compositionDraft.predefinedMessages.filter((message) => message.enabled).map((message) => message.template)] : []
   const safeBookPromptValues = chat?.character || chat?.worldId ? emptyCharacterBook : bookPromptValues
   const compositionDiagnostics = compositionTemplates.flatMap((template) => promptTemplateDiagnostics(template, 'assistant', previewContext ? chatRequestValues(safeBookPromptValues, previewContext, previewCharacter?.instructions, previewMediaSettings) : bookTemplateValues(safeBookPromptValues)))
-  const draftNormalizedRequest = chat && previewContext
+  const previewRequest = promptOpen && chat && previewContext
     ? assembleChatGenerationRequest({ scope: chat.worldId ? 'world' : 'book', composition: compositionDraft, book: safeBookPromptValues, context: previewContext, mediaSettings: previewMediaSettings, skills: promptPreviewSkills, loreTypes: promptPreviewTypes, history: messages, chatMemory: chat.chatMemory, restrictedInstructions: previewCharacter?.instructions, tools: availableChatTools(Boolean(chat.character), messages, chat.worldId ? 'world' : 'book') })
     : null
-  const previewRequest = promptOpen ? draftNormalizedRequest : lastNormalizedRequest
   const previewFinalizedRequest = previewRequest ? finalizeChatProviderRequest(previewRequest) : null
   const previewDiagnostics = chat && previewRequest
     ? generationContextDiagnostics(chat.model, chat.modelContextLength, chat.effectiveContextLimit, previewFinalizedRequest?.diagnosticText ?? '')
     : null
-  const workspaceWarning = chat?.character ? '' : chatWorkspaceInstructionsWarning(compositionDraft)
+  const workspaceWarning = !promptOpen || chat?.character ? '' : chatWorkspaceInstructionsWarning(compositionDraft)
   const generationContinuesAnswer = generating && messages.at(-1)?.role === 'assistant'
 
   if (!chatId) return <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><strong>No chat selected</strong><p>Create or open a chat from the Chat panel.</p></section>
@@ -1828,6 +1890,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         <MentionComposer key={key} pickerRequest={mentionRequest} chat={chat} currentSceneId={currentSceneId} value={draft} mentions={mentions} inputRef={inputRef}
           onChange={(text, next, caret) => writeDraft(key, text, inputRef.current, next, caret)}>
         <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
+          onLiveDraftInput={(text, field) => writeDraft(key, text, field)}
           onOpenChange={open => { expandedDraft.current = open ? { key, text: draft, mentions } : null }}
           onSelect={event => rememberDraftPosition(key, event.currentTarget)}
           onBlur={event => rememberDraftPosition(key, event.currentTarget)}
@@ -2093,10 +2156,11 @@ function ChatSidebarRow({ chat, selected, onOpen, onRename, onDelete }: { chat: 
 
 export type ChatSidebarSearch = { bookId: string; query: string; tab: 'chats' | 'messages' }
 
-export function ChatSidebar({ initialSearch, onSearchChange, onOpenMessage, ownerKind = 'book', bookId, activeChatId, onOpen, onBeforeCreate, currentSceneId, caret }: {
+export function ChatSidebar({ initialSearch, onSearchChange, onOpenMessage, onDeleted, ownerKind = 'book', bookId, activeChatId, onOpen, onBeforeCreate, currentSceneId, caret }: {
   initialSearch?: ChatSidebarSearch
   onSearchChange?: (search: ChatSidebarSearch) => void
   onOpenMessage?: (target: ChatSearchTarget) => void
+  onDeleted?: (chatId: string) => void
   ownerKind?: 'world' | 'book'; bookId: string; activeChatId: string; onOpen: (chatId: string, contextSourceTitle?: string) => void; onBeforeCreate?: () => Promise<boolean>; currentSceneId?: string; caret?: number }) {
   const [characterSetup, setCharacterSetup] = useState(false)
   const [items, setItems] = useState<ChatEntity[]>([])
@@ -2187,8 +2251,8 @@ export function ChatSidebar({ initialSearch, onSearchChange, onOpenMessage, owne
     const sourceBookId = chat.bookId
     if (sourceBookId !== bookIdRef.current || !window.confirm(`Delete “${chat.title}” and its messages?`)) return
     await deleteChat(chat.id)
+    if (bookIdRef.current === sourceBookId) onDeleted?.(chat.id)
     await reload(sourceBookId)
-    if (bookIdRef.current === sourceBookId && activeChatIdRef.current === chat.id) onOpen('')
   }
 
   return <section className="chat-sidebar"><PanelHeader eyebrow="Conversations" title="Chats" actions={<><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => { void add() }}>New</Button>{ownerKind === 'book' && <Button size="small" variant="secondary" leadingIcon={<MessageCircle />} aria-label="New character chat" onClick={() => setCharacterSetup(true)}>Character</Button>}</>} />
