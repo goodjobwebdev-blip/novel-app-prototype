@@ -31,18 +31,40 @@
 }
 .scene-arc-grid > .generate-control-shell { grid-column: 2; }
 .scene-arc-grid > :is(.generation-running, .collapsed-dictation-mode) { grid-column: 1 / -1; }
+
+/* Size the toolbar to its button, including while the progress strip is visible. */
+.workspace-composer.scene-arc .generate-control-shell:not(.mode) {
+  height: auto;
+  min-height: 0;
+}
+.workspace-composer.scene-arc .generate-control-shell > .generation-activity-strip {
+  height: 40px;
+  min-height: 0;
+}
+/* Override the shared .play and collapsed composer sizes only in scenes. */
+.workspace-composer.scene-arc .generate-control-shell button:is(.generation-primary, .generation-stop-circle) {
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px;
+}
+
 /* Frost only the controls so the space between them stays clear for reading. */
 @supports (background: color-mix(in srgb, black, transparent)) and ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .scene-arc { --arc-glass: color-mix(in srgb, var(--surface) 82%, transparent); }
 }
 .scene-arc .scene-arc-tools > button,
+.scene-arc .generate-control-shell > .generation-activity-strip,
 .scene-arc .collapsed-dictation-button:not(.recording),
-.scene-arc .generation-actions .generation-more {
+.scene-arc .generation-actions :is(.generation-more, .generation-primary) {
   background: var(--arc-glass, var(--surface));
   border-color: color-mix(in srgb, var(--ink) 24%, var(--line));
   box-shadow: 0 2px 8px rgb(0 0 0 / 16%);
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
+}
+.scene-arc .generation-actions .play.generation-primary {
+  background: color-mix(in srgb, var(--accent) 17%, var(--arc-glass, var(--surface))) !important;
+  color: var(--accent-bright) !important;
 }
 .scene-arc .generation-actions .generation-more { display: grid; color: var(--ink); }
 .scene-arc .generation-actions .generation-more[aria-expanded="true"] {

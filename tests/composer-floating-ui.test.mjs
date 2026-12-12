@@ -15,7 +15,7 @@ function styledDocument(t) {
   const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>')
   t.after(() => dom.window.close())
   const { document } = dom.window
-  const componentStyles = ['../shared/ui/primitives.css', '../features/writing/arc-drawer.css']
+  const componentStyles = ['../shared/ui/primitives.css', '../features/writing/arc-drawer.css', '../shared/ui/generation-controls.css']
     .map(path => readFileSync(new URL(path, mainUrl), 'utf8'))
   for (const css of [...componentStyles, ...styles]) {
     const style = document.createElement('style')
@@ -48,6 +48,37 @@ test('scene drawer uses the same compact buttons as the rest of the app in both 
   document.querySelector('.scene-arc').classList.add('is-collapsed')
   document.querySelector('.scene-arc-presets').remove()
   assert.deepEqual(size('.scene-arc-toggle'), reference)
+})
+
+test('scene Generate and Stop stay 40px square without shrinking the Codex controls', t => {
+  const document = styledDocument(t)
+  const composer = document.createElement('section')
+  document.body.append(composer)
+  const style = selector => document.defaultView.getComputedStyle(composer.querySelector(selector))
+  for (const scene of [true, false]) {
+    composer.className = 'composer-shell chat-composer functional-chat-composer workspace-composer'
+    composer.classList.toggle('scene-arc', scene)
+    const size = scene ? '40px' : '56px'
+    for (const collapsed of [false, true]) {
+      composer.classList.toggle('is-collapsed', collapsed)
+      composer.innerHTML = `
+        <div class="generate-control-shell">
+          <div class="generation-actions generation-actions--square"><button class="play generation-primary">Generate</button></div>
+        </div>
+        <div class="generate-control-shell generation-running">
+          <button class="generation-activity-strip">Writing</button>
+          <button class="arc-button arc-icon-button generation-stop-circle">Stop</button>
+        </div>
+      `
+      for (const selector of ['.generation-primary', '.generation-stop-circle']) {
+        const button = style(selector)
+        assert.equal(button.width, size, selector)
+        assert.equal(button.height, size, selector)
+        assert.equal(button.minWidth, size, selector)
+      }
+      if (scene) assert.equal(style('.generation-activity-strip').height, size)
+    }
+  }
 })
 
 test('expanded editor Stop keeps the same vertical footprint as Generate', t => {
