@@ -45,7 +45,7 @@ export function explore(graph: Graph, scope: Neighborhood) {
   visit(scope.focus)
   if (scope.all) {
     // Keep connected components together, starting with the focus component.
-    // Set iteration visits IDs appended during the walk, including in cycles.
+    // Queue iteration visits neighbors added during the walk, once per ID.
     const addComponent = (start: string) => {
       if (!eligible(start)) return
       const queue = [start]
@@ -70,7 +70,15 @@ export function explore(graph: Graph, scope: Neighborhood) {
   }
   const entries = Array.from(ids, id => graph.byId.get(id)!)
   const edges = graph.edges.filter(edge => ids.has(edge.sourceId) && ids.has(edge.targetId))
-  return { entries, edges, ids }
+  const remaining = new Map<string, number>()
+  if (!scope.all) {
+    for (const id of ids) {
+      let count = 0
+      for (const next of graph.neighbors.get(id)!) if (!ids.has(next)) count++
+      if (count) remaining.set(id, count)
+    }
+  }
+  return { entries, edges, ids, remaining }
 }
 
 export type VisibleGraph = ReturnType<typeof explore>

@@ -97,10 +97,12 @@ test('phone dashboard shows scoped portraits and arrows, expands a selected neig
   assert.equal(edge(knows.id).getAttribute('aria-label'), 'Edit relationship: Ada → Knows → John')
   assert.ok(find(`g[data-map-edge="${knows.id}"] path[transform*="rotate"]`))
   assert.equal(map().querySelectorAll('[data-map-node]').length, 2)
+  assert.equal(node(ada.id).querySelector('.map-more').textContent, '+1')
   await click(node(ada.id))
   assert.equal(node(ada.id).getAttribute('aria-pressed'), 'true')
   await click('Expand +1')
   assert.ok(node(town.id))
+  assert.ok(!node(ada.id).querySelector('.map-more'))
   assert.ok(!node(company.id))
   await click('Show all')
   assert.equal(map().querySelectorAll('[data-map-node]').length, 4)
@@ -231,4 +233,37 @@ test('list pages keep isolated entries reachable without mounting the entire gra
   await click(find('.map-entry-link'))
   await click('Open Codex article')
   assert.deepEqual(opened, ['list-80'])
+})
+
+test('the issue example fits a phone with three immediate neighbors and no overlapping labels', async t => {
+  const { book } = await p.createBook(initialAiSettings)
+  const entries = ['John', 'Michael', 'Sarah', 'The Company', 'Robert'].map((title, i) => ({
+    id: String(i), type: 'codexEntry', bookId: book.id, title, category: i === 3 ? 'Group' : 'Character',
+    content: '', createdAt: i, updatedAt: i,
+  }))
+  const links = [[0, 1, 'Brother of'], [0, 2, 'In love with'], [0, 3, 'Works for'],
+    [2, 4, 'Daughter of'], [4, 3, 'Owns'], [1, 4, 'Enemy of']].map(([from, to, relationLabel], i) => ({
+    id: 'edge-' + i, bookId: book.id, sourceId: String(from), targetId: String(to), relationLabel,
+  }))
+  await mount(t, book, entries, '0', links)
+  const portraits = map().querySelectorAll('[data-map-node]')
+  assert.equal(portraits.length, 4)
+  const [x, y, zoom] = find('.map-layer').style.transform.match(/-?[0-9.]+/g).map(Number)
+  for (const portrait of portraits) {
+    const centerX = x + parseFloat(portrait.style.left) * zoom
+    const centerY = y + parseFloat(portrait.style.top) * zoom
+    assert.ok(centerX >= 63 * zoom && centerX <= 390 - 63 * zoom, 'node fits horizontally')
+    assert.ok(centerY >= 47 * zoom && centerY <= 520 - 47 * zoom, 'node fits vertically')
+  }
+  const labels = [...map().querySelectorAll('button[data-map-edge]')]
+  assert.deepEqual(labels.map(el => el.textContent), ['Brother of', 'In love with', 'Works for'])
+  for (const a of labels) for (const b of labels) {
+    if (a === b) continue
+    const dx = Math.abs(parseFloat(a.style.left) - parseFloat(b.style.left))
+    const dy = Math.abs(parseFloat(a.style.top) - parseFloat(b.style.top))
+    assert.ok(dy >= 42 || dx >= (parseFloat(a.style.width) + parseFloat(b.style.width)) / 2, 'separate tap targets')
+  }
+  await click('Show all')
+  assert.equal(map().querySelectorAll('[data-map-node]').length, 5)
+  assert.equal(map().querySelectorAll('g[data-map-edge]').length, 6)
 })

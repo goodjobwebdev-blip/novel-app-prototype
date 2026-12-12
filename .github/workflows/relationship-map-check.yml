@@ -14,9 +14,5 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
-      - name: Install Firefox for the temporary phone preview
-        run: |
-          npm install --no-package-lock --no-save playwright
-          npx playwright install firefox
       - run: npm test -- tests/relationship-map*.test.mjs tests/codex-dependencies.test.mjs tests/codex-dependency-cascade.test.mjs tests/codex-dashboard-ui.test.mjs tests/world-codex-ui.test.mjs
       - run: npm run build

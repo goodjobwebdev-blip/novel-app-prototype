@@ -119,11 +119,13 @@ const Scene = memo(function Scene({ graph, visible, selected, layout, left, top,
       const point = layout.positions.get(entry.id)!
       const active = selected === entry.id
       const count = graph.neighbors.get(entry.id)!.size
+      const remaining = visible.remaining.get(entry.id)
       return <button key={entry.id} type="button" data-map-node={entry.id} aria-pressed={active}
         className={`arc-button map-node ${connected(entry.id) ? 'is-connected' : ''}`}
         title={`${entry.title} · ${entry.category}`} aria-label={`${entry.title}, ${entry.category}, ${count} connections`}
         style={{ left: point.x, top: point.y }}>
         <Portrait entry={entry} thumbnail={images.get(entry.id)} />
+        {!overview && remaining && <span className="map-more" aria-hidden="true">+{remaining}</span>}
         {(!overview || active) && <strong>{entry.title}</strong>}
       </button>
     })}

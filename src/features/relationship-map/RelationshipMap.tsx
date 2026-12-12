@@ -44,7 +44,7 @@ export default function RelationshipMap({ owner, bookId, entries, dependencies, 
   const selected = visible.ids.has(selection) ? selection : visible.entries[0]?.id
   const entry = graph.byId.get(selected)
   const neighbors = graph.neighbors.get(selected)
-  const additional = !scope.all && neighbors && [...neighbors].filter(id => !visible.ids.has(id)).length
+  const additional = visible.remaining.get(selected)
 
   useEffect(() => {
     const save = () => saveVisit(key, { scope, selected, activeId, frame: saved.current })
