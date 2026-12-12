@@ -2,6 +2,7 @@ import GenerationActivityStrip, { formatGenerationTime, generationPhaseLabel } f
 import { entityAvailableInWorkspace, worldPromptValues, type WorkspaceOwner } from './workspace-owner'
 import AuthorGoalsTasks from '../features/author-planning/AuthorGoalsTasks'
 import BookPlan from '../features/book-plan/BookPlan'
+import { savePlotThread, saveThreadLinks } from '../features/plot-threads/thread-storage'
 import ArticleLinks from '../features/codex/ArticleLinks'
 import CodexEntryTitle from '../features/codex/CodexEntryTitle'
 import CodexTriggerSuggestions from '../features/codex/CodexTriggerSuggestions'
@@ -478,7 +479,7 @@ export default function Workspace() {
     bookId: sessionBookId, queue: documentSaveQueueRef.current, disabled: editorBusy, report: showToast,
     flush: () => saveRequiredBeforeNavigation(changedSinceSnapshotRef.current, () => flushDocument('navigation', true)),
     capture: captureEditorTransition,
-    onOpen: (id, draftId) => loadDocument(id, true, undefined, undefined, draftId),
+    onOpen: async (id, draftId) => { await loadDocument(id, true, undefined, undefined, draftId) },
     onUpdate: (updated, draftChanged, content) => {
       bookRefreshIntentRef.current.invalidate()
       setOutlineEntities(items => items.map(item => item.id === updated.id ? updated : item))
@@ -999,7 +1000,10 @@ export default function Workspace() {
         autoSyncTimerRef.current = null
         if (!connected || currentBookIdRef.current !== owner.id || !loadSyncSettings().automaticUpload) return
         const result = await (owner.type === 'world' ? syncWorldNow(owner.id, prepareBookExport) : syncBookNow(owner.id, prepareBookExport))
-        if (result.kind === 'pulled') return owner.type === 'world' ? refreshWorldCodexWorkspace() : importedBook(owner.id)
+        if (result.kind !== 'pulled' || currentBookIdRef.current !== owner.id) return
+        // Keep open Plan editors and their original versions through a background pull.
+        if (owner.type === 'world' || screenRef.current === 'plan') return refreshWorldCodexWorkspace()
+        return importedBook(owner.id)
       })().catch(error => {
         if (autoSyncTimerRef.current === timer) autoSyncTimerRef.current = null
         reportError(error)
@@ -1078,10 +1082,14 @@ export default function Workspace() {
     const documentId = activeDocumentIdRef.current
     const contentRevision = editorContentRevisionRef.current
     const editorContent = storyRef.current
-    const content = await readBookContent(bookId)
+    const [content, owner] = await Promise.all([
+      readBookContent(bookId),
+      screenRef.current === 'plan' ? getEntity<BookEntity>(bookId) : undefined,
+    ])
     if (!bookRefreshIntentRef.current.isCurrent(intent) || !bookScopeMatches(bookId, currentBookIdRef.current)
       || activeDocumentIdRef.current !== documentId || editorContentRevisionRef.current !== contentRevision
       || storyRef.current !== editorContent) return null
+    if (owner?.type === 'book') applyThreadCatalog(owner)
     applyBookContent(content)
     return content.structural
   }
@@ -1113,43 +1121,51 @@ export default function Workspace() {
     } else destination()
   }
 
-  async function loadDocument(documentId: string, closePanel = true, citation?: PassageCitation | DiscussionPassage,
-    placeholder?: { scene: StructuralEntity; item: PlaceholderOccurrence }, draftId?: string) {
+  async function loadDocument(target: string | StructuralEntity, closePanel = true, citation?: PassageCitation | DiscussionPassage,
+    placeholder?: { scene: StructuralEntity; item: PlaceholderOccurrence }, draftId?: string): Promise<boolean> {
+    const documentId = typeof target === 'string' ? target : target.id
+    const planScene = typeof target === 'string' ? undefined : target
     const expectedBookId = currentBookIdRef.current
+    // A timeline event identifies a particular scene, even if its ID is reused.
+    const matchesScene = (row?: ArcEntity) => row?.type === 'scene' && row.bookId === expectedBookId
+      && row.worldId === undefined && !row.hiddenInBook && row.createdAt === planScene?.createdAt
     if (!expectedBookId) {
       showToast('Open a book before opening a document.')
-      return
+      return false
     }
     if (citation && (currentBookRef.current?.type !== 'book' || citation.bookId !== expectedBookId || citation.sceneId !== documentId)) {
       showToast('That passage belongs to a different workspace.', 'warning', 'Passage unavailable', activeChatId)
-      return
+      return false
     }
-    if (placeholder && (placeholder.scene.bookId !== expectedBookId || placeholder.scene.id !== documentId)) return
+    if (placeholder && (placeholder.scene.bookId !== expectedBookId || placeholder.scene.id !== documentId)) return false
     const intent = documentLoadIntentRef.current.begin()
     const isCurrent = () => documentLoadIntentRef.current.isCurrent(intent) && bookScopeMatches(expectedBookId, currentBookIdRef.current)
+      && (!planScene || (screenRef.current === 'plan' && planScene.bookId === expectedBookId))
       && (!citation || (screenRef.current === 'chat' && activeChatIdRef.current === activeChatId))
-    if (!await saveSidebarContext() || !isCurrent()) return
+    if (!await saveSidebarContext() || !isCurrent()) return false
+    // Even the active scene may have changed or disappeared while Plan was open.
     const sameDraft = !draftId || draftId === drafts.active(documentBaselineRef.current)?.id
-    if (!citation && sameDraft && !(placeholder && drafts.alternate) && documentId === activeDocumentIdRef.current && entityAvailableInWorkspace(activeDocument ?? undefined, currentBookRef.current ?? undefined)) {
+    if (!planScene && !citation && sameDraft && !(placeholder && drafts.alternate)
+      && documentId === activeDocumentIdRef.current && entityAvailableInWorkspace(activeDocument ?? undefined, currentBookRef.current ?? undefined)) {
       if (placeholder) {
         const passage = placeholderPassage(storyRef.current, placeholder.item)
         if (!passage || placeholder.scene.content !== storyRef.current) {
           showToast('This placeholder moved. Choose it again in Outline.')
-          return
+          return false
         }
         if (screenRef.current !== 'editor') pendingPassage.current = { ...passage, bookId: expectedBookId, sceneId: documentId }
         else if (!editorRef.current?.revealPassage(passage.from, passage.to, passage.quote)) {
           showToast('Could not select the placeholder in this scene.')
-          return
+          return false
         }
       }
       setScreen('editor')
       if (closePanel) setRightOpen(false)
-      return
+      return true
     }
     if (!canUnmountEditor(Boolean(generationAbortRef.current || generationPreflightRef.current))) {
       showToast('Stop generation before switching documents.')
-      return
+      return false
     }
 
     bookRefreshIntentRef.current.invalidate()
@@ -1158,28 +1174,31 @@ export default function Workspace() {
       if (isCurrent()) {
         showToast('Could not save the current document. Fix the save problem before switching documents.')
       }
-      return
+      return false
     }
-    if (!isCurrent()) return
+    if (!isCurrent()) return false
 
     const document = await getEntity<ArcEntity>(documentId)
-    if (!isCurrent()) return
+    if (!isCurrent()) return false
+    if (planScene && !matchesScene(document)) return false
     if ((citation || placeholder) && (document?.type !== 'scene' || document.bookId !== expectedBookId || document.hiddenInBook)) {
       showToast('The cited scene is no longer available in this book.', 'warning', 'Passage unavailable', activeChatId)
-      return
+      return false
     }
     if (!document || !['scene', 'note', 'codexEntry', 'summary'].includes(document.type)) {
       showToast('That document is no longer available.')
-      return
+      return false
     }
     const editableDocument = document as EditableEntity
     if (!entityAvailableInWorkspace(editableDocument, currentBookRef.current ?? undefined)) {
       showToast('That document belongs to another book and cannot be opened here.')
-      return
+      return false
     }
+    const reopeningScene = planScene && documentId === activeDocumentIdRef.current && planScene.createdAt === activeDocument?.createdAt
     const requested = draftId && editableDocument.type === 'scene'
-      ? sceneDrafts(editableDocument).find(item => item.id === draftId) : undefined
-    if (draftId && !requested) { showToast('This draft no longer exists.'); return }
+      ? sceneDrafts(editableDocument).find(item => item.id === draftId)
+      : reopeningScene ? drafts.active(editableDocument) : undefined
+    if (draftId && !requested) { showToast('This draft no longer exists.'); return false }
     const content = requested?.content ?? String(editableDocument.content ?? '')
     // User quotations always return to their scene, including edited passages.
     const passage = citation
@@ -1187,34 +1206,40 @@ export default function Workspace() {
       : placeholder ? placeholderPassage(content, placeholder.item) : undefined
     if (placeholder && (!passage || placeholder.scene.content !== content)) {
       showToast('This placeholder moved. Refresh the Outline and choose it again.')
-      return
+      return false
     }
     if (passage === 'missing' || passage === 'ambiguous') {
       showToast(passage === 'ambiguous' ? 'The quotation now appears more than once in this scene.' : 'The quotation is no longer present in this scene.', 'warning', 'Passage changed', activeChatId)
-      return
+      return false
     }
 
     if (editableDocument.type === 'scene') {
       await rememberLastOpenedScene(expectedBookId, editableDocument.id)
-      if (!isCurrent()) return
-      if (citation || placeholder) {
+      if (!isCurrent()) return false
+      if (citation || placeholder || planScene) {
         // Another tab can replace or delete the scene during the navigation preference write.
         const latest = await getEntity<StructuralEntity>(documentId)
-        if (!isCurrent()) return
+        if (!isCurrent()) return false
+        if (planScene) {
+          if (!matchesScene(latest)) return false
+          const draft = drafts.active(latest)
+          if (requested && (!draft || draft.id !== requested.id || draft.content !== requested.content)) return false
+        }
         if (latest?.type !== 'scene' || latest.bookId !== expectedBookId || latest.hiddenInBook || latest.worldId !== editableDocument.worldId
           || latest.updatedAt !== editableDocument.updatedAt || latest.content !== editableDocument.content) {
+          if (planScene) return false
           showToast('The cited scene changed while opening. Open the passage again to check its current text.', 'warning', 'Passage changed', activeChatId)
-          return
+          return false
         }
       }
     }
 
     if (editableDocument.type === 'codexEntry') {
       try { await saveOwnerWorkspaceState(expectedBookId, { lastOpenedCodexEntryId: editableDocument.id }) }
-      catch { showToast('Article navigation could not be saved. Retry before switching articles.'); return }
-      if (!isCurrent()) return
+      catch { showToast('Article navigation could not be saved. Retry before switching articles.'); return false }
+      if (!isCurrent()) return false
     }
-    if (!canLeaveEditor()) return
+    if (!canLeaveEditor()) return false
     if (editableDocument.type === 'codexEntry') setCurrentArticleId(editableDocument.id)
     // Opening from the toast can supersede the background refresh of the Notes list.
     if (editableDocument.type === 'note' && editableDocument.sourceChat) {
@@ -1244,6 +1269,7 @@ export default function Workspace() {
     setSaveState('saved')
     setScreen('editor')
     if (closePanel) setRightOpen(false)
+    return true
   }
 
   async function loadScene(sceneId: string, closePanel = true) {
@@ -1718,9 +1744,11 @@ export default function Workspace() {
       }
       if (!stillHere()) return
       const intent = bookRefreshIntentRef.current.begin()
-      const content = await readBookContent(bookId)
+      const [content, owner] = await Promise.all([readBookContent(bookId), getEntity<BookEntity>(bookId)])
       if (!stillHere() || !bookRefreshIntentRef.current.isCurrent(intent) || !canLeave() || !editorIsReady()) return
+      if (owner?.type !== 'book') { showToast('This book is no longer available.'); return }
       documentLoadIntentRef.current.invalidate()
+      applyThreadCatalog(owner)
       applyBookContent(content, true)
       setRightOpen(false)
       setScreen('plan')
@@ -1734,6 +1762,30 @@ export default function Workspace() {
     scheduleAutomaticSync()
     try { await reloadBookContent(bookId) }
     catch { showToast('Your change was saved. Reopen Plan to refresh the timeline.', 'warning') }
+  }
+
+  function applyThreadCatalog(updated: BookEntity) {
+    const changes = { plotThreads: updated.plotThreads, updatedAt: updated.updatedAt }
+    setCurrentBook(book => book?.id === updated.id ? { ...book, ...changes } : book)
+    setBookList(items => items.map(item => item.id === updated.id ? { ...item, ...changes } : item))
+  }
+
+  async function saveThreadChange(bookId: string, write: () => Promise<BookEntity | StructuralEntity>) {
+    let updated
+    try { updated = await write() }
+    catch (error) {
+      // Refresh the underlying plan for reopening after a conflict. The open
+      // editor keeps its draft and original version so retries remain guarded.
+      if (currentBookIdRef.current === bookId && screenRef.current === 'plan') {
+        await reloadBookContent(bookId).catch(() => undefined)
+      }
+      throw error
+    }
+    if (currentBookIdRef.current !== bookId) return
+    if (updated.type === 'book') {
+      applyThreadCatalog(updated)
+      scheduleAutomaticSync()
+    } else await refreshAfterPlanChange(bookId)
   }
 
   async function savePlan(entity: StructuralEntity, changes: OutlinePlanFields) {
@@ -3044,7 +3096,7 @@ export default function Workspace() {
     {currentBook?.type === 'book' && planContent?.bookId === currentBook.id &&
       <BookPlan key={currentBook.id} visible={screen === 'plan'} book={currentBook} entities={planContent.structural}
         entries={planContent.codexEntries} summaries={planContent.sceneSummaries} summaryStates={planContent.summaryStates}
-        onBack={() => setScreen('editor')} onOpenScene={scene => loadScene(scene.id)}
+        onBack={() => setScreen('editor')} onOpenScene={scene => loadDocument(scene)}
         onCreateChapter={async (title, parentId = currentBook.id) => {
           await createStructuralEntity('chapter', currentBook.id, parentId, title)
           await refreshAfterPlanChange(currentBook.id)
@@ -3053,6 +3105,8 @@ export default function Workspace() {
           await createPlannedScene(currentBook.id, chapterId, description, afterSceneId)
           await refreshAfterPlanChange(currentBook.id)
         }}
+        onSaveThread={(thread, previous) => saveThreadChange(currentBook.id, () => savePlotThread(currentBook.id, thread, previous))}
+        onSaveThreadLinks={(scene, links) => saveThreadChange(scene.bookId, () => saveThreadLinks(scene, links))}
         onSavePlan={savePlan} onMoveScene={placeOutlineScene} />}
     {screen === 'plan' && workspaceToast}
     {screen !== 'plan' && <main ref={workspaceRef} data-focus-mode={focus.active || undefined} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${screen === 'chat' ? 'chat-active' : ''}`}>

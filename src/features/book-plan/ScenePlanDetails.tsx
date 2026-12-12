@@ -15,6 +15,7 @@ type Props = {
   summaryState: SummaryState
   busy: boolean
   descriptionEditor?: ReactNode
+  threadEditor?: ReactNode
   onEdit: () => void
   onCharacters: (changes: OutlinePlanFields) => void
   onInsert: () => void
@@ -22,7 +23,7 @@ type Props = {
   onOpen: () => void
 }
 
-export default function ScenePlanDetails({ row, characters, summary, summaryState, busy, descriptionEditor, onEdit, onCharacters, onInsert, onMove, onOpen }: Props) {
+export default function ScenePlanDetails({ row, characters, summary, summaryState, busy, descriptionEditor, threadEditor, onEdit, onCharacters, onInsert, onMove, onOpen }: Props) {
   const [reading, setReading] = useState(false)
   const { scene } = row
   const available = characters.filter(entry => !row.characters.some(link => link.entry.id === entry.id))
@@ -60,6 +61,7 @@ export default function ScenePlanDetails({ row, characters, summary, summaryStat
       </Select>}
       {!characters.length && <p className="plan-muted">Characters from this book’s Codex appear here.</p>}
     </section>
+    {threadEditor}
     <section className="plan-detail-section">
       {hasSummary ? <>
         <button type="button" className="plan-summary-toggle" aria-expanded={reading} aria-label={reading ? 'Close summary' : 'Read summary'} onClick={() => setReading(!reading)}>

@@ -1,0 +1,51 @@
+.plan-thread-dot {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 25%, transparent);
+}
+.plan-thread-indicators, .plan-scene-threads, .plan-thread-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+}
+.plan-thread-indicators { flex-wrap: wrap; margin-block: 4px; }
+.plan-scene-threads { justify-content: space-between; }
+.plan-thread-choice { min-width: 0; overflow-wrap: anywhere; }
+.plan-thread-choice .arc-choice { flex: 1; min-width: 0; min-height: 44px; cursor: pointer; }
+.plan-thread-summary {
+  display: grid;
+  align-items: center;
+  gap: 4px var(--control-gap);
+  grid-template-columns: auto minmax(0, 1fr);
+  margin-block: var(--space-1);
+  overflow-wrap: anywhere;
+  font: 13px/1.5 ui-sans-serif, system-ui, sans-serif;
+}
+.plan-thread-summary > span:last-child { grid-column: 2; color: var(--soft); white-space: pre-wrap; }
+.plan-thread-filters {
+  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  min-width: 0;
+  gap: 0 var(--space-3);
+  padding: 0;
+  margin: 0;
+  border: none;
+}
+.plan-thread-filters legend { color: var(--soft); font-size: 13px; }
+.plan-thread-links { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.plan-thread-links textarea {
+  min-width: 0;
+  min-height: 58px;
+  resize: vertical;
+  font: 16px/1.4 ui-sans-serif, system-ui, sans-serif;
+  padding: var(--space-2);
+}
+
+@media (max-width: 440px) {
+  .book-plan .plan-toolbar { flex-wrap: wrap; justify-content: end; gap: var(--control-gap); }
+  .book-plan .plan-toolbar > label { flex-basis: 100%; max-width: none; }
+}

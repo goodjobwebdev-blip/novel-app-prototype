@@ -1,6 +1,7 @@
 import { arcPresets } from '../features/writing/arc-presets.ts'
 import { ChangeSet } from '@codemirror/state'
 import { validateAuthorPlanning, type AuthorPlanning } from '../features/author-planning/author-planning'
+import { isThreadCatalog, isThreadLinks } from '../features/plot-threads/threads.ts'
 import { BUILTIN_LORE_TYPES, storedLoreTypes } from '../features/codex/lore-types.ts'
 import { remapArticleLinkDocument, remapArticleLinks } from '../features/codex/codex-article-links.ts'
 import type { ChatToolExecution } from '../features/chat/chat-service'
@@ -160,6 +161,8 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
   const localTriggers = new Set(data.entities.filter(entity => entity.type === 'codexEntry' && !entity.worldId).flatMap(entity => (entity.autoIncludeTriggers as string[] ?? []).map(trigger => trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase())))
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This snapshot contains excessively nested data.')
+    // Thread IDs are local to the book, even when they match a World ID.
+    if (key === 'plotThreads') return structuredClone(value)
     if (value instanceof Blob) return value
     if (Array.isArray(value)) return value.map(item => remap(item, key, depth + 1))
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([name]) => !['worldId', 'hiddenWorldEntryIds'].includes(name)).map(([name, item]) => [name, remap(item, name, depth + 1)]))
@@ -245,6 +248,8 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   valid(!book.parentId && !book.bookId && !book.worldId)
   valid(entities.every(entity => !entity.worldId))
   for (const entity of entities) {
+    if (entity.plotThreads !== undefined) valid(entity.type === 'book' && isThreadCatalog(entity.plotThreads))
+    if (entity.plotThreadLinks !== undefined) valid(entity.type === 'scene' && isThreadLinks(entity.plotThreadLinks))
     if (entity.type === 'series') { valid(!entity.parentId && !entity.bookId); continue }
     if (entity.type === 'book') continue
     if (['act', 'chapter', 'scene', 'note', 'codexEntry', 'summary', 'chat'].includes(entity.type)) valid(typeof entity.title === 'string')
@@ -374,6 +379,8 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
   const copyExecution = archivePassageExecutions(data.entities, sourceBook.id, ids)
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This backup contains excessively nested data.')
+    // Preserve the same local IDs as the copied scene links.
+    if (key === 'plotThreads') return structuredClone(value)
     if (Array.isArray(value) && key === 'compatibleLoreTypeIds') return value.map(id => ids.get(id) ?? `missing-type-${id}`)
     if (Array.isArray(value) && key === 'skillNoteIds') return value.map(id => ids.get(id) ?? `missing-skill-${id}`)
     if (Array.isArray(value) && key === 'directImageReferenceIds') return value.map(id => typeof id === 'string' && id.startsWith('codex:') ? (ids.has(id.slice(6)) ? `codex:${ids.get(id.slice(6))}` : '') : ids.get(id)).filter(Boolean)
