@@ -1,31 +1,54 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Bookmark, ChevronDown, ChevronUp } from 'lucide-react'
+import { Bookmark, ChevronDown, ChevronUp, Settings2 } from 'lucide-react'
 import { IconButton } from '../../shared/ui/Button'
 import Composer from '../chat/Composer'
 import ArcPresetSheet from './ArcPresetSheet'
 import { useArcPress } from './useArcPress'
 import './arc-drawer.css'
 
-type Props = {
-  bookId: string
+type DrawerProps = {
   value: string
-  onChange: (value: string) => void
   collapsed: boolean
   onCollapse: (collapsed: boolean) => void
-  focused: boolean
-  busy: boolean
-  requesting: boolean
   input: ReactNode
   inputRef: RefObject<HTMLTextAreaElement | null>
   children: ReactNode
 }
 
-export default function ArcDrawer({ bookId, value, onChange, collapsed, onCollapse, focused, busy, requesting, input, inputRef, children }: Props) {
+type StoryProps = DrawerProps & {
+  bookId: string
+  onChange: (value: string) => void
+  focused: boolean
+  busy: boolean
+  requesting: boolean
+}
+
+type ChatProps = DrawerProps & { onSettings: () => void }
+
+export default function ArcDrawer(props: StoryProps) {
+  return <Drawer {...props} kind="story" />
+}
+
+export function ChatDrawer(props: ChatProps) {
+  return <Drawer {...props} kind="chat" />
+}
+
+function Drawer(props: (StoryProps & { kind: 'story' }) | (ChatProps & { kind: 'chat' })) {
+  const { value, collapsed, onCollapse, input, inputRef, children } = props
+  const story = props.kind === 'story'
+  const busy = story && props.busy
+  const focused = story && props.focused
   const [presets, setPresets] = useState(false)
   const fieldId = useId()
   const row = useRef<HTMLDivElement>(null)
-  const focusAfterInsert = useRef(false)
-  const toggle = useArcPress(() => onCollapse(!collapsed), () => setPresets(true), up => onCollapse(!up))
+  const focusAfterExpand = useRef<'insert' | 'resume' | null>(null)
+  const openOptions = story ? () => setPresets(true) : props.onSettings
+  const swipe = (up: boolean) => onCollapse(!up)
+  const toggle = useArcPress(() => onCollapse(!collapsed), openOptions, swipe)
+  const preview = useArcPress(() => {
+    if (!story) focusAfterExpand.current = 'resume'
+    onCollapse(false)
+  }, openOptions, swipe)
 
   useLayoutEffect(() => {
     const page = row.current?.closest('main')
@@ -55,37 +78,44 @@ export default function ArcDrawer({ bookId, value, onChange, collapsed, onCollap
       field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`
     }
     fit()
-    if (focusAfterInsert.current) {
-      focusAfterInsert.current = false
+    if (focusAfterExpand.current) {
+      const insert = focusAfterExpand.current === 'insert'
+      focusAfterExpand.current = null
+      const start = insert ? field.value.length : field.selectionStart
+      const end = insert ? field.value.length : field.selectionEnd
       field.focus({ preventScroll: true })
-      field.setSelectionRange(field.value.length, field.value.length)
+      field.setSelectionRange(start, end)
     }
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
   }, [value, collapsed, busy, presets, inputRef])
 
   function insert(text: string) {
-    focusAfterInsert.current = true
-    onChange(text)
+    if (!story) return
+    focusAfterExpand.current = 'insert'
+    props.onChange(text)
     onCollapse(false)
     setPresets(false)
   }
 
-  return <Composer className={`workspace-composer scene-arc ${collapsed ? 'is-collapsed' : ''}`}
+  const inputLabel = story ? 'Arc instructions' : 'chat message'
+  return <Composer className={`workspace-composer scene-arc${story ? '' : ' chat-message-composer'}${collapsed ? ' is-collapsed' : ''}`}
     rowClassName="scene-arc-grid" strip={null}>
     <div id={fieldId} className="arc-prompt-field" hidden={collapsed || busy} inert={focused}>{input}</div>
     <div className="scene-arc-tools" ref={row} hidden={busy} inert={focused}>
-      <IconButton className="scene-arc-toggle" aria-label={collapsed ? 'Show Arc instructions' : 'Hide Arc instructions'}
+      <IconButton className="scene-arc-toggle" aria-label={`${collapsed ? 'Show' : 'Hide'} ${inputLabel}`}
         aria-expanded={!collapsed} aria-controls={fieldId} {...toggle}>
         {collapsed ? <ChevronUp /> : <ChevronDown />}
       </IconButton>
-      {collapsed ? value.trim() && <button className="scene-arc-preview" type="button" aria-label="Show current Arc"
-        {...toggle}>{value.trim()}</button> :
-        <IconButton className="scene-arc-presets" aria-label="Arc presets" aria-haspopup="dialog"
-          onClick={() => setPresets(true)}><Bookmark /></IconButton>}
+      {collapsed ? value.trim() && <button className="scene-arc-preview" type="button"
+        aria-label={story ? 'Show current Arc' : 'Resume chat draft'} {...preview}>{value.trim()}</button> :
+        <IconButton className={story ? 'scene-arc-presets' : 'scene-arc-settings'} aria-haspopup="dialog"
+          aria-label={story ? 'Arc presets' : 'Chat settings'} onClick={openOptions}>
+          {story ? <Bookmark /> : <Settings2 />}
+        </IconButton>}
     </div>
-    {requesting && !busy && !focused && <span className="autocomplete-request-status" role="status">Auto completing…</span>}
+    {story && props.requesting && !busy && !focused && <span className="autocomplete-request-status" role="status">Auto completing…</span>}
     {children}
-    {presets && !busy && <ArcPresetSheet bookId={bookId} value={value} onClose={() => setPresets(false)} onInsert={insert} />}
+    {story && presets && !busy && <ArcPresetSheet bookId={props.bookId} value={value} onClose={() => setPresets(false)} onInsert={insert} />}
   </Composer>
 }

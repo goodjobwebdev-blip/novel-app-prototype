@@ -25,7 +25,8 @@ import ProposalDraftEditor from './ProposalDraftEditor'
 import type { ReactNode } from 'react'
 import { groupChatAnswers, answerProse } from './chat-answer-groups'
 import { chatListPageForIndex, paginateChatList } from './chat-list-pagination'
-import Composer from './Composer'
+import { ChatDrawer } from '../writing/ArcDrawer'
+import GenerationActivityStrip, { formatGenerationTime, generationPhaseLabel } from '../../shared/ui/GenerationActivityStrip'
 import { executeImageProposal } from '../images/image-tools'
 import { loadBookImageSettings } from '../images/book-image-settings'
 import { imageModelInstructions } from '../images/image-settings'
@@ -153,19 +154,6 @@ type ChatViewProps = {
   onToast: (message: string, variant?: ToastVariant) => void
 }
 
-function formatElapsed(seconds: number) {
-  if (seconds < 60) return `${seconds}s`
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-}
-
-function generationPhaseLabel(phase: GenerationPhase | null) {
-  if (phase === 'sending') return 'Sending'
-  if (phase === 'using-tools') return 'Using tools'
-  if (phase === 'writing') return 'Writing'
-  if (phase === 'stopping') return 'Stopping'
-  return 'Thinking'
-}
-
 function hasPendingApproval(message: ChatMessageEntity) {
   return Boolean(
     message.documentEdits?.some(proposal => proposal.status === 'proposed')
@@ -223,6 +211,14 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
   const [models, setModels] = useState<ChatModel[]>([])
   const [modelStatus, setModelStatus] = useState('')
   const [promptOpen, setPromptOpen] = useState(false)
+  const settingsDialog = useRef<HTMLDialogElement>(null)
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('arc:chat-drawer-collapsed') === 'true' } catch { return false }
+  })
+  function collapse(next: boolean) {
+    setCollapsed(next)
+    try { localStorage.setItem('arc:chat-drawer-collapsed', String(next)) } catch { /* Keep the choice in this view. */ }
+  }
   const [compositionDraft, setCompositionDraft] = useState<PromptComposition>({ systemPrompt: '', predefinedMessages: [] })
   const [previewCharacter, setPreviewCharacter] = useState<CharacterFrame>()
   const [promptPreviewError, setPromptPreviewError] = useState('')
@@ -259,7 +255,6 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
     if (!input || chat?.id !== chatId || chat.bookId !== bookId) return
     const saved = readDraft(key)
     if (!saved) return
-    if (saved.height > 0) input.style.height = `${saved.height}px`
     input.setSelectionRange(saved.start, saved.end)
     input.scrollTop = saved.scrollTop
   }, [key, chat?.id, bookId, chatId])
@@ -571,7 +566,7 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
   }
 
   async function dictateMessage(target?: ExpandableTextInputDictationTarget) {
-    if (!chat || generating || !isCurrentChat(chat)) return false
+    if (!chat || !isCurrentChat(chat)) return false
     const sourceChat = chat
     const input = target?.element ?? inputRef.current
     const base = target?.value ?? draft
@@ -1507,7 +1502,7 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
         {!messages.length && !generating && <div className="chat-first-message"><Feather aria-hidden="true" /><strong>Start this conversation</strong><p>The model, prompt, and context are saved independently for this chat.</p></div>}
         {answerGroups.map(group => group.role === 'user' ? renderUserMessage(group.messages[0]) : renderAssistantAnswer(group.messages, group.passages))}
         {generating && <article className={`message assistant streaming ${generationContinuesAnswer ? 'continuing-answer' : ''}`}><div className="chat-message-stack chat-live-generation">
-          <header className="chat-round-heading"><strong>Round {roundProgress.round || 1}</strong><span>{generationPhaseLabel(phase)} · {formatElapsed(elapsed)}</span></header>
+          <header className="chat-round-heading"><strong>Round {roundProgress.round || 1}</strong><span>{generationPhaseLabel(phase ?? 'sending')} · {formatGenerationTime(elapsed)}</span></header>
           {streamedThoughts && <Disclosure className="chat-thoughts" title="Thoughts" open={liveThoughtsOpen} onToggle={(event) => setLiveThoughtsOpen(event.currentTarget.open)}>{streamedThoughts}</Disclosure>}
           {streamedContent && <div className="chat-assistant-body">{chat.character ? <CharacterMessage content={streamedContent} participants={chat.character.participants} render={text => <MarkdownMessage onArticleLink={onOpenArticle} content={text} />} /> : <MarkdownMessage onArticleLink={onOpenArticle} passages={generationContinuesAnswer ? answerGroups.at(-1)?.passages : undefined} onOpenPassage={onOpenPassage} content={streamedContent} />}</div>}
         </div></article>}
@@ -1517,8 +1512,11 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
 
     {!followOutput && farFromLatest && <Button className="chat-follow-output" variant="secondary" onClick={jumpToLatest}>↓ New content</Button>}
 
-    <Composer className="chat-message-composer" strip={<details className="chat-config-strip">
-        <summary><span>Generation settings</span><small>Thinking: {chat.thinking ? THINKING_EFFORT_OPTIONS.find(option => option.value === normalizeThinkingEffort(chat.thinkingEffort))?.label : 'Provider default'} · model · context</small><ChevronDown aria-hidden="true" /></summary>
+    <dialog ref={settingsDialog} className="chat-settings-sheet" aria-label="Chat settings"
+      onKeyDown={event => event.stopPropagation()}
+      onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
+      <section className="functional-chat-composer">
+        <header><h2>Chat settings</h2><IconButton aria-label="Close chat settings" onClick={() => settingsDialog.current?.close()}><X /></IconButton></header>
         <div className="chat-config-row">
           <ChatModelPicker value={chat.model} models={sortedModels} onChange={(modelId) => { void changeModel(modelId) }} />
           <div className="chat-thinking-settings">
@@ -1529,11 +1527,15 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
           <ChatImageReferences chat={chat} disabled={generating} onChange={updated => applyIfCurrentChat(chat, () => setChat(updated))} />
           <Select className="chat-round-limit" label="Max model rounds per response" value={normalizeChatRoundLimit(chat.maxModelRounds)} onChange={event => { const captured = chat; void updateChat(captured.id, { maxModelRounds: Number(event.target.value) }).then(updated => applyIfCurrentChat(captured, () => setChat(updated))).catch(error => onToast(error.message)) }} description="One model request is one round, even with several tool calls.">{Array.from({ length: 32 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</Select>
           <Input className="chat-context-limit" label="Context cap" value={limitDraft} onChange={(event) => setLimitDraft(event.target.value)} onBlur={() => { void saveEffectiveContextLimit() }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} placeholder="Model max" inputMode="text" aria-label="Chat effective context cap" error={contextLimitInputError(limitDraft) || undefined} description={contextLimitInputError(limitDraft) ? undefined : 'Empty uses the model maximum. 32k / 1m supported.'} />
-          <Button className="chat-system-prompt-button" variant="secondary" leadingIcon={<Bot aria-hidden="true" />} onClick={() => { setCompositionDraft(clonePromptComposition(chat.promptComposition)); setPromptOpen(true) }}>Request composition</Button>
+          <Button className="chat-system-prompt-button" variant="secondary" leadingIcon={<Bot aria-hidden="true" />} onClick={() => { if (settingsDialog.current?.open) settingsDialog.current.close(); setCompositionDraft(clonePromptComposition(chat.promptComposition)); setPromptOpen(true) }}>Request composition</Button>
           {modelStatus && <small className="chat-model-status">{modelStatus}</small>}
         </div>
-      </details>}>
-        <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
+      </section>
+    </dialog>
+
+    <ChatDrawer value={draft} collapsed={collapsed} onCollapse={collapse}
+      onSettings={() => settingsDialog.current?.showModal()} inputRef={inputRef}
+      input={<ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
           onSelect={event => rememberDraftPosition(key, event.currentTarget)}
           onBlur={event => rememberDraftPosition(key, event.currentTarget)}
           onScroll={event => rememberDraftPosition(key, event.currentTarget)}
@@ -1542,9 +1544,9 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
             event.preventDefault()
             void send()
           }
-        }} placeholder="Ask about the book…" aria-label="Chat message" dialogTitle="Write chat message" onDictate={dictateMessage} dictationStatus={sttState.target === 'chat' ? sttState.status : 'idle'} dictationError={sttState.target === 'chat' ? sttState.error : undefined} dictationDisabled={generating} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />
-        <ChatGenerateButton sttState={sttState} generating={generating} thinking={chat.thinking} onGenerate={() => { void send() }} onStop={stop} onMicro={() => { void dictateMessage() }} onThinking={setThinking} />
-    </Composer>
+        }} placeholder="Ask about the book…" aria-label="Chat message" dialogTitle="Write chat message" onDictate={dictateMessage} dictationStatus={sttState.target === 'chat' ? sttState.status : 'idle'} dictationError={sttState.target === 'chat' ? sttState.error : undefined} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />}>
+      <ChatGenerateButton sttState={sttState} phase={phase} elapsed={elapsed} onLatest={jumpToLatest} thinking={chat.thinking} onGenerate={() => { void send() }} onStop={stop} onMicro={() => { void dictateMessage() }} onThinking={setThinking} />
+    </ChatDrawer>
 
     {promptOpen && <div className="chat-prompt-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) setPromptOpen(false) }}>
       <section className="chat-prompt-dialog" role="dialog" aria-modal="true" aria-labelledby="chat-prompt-title">
@@ -1740,30 +1742,38 @@ function InlineMessageEdit({ value, onChange, onCancel, onSave, onSaveAndRegener
   return <div className="inline-edit chat-inline-edit"><ExpandableTextInput value={value} onChange={onChange} autoFocus aria-label="Edit chat message" dialogTitle="Edit chat message" /><div><Button size="small" variant="ghost" onClick={onCancel}>Cancel</Button><Button size="small" onClick={onSave}>Save</Button>{onSaveAndRegenerate && <Button size="small" variant="primary" onClick={onSaveAndRegenerate}>Save & regenerate</Button>}</div></div>
 }
 
-function ChatGenerateButton({ sttState, generating, thinking, onGenerate, onStop, onMicro, onThinking }: {
+function ChatGenerateButton({ sttState, phase, elapsed, onLatest, thinking, onGenerate, onStop, onMicro, onThinking }: {
   sttState: SttState
-  generating: boolean
+  phase: GenerationPhase | null
+  elapsed: number
+  onLatest: () => void
   thinking: boolean
   onGenerate: () => void
   onStop: () => void
   onMicro: () => void
   onThinking: (value: boolean) => void
 }) {
-  if (generating) return <div className="chat-generation-running"><button className="play generating" type="button" onClick={onStop} aria-label="Stop chat generation"><Square aria-hidden="true" fill="currentColor" /></button></div>
-
-  if (sttState.presentation !== 'expanded' && sttState.target === 'chat' && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)) {
-    const recording = sttState.status === 'recording' || sttState.status === 'recording-live'
-    return <div className="chat-dictation-controls" role="status" aria-live="polite">
-      <span><Mic aria-hidden="true" />{recording ? 'Listening…' : sttState.status === 'requesting-permission' ? 'Connecting…' : 'Transcribing…'}</span>
-      {recording && <IconButton type="button" onClick={stopSttSession} aria-label="Finish message dictation"><Square aria-hidden="true" /></IconButton>}
-      <IconButton type="button" onClick={cancelSttSession} aria-label="Cancel message dictation"><X aria-hidden="true" /></IconButton>
-    </div>
-  }
-
-  return <GenerationActions label="Send" onGenerate={onGenerate} actions={[
-    { id: 'dictate', label: 'Dictate message', icon: <Mic aria-hidden="true" />, onSelect: onMicro },
-    { id: 'thinking', label: 'Thinking', icon: <Bot aria-hidden="true" />, onSelect: () => onThinking(!thinking), pressed: thinking },
-  ]} />
+  const dictating = sttState.presentation !== 'expanded' && sttState.target === 'chat'
+    && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
+  const recording = sttState.status === 'recording' || sttState.status === 'recording-live'
+  const stop = phase ? <IconButton className="generation-stop-circle" onClick={onStop} aria-label="Stop chat generation">
+    <Square aria-hidden="true" fill="currentColor" />
+  </IconButton> : undefined
+  return <div className="generate-control-shell collapsed-generate-control">
+    {phase && <GenerationActivityStrip phase={phase} elapsedSeconds={elapsed} placement="floating"
+      action="Jump to latest reply" onOpenDetails={onLatest} />}
+    {dictating ? <>
+      <span className="chat-dictation-status" role="status">{recording ? 'Listening…' : sttState.status === 'requesting-permission' ? 'Connecting…' : 'Transcribing…'}</span>
+      {recording && <IconButton className="collapsed-dictation-button recording" onClick={stopSttSession} aria-label="Finish message dictation"><Square aria-hidden="true" /></IconButton>}
+      <IconButton className="collapsed-dictation-button" onClick={cancelSttSession} aria-label="Cancel message dictation"><X aria-hidden="true" /></IconButton>
+      {stop}
+    </> : <>
+      <IconButton className="collapsed-dictation-button" aria-label="Dictate message" onClick={onMicro}><Mic aria-hidden="true" /></IconButton>
+      <GenerationActions label="Send" onGenerate={onGenerate} primaryAction={stop} actions={[
+        { id: 'thinking', label: 'Thinking', icon: <Bot aria-hidden="true" />, onSelect: () => onThinking(!thinking), pressed: thinking },
+      ]} />
+    </>}
+  </div>
 }
 
 function ChatSidebarRow({ chat, selected, onOpen, onRename, onDelete }: { chat: ChatEntity; selected: boolean; onOpen: () => void; onRename: () => void; onDelete: () => void }) {

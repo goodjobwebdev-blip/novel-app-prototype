@@ -86,7 +86,6 @@ body:has([role="dialog"]) .selection-tools { display: none; }
 :is(.workspace-composer,.chat-message-composer) .generation-actions .generation-primary { width: 56px; min-width: 56px; height: 56px; padding: 0; }
 :is(.workspace-composer,.chat-message-composer) .generation-primary > span { display: none; }
 :is(.workspace-composer,.chat-message-composer) .generation-primary .lucide-play { transform: translateX(1px); }
-.chat-message-composer .chat-generation-running .play { width: 56px!important; height: 56px!important; border-radius: var(--radius)!important; }
 .functional-chat-composer:not(.workspace-composer) .chat-config-row { padding: 12px; gap: 12px; }
 .functional-chat-composer:not(.workspace-composer) .chat-model-picker > .chat-model-selector { height: 44px; min-height: 44px; border: 1px solid color-mix(in srgb,var(--ink) 28%,var(--line)); border-radius: var(--radius); background: color-mix(in srgb,var(--surface-2) 82%,transparent); }
 .functional-chat-composer:not(.workspace-composer) .chat-model-menu,.functional-chat-composer:not(.workspace-composer) .chat-model-search,.functional-chat-composer:not(.workspace-composer) .chat-model-options > button { border-radius: var(--radius); }
@@ -128,7 +127,7 @@ body:has([role="dialog"]) .selection-tools { display: none; }
 .workspace-composer.scene-arc .generate-control-shell:not(.mode) { height: auto; min-height: 0; }
 .workspace-composer.scene-arc .generate-control-shell > .generation-activity-strip { height: 40px; min-height: 0; }
 .workspace-composer.scene-arc .generation-actions .generation-primary,
-.workspace-composer.scene-arc .generate-control-shell > .generation-stop-circle {
+.workspace-composer.scene-arc .generate-control-shell .generation-stop-circle {
   width: 40px !important;
   height: 40px !important;
   min-width: 40px;
@@ -178,3 +177,63 @@ body:has([role="dialog"]) .selection-tools { display: none; }
 .codex-dashboard-entry footer { min-height:42px; padding:9px 12px; border-top:1px solid var(--line); color:var(--faint); font-size:9px; line-height:1.45; display:flex; align-items:center; }
 .codex-pagination { margin-top: 1rem; font-size: .75rem; }
 @media (max-width: 600px) { .codex-dashboard-results.cards { grid-template-columns:1fr; } }
+
+/* Chat uses the Story toolbar even while a reply is arriving. */
+.chat-message-composer.scene-arc .generate-control-shell > .generation-activity-strip,
+.chat-message-composer .chat-dictation-status {
+  position: fixed;
+  bottom: calc(var(--composer-height, 76px) + var(--arc-keyboard, 0px) + 6px);
+  right: max(14px, env(safe-area-inset-right));
+  border-radius: var(--radius);
+  margin: 0;
+  width: auto;
+}
+.chat-message-composer .chat-dictation-status {
+  color: var(--soft);
+  font-size: 12px;
+  padding: 6px;
+  background: var(--surface);
+}
+.chat-message-composer .generation-activity-strip + .chat-dictation-status { right: auto; left: 14px; }
+.chat-active .chat-follow-output.arc-button {
+  bottom: calc(var(--composer-height, 76px) + var(--arc-keyboard, 0px) + 6px);
+  left: max(14px, env(safe-area-inset-left));
+  transform: none;
+}
+
+dialog.chat-settings-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: min(100%, 540px);
+  max-width: 100%;
+  max-height: min(90dvh, var(--arc-viewport, 100dvh) - 12px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: var(--surface);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--overlay-radius) var(--overlay-radius) 0 0;
+}
+.chat-settings-sheet::backdrop { background: rgb(0 0 0 / 52%); }
+.chat-settings-sheet > section {
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+}
+.chat-settings-sheet header { display: flex; align-items: center; justify-content: space-between; }
+.chat-settings-sheet h2 { font-size: 18px; margin: 0; }
+.chat-settings-sheet .functional-chat-composer .chat-config-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  gap: var(--field-stack-gap);
+}
+.chat-settings-sheet .functional-chat-composer .chat-model-menu {
+  position: static;
+  margin-top: 6px;
+  width: 100%;
+  box-shadow: none;
+}
+.chat-settings-sheet .chat-model-options { max-height: min(30dvh, 220px); }
+.chat-settings-sheet .chat-config-row > * { min-width: 0; overflow-wrap: anywhere; }

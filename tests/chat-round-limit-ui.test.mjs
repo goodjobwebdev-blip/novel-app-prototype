@@ -12,6 +12,8 @@ import { assignBookTestProfiles } from './settings-profile-fixture.mjs'
 
 const dom = new JSDOM('<html><body><div id="root"></div></body></html>', { url: 'https://arc.test/', pretendToBeVisual: true })
 for (const key of ['window', 'document', 'HTMLElement', 'HTMLDialogElement', 'sessionStorage', 'localStorage', 'Event', 'CustomEvent']) globalThis[key] = dom.window[key]
+globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window)
+globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(dom.window)
 dom.window.HTMLElement.prototype.scrollIntoView = function () {}
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const visualViewport = new dom.window.EventTarget()
@@ -61,7 +63,7 @@ const { chatStatus, onResponseReady } = await moduleAt('features/chat/chat-activ
 const { normalizeChatRoundLimit, validateChatRoundLimit } = await moduleAt('features/chat/chat-round-limit')
 after(async () => { (await p.database()).close(); dom.window.close(); rmSync(directory, { recursive: true, force: true }) })
 const h = React.createElement
-const button = text => [...document.querySelectorAll('button')].find(item => item.textContent.trim() === text)
+const button = text => [...document.querySelectorAll('button')].find(item => item.getAttribute('aria-label') === text || item.textContent.trim() === text)
 async function click(text) { assert.ok(button(text), `Missing ${text}: ${document.body.textContent}`); await act(async () => button(text).click()) }
 async function settle(predicate) { for (let i = 0; i < 500 && !predicate(); i++) await act(async () => new Promise(resolve => setTimeout(resolve, 10))); assert.ok(predicate(), document.body.textContent) }
 const composer = () => document.querySelector('textarea[aria-label="Chat message"]')
@@ -304,6 +306,101 @@ test('a background proposal waits for an explicit decision before another provid
   await settle(() => api.calls.length === 2 && Boolean(button('Send')))
   assert.equal(chatStatus(f.book.id, f.chat.id), undefined)
   assert.equal(ready.length, 0, 'a visible response should not send a background notification')
+})
+
+test('the chat drawer shares the Story toolbar and opens quick actions, fullscreen input and chat settings', async t => {
+  const f = await fixture(1)
+  api.configure('complete')
+  const toasts = []
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(h('main', null, React.cloneElement(view(f), { onToast: text => toasts.push(text) }))))
+  await settle(() => Boolean(composer()))
+  const grid = document.querySelector('.scene-arc .scene-arc-grid')
+  assert.ok(grid?.contains(composer()), 'message field uses the same grid as Story')
+  assert.ok(!document.querySelector('.chat-config-strip'), 'no permanent settings strip')
+  const tools = ['Hide chat message', 'Chat settings', 'Dictate message', 'Open Send actions', 'Send']
+  const labels = [...grid.querySelectorAll('button')].map(control => control.getAttribute('aria-label'))
+  assert.deepEqual(labels.filter(label => tools.includes(label)), tools)
+  assert.ok(!button('Dictate message').disabled)
+  const page = document.querySelector('main')
+  assert.equal(page.style.getPropertyValue('--arc-keyboard'), `${window.innerHeight - visualViewport.height}px`)
+  await typeDraft('Before the storm')
+  await click('Dictate message')
+  await settle(() => toasts.some(text => /Speech settings/.test(text)))
+  assert.equal(composer().value, 'Before the storm', 'unconfigured dictation keeps the draft intact')
+  await click('Expand Chat message')
+  assert.equal(document.querySelector('[aria-label="Expanded Chat message"]')?.value, 'Before the storm')
+  await click('Close expanded editor')
+  await settle(() => document.activeElement === composer())
+
+  await click('Open Send actions')
+  const thinking = [...grid.querySelectorAll('.generation-action-row')].find(row => row.textContent.includes('Thinking'))
+  assert.ok(thinking, 'Thinking is available from the three-dot menu')
+  await act(async () => thinking.click())
+  await settle(() => !thinkingEffortSelect().disabled)
+  if (grid.querySelector('.generation-action-popover')) await click('Close quick actions')
+  assert.ok(!grid.querySelector('.generation-action-popover'))
+  await click('Chat settings')
+  const sheet = document.querySelector('dialog[open]')
+  assert.ok(sheet)
+  for (const selector of ['.chat-model-selector', '.chat-thinking-settings select', '.chat-skills', '.chat-image-references', '.chat-round-limit select', '[aria-label="Chat effective context cap"]']) {
+    assert.ok(sheet.querySelector(selector), selector)
+  }
+  assert.ok(sheet.contains(button('Request composition')))
+  await click('Close chat settings')
+  assert.ok(!sheet.open)
+  assert.equal(composer().value, 'Before the storm')
+  assert.equal(api.calls.length, 0)
+})
+
+test('swiping or tapping the drawer keeps its state through Send, chat switches and completion', async t => {
+  const first = await fixture(1)
+  const second = { book: first.book, chat: await chatService.createChat(first.book.id, 'Other conversation') }
+  const gate = Promise.withResolvers()
+  api.configure('complete', () => gate.promise)
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => {
+    gate.resolve()
+    await act(async () => root.unmount())
+  })
+  const swipe = async (label, distance) => {
+    const target = button(label)
+    assert.ok(target, label)
+    await act(async () => {
+      for (const [type, y] of [['pointerdown', 80], ['pointermove', 80 + distance], ['pointerup', 80 + distance]]) {
+        target.dispatchEvent(new dom.window.PointerEvent(type, { bubbles: true, isPrimary: true, pointerId: 1, button: 0, clientY: y }))
+      }
+    })
+  }
+  await act(async () => root.render(view(first)))
+  await typeDraft('Send this')
+  await swipe('Hide chat message', 55)
+  assert.ok(composer().closest('.arc-prompt-field').hidden)
+  assert.equal(button('Resume chat draft')?.textContent, 'Send this')
+  for (const label of ['Show chat message', 'Dictate message', 'Open Send actions', 'Send']) assert.ok(button(label), label)
+  await click('Send')
+  await settle(() => api.calls.length === 1 && Boolean(button('Stop chat generation')))
+  assert.ok(!button('Send'))
+  assert.match(document.querySelector('.scene-arc .generation-activity-strip .generation-time')?.textContent ?? '', /^(?:\d+s|\d+:\d\d)$/)
+  assert.ok(!button('Resume chat draft'), 'submitted draft is cleared')
+  await swipe('Show chat message', -55)
+  assert.ok(button('Hide chat message'))
+  await typeDraft('Next question')
+  await click('Hide chat message')
+  await act(async () => root.render(view(second)))
+  await settle(() => Boolean(button('Show chat message')) && Boolean(button('Send')))
+  assert.ok(!button('Resume chat draft'), 'other chat has no draft')
+  await act(async () => root.render(view(first)))
+  await settle(() => Boolean(button('Stop chat generation')) && Boolean(button('Resume chat draft')))
+  await act(async () => { gate.resolve() })
+  await settle(() => Boolean(button('Send')))
+  assert.equal(button('Resume chat draft')?.textContent, 'Next question')
+  await click('Resume chat draft')
+  assert.ok(button('Hide chat message'))
+  assert.ok(document.activeElement === composer(), 'tapping the draft resumes editing')
+  assert.equal(composer().value, 'Next question')
+  assert.equal(api.calls.length, 1)
 })
 
 test('a continued passage search keeps the writing scene from the original request', async t => {
