@@ -585,6 +585,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     }
   }, [typewriterPosition, resumeSceneId, readOnly])
   const pendingLocalDocumentsRef = useRef<Text[]>([])
+  const labelCompartmentRef = useRef(new Compartment())
   const blockCompartmentRef = useRef(new Compartment())
   const dialogueCompartmentRef = useRef(new Compartment())
   const onBeatActionRef = useRef(onBeatAction)
@@ -700,6 +701,11 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
   }
 
   useEffect(() => { onChangeRef.current = onChange }, [onChange])
+  // A title edit changes the accessible label, while the draft, its current
+  // generation range and any pending dictation still belong to this editor.
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: labelCompartmentRef.current.reconfigure(EditorView.contentAttributes.of({ 'aria-label': ariaLabel })) })
+  }, [ariaLabel])
   useEffect(() => { viewRef.current?.dispatch({ effects: dialogueCompartmentRef.current.reconfigure(highlightDialogue ? dialogueHighlight : []) }) }, [highlightDialogue])
   useEffect(() => { onHistoryChangeRef.current = onHistoryChange }, [onHistoryChange])
   useEffect(() => { onMentionClickRef.current = onMentionClick }, [onMentionClick])
@@ -1041,7 +1047,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
           },
         }),
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ 'aria-label': ariaLabel, spellcheck: 'true' }),
+        labelCompartmentRef.current.of(EditorView.contentAttributes.of({ 'aria-label': ariaLabel })),
+        EditorView.contentAttributes.of({ spellcheck: 'true' }),
         EditorView.updateListener.of(update => {
           updatingRef.current = true
           try {
@@ -1138,7 +1145,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       view.destroy()
       if (viewRef.current === view) viewRef.current = null
     }
-  }, [ariaLabel, readOnly, historyKey, bookId, resumeSceneId, draftPositionId])
+  }, [readOnly, historyKey, bookId, resumeSceneId, draftPositionId])
 
   useEffect(() => {
     const view = viewRef.current

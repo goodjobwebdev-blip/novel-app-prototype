@@ -243,6 +243,34 @@ test('an alternate supplies its own Story context and autosaves without entering
   assert.ok(!requests[2].includes(manuscript), 'The former main version stays out of later requests')
 })
 
+test('renaming a scene keeps alternative continuations usable only in their original draft', async t => {
+  const { scene, requests, stored } = await openStory(t, 'Harbor lights')
+  await outline()
+  await draftsFromOutline(scene)
+  await createDraft('North', 'blank', '')
+  await generate(replies[0])
+  await click('Open Generate actions')
+  await click([...document.querySelectorAll('.generation-action-row')].find(item => item.textContent.trim() === 'Regenerate'))
+  await waitFor(() => source() === replies[1] && button('Show alternatives')?.textContent === '2 / 2' &&
+    document.querySelector('.save-state.saved'), 'Both continuations are ready')
+  await click('Edit scene title: ' + scene.title)
+  const field = document.querySelector('input[aria-label="Scene title"]')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Lanterns')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await act(async () => field.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
+  await waitFor(() => editor()?.contentDOM.getAttribute('aria-label') === 'Lanterns Markdown editor', 'The new title is accessible')
+  await click('Previous continuation')
+  assert.equal(source(), replies[0])
+  assert.equal(requests.length, 2, 'Switching remains local')
+  await header()
+  assert.equal((await stored())[0].content, manuscript)
+  await createDraft('Identical', 'copy', replies[0])
+  assert.ok(!button('Show alternatives'), 'A new draft with identical prose never inherits the passage')
+  assert.equal((await stored()).find(item => item.name === 'North').content, replies[0])
+})
+
 test('reopening the current alternate keeps regeneration attached to the same passage', async t => {
   const { scene, requests } = await openStory(t, 'Quiet sea')
   await outline()

@@ -170,3 +170,23 @@ test('cancelled and failed regeneration retain streamed prose but expose no comp
     assert.equal(editor.captureSelection().document, 'Whole scene.')
   })
 })
+
+test('a scene title change preserves the current dictation and its undo boundary', async t => {
+  const { editor, render } = await mount(t, 'The ferry')
+  let session
+  await act(async () => {
+    session = editor.beginDictation()
+    assert.ok(session)
+    assert.ok(editor.updateDictation(session, 'left'))
+  })
+  await render({ ariaLabel: 'The crossing Markdown editor' })
+  assert.equal(document.querySelector('.cm-content')?.getAttribute('aria-label'), 'The crossing Markdown editor')
+  await act(async () => {
+    assert.ok(editor.finishDictation(session, 'left at dawn.'))
+    assert.equal(editor.captureSelection().document, 'The ferry left at dawn.')
+    assert.ok(editor.undo())
+    assert.equal(editor.captureSelection().document, 'The ferry')
+    assert.ok(editor.redo())
+    assert.equal(editor.captureSelection().document, 'The ferry left at dawn.')
+  })
+})
