@@ -10,7 +10,8 @@ import { locateCitedSourceRange, type CitedSourcePassage } from '../features/cha
 
 import { locateDiscussionPassage, type DiscussionPassage } from '../features/chat/discussion-passage.ts'
 import type { StoryCutoff } from '../features/codex/codex-timeline'
-import type { CodexEntryEntity } from './persistence'
+import type { CodexEntryEntity, StructuralEntity } from './persistence'
+import { sceneDrafts } from '../features/scene-drafts/drafts.ts'
 import { documentBlocks, protectedRanges, remapDocumentBlocks } from '../features/editor/document-projection.ts'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
 import { buildLeonardoRequest } from '../features/images/leonardo-contracts'
@@ -157,15 +158,20 @@ function archiveChatPassages(entities: ArcEntity[], sourceBookId: string, ids: M
     if (!passage || passage.bookId !== sourceBookId || typeof passage.text !== 'string') return
     const scene = scenes.get(passage.sceneId)
     if (typeof scene?.content !== 'string') return
-    const source = scene.content.replace(/\r\n?/g, '\n')
-    let transform = positions.get(scene.id)
+    const target = copy.discussion as DiscussionPassage
+    const body = passage.draftId === undefined ? scene.content
+      : sceneDrafts(scene as StructuralEntity).find(draft => draft.id === passage.draftId)?.content
+    if (body === undefined) return // A deleted draft keeps its historical quotation.
+    if (passage.draftId && scene.sceneDrafts) target.draftId = ids.get(passage.draftId) ?? passage.draftId
+    const source = body.replace(/\r\n?/g, '\n')
+    const key = JSON.stringify([scene.id, passage.draftId])
+    let transform = positions.get(key)
     if (!transform) {
       transform = archiveScenePositions(source, ids)
-      positions.set(scene.id, transform)
+      positions.set(key, transform)
     }
     if (source === transform.content) return
     const ranges = locateDiscussionPassage(source, passage)
-    const target = copy.discussion as DiscussionPassage
     const moved = ranges.length ? {
       ...target,
       from: transform.positions.mapPos(transform.offset(ranges[0].from), -1),

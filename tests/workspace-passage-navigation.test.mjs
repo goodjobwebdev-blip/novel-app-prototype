@@ -312,6 +312,7 @@ test('a new discussion returns to the selected words and Arc prompt, then report
   await waitFor(() => host.querySelector('.chat-answer-tools'), 'The fake provider finishes')
   const original = (await chat.listChatMessages(book.id, conversation.id))[0]
   assert.equal(original.discussion.text, selected)
+  assert.equal(original.discussion.draftId, 'original')
   assert.equal(original.discussion.scrollTop, 90)
   page.scrollTop = 0
   await click(button('Open in manuscript'))
@@ -335,3 +336,34 @@ test('a new discussion returns to the selected words and Arc prompt, then report
   assert.ok(current.state.selection.main.empty, 'A stale offset must not select unrelated words')
   assert.equal((await p.getEntity(original.id)).discussion.text, selected)
 })
+
+for (const missing of [false, true]) {
+  test('a discussion of ' + (missing ? 'a deleted alternate stays in Chat' : 'an identical alternate returns to that draft'), async t => {
+    await p.ensurePrototypeSeed('demo')
+    const { book, scene, chapter } = await p.createBook(initialAiSettings, 'Draft discussion ' + missing)
+    const text = 'At the harbor.'
+    const draftId = 'north'
+    await p.updateEntityAtomically(scene.id, row => ({
+      ...row, content: text, sceneDrafts: {
+        main: { id: 'original', name: 'Original' },
+        alternatives: missing ? [] : [{ id: draftId, name: 'North', content: text }],
+      },
+    }))
+    const conversation = await chat.createChat(book.id, 'Compare routes')
+    await chat.createChatMessage(conversation, 'user', 'How is the pacing?', {
+      discussion: { bookId: book.id, sceneId: scene.id, draftId, chapterTitle: chapter.title, sceneTitle: scene.title,
+        from: 0, to: text.length, text, wordCount: 3, scrollTop: 0 },
+    })
+    const { host, button } = await openWorkspaceChat(t, book, conversation)
+    await click(await waitFor(() => button('Open in manuscript'), 'Saved discussion is visible'))
+    if (missing) {
+      await waitFor(() => document.body.textContent.includes('This draft no longer exists.'), 'The deleted draft is explained')
+      assert.ok(host.querySelector('.passage-quote'))
+      assert.ok(!host.querySelector('.story-editor .cm-editor'))
+    } else {
+      await waitFor(() => host.querySelector('.cm-discussion-passage'), 'The passage is highlighted')
+      assert.match(host.querySelector('[aria-label="Scene drafts"]')?.textContent ?? '', /North/)
+    }
+    assert.equal((await p.getEntity(scene.id)).content, text)
+  })
+}

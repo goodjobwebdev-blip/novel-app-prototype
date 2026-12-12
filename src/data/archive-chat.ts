@@ -23,6 +23,7 @@ export function validateArchiveChats(byId: Map<string, ArcEntity>, owner: ArcEnt
       // The scene may have been deleted, but the saved quote must still render.
       const quote = row.discussion as Record<string, unknown> | null
       valid(owner.type === 'book' && quote?.bookId === owner.id && typeof quote.sceneId === 'string' &&
+        (quote.draftId === undefined || (typeof quote.draftId === 'string' && quote.draftId.trim())) &&
         typeof quote.text === 'string' && Number.isSafeInteger(quote.wordCount) && Number(quote.wordCount) >= 0)
     }
     const { parkedUnder, versionSetId } = row
