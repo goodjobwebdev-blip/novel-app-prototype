@@ -8,6 +8,8 @@ import type { ChatMessageEntity, ChatToolExecution } from '../features/chat/chat
 import { activeMemory, createMemory, type ChatMemory } from '../features/chat/chat-memory.ts'
 import { locateCitedSourceRange, type CitedSourcePassage } from '../features/chat/passage-location.ts'
 
+import { locateDiscussionPassage, type DiscussionPassage } from '../features/chat/discussion-passage.ts'
+import type { StoryCutoff } from '../features/codex/codex-timeline'
 import type { CodexEntryEntity } from './persistence'
 import { documentBlocks, protectedRanges, remapDocumentBlocks } from '../features/editor/document-projection.ts'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
@@ -59,11 +61,19 @@ function remapDocumentContent(content: string, ids: Map<string, string>): string
   return remapArticleLinks(remapDocumentBlocks(content, ids), ids)
 }
 
-function archiveScenePassages(source: string, ids: Map<string, string>) {
-  const excluded = protectedRanges(source)
+function archiveScenePositions(source: string, ids: Map<string, string>) {
   const blocks = remapDocumentBlocks(source, ids)
   const links = remapArticleLinkDocument(blocks, ids)
   const positions = ChangeSet.of(links.changes, blocks.length)
+  // Call with visible boundaries only. A complete block before the boundary
+  // can change length, including when its ID is replaced during import.
+  const offset = (pos: number) => blocks === source ? pos : remapDocumentBlocks(source.slice(0, pos), ids).length
+  return { offset, positions, content: links.content }
+}
+
+function archiveScenePassages(source: string, ids: Map<string, string>) {
+  const excluded = protectedRanges(source)
+  const { offset, positions, content } = archiveScenePositions(source, ids)
   return (citation: CitedSourcePassage) => {
     const span = locateCitedSourceRange(source, citation, excluded)
     if (span === 'invalid') return
@@ -73,17 +83,30 @@ function archiveScenePassages(source: string, ids: Map<string, string>) {
       return { from: 0, to: quote.length, quote, requireUniqueMatch: true }
     }
     // A visible citation never crosses a block, so block edits can only shift its start.
-    const start = blocks === source ? span.from : remapDocumentBlocks(source.slice(0, span.from), ids).length
+    const start = offset(span.from)
     const from = positions.mapPos(start, -1)
     const to = positions.mapPos(start + citation.quote.length, 1)
-    return { from, to, quote: links.content.slice(from, to), requireUniqueMatch: undefined }
+    return { from, to, quote: content.slice(from, to), requireUniqueMatch: undefined }
   }
 }
 
-function archivePassageExecutions(entities: ArcEntity[], sourceBookId: string, ids: Map<string, string>) {
+function archiveCharacterPosition(source: string, ids: Map<string, string>) {
+  const hidden = protectedRanges(source)
+  const { offset, positions, content } = archiveScenePositions(source, ids)
+  return (position: number) => {
+    // A longer destination must never make an invalid old position valid.
+    if (!Number.isSafeInteger(position) || position < 0 || position > source.length) return -1
+    if (source === content) return position
+    // A caret inside a protected range has seen only the prose preceding it.
+    const block = hidden.find(range => range.from < position && position < range.to)
+    return positions.mapPos(offset(block?.from ?? position), -1)
+  }
+}
+
+function archiveChatPassages(entities: ArcEntity[], sourceBookId: string, ids: Map<string, string>) {
   const scenes = new Map(entities.filter(row => row.type === 'scene' && row.bookId === sourceBookId).map(row => [row.id, row]))
   const transforms = new Map<string, ReturnType<typeof archiveScenePassages>>()
-  return (execution: ChatToolExecution) => {
+  const copyExecution = (execution: ChatToolExecution) => {
     if (execution?.name !== 'search_passages' || typeof execution.result !== 'string') return execution
     let payload
     try { payload = JSON.parse(execution.result) } catch { return execution }
@@ -103,6 +126,55 @@ function archivePassageExecutions(entities: ArcEntity[], sourceBookId: string, i
       return { ...row, bookId: '', sceneId: '' }
     })
     return { ...execution, result: JSON.stringify({ ...payload, results }) }
+  }
+
+  const cutoffs = new Map<string, ReturnType<typeof archiveCharacterPosition>>()
+  const cutoffOf = (row: ArcEntity) =>
+    ((row.type === 'chat' ? row.character : row.characterBoundary) as { cutoff?: StoryCutoff } | undefined)?.cutoff
+  const positions = new Map<string, ReturnType<typeof archiveScenePositions>>()
+  return (original: ArcEntity, copy: ArcEntity) => {
+    // Character Chat uses raw scene offsets. Retain the original fingerprint:
+    // moving a position does not authorize history from different sources.
+    const cutoff = cutoffOf(original)
+    const targetCutoff = cutoffOf(copy)
+    if (cutoff?.bookId === sourceBookId && typeof cutoff.position === 'number' && targetCutoff) {
+      const scene = scenes.get(cutoff.sceneId)
+      if (typeof scene?.content === 'string') {
+        let map = cutoffs.get(scene.id)
+        if (!map) {
+          map = archiveCharacterPosition(scene.content, ids)
+          cutoffs.set(scene.id, map)
+        }
+        targetCutoff.position = map(cutoff.position)
+      }
+    }
+    if (copy.type !== 'chatMessage') return
+    if (Array.isArray(copy.toolExecutions)) copy.toolExecutions = copy.toolExecutions.map(copyExecution)
+
+    // Ask Chat selections use CodeMirror offsets, including when a selection
+    // crosses private blocks. Never search for the quote at another occurrence.
+    const passage = original.discussion as DiscussionPassage | undefined
+    if (!passage || passage.bookId !== sourceBookId || typeof passage.text !== 'string') return
+    const scene = scenes.get(passage.sceneId)
+    if (typeof scene?.content !== 'string') return
+    const source = scene.content.replace(/\r\n?/g, '\n')
+    let transform = positions.get(scene.id)
+    if (!transform) {
+      transform = archiveScenePositions(source, ids)
+      positions.set(scene.id, transform)
+    }
+    if (source === transform.content) return
+    const ranges = locateDiscussionPassage(source, passage)
+    const target = copy.discussion as DiscussionPassage
+    const moved = ranges.length ? {
+      ...target,
+      from: transform.positions.mapPos(transform.offset(ranges[0].from), -1),
+      to: transform.positions.mapPos(transform.offset(ranges.at(-1)!.to), 1),
+      text: remapArticleLinks(passage.text, ids),
+    } : undefined
+    // A stale selection could accidentally match different prose after a shift.
+    copy.discussion = moved && locateDiscussionPassage(transform.content, moved).length
+      ? moved : { ...target, from: 0, to: 0 }
   }
 }
 
@@ -159,7 +231,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
   for (const row of data.snapshots) if (sharedIds.has(row.entityId)) ids.set(row.id, snapshotId(row.id))
   for (const row of data.dependencies) if (row.bookId !== bookId) ids.set(row.id, snapshotId(row.id))
   for (const row of [...data.illustrations, ...(data.galleryImages ?? [])]) if (row.bookId !== bookId) ids.set(row.id, snapshotId(row.id))
-  const copyExecution = archivePassageExecutions(data.entities, bookId, ids)
+  const copyPassages = archiveChatPassages(data.entities, bookId, ids)
   const localTriggers = new Set(data.entities.filter(entity => entity.type === 'codexEntry' && !entity.worldId).flatMap(entity => (entity.autoIncludeTriggers as string[] ?? []).map(trigger => trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase())))
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This snapshot contains excessively nested data.')
@@ -179,7 +251,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     ...data,
     entities: data.entities.filter(entity => entity.type !== 'world').map(entity => {
       const copy = remap(entity) as ArcEntity
-      if (copy.type === 'chatMessage' && Array.isArray(copy.toolExecutions)) copy.toolExecutions = copy.toolExecutions.map(copyExecution)
+      if (copy.type === 'chat' || copy.type === 'chatMessage') copyPassages(entity, copy)
       if (entity.worldId && entity.type === 'codexEntry') {
         copy.bookId = bookId; copy.parentId = bookId
         copy.autoIncludeTriggers = (entity.autoIncludeTriggers as string[] ?? []).filter(trigger => !localTriggers.has(trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase()))
@@ -430,7 +502,7 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
   for (const { block } of archiveBlocks(data.entities, data.snapshots)) {
     if (!ids.has(block.id)) ids.set(block.id, `block-${newId()}`)
   }
-  const copyExecution = archivePassageExecutions(data.entities, sourceBook.id, ids)
+  const copyPassages = archiveChatPassages(data.entities, sourceBook.id, ids)
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This backup contains excessively nested data.')
     // Preserve the same local IDs as the copied scene links.
@@ -452,9 +524,9 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
     const copy = remap(entity) as ArcEntity
     if (copy.type === 'settings' && copy.settingsType === 'profiles-book') copy.value = Object.fromEntries(BOOK_PROFILE_KINDS.map(kind => [kind, ids.get((entity.value as BookProfileSelections)[kind])]))
     if (copy.type === 'codexEntry') { delete copy.timelineSummaries; if (Array.isArray(copy.checkpoints)) copy.checkpoints = copy.checkpoints.map(point => ({ ...point, sceneId: point.sceneId || 'missing-scene', anchorBookId: point.anchorBookId || 'missing-book' })) }
+    if (copy.type === 'chat' || copy.type === 'chatMessage') copyPassages(entity, copy)
     if (copy.type === 'chatMessage') {
       delete copy.continuation; delete copy.continuedAt
-      if (Array.isArray(copy.toolExecutions)) copy.toolExecutions = copy.toolExecutions.map(copyExecution)
     }
     return copy.type === 'settings' ? withoutKeys(copy) : copy
   })

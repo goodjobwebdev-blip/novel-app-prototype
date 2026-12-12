@@ -181,3 +181,93 @@ test('Book backup after persisted workspace navigation roundtrips without export
   await decodeBookArchive(encodeBookArchive(copied.data))
   assert.equal((await p.getOwnerWorkspaceState(book.id)).lastOpenedCodexEntryId, entry.id)
 })
+
+test('Ask Chat preserves the exact visible selection through World snapshots and Book imports without relocating edited passages', async () => {
+  const { captureDiscussionPassage, locateDiscussionPassage } = await import('../src/features/chat/discussion-passage.ts')
+  const { portableWorldBookSnapshot } = await import('../src/data/book-archive.ts')
+  const book = { id: 'book', type: 'book', worldId: 'world', title: 'Source' }
+  const shared = { id: 'lore', bookId: 'world', worldId: 'world', parentId: 'world', type: 'codexEntry', title: 'Bird', category: 'Character', content: '' }
+  const chapter = { id: 'chapter', type: 'chapter', title: 'Start', bookId: book.id, parentId: book.id }
+  const hidden = '<!--arc:block {"id":"b","type":"beat","text":"Never quote this"}-->'
+  const quote = 'A ' + hidden + articleLink(shared.id, 'bird') + ' landed.'
+  const document = [articleLink(shared.id, 'Opening'), quote.replace('"b"', '"a"'), quote].join('\n\n')
+  const scene = { id: 'scene', type: 'scene', title: 'Flight', content: document.replaceAll('\n', '\r\n'), bookId: book.id, parentId: chapter.id }
+  const chat = { id: 'chat', type: 'chat', title: 'Chat', bookId: book.id, parentId: book.id }
+  const origin = { bookId: book.id, sceneId: scene.id, chapterTitle: chapter.title, sceneTitle: scene.title, scrollTop: 4 }
+  const discussion = captureDiscussionPassage(origin, { document, from: document.lastIndexOf(quote), to: document.length })
+  const message = { id: 'user', type: 'chatMessage', bookId: book.id, parentId: chat.id, role: 'user', content: 'Why?', discussion }
+  const stale = { ...message, id: 'old', content: 'Earlier', discussion: { ...discussion, from: 0, to: quote.length } }
+  const entities = [book, shared, chapter, scene, chat, message, stale].map(row => ({ ...row, createdAt: 1, updatedAt: 1 }))
+  const snapshot = portableWorldBookSnapshot({ entities, snapshots: [], dependencies: [], illustrations: [] }, book.id)
+  const imported = copyBookArchive(await decodeBookArchive(encodeBookArchive(snapshot))).data
+  for (const data of [snapshot, imported]) {
+    const target = data.entities.find(row => row.type === 'scene')
+    const entry = data.entities.find(row => row.type === 'codexEntry')
+    const selected = data.entities.find(row => row.content === 'Why?').discussion
+    const edited = data.entities.find(row => row.content === 'Earlier').discussion
+    const normalized = target.content.replaceAll('\r\n', '\n')
+    assert.equal(selected.bookId, target.bookId)
+    assert.equal(selected.sceneId, target.id)
+    assert.equal(selected.text, 'A ' + articleLink(entry.id, 'bird') + ' landed.')
+    const ranges = locateDiscussionPassage(target.content, selected)
+    assert.equal(ranges.length, 2)
+    assert.equal(ranges[0].from, normalized.lastIndexOf('A '))
+    assert.equal(ranges[1].to, normalized.length)
+    assert.equal(locateDiscussionPassage(target.content, edited).length, 0)
+    assert.equal(edited.text, discussion.text)
+  }
+})
+
+test('Character Chat cutoffs follow expanding and shrinking references without exposing later prose or trusting old history', async t => {
+  const { createCharacterChat, captureCharacterFrame } = await import('../src/features/chat/character-chat.ts')
+  const { createChatMessage, getChat, listChatMessages } = await import('../src/features/chat/chat-service.ts')
+  const world = await w.createWorld('Character cutoff')
+  let ownerId, copiedId, sharedId
+  t.after(async () => {
+    if (copiedId) await p.deleteEntityTree(copiedId)
+    if (ownerId) await p.deleteEntityTree(ownerId)
+    if (sharedId) await p.deleteEntityTree(sharedId)
+    await w.deleteWorld(world.id)
+  })
+  const { book, scene } = await p.createBook(initialAiSettings, 'Character cutoff')
+  ownerId = book.id
+  await w.setBookWorld(book.id, world.id)
+  const shared = await p.createCodexEntry(world.id, 'Mara')
+  sharedId = shared.id
+  const hidden = '<!--arc:block {"id":"' + 'b'.repeat(96) + '","type":"beat","text":"Private beat"}-->'
+  const prefix = articleLink(shared.id, 'Mara') + ' '
+  const source = prefix + hidden + 'Arrival.' + ' Future event.'.repeat(16)
+  await p.saveDocumentContent(scene.id, source)
+  const start = position => createCharacterChat(book.id, [{ entryId: shared.id, label: 'Mara' }], { bookId: book.id, sceneId: scene.id, position })
+  const active = await start(source.indexOf(' Future'))
+  const inside = await start(source.indexOf('Private beat'))
+  const stale = await start(source.length)
+  await (await p.database()).table('entities').update(stale.id, { 'character.cutoff.position': source.length + 1 })
+  const { boundary } = await captureCharacterFrame(active, [])
+  await createChatMessage(active, 'assistant', 'A remembered turn', { characterBoundary: boundary })
+
+  const snapshot = await p.readBookArchive(book.id)
+  const copy = copyBookArchive(await decodeBookArchive(encodeBookArchive(snapshot)))
+  copiedId = copy.bookId
+  const chatIn = (data, original) => data.entities.find(row => row.character?.sessionId === original.character.sessionId)
+  const expanded = chatIn(snapshot, active).character.cutoff.position
+  const shortened = chatIn(copy.data, active).character.cutoff.position
+  assert.ok(expanded > active.character.cutoff.position)
+  assert.ok(shortened < expanded)
+  for (const data of [snapshot, copy.data]) {
+    const target = data.entities.find(row => row.type === 'scene')
+    assert.equal(chatIn(data, active).character.cutoff.position, target.content.indexOf(' Future'))
+    assert.equal(chatIn(data, inside).character.cutoff.position, target.content.indexOf('<!--'))
+    assert.equal(chatIn(data, stale).character.cutoff.position, -1)
+    const saved = data.entities.find(row => row.type === 'chatMessage').characterBoundary
+    assert.equal(saved.cutoff.position, target.content.indexOf(' Future'))
+    assert.equal(saved.fingerprint, boundary.fingerprint)
+  }
+  await p.writeBookArchive(copy.data)
+  const loaded = await getChat(chatIn(copy.data, active).id)
+  const copiedPrefix = articleLink(loaded.character.participants[0].entryId, 'Mara') + ' '
+  assert.equal((await captureCharacterFrame(loaded, [])).context.currentSceneText, copiedPrefix + 'Arrival.')
+  assert.equal((await captureCharacterFrame(await getChat(chatIn(copy.data, inside).id), [])).context.currentSceneText, copiedPrefix)
+  await assert.rejects(captureCharacterFrame(await getChat(chatIn(copy.data, stale).id), []), /position/)
+  await assert.rejects(captureCharacterFrame(loaded, await listChatMessages(copy.bookId, loaded.id)), /Restart/)
+})
