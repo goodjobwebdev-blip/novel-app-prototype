@@ -412,12 +412,14 @@ function uniqueIds(ids: string[]) {
   return [...new Set(ids.filter((id) => typeof id === 'string' && id.trim()))]
 }
 
-async function touchAncestors(db: any, parentId: string | undefined, now: number, outlineChanged = false) {
+async function touchAncestors(db: any, parentId: string | undefined, now: number, invalidateSummaries = false) {
   let nextId = parentId
   while (nextId) {
     const parent = await db.table('entities').get(nextId) as ArcEntity | undefined
     if (!parent) return
-    if (outlineChanged) {
+    if (invalidateSummaries) {
+      // A child (or a restored book) can have a revision ahead of this
+      // device's clock. Affected summaries must never become current again.
       const summary = parent.type === 'chapter' || parent.type === 'act'
         ? await db.table('entities').get(summaryId(parent.id)) as SummaryEntity | undefined
         : undefined
@@ -1355,9 +1357,16 @@ export async function saveSummaryContent(summaryIdValue: string, content: string
       if (message?.type !== 'chatMessage' || message.bookId !== (requestingBookId ?? current.bookId) || !proposals?.some((item) => item.id === approval.proposalId && item.status === 'applying')) throw new Error('The summary approval is no longer active. The previous summary was kept.')
     }
     if (expected && (current.updatedAt !== expected.updatedAt || current.content !== expected.content)) throw Object.assign(new Error('The summary changed during generation. Its newer content was kept.'), { code: 'DOCUMENT_CONFLICT' })
-    const updated: SummaryEntity = { ...current, content, proseProjectionVersion: PROSE_PROJECTION_VERSION, summarizedSourceRevision: sourceRevision, updatedAt: Date.now() }
+    const updated: SummaryEntity = { ...current, content, proseProjectionVersion: PROSE_PROJECTION_VERSION, summarizedSourceRevision: sourceRevision, updatedAt: Math.max(Date.now(), current.updatedAt + 1) }
     await db.table('entities').put(updated)
-    await touchAncestors(db, current.bookId, updated.updatedAt)
+    // An edited or cleared child summary changes the input for its ancestors,
+    // but does not change the manuscript revision of the child itself.
+    const child = current.sourceType === 'scene' || current.sourceType === 'chapter'
+      ? await db.table('entities').get(current.sourceEntityId) as StructuralEntity | undefined
+      : undefined
+    if (child && child.type === current.sourceType && child.bookId === current.bookId) {
+      await touchAncestors(db, child.parentId, updated.updatedAt, true)
+    } else await touchAncestors(db, current.bookId, updated.updatedAt)
     return updated
   })
 }
@@ -1462,16 +1471,19 @@ export async function renameEntity(id: string, title: string): Promise<ArcEntity
   return db.transaction('rw', db.table('entities'), async () => {
     const entity = await db.table('entities').get(id) as ArcEntity | undefined
     if (!entity) throw new Error(`Cannot rename missing entity ${id}`)
-    const now = Date.now()
+    const structural = ['act', 'chapter', 'scene'].includes(entity.type)
+    const summary = structural || entity.type === 'codexEntry'
+      ? await db.table('entities').get(summaryId(entity.id)) as SummaryEntity | undefined
+      : undefined
+    const now = structural
+      ? Math.max(Date.now(), entity.updatedAt + 1, (summary?.summarizedSourceRevision ?? 0) + 1)
+      : Date.now()
     const nextTitle = title.trim() || entity.title || 'Untitled'
     const patch: Record<string, unknown> = { title: nextTitle, updatedAt: now }
     if (entity.type === 'codexEntry') patch.sourceRevision = now
     await db.table('entities').update(id, patch)
-    if (['act', 'chapter', 'scene', 'codexEntry'].includes(entity.type)) {
-      const summary = await db.table('entities').get(summaryId(entity.id)) as SummaryEntity | undefined
-      if (summary?.type === 'summary') await db.table('entities').update(summary.id, { title: `${nextTitle} summary`, updatedAt: now })
-    }
-    if (['act', 'chapter', 'scene'].includes(entity.type)) await touchAncestors(db, entity.parentId, now)
+    if (summary?.type === 'summary') await db.table('entities').update(summary.id, { title: `${nextTitle} summary`, updatedAt: now })
+    if (structural) await touchAncestors(db, entity.parentId, now, true)
     else if (entity.bookId) await touchAncestors(db, entity.bookId, now)
     const updated = await db.table('entities').get(id) as ArcEntity | undefined
     if (!updated) throw new Error(`Cannot rename missing entity ${id}`)
@@ -1661,7 +1673,7 @@ export async function deleteEntityTree(id: string): Promise<string[]> {
       await db.table('syncState').delete(root.id)
       await db.table('meta').delete(preservedAiId(root.id))
     }
-    await touchAncestors(db, root?.parentId, Date.now())
+    await touchAncestors(db, root?.parentId, Date.now(), root?.type === 'scene' || root?.type === 'chapter' || root?.type === 'act')
   })
   await deleteTtsCacheOwners(deletedIds).catch(() => undefined)
   return deletedIds
@@ -1708,8 +1720,10 @@ export async function saveDocumentContent(entityId: string, content: string, exp
     const patch: Record<string, unknown> = { content, updatedAt: now }
     if (current.type === 'codexEntry') patch.sourceRevision = now
     await db.table('entities').update(entityId, patch)
-    if (current.type === 'scene') await touchAncestors(db, current.parentId, now)
-    if (current.bookId) {
+    // The ancestor walk already advances the book. Writing the scene's
+    // timestamp to it again here could undo the higher aggregate revision.
+    if (current.type === 'scene' && current.parentId) await touchAncestors(db, current.parentId, now, true)
+    else if (current.bookId) {
       const book = await db.table('entities').get(current.bookId) as ArcEntity | undefined
       if (book) await db.table('entities').update(book.id, { updatedAt: now })
     }
