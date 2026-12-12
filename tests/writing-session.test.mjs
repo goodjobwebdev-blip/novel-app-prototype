@@ -80,3 +80,72 @@ test('writing time pauses after five idle minutes and a half-hour gap starts a f
   session.expire()
   assert.equal(session.snapshot(), null)
 })
+
+function historyStorage(t) {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const rows = new Map()
+  const storage = () => {
+    const data = new Map()
+    return { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) }
+  }
+  withStorage(t, storage())
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
+    else delete globalThis.localStorage
+  })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => rows.get(key), setItem: (key, value) => rows.set(key, value),
+  } })
+  return rows
+}
+
+test('daily activity separates books, scenes and AI words, and survives resetting or reopening a session', t => {
+  const saved = historyStorage(t)
+  let now = new Date(2026, 11, 12, 12).getTime()
+  const session = createWritingSession('story', () => now)
+  session.record('', 'A distant star', 'writer', 'outpost')
+  now += 60_000
+  session.record('A distant star', 'A star', 'writer', 'outpost')
+  session.record('', 'On Earth', 'ai', 'home')
+  session.record('On Earth', 'Earth', 'ai', 'home')
+  session.record('Earth', 'Ignored on import', 'external', 'home')
+  const key = '2026-12-12'
+  const day = session.history(now, true)[key]
+  assert.deepEqual(day, {
+    sessions: 1, elapsedMs: 60_000, added: 5, removed: 2,
+    scenes: { outpost: { added: 3, removed: 1 }, home: { added: 2, removed: 1 } },
+  })
+  assert.equal(session.history(now, false)[key].added, 3)
+  assert.equal(session.history(now, false)[key].removed, 1)
+  session.reset()
+  now += 60_000
+  assert.deepEqual(createWritingSession('other', () => now).history(now, true), {})
+  const restored = createWritingSession('story', () => now)
+  assert.deepEqual(restored.history(now, true)[key], day)
+  restored.record('A star', 'A star shines', 'writer', 'outpost')
+  assert.equal(restored.history(now, true)[key].sessions, 2)
+  assert.doesNotMatch([...saved.values()].join(''), /distant|Earth|star|shines/)
+})
+
+test('daily writing time splits at local midnight without double counting a live preview', async t => {
+  historyStorage(t)
+  const { periodTotals } = await import('../src/features/editor/writing-history.ts')
+  const minute = 60_000
+  let now = new Date(2026, 11, 31, 23, 58).getTime()
+  const tracker = createWritingSession('story', () => now)
+  tracker.record('', 'Last scene', 'writer', 's1')
+  now += 3 * minute
+  const days = () => tracker.history(now, false)
+  assert.equal(days()['2026-12-31'].elapsedMs, 2 * minute)
+  assert.equal(days()['2027-01-01'].elapsedMs, minute)
+  tracker.record('Last scene', 'Last', 'writer', 's1')
+  now += 30 * minute
+  tracker.record('', 'New chapter', 'writer', 's2')
+  const totals = periodTotals(days(), new Date(now))
+  assert.equal(days()['2027-01-01'].sessions, 2)
+  assert.deepEqual(totals.today, { net: 1, elapsedMs: 6 * minute })
+  assert.deepEqual(totals.month, totals.today)
+  assert.deepEqual(totals.week, { net: 3, elapsedMs: 8 * minute })
+  tracker.reset()
+  assert.deepEqual(createWritingSession('story', () => now).history(now, false), days())
+})

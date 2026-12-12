@@ -879,7 +879,7 @@ export default function Workspace() {
   function handleStoryChange(value: string, origin: EditOrigin = 'writer') {
     if (articleIssueRef.current?.documentId === activeDocumentIdRef.current && articleIssueRef.current.kind === 'access') return
     if (activeDocument?.type === 'scene' && activeDocument.bookId === sessionBookId && uiSettings.showSessionWordCount !== false) {
-      writingSession?.record(storyRef.current, value, origin)
+      writingSession?.record(storyRef.current, value, origin, activeDocument.id)
     }
     editorContentRevisionRef.current += 1
     storyRef.current = value

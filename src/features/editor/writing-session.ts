@@ -1,3 +1,4 @@
+import { createWritingHistory } from './writing-history.ts'
 import { proseText } from './document-projection.ts'
 
 export const pauseAfter = 5 * 60_000
@@ -44,6 +45,7 @@ function readSession(key: string, now: number) {
 /** One tab-local session per book. Only numeric totals and a timestamp are stored. */
 export function createWritingSession(bookId: string, clock = Date.now) {
   const key = 'arc.writing-session.v1.' + bookId
+  const daily = createWritingHistory(bookId, pauseAfter)
   let current = readSession(key, clock())
   let previous: { text: string; words: number } | undefined
   const listeners = new Set<() => void>()
@@ -56,6 +58,7 @@ export function createWritingSession(bookId: string, clock = Date.now) {
     for (const listener of listeners) listener()
   }
   function reset() {
+    daily.reset(clock())
     previous = undefined
     publish(null)
   }
@@ -65,17 +68,19 @@ export function createWritingSession(bookId: string, clock = Date.now) {
       return () => { listeners.delete(listener) }
     },
     snapshot: () => current,
+    history: daily.history,
     reset,
     expire() {
       if (current && clock() - current.lastEdit >= expireAfter) reset()
     },
-    record(before: string, after: string, origin: EditOrigin) {
+    record(before: string, after: string, origin: EditOrigin, sceneId?: string) {
       if (origin === 'external' || before === after) return
       const now = clock()
       const old = current && now - current.lastEdit < expireAfter ? current : null
       const priorWords = previous?.text === before ? previous.words : countWords(before)
       previous = { text: after, words: countWords(after) }
       const delta = previous.words - priorWords
+      if (sceneId) daily.record(now, sceneId, origin, delta, Boolean(old))
       publish({
         lastEdit: now,
         elapsedMs: old ? writingTime(old, now) : 0,
