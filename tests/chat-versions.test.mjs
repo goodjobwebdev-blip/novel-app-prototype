@@ -6,7 +6,7 @@ import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { book, db, p } = await persistenceTestEnvironment()
 const chats = await import('../src/features/chat/chat-service.ts')
-const { commitRegeneration, listReplyVersions, switchReplyVersion } = await import('../src/features/chat/chat-versions.ts')
+const { activateNoteReply, commitRegeneration, listReplyVersions, switchReplyVersion } = await import('../src/features/chat/chat-versions.ts')
 const { answerPassageLinks } = await import('../src/features/chat/chat-passage-links.ts')
 const { chatHistorySignature } = await import('../src/features/chat/chat-history-guard.ts')
 const { activeMemory, createMemory } = await import('../src/features/chat/chat-memory.ts')
@@ -124,4 +124,71 @@ test('branch-specific memory and continuation signatures follow the selected con
   await switchReplyVersion(selected, limited.id, first.id)
   const restored = await chats.getChat(chat.id)
   assert.equal(activeMemory(await history(), restored.chatMemory)?.text, saved.chatMemory.text)
+})
+
+test('opening a reply Note restores a follow-up inside two parked branches without losing alternatives', async t => {
+  const { chat, history, add, reply } = await fixture(t)
+  const outer = await add('assistant', 'A lighthouse.')
+  await add('user', 'What is inside?')
+  const inner = await add('assistant', 'A lantern.')
+  await add('user', 'What color?')
+  const target = await add('assistant', 'Deep red.')
+  const note = await p.createReplyNote(chat.bookId, chat.id, target.id, 'Color', target.content)
+  const original = (await history()).map(item => item.id)
+  const lamp = reply('A torch.')
+  await commitRegeneration(chat, await history(), inner.id, [lamp])
+  const tower = reply('A tower.')
+  await commitRegeneration(chat, await history(), outer.id, [tower])
+  const other = await add('user', 'Where is the tower?')
+  const signal = new AbortController().signal
+  const stopInnerSwap = (_changes, id) => {
+    if (id === target.id) throw new Error('Second branch write failed')
+  }
+  const table = db.table('entities')
+  table.hook('updating', stopInnerSwap)
+  try {
+    await assert.rejects(activateNoteReply(note, signal))
+  } finally {
+    table.hook('updating').unsubscribe(stopInnerSwap)
+  }
+  assert.equal((await history()).at(-1).id, other.id, 'The outer branch was rolled back')
+  await activateNoteReply(note, signal)
+  assert.deepEqual((await history()).map(item => item.id), original)
+  await switchReplyVersion(chat, inner.id, lamp.id)
+  assert.equal((await history()).at(-1).id, lamp.id)
+  await switchReplyVersion(chat, outer.id, tower.id)
+  assert.equal((await history()).at(-1).id, other.id)
+})
+
+test('stale, deleted and wrong-owner Notes cannot change the active conversation', async t => {
+  const { chat, history, add, reply } = await fixture(t)
+  const target = await add('assistant', 'The river.')
+  const note = await p.createReplyNote(chat.bookId, chat.id, target.id, 'River', target.content)
+  const alternative = reply('The ocean.')
+  await commitRegeneration(chat, await history(), target.id, [alternative])
+  const signal = new AbortController().signal
+  const other = await chats.createChat(chat.bookId)
+  await assert.rejects(activateNoteReply(note, AbortSignal.abort()), { name: 'AbortError' })
+  await assert.rejects(activateNoteReply({ ...note, bookId: 'another book' }, signal), /no longer available/)
+  await assert.rejects(activateNoteReply({ ...note, sourceChat: { ...note.sourceChat, chatId: other.id } }, signal), /no longer available/)
+  await p.deleteEntityTree(note.id)
+  await assert.rejects(activateNoteReply(note, signal), /no longer available/)
+  assert.equal((await history()).at(-1).id, alternative.id)
+  const saved = await p.createReplyNote(chat.bookId, chat.id, target.id, 'River', target.content)
+  await p.deleteEntityTree(target.id)
+  await assert.rejects(activateNoteReply(saved, signal), /no longer available/)
+  assert.equal((await history()).at(-1).id, alternative.id)
+  assert.equal((await p.getEntity(saved.id)).content, target.content)
+})
+
+test('malformed parked cycles cannot move the active branch', async t => {
+  const { chat, history, add, reply } = await fixture(t)
+  const target = await add('assistant', 'Stone.')
+  const note = await p.createReplyNote(chat.bookId, chat.id, target.id, 'Stone', target.content)
+  const alternative = reply('Glass.')
+  await commitRegeneration(chat, await history(), target.id, [alternative])
+  await db.table('entities').update(alternative.id, { parkedUnder: target.id })
+  const before = (await history()).map(item => item.id)
+  await assert.rejects(activateNoteReply(note, new AbortController().signal), /no longer available/)
+  assert.deepEqual((await history()).map(item => item.id), before)
 })

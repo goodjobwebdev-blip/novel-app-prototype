@@ -28,6 +28,9 @@ buildSync({
     export { default as Workspace } from './src/app/Workspace'
     export * as p from './src/data/persistence'
     export * as chat from './src/features/chat/chat-service'
+    export { commitRegeneration } from './src/features/chat/chat-versions'
+    export { beginReply, forgetConversation } from './src/features/chat/chat-activity'
+    export { createChatGenerationOwner } from './src/features/chat/chat-generation-owner'
     export * as ai from './src/shared/ai/ai-settings'
     export * as profiles from './src/features/settings/settings-profiles'
     export * as drafts from './src/features/chat/chat-drafts'
@@ -35,7 +38,7 @@ buildSync({
   bundle: true, platform: 'node', packages: 'external', format: 'esm', jsx: 'automatic',
   outfile: `${directory}/workspace.mjs`, loader: { '.css': 'empty' }, logLevel: 'silent',
 })
-const { Workspace, p, chat, ai, profiles, drafts } = await import(pathToFileURL(`${directory}/workspace.mjs`))
+const { Workspace, p, chat, ai, profiles, drafts, commitRegeneration, beginReply, forgetConversation, createChatGenerationOwner } = await import(pathToFileURL(`${directory}/workspace.mjs`))
 const { initialAiSettings } = ai
 after(async () => (await p.database()).close())
 const React = await import('react')
@@ -170,6 +173,36 @@ test('the toast opens an editable Note whose source link returns to the exact re
   await waitFor(() => !source(), 'Deleting the source chat removes the obsolete link')
   assert.equal(noteView().state.doc.toString(), original + addition)
   assert.ok(noteView().contentDOM.isContentEditable || noteView().contentDOM.getAttribute('contenteditable') === 'true')
+})
+
+test('a Note links back to a parked answer once the current response finishes', async t => {
+  await p.ensurePrototypeSeed('demo')
+  const { book } = await p.createBook(initialAiSettings, 'Beacon log')
+  const conversation = await chat.createChat(book.id, 'The coast')
+  const prompt = await chat.createChatMessage(conversation, 'user', 'Where?')
+  const target = await chat.createChatMessage(conversation, 'assistant', 'At the lighthouse.')
+  await p.createReplyNote(book.id, conversation.id, target.id, 'Beacon', target.content)
+  const alternative = chat.prepareChatMessage(conversation, 'assistant', 'In the harbor.')
+  await commitRegeneration(conversation, [prompt, target], target.id, [alternative])
+  const { host, button } = await openWorkspaceBook(t, book)
+  await click(host.querySelector('[aria-label="Open book workspace"]'))
+  await click(button('notes', '.book-panel nav button'))
+  await click(await waitFor(() => host.querySelector('.notes-panel .arc-resource-row__open'), 'Saved Note appears'))
+  const source = () => host.querySelector('.note-source-link')
+  await waitFor(source, 'The parked source is still linked')
+  const finish = () => forgetConversation(book.id, conversation.id)
+  t.after(() => act(async () => finish()))
+  await act(async () => beginReply(createChatGenerationOwner(book.id, conversation.id)))
+  await click(source())
+  await waitFor(() => host.querySelector('.note-source-link + [role="alert"]')?.textContent.includes('current response'), 'Busy source explains why it cannot switch')
+  assert.equal((await chat.listChatMessages(book.id, conversation.id)).at(-1).id, alternative.id)
+  await act(async () => finish())
+  const scrolls = []
+  t.mock.method(dom.window.HTMLElement.prototype, 'scrollIntoView', function () { scrolls.push(this.dataset.messageId) })
+  await click(source())
+  await waitFor(() => scrolls.includes(target.id), 'The parked source is restored before scrolling')
+  assert.equal((await chat.listChatMessages(book.id, conversation.id)).at(-1).id, target.id)
+  await waitFor(() => host.querySelector('[aria-label="Next version"]'), 'The other version is still available')
 })
 
 async function typeValue(input, text) {
