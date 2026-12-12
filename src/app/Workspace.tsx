@@ -140,7 +140,7 @@ import ResourceListRow from '../shared/ui/ResourceListRow'
 import SearchField from '../shared/ui/SearchField'
 import MarkdownEditor, { type CodexMentionClick, type GenerationContext, type GenerationResult, type MarkdownEditorHandle } from '../features/editor/MarkdownEditor'
 import type { NanoGPTStreamMetadata } from '../shared/ai/nanogpt'
-import { fetchTextProviderModelContextLength, streamTextProviderCompletion, textProviderRequestText } from '../shared/ai/text-provider'
+import { fetchTextProviderModelContextLength as lookupModelContextLength, streamTextProviderCompletion, textProviderRequestText } from '../shared/ai/text-provider'
 import { assertPromptTemplateValid, type BookPromptValues } from '../shared/ai/prompt-template'
 import { assembleStoryGenerationRequest, STORY_CONTINUE_FALLBACK } from '../features/writing/story-request'
 import { assembleCodexGenerationRequest, CODEX_CONTINUE_FALLBACK } from '../features/codex/codex-request'
@@ -337,7 +337,7 @@ export default function Workspace() {
   const [recoveredDraft, setRecoveredDraft] = useState<{ kind: string; content: string } | null>(null)
   const [generationActive, setGenerationActive] = useState(false)
   const [generationPreflight, setGenerationPreflight] = useState(false)
-  const generationPreflightRef = useRef(false)
+  const generationPreflightRef = useRef<AbortController | null>(null)
   const [generationPhase, setGenerationPhase] = useState<GenerationPhase | null>(null)
   const [generationElapsedSeconds, setGenerationElapsedSeconds] = useState(0)
   const [generationDetails, setGenerationDetails] = useState<GenerationDetails | null>(null)
@@ -702,6 +702,7 @@ export default function Workspace() {
   useEffect(() => subscribeSttState(setSttState), [])
 
   useEffect(() => () => {
+    generationPreflightRef.current?.abort()
     generationAbortRef.current?.abort()
     autotitleAbortRef.current?.abort()
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
@@ -2398,12 +2399,12 @@ export default function Workspace() {
     }
   }
 
-  function startGenerationActivity(details: Omit<GenerationDetails, 'startedAt' | 'status' | 'thoughts'>) {
+  function startGenerationActivity(details?: Omit<GenerationDetails, 'startedAt' | 'status' | 'thoughts'>) {
     const startedAt = Date.now()
     generationStartedAtRef.current = startedAt
     setGenerationElapsedSeconds(0)
     setGenerationPhase('sending')
-    setGenerationDetails({ ...details, startedAt, status: 'sending', thoughts: '' })
+    setGenerationDetails(details ? { ...details, startedAt, status: 'sending', thoughts: '' } : null)
     setGenerationDetailsOpen(false)
     setGenerationActive(true)
   }
@@ -2458,14 +2459,24 @@ export default function Workspace() {
 
   async function runGeneration(mode: 'generate' | 'regenerate') {
     if (generationPreflightRef.current || generationAbortRef.current) return
-    generationPreflightRef.current = true
+    const controller = new AbortController()
+    generationPreflightRef.current = controller
     autocomplete.cancel()
     setGenerationPreflight(true)
-    try { if (await saveSidebarContext()) await runGenerationRequest(mode) }
-    finally { generationPreflightRef.current = false; setGenerationPreflight(false) }
+    startGenerationActivity()
+    try {
+      if (await saveSidebarContext() && !controller.signal.aborted) await runGenerationRequest(mode, controller)
+    } finally {
+      if (generationPreflightRef.current === controller) {
+        generationPreflightRef.current = null
+        setGenerationPreflight(false)
+        setGenerationActive(false)
+        setGenerationPhase(null)
+      }
+    }
   }
 
-  async function runGenerationRequest(mode: 'generate' | 'regenerate') {
+  async function runGenerationRequest(mode: 'generate' | 'regenerate', controller: AbortController) {
     if (generationAbortRef.current) return
 
     if (!currentBook) {
@@ -2490,7 +2501,7 @@ export default function Workspace() {
       showToast('This workspace’s AI settings could not be loaded. Open workspace settings and try again.')
       return
     }
-    if (activeDocumentIdRef.current !== activeDocument.id || currentBookIdRef.current !== currentBook.id) return
+    if (controller.signal.aborted || activeDocumentIdRef.current !== activeDocument.id || currentBookIdRef.current !== currentBook.id) return
     if (!['nanogpt', 'litellm', 'fake'].includes(settings.provider)) {
       showToast('Text generation currently supports NanoGPT, LiteLLM, or Fake (testing). Choose one in workspace settings.')
       return
@@ -2576,6 +2587,8 @@ export default function Workspace() {
       }
     } else {
       try {
+        const fetchTextProviderModelContextLength = (request: Parameters<typeof lookupModelContextLength>[0]) =>
+          lookupModelContextLength(request, controller.signal)
         const contextSettings = await getBookContextSettings(currentBook.id)
         const contextType: GenerationContextType = isCodex ? 'codex' : 'scene'
         const profile = await getGenerationContextProfile(currentBook.id, contextType)
@@ -2599,6 +2612,8 @@ export default function Workspace() {
             ? { ...settings, codexModelContextLength: modelContextLength }
             : { ...settings, mainModelContextLength: modelContextLength })
         }
+        // A catalog failure may fall back to estimates. Stop must never do so.
+        if (controller.signal.aborted) { editor.finishGeneration('cancelled'); return }
         const instruction = isCodex ? lorePrompt : arcPrompt
         const responseLength = isCodex ? settings.responseLengths.codex : settings.responseLengths.story
         const promptBook = { ...toBookPromptValues(currentBook, seriesList), responseLength }
@@ -2664,7 +2679,6 @@ export default function Workspace() {
     }
 
     if (activeDocumentIdRef.current !== activeDocument.id || currentBookIdRef.current !== currentBook.id) { editor.finishGeneration('cancelled'); return }
-    const controller = new AbortController()
     generationAbortRef.current = controller
     startGenerationActivity({
       task: isCodex ? 'Codex' : 'Story',
@@ -2932,9 +2946,10 @@ export default function Workspace() {
   }
 
   function stopGeneration() {
-    if (!generationAbortRef.current) return
+    const controller = generationAbortRef.current ?? generationPreflightRef.current
+    if (!controller) return
     setGenerationActivityPhase('stopping')
-    generationAbortRef.current.abort()
+    controller.abort()
   }
 
   async function currentSpeechSettings() {

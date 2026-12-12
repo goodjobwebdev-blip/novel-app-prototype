@@ -1,7 +1,7 @@
 import { thinkingRequestParameters, type ThinkingEffort } from './thinking-effort'
 import { bookTemplateValues, renderPromptTemplate, type BookPromptValues } from './prompt-template'
 import type { NormalizedProviderMessage } from './prompt-composition'
-import { consumeCompletionStream, fetchCompletionResponse, readCompletionError } from './completion-stream'
+import { consumeCompletionStream, fetchCompletionResponse, readCompletionError, readCompletionJson } from './completion-stream'
 
 export type StoryPromptValues = {
   book: BookPromptValues
@@ -91,15 +91,19 @@ function completionEndpoint(baseUrl: string) {
   return `${normalized}/chat/completions`
 }
 
-export async function fetchNanoGPTModelContextLength(apiKey: string, baseUrl: string, modelId: string) {
+export async function fetchNanoGPTModelContextLength(apiKey: string, baseUrl: string, modelId: string, signal?: AbortSignal) {
   const normalized = baseUrl.trim().replace(/\/+$/, '') || 'https://api.nano-gpt.com/api/v1'
-  const response = await fetch(`${normalized}/models?detailed=true&sort=favorites`, {
+  const timeout = AbortSignal.timeout(4_000)
+  const lookup = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const response = await fetchCompletionResponse(`${normalized}/models?detailed=true&sort=favorites`, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${apiKey}` },
-    signal: AbortSignal.timeout(4_000),
-  })
-  if (!response.ok) return undefined
-  const payload = await response.json().catch(() => ({})) as { data?: Array<{ id?: string; context_length?: number }> }
-  const contextLength = payload.data?.find((model) => model.id === modelId)?.context_length
+  }, lookup)
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined)
+    return undefined
+  }
+  const payload = await readCompletionJson(response, lookup) as { data?: Array<{ id?: string; context_length?: number }> } | null
+  const contextLength = payload?.data?.find((model) => model.id === modelId)?.context_length
   return Number.isFinite(contextLength) ? contextLength : undefined
 }
 
