@@ -1,0 +1,61 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
+
+const { book, db, p } = await persistenceTestEnvironment()
+const chats = await import('../src/features/chat/chat-service.ts')
+const { activeMemory, createMemory } = await import('../src/features/chat/chat-memory.ts')
+const { activateNoteReply, commitRegeneration } = await import('../src/features/chat/chat-versions.ts')
+const { encodeBookArchive, decodeBookArchive, copyBookArchive } = await import('../src/data/book-archive.ts')
+
+test('a copied Note opens the original compressed reply, updates search, and leaves the source branch untouched', async t => {
+  const { book: owner } = await book(t)
+  const chat = await chats.createChat(owner.id)
+  const history = row => chats.listChatMessages(row.bookId, row.id)
+  const search = async row => (await chats.listChatSearchMessages(row.bookId, await chats.listChats(row.bookId))).map(item => item.content)
+  await chats.createChatMessage(chat, 'user', 'Where?')
+  const answer = await chats.createChatMessage(chat, 'assistant', 'A pier.')
+  await chats.createChatMessage(chat, 'user', 'When?')
+  await p.createReplyNote(owner.id, chat.id, answer.id, 'Location', answer.content)
+  const before = await history(chat)
+  await chats.saveChatMemory(chat, createMemory(before, 2, 'The pier'))
+  const replacement = chats.prepareChatMessage(chat, 'assistant', 'A beach.')
+  await commitRegeneration(chat, before, answer.id, [replacement])
+  const copy = copyBookArchive(await decodeBookArchive(encodeBookArchive(await p.readBookArchive(owner.id))))
+  await p.writeBookArchive(copy.data)
+  t.after(() => p.deleteEntityTree(copy.bookId))
+  const [copied] = await chats.listChats(copy.bookId)
+  const note = copy.data.entities.find(row => row.type === 'note' && row.sourceChat)
+  assert.equal(note.sourceChat.chatId, copied.id)
+  assert.notEqual(note.sourceChat.messageId, answer.id)
+  assert.equal((await search(copied)).includes(answer.content), false)
+  const stale = await history(copied)
+  await activateNoteReply(note, new AbortController().signal)
+  const restored = await history(copied)
+  assert.deepEqual(restored.map(row => row.content), ['Where?', 'A pier.', 'When?'])
+  assert.equal(restored[1].id, note.sourceChat.messageId)
+  assert.equal(activeMemory(restored, (await chats.getChat(copied.id)).chatMemory)?.text, 'The pier')
+  assert.ok((await search(copied)).includes(answer.content))
+  assert.equal((await search(copied)).includes(replacement.content), false)
+  await assert.rejects(chats.createChatMessage(copied, 'assistant', 'Stale', {}, undefined, stale), /history changed/i)
+  await assert.rejects(chats.deleteMessageAndFollowing(copied.bookId, copied.id, stale[0].order, stale), /history changed/i)
+  assert.deepEqual((await history(copied)).map(row => row.id), restored.map(row => row.id))
+  assert.equal((await history(chat)).at(-1).id, replacement.id)
+})
+
+test('the original implicit 128-turn fixture also survives an append and normal whole-Book removal', async t => {
+  const { book: first } = await book(t)
+  const { book: second } = await book(t)
+  const chat = await chats.createChat(first.id)
+  const other = await chats.createChat(second.id)
+  await db.table('entities').bulkAdd(Array.from({ length: 128 }, (_, order) => ({
+    ...chats.prepareChatMessage(other, 'user', 'Unrelated history'), order,
+  })))
+  const turn = await chats.createChatMessage(chat, 'user', 'One local question')
+  await p.deleteEntityTree(second.id)
+  assert.equal(await db.table('entities').where('parentId').equals(other.id).count(), 0)
+  assert.equal((await p.getEntity(turn.id)).parentId, chat.id)
+  assert.equal((await p.getEntity(chat.id)).lastMessagePreview, turn.content)
+})
