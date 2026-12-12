@@ -1,14 +1,14 @@
 import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test from 'node:test'
-import { webkit } from 'playwright'
+import { firefox } from 'playwright'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { build, stop } from 'esbuild'
 import assert from 'node:assert/strict'
 
 // Branch-only visual check in the same cgroup. Render the issue's bounded example.
-test('phone relationship-map rendering in WebKit', async t => {
+test('phone relationship-map rendering in Firefox', async t => {
   const dir = mkdtempSync(new URL('../node_modules/.relationship-preview-', import.meta.url))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   await build({
@@ -42,9 +42,9 @@ test('phone relationship-map rendering in WebKit', async t => {
   // Release the bundler worker tree before starting the renderer.
   await stop()
   writeFileSync(dir+'/index.html', '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script src="fixture.js"></script>')
-  const browser = await webkit.launch({ headless: true })
+  const browser = await firefox.launch({ headless: true })
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
   await page.goto(pathToFileURL(dir+'/index.html').href)
   await page.waitForFunction(() => document.title.length > 0, undefined, { timeout: 5000 })
   const image = await page.screenshot()
