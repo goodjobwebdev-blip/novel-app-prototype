@@ -31,12 +31,13 @@ const { placeholderPreview } = await import(pathToFileURL(outfile))
 const { Compartment, EditorState } = await import('@codemirror/state')
 const { EditorView } = await import('@codemirror/view')
 const { history, undo, redo } = await import('@codemirror/commands')
+const { applyPlaceholderBatch, placeholderDispatch, placeholderHistory } = await import('../src/features/placeholders/placeholder-history.ts')
 
-function mount(t, doc) {
+function mount(t, doc, dispatchTransactions) {
   const opened = [], controls = new Compartment()
   const view = new EditorView({
-    doc, parent: document.querySelector('.markdown-editor'),
-    extensions: [history(), controls.of([]), placeholderPreview(item => opened.push(item))],
+    doc, dispatchTransactions, parent: document.querySelector('.markdown-editor'),
+    extensions: [history(), placeholderHistory, controls.of([]), placeholderPreview(item => opened.push(item))],
   })
   t.after(() => view.destroy())
   const widgets = () => view.contentDOM.querySelectorAll('.cm-manuscript-placeholder')
@@ -95,4 +96,48 @@ test('keyboard activation preserves prose and respects composition, read-only an
   widgets()[0].click()
   assert.equal(opened.length, 3)
   assert.equal(view.state.doc.toString(), 'Meet [[who]].')
+})
+
+test('book-wide history is an isolated entry and a rejected replay leaves both stacks intact', async t => {
+  const before = 'At [[inn]] and [[inn]].'
+  const after = 'At Fox and Fox.'
+  const batch = {
+    sceneId: 's', origin: 'ai',
+    plan: { bookId: 'b', description: 'inn', replacement: 'Fox', count: 3, changes: [
+      { sceneId: 's', before, after }, { sceneId: 'next', before: '[[inn]]', after: 'Fox' },
+    ] },
+  }
+  let conflict = true
+  const calls = [], errors = []
+  const dispatch = placeholderDispatch(async (edit, direction, current, applyActive) => {
+    assert.equal(current(), true)
+    assert.equal(edit.plan.count, 3)
+    calls.push(direction)
+    if (conflict) throw new Error('Other scene was edited')
+    await Promise.resolve()
+    assert.equal(applyActive(), true)
+  }, message => errors.push(message))
+  const { view } = mount(t, before, dispatch)
+  const settled = () => new Promise(resolve => setImmediate(resolve))
+  assert.equal(applyPlaceholderBatch(view, batch), true)
+  assert.equal(view.state.doc.toString(), after)
+  view.dispatch({ changes: { from: after.length, insert: ' End.' } })
+  assert.equal(undo(view), true)
+  assert.equal(view.state.doc.toString(), after)
+  assert.equal(calls.length, 0)
+  assert.equal(undo(view), true)
+  await settled()
+  assert.deepEqual(errors, ['Other scene was edited'])
+  assert.equal(view.state.doc.toString(), after)
+  conflict = false
+  assert.equal(undo(view), true)
+  assert.equal(undo(view), true)
+  await settled()
+  assert.equal(view.state.doc.toString(), before)
+  assert.equal(redo(view), true)
+  await settled()
+  assert.equal(view.state.doc.toString(), after)
+  assert.deepEqual(calls, ['undo', 'undo', 'redo'])
+  assert.equal(redo(view), true)
+  assert.equal(view.state.doc.toString(), after + ' End.')
 })

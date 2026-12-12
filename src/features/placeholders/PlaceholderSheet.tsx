@@ -56,6 +56,7 @@ export default function PlaceholderSheet({ capture, item, book, entities, entrie
     function resize() {
       node.style.height = (viewport?.height ?? window.innerHeight) + 'px'
       node.style.top = (viewport?.offsetTop ?? 0) + 'px'
+      node.querySelector<HTMLElement>('input:focus')?.scrollIntoView?.({ block: 'nearest' })
     }
     resize()
     viewport?.addEventListener('resize', resize)

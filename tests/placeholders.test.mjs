@@ -68,6 +68,10 @@ test('conversion retains selected whitespace and menu insertion leaves existing 
   assert.equal(createPlaceholder(editor, { ...at, document: '<!--secret-->', from: 6, to: 6 }, 'new'), false)
   assert.equal(createPlaceholder(editor, { ...at, document: '[[old]]', from: 3, to: 3 }, 'new'), false)
   assert.equal(edits.length, 2)
+  const marker = { ...at, document: '[[old]]', text: '[[old]]', from: 0, to: 7 }
+  assert.equal(createPlaceholder(editor, marker, '`code`'), false)
+  assert.equal(createPlaceholder(editor, marker, 'new name'), true)
+  assert.deepEqual(edits[2], [marker, '[[new name]]', false, 'writer'])
 })
 
 test('book discovery follows the outline, filters descriptions and plans only exact matches', () => {

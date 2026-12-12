@@ -15,7 +15,8 @@ export function capturePlaceholder(editor: Editor, item?: PlaceholderOccurrence)
 export function createPlaceholder(editor: Editor, snapshot: EditorSelectionSnapshot, description = snapshot.text) {
   const { document, from, to, text } = snapshot
   if (document.slice(from, to) !== text || rangeTouchesProtected(document, from, to)) return false
-  if (findPlaceholders(document).some(item => item.from < to && item.to > from)) return false
+  if (findPlaceholders(document).some(item => item.from < to && item.to > from
+    && (item.from !== from || item.to !== to))) return false
   const markup = placeholderMarkup(description)
   const leading = text.match(/^\s*/)?.[0] ?? ''
   const trailing = text.match(/\s*$/)?.[0] ?? ''
