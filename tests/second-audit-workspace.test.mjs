@@ -157,6 +157,14 @@ test('Workspace keeps the selected timeline and notes after non-throwing failure
   assert.ok(!document.querySelector('dialog'), 'A successful open clears the sheet for the next visit')
 })
 
+test('a timeline event for the active scene reopens its latest saved prose after a concurrent edit', async t => {
+  const { scene, remote } = await openThreadPlan(t)
+  await remote.update(scene.id, { content: 'A new ending from another tab.', updatedAt: Date.now() })
+  await click(button('Open scene ' + scene.title))
+  await settle(() => editor()?.value === 'A new ending from another tab.')
+  assert.ok(!document.querySelector('dialog'))
+})
+
 test('Workspace retains unsaved edits after conflicts and reopens fresh versions of threads and scene notes', async t => {
   const { book, scene, remote } = await openThreadPlan(t)
   t.mock.method(window, 'confirm', () => true)

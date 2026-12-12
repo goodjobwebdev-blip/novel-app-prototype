@@ -1143,11 +1143,10 @@ export default function Workspace() {
       && (!planScene || (screenRef.current === 'plan' && planScene.bookId === expectedBookId))
       && (!citation || (screenRef.current === 'chat' && activeChatIdRef.current === activeChatId))
     if (!await saveSidebarContext() || !isCurrent()) return false
+    // Even the active scene may have changed or disappeared while Plan was open.
     const sameDraft = !draftId || draftId === drafts.active(documentBaselineRef.current)?.id
-    if (!citation && sameDraft && !(placeholder && drafts.alternate) && documentId === activeDocumentIdRef.current && entityAvailableInWorkspace(activeDocument ?? undefined, currentBookRef.current ?? undefined)) {
-      // Preserve the current draft selection, but never trust a cached scene
-      // that could have been deleted in another tab while Plan was open.
-      if (planScene && (!matchesScene(await getEntity(documentId)) || !isCurrent())) return false
+    if (!planScene && !citation && sameDraft && !(placeholder && drafts.alternate)
+      && documentId === activeDocumentIdRef.current && entityAvailableInWorkspace(activeDocument ?? undefined, currentBookRef.current ?? undefined)) {
       if (placeholder) {
         const passage = placeholderPassage(storyRef.current, placeholder.item)
         if (!passage || placeholder.scene.content !== storyRef.current) {
@@ -1195,8 +1194,10 @@ export default function Workspace() {
       showToast('That document belongs to another book and cannot be opened here.')
       return false
     }
+    const reopeningScene = planScene && documentId === activeDocumentIdRef.current && planScene.createdAt === activeDocument?.createdAt
     const requested = draftId && editableDocument.type === 'scene'
-      ? sceneDrafts(editableDocument).find(item => item.id === draftId) : undefined
+      ? sceneDrafts(editableDocument).find(item => item.id === draftId)
+      : reopeningScene ? drafts.active(editableDocument) : undefined
     if (draftId && !requested) { showToast('This draft no longer exists.'); return false }
     const content = requested?.content ?? String(editableDocument.content ?? '')
     // User quotations always return to their scene, including edited passages.
@@ -1219,7 +1220,11 @@ export default function Workspace() {
         // Another tab can replace or delete the scene during the navigation preference write.
         const latest = await getEntity<StructuralEntity>(documentId)
         if (!isCurrent()) return false
-        if (planScene && !matchesScene(latest)) return false
+        if (planScene) {
+          if (!matchesScene(latest)) return false
+          const draft = drafts.active(latest)
+          if (requested && (!draft || draft.id !== requested.id || draft.content !== requested.content)) return false
+        }
         if (latest?.type !== 'scene' || latest.bookId !== expectedBookId || latest.hiddenInBook || latest.worldId !== editableDocument.worldId
           || latest.updatedAt !== editableDocument.updatedAt || latest.content !== editableDocument.content) {
           if (planScene) return false

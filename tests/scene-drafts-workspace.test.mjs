@@ -258,6 +258,23 @@ test('reopening the current alternate keeps regeneration attached to the same pa
   assert.equal((await p.getEntity(scene.id)).content, manuscript)
 })
 
+test('opening the active scene from a plot thread keeps its selected alternate draft', async t => {
+  const { scene } = await openStory(t, 'Hidden crossing')
+  await outline()
+  await draftsFromOutline(scene)
+  await createDraft('Northern route', 'blank', '')
+  await overwrite('The ferry takes the northern route.')
+  const thread = { id: 'route', name: 'Detour', description: '', status: 'Active', color: '#6677bb' }
+  await p.updateEntityAtomically(scene.bookId, book => ({ ...book, plotThreads: [thread] }))
+  await p.updateEntityAtomically(scene.id, row => ({ ...row, plotThreadLinks: [{ threadId: thread.id, note: 'Fog.' }] }))
+  await click('Open book plan')
+  await click(await waitFor(() => button('Threads'), 'Plan opens with the draft saved'))
+  await click('Open thread Detour')
+  await click('Open scene ' + scene.title)
+  await waitFor(() => draftReady('Northern route', 'The ferry takes the northern route.'), 'The timeline reopens the selected draft')
+  assert.equal((await p.getEntity(scene.id)).content, manuscript)
+})
+
 test('renaming a scene cannot adopt a deleted alternate as the main document', async t => {
   const { scene, stored } = await openStory(t, 'Safe harbor')
   await outline()
