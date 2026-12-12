@@ -170,7 +170,6 @@ function FocusModeFields({ value, onChange }: { value: FocusModeSettings; onChan
     </>}</p>
     <fieldset>
       <legend>Keep visible</legend>
-      <Checkbox label="Session word count" description="Net change since you opened the scene." checked={value.keepWordCount} onChange={event => update({ keepWordCount: event.target.checked })} />
       <Checkbox label="Save indicator" description="Save errors and sync conflicts always appear." checked={value.keepSaveIndicator} onChange={event => update({ keepSaveIndicator: event.target.checked })} />
       <Checkbox label="Generate button" checked={value.keepGenerate} onChange={event => update({ keepGenerate: event.target.checked })} />
     </fieldset>
@@ -306,6 +305,15 @@ export function UiSettingsPanel({ value, onChange, profile }: UiSettingsPanelPro
         <div className="ui-dialogue-preview" style={controlled ? { color: activeTheme.palette.text, background: activeTheme.palette.editor } : undefined} aria-label="Dialogue styling preview">She paused. “<span style={controlled && settings.highlightDialogue ? { color: activeTheme.palette.accent } : undefined} className={settings.highlightDialogue ? 'cm-dialogue' : undefined}>Tell me what happened.</span>” The room fell silent.</div>
         <div className="ui-editor-toggles" role="group" aria-label="Scene beat settings"><Checkbox label="Show scene beats" checked={settings.sceneBeats !== false} onChange={(event) => commit((current) => ({ ...current, sceneBeats: event.target.checked }))} /><Checkbox label="Save ARC as a beat" description="Affects content: stores generation instructions as scene beats, not just their appearance." checked={settings.saveArcAsBeat !== false} onChange={(event) => commit((current) => ({ ...current, saveArcAsBeat: event.target.checked }))} /></div><p>Save nonempty drawer instructions above their generated prose. Visibility is independent; hiding beats keeps them in the book. Write private comments directly as <code>{'<!-- Your comment -->'}</code>; comments stay out of AI context and read aloud.</p>
         <FocusModeFields value={settings.focusMode} onChange={focusMode => commit(current => ({ ...current, focusMode }))} />
+        <section className="ui-focus-settings">
+          <h3>Writing session</h3>
+          <Checkbox label="Session word count" description="Track net words across scenes in this book. Tap the count for details."
+            checked={settings.showSessionWordCount !== false} onChange={event => commit(current => ({ ...current, showSessionWordCount: event.target.checked }))} />
+          <Checkbox label="Keep visible in Focus mode" disabled={settings.showSessionWordCount === false}
+            checked={settings.focusMode.keepWordCount} onChange={event => commit(current => ({ ...current, focusMode: { ...current.focusMode, keepWordCount: event.target.checked } }))} />
+          <Checkbox label="Include AI-generated words" disabled={settings.showSessionWordCount === false}
+            checked={settings.includeAIWords === true} onChange={event => commit(current => ({ ...current, includeAIWords: event.target.checked }))} />
+        </section>
         {profile && <TextRevealFields value={profile.revealSpeed} onChange={profile.onRevealSpeedChange} error={profile.revealSpeedError} />}
       </section>
     </div>

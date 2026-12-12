@@ -49,6 +49,8 @@ export function readFocusMode(value: Partial<FocusModeSettings> = {}): FocusMode
 
 export type UiSettings = {
   focusMode: FocusModeSettings
+  showSessionWordCount?: boolean
+  includeAIWords?: boolean
   highlightDialogue?: boolean
   sceneBeats?: boolean
   saveArcAsBeat?: boolean
@@ -173,6 +175,8 @@ export const builtInThemes: BuiltInTheme[] = [
 
 export const defaultUiSettings: UiSettings = {
   focusMode: readFocusMode()!,
+  showSessionWordCount: true,
+  includeAIWords: false,
   highlightDialogue: false,
   sceneBeats: true,
   saveArcAsBeat: true,
@@ -257,6 +261,8 @@ export function loadUiSettings(): UiSettings {
       : defaultUiSettings.activeThemeId
     return {
       focusMode: readFocusMode(stored.focusMode) ?? defaultUiSettings.focusMode,
+      showSessionWordCount: stored.showSessionWordCount !== false,
+      includeAIWords: stored.includeAIWords === true,
       highlightDialogue: stored.highlightDialogue === true,
       sceneBeats: stored.sceneBeats !== false,
       saveArcAsBeat: stored.saveArcAsBeat ?? (stored.sceneBeats !== false),
@@ -289,6 +295,8 @@ export function setActiveUiSettings(settings: UiSettings) {
 export function saveUiSettings(settings: UiSettings) {
   const next: UiSettings = {
     focusMode: readFocusMode(settings.focusMode) ?? defaultUiSettings.focusMode,
+    showSessionWordCount: settings.showSessionWordCount !== false,
+    includeAIWords: settings.includeAIWords === true,
     highlightDialogue: settings.highlightDialogue === true,
     sceneBeats: settings.sceneBeats !== false,
     saveArcAsBeat: settings.saveArcAsBeat !== false,

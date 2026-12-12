@@ -1,0 +1,81 @@
+/* Let the save label use the space between the left controls and the counter. */
+.workspace-screen:not([data-focus-mode]) .floating-controls:has(> .session-counter) {
+  grid-template-columns: max-content minmax(0, 1fr) max-content var(--icon-button-size);
+}
+.workspace-screen:not([data-focus-mode]) .floating-controls:has(> .session-counter) > .save-state {
+  margin: 0;
+  min-width: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+  padding: 3px 4px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--canvas) 92%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+.session-counter { margin-right: 6px; pointer-events: auto; }
+.workspace-screen[data-focus-mode] .session-counter { position: absolute; left: 0; }
+.session-counter .focus-word-count {
+  display: block;
+  min-width: var(--icon-button-size);
+  height: var(--icon-button-size);
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--accent-bright);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  transition: none;
+  touch-action: manipulation;
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .session-counter .focus-word-count {
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+}
+
+dialog.session-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  color: var(--ink);
+  background: transparent;
+}
+.session-backdrop[open] { display: grid; place-items: end center; grid-template-rows: minmax(0, 1fr); }
+.session-backdrop::backdrop { background: rgb(0 0 0 / 48%); }
+.session-sheet {
+  width: min(100%, 440px);
+  max-height: 94%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--overlay-radius) var(--overlay-radius) 0 0;
+}
+.session-sheet header, .session-sheet footer, .session-sheet dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--control-gap);
+}
+.session-sheet h2 { font-size: 18px; margin: 0; }
+.session-sheet dl { margin: 8px 0; }
+.session-sheet dl > div { padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.session-sheet dt { color: var(--soft); }
+.session-sheet dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.session-sheet dl > div:first-child dd { font-size: 19px; color: var(--accent-bright); }
+.session-sheet p { color: var(--soft); font-size: 12px; line-height: 1.5; margin: 12px 0; }
+.session-sheet p[role="status"] { color: var(--ink); }
+.session-sheet footer { justify-content: flex-end; }
