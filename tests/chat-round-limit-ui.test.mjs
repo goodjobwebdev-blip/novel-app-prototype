@@ -1074,6 +1074,70 @@ test('malformed stored limits resolve to eight; explicit invalid saves are rejec
   }
 })
 
+test('another tab cannot trigger a duplicate send or regeneration, or consume a continuation', async t => {
+  const f = await fixture(1)
+  const key = 'arc:chat-generation:v1:' + JSON.stringify([f.book.id, f.chat.id])
+  const held = new Set([key])
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'locks')
+  t.after(() => {
+    if (previous) Object.defineProperty(navigator, 'locks', previous)
+    else delete navigator.locks
+  })
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    async request(name, options, run) {
+      if (typeof options === 'function') { run = options; options = {} }
+      if (held.has(name)) {
+        assert.equal(options.ifAvailable, true)
+        return run(null)
+      }
+      held.add(name)
+      try { return await run({ name }) }
+      finally { held.delete(name) }
+    },
+  } })
+  let preflights = 0
+  const toasts = []
+  const busy = () => toasts.filter(text => text.includes('another tab')).length
+  const history = () => chatService.listChatMessages(f.book.id, f.chat.id)
+  api.configure('reads')
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(React.cloneElement(view(f), {
+    onToast: text => toasts.push(text), onBeforeGeneration: async () => { preflights++; return true },
+  })))
+  await send()
+  await settle(() => busy() === 1 && Boolean(button('Send')))
+  assert.equal(preflights, 0)
+  assert.equal(api.calls.length, 0)
+  assert.equal(composer().value, 'Please help')
+  assert.equal((await history()).length, 0)
+
+  held.delete(key)
+  await click('Send')
+  await settle(() => Boolean(button('Continue')) && !button('Continue').disabled && !held.has(key))
+  assert.equal(api.calls.length, 1)
+  held.add(key)
+  await click('Regenerate answer')
+  await settle(() => busy() === 2)
+  await click('Edit message')
+  await settle(() => Boolean(button('Save & regenerate')))
+  await click('Save & regenerate')
+  await settle(() => busy() === 3)
+  assert.equal((await history()).length, 2)
+  await click('Cancel')
+  await click('Continue')
+  await settle(() => busy() === 4 && Boolean(button('Continue')) && !button('Continue').disabled)
+  assert.equal((await history()).at(-1).continuedAt, undefined)
+  assert.equal(preflights, 1)
+  assert.equal(api.calls.length, 1)
+
+  held.delete(key)
+  api.setMode('complete')
+  await click('Continue')
+  await settle(() => api.calls.length === 2 && Boolean(button('Send')) && !held.size)
+  assert.equal((await history()).at(-1).status, 'complete')
+})
+
 test('limits 1, 8 and 32 stop actual ChatView sends exactly at the configured model count', async () => {
   for (const limit of [1, 8, 32]) {
     const f = await fixture(limit)
