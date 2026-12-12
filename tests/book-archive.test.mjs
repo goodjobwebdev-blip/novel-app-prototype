@@ -82,6 +82,32 @@ test('an imported chat citation opens its copied scene and leaves foreign or mal
   assert.equal(JSON.parse(execution.result).results[0].sceneId, scene.id)
 })
 
+test('Book and World restores reject non-boolean inclusion and non-text relationship labels', async () => {
+  const { decodeWorldArchive } = await import('../src/data/world-archive.ts')
+  for (const type of ['book', 'world']) {
+    const owner = { id: 'owner', type, title: 'Owner', createdAt: 1, updatedAt: 1 }
+    const scope = type === 'world' ? { worldId: owner.id } : {}
+    const entries = ['a', 'b'].map(id => ({ ...scope, id, type: 'codexEntry', bookId: owner.id, parentId: owner.id,
+      title: id, category: 'Character', content: '', createdAt: 1, updatedAt: 1 }))
+    const decode = type === 'world' ? decodeWorldArchive : decodeBookArchive
+    const archive = patch => {
+      const edge = { id: 'link', sourceId: 'a', targetId: 'b', bookId: owner.id, relationLabel: 'Knows', includeWithSource: false, createdAt: 1, updatedAt: 1, ...patch }
+      const json = new TextEncoder().encode(JSON.stringify({
+        ...scope, format: 'arc-' + type, version: 1, entities: [owner, ...entries], dependencies: [edge],
+        snapshots: [], illustrations: [], galleryImages: [], imageJobs: [], bookReferences: [],
+      }))
+      const header = new Uint8Array(12)
+      header.set(new TextEncoder().encode('ARCBK001'))
+      new DataView(header.buffer).setUint32(8, json.length)
+      return new Blob([header, json])
+    }
+    assert.equal((await decode(archive({}))).dependencies[0].includeWithSource, false)
+    assert.equal((await decode(archive({ includeWithSource: true }))).dependencies[0].includeWithSource, true)
+    await assert.rejects(decode(archive({ includeWithSource: 'false' })), /invalid/)
+    await assert.rejects(decode(archive({ relationLabel: {} })), /invalid/)
+  }
+})
+
 test('World-to-Book snapshot remaps World article destinations from local and shared documents to snapshot IDs', async () => {
   const world = await w.createWorld('Archive links World')
   const { book } = await p.createBook(initialAiSettings, 'Snapshot links Book')

@@ -24,6 +24,14 @@ test('disabled, archived, deleted and excluded targets do not cascade or bridge 
   assert.deepEqual(result, [])
 })
 
+test('a malformed opt-in in previously restored data cannot include or bridge to another entry', () => {
+  const a = entry('a'), b = entry('b'), c = entry('c')
+  for (const value of ['false', 'true', 1, {}, null, undefined]) {
+    const invalid = { ...edge('1', 'a', 'b'), includeWithSource: value }
+    assert.deepEqual(cascadeAutomaticCodexDependencies([a], [a,b,c], [invalid, edge('2','b','c')]), [])
+  }
+})
+
 test('entries already directly matched remain direct rather than duplicated as dependencies', () => {
   const a = entry('a'), b = entry('b'), c = entry('c')
   const result = cascadeAutomaticCodexDependencies([a,b], [a,b,c], [edge('1','a','b'), edge('2','b','c')])

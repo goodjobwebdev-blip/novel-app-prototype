@@ -81,6 +81,24 @@ test('checkpoint editor saves an independent state without changing baseline or 
   await settle(() => alternate === false)
   assert.equal((await p.getEntity(f.entry.id)).checkpoints.length, 1)
 })
+test('as-of view hides future labels, scene titles and counts while retaining all authoring states', async t => {
+  const f = await fixture()
+  const later = await p.createStructuralEntity('scene', f.book.id, f.scene.parentId, 'SECRET scene')
+  const point = (scene, label) => ({ id: crypto.randomUUID(), anchorBookId: f.book.id, sceneId: scene.id, label, content: label + ' body', revision: 1 })
+  const points = [point(f.scene, 'Arrival'), point(later, 'SECRET label')]
+  await service.saveCodexCheckpoints(f.book.id, f.entry.id, [], points)
+  await mount(t, f)
+  const panel = () => document.querySelector('.codex-timeline').textContent
+  assert.match(panel(), /SECRET label/)
+  await chooseView('as-of')
+  assert.match(panel(), /Story checkpoints · 1/)
+  assert.match(panel(), /Arrival body/)
+  assert.doesNotMatch(panel(), /SECRET/)
+  await chooseView('baseline')
+  assert.match(panel(), /Story checkpoints · 2/)
+  assert.match(panel(), /SECRET label/)
+  assert.equal((await p.getEntity(f.entry.id)).checkpoints.length, 2)
+})
 test('World checkpoint edits save directly to canonical lore while copied checkpoint edits stay Book-local', async t => {
   const f = await fixture(), second = await p.createBook(ai.initialAiSettings, 'Second timeline Book'), world = await w.createWorld('Timeline UI World'), series = await p.createSeries('Timeline order')
   for (const [book, order] of [[f.book, '1'], [second.book, '2']]) {
@@ -173,3 +191,31 @@ test('character voice is optional, editable in a compact disclosure and independ
   await act(async () => root.render(h(CharacterVoiceProfile, { ...props, entry: { ...saved, typeId: 'lore-location' } })))
   assert.equal(document.querySelectorAll('.voice-profile').length, 0)
 })
+
+for (const change of ['edit', 'deletion']) {
+  test(`an open checkpoint draft survives a remote ${change} without overwriting it after refresh`, async t => {
+    const f = await fixture()
+    t.after(() => p.deleteEntityTree(f.book.id))
+    const point = { id: crypto.randomUUID(), label: 'Arrival', anchorBookId: f.book.id, sceneId: f.scene.id, content: 'At sea', revision: 1 }
+    const saved = await service.saveCodexCheckpoints(f.book.id, f.entry.id, [], [point])
+    await mount(t, f)
+    await chooseView(point.id)
+    await click('Edit checkpoint')
+    await input('Checkpoint body', 'My unsaved draft')
+    const remote = change === 'edit' ? [{ ...point, label: 'Harbor', content: 'Their new state' }] : []
+    await act(async () => { await service.saveCodexCheckpoints(f.book.id, f.entry.id, saved.checkpoints, remote) })
+    // Wait for the notification-driven read. Otherwise the transaction's
+    // existing stale-list check alone would be enough to pass this test.
+    const label = () => document.querySelector('.codex-timeline li strong')?.textContent
+    await settle(() => change === 'edit' ? label() === 'Harbor' : !label())
+    await click('Save checkpoint')
+    const error = () => document.querySelector('.codex-timeline [role="alert"]')
+    await settle(() => Boolean(error()) || !button('Save checkpoint'))
+    assert.match(error()?.textContent ?? '', /changed or was deleted/)
+    assert.equal(document.querySelector('textarea[aria-label="Checkpoint body"]').value, 'My unsaved draft')
+    assert.deepEqual((await p.getEntity(f.entry.id)).checkpoints.map(p => p.content), remote.map(p => p.content))
+    await click('Cancel checkpoint edit')
+    assert.equal(document.querySelector('select[aria-label="Codex timeline view"]').value, change === 'edit' ? point.id : 'baseline')
+    assert.ok(!error())
+  })
+}

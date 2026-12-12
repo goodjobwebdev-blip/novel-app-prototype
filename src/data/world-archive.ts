@@ -1,6 +1,6 @@
 import Dexie from 'dexie'
 import { guardChatReplacement } from './chat-replacement'
-import { database, type ArcEntity, type WorldEntity, type DocumentSnapshot, type CodexDependencyEdge, type Illustration } from './persistence'
+import { database, type ArcEntity, type BookEntity, type WorldEntity, type DocumentSnapshot, type CodexDependencyEdge, type Illustration } from './persistence'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
 import { documentBlocks } from '../features/editor/document-projection'
 import { assertImageFile, checkStorageHeadroom } from '../features/images/illustration-image'
@@ -8,6 +8,7 @@ import { deleteWorld, setBookWorld, entityAvailableInBook } from '../features/wo
 import { archiveContentHash } from '../features/sync/sync-hash'
 import { ensureLoreTypesWithDb } from '../features/codex/lore-types'
 import { validateArchiveChats } from './archive-chat.ts'
+import { independentEditorImage } from './archive-images.ts'
 import { BOOK_PROFILE_KINDS, importSettingsProfiles, sanitizeProfileSettings, sanitizeSettingsProfile, settingsProfilesForSelections, withProfileReferenceLock, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
 /** Same binary transport envelope as Book; a distinct canonical manifest contract. */
@@ -111,7 +112,11 @@ export function validateWorldArchive(data: WorldArchiveData): void {
     if (entity.type === 'summary') valid(byId.get(String(entity.sourceEntityId))?.type === 'codexEntry' && entity.parentId === entity.sourceEntityId)
   }
   for (const row of data.snapshots) valid(byId.has(row.entityId) && typeof row.content === 'string' && Number.isFinite(row.createdAt) && byId.get(row.entityId)?.type === row.entityType)
-  for (const row of data.dependencies) valid(row.bookId === data.worldId && row.sourceId !== row.targetId && byId.get(row.sourceId)?.type === 'codexEntry' && byId.get(row.targetId)?.type === 'codexEntry')
+  for (const row of data.dependencies) {
+    valid(row.bookId === data.worldId && row.sourceId !== row.targetId && byId.get(row.sourceId)?.type === 'codexEntry' && byId.get(row.targetId)?.type === 'codexEntry')
+    valid(row.includeWithSource === undefined || typeof row.includeWithSource === 'boolean')
+    valid(row.relationLabel === undefined || typeof row.relationLabel === 'string')
+  }
   const illustrated = new Set<string>()
   for (const row of data.illustrations) {
     valid(row.bookId === data.worldId && byId.get(row.entryId)?.type === 'codexEntry' && !illustrated.has(row.entryId) && byId.get(row.entryId)?.primaryImageId === row.id)
@@ -182,7 +187,7 @@ async function capture(db: any, worldId: string): Promise<WorldArchiveData | und
   const allGallery = await db.table('galleryImages').where('bookId').equals(worldId).toArray() as GalleryImage[]
   const references = new Set<string>()
   for (const row of [...entities, ...snapshots, ...entities.flatMap(entity => Array.isArray(entity.checkpoints) ? entity.checkpoints : [])]) for (const block of documentBlocks(row.content ?? '')) if (block.block.assetId) references.add(block.block.assetId)
-  const galleryImages = allGallery.filter(row => row.kept || references.has(row.id))
+  const galleryImages = allGallery.filter(row => row.kept || references.has(row.id)).map(independentEditorImage)
   const assetIds = new Set(galleryImages.map(row => row.id))
   const imageJobs = (await db.table('imageJobs').where('bookId').equals(worldId).toArray() as ImageJob[]).filter(row => row.status === 'completed' && row.decision === 'kept' && assetIds.has(row.assetId ?? ''))
   const members = (await db.table('entities').where('worldId').equals(worldId).toArray() as ArcEntity[]).filter(row => row.type === 'book').map(row => row.id)
@@ -248,7 +253,7 @@ async function apply(db: any, data: WorldArchiveData) {
   }) }
   // Detach against the OLD registry so inherited custom definitions survive.
   const wanted = new Set(data.bookReferences)
-  const members = (await db.table('entities').where('worldId').equals(worldId).toArray() as ArcEntity[]).filter(row => row.type === 'book')
+  const members = (await db.table('entities').where('worldId').equals(worldId).toArray() as ArcEntity[]).filter((row): row is BookEntity => row.type === 'book')
   for (const book of members) if (!wanted.has(book.id)) await setBookWorld(book.id, '')
   // Replace this owner's rows, never delete or import any Book manuscript.
   await db.table('snapshots').where('entityId').anyOf([...ids]).delete()
@@ -263,9 +268,10 @@ async function apply(db: any, data: WorldArchiveData) {
   // changing the archive hash despite no authored edit. Keep strict hash checks.
   await ensureLoreTypesWithDb(db, worldId)
   for (const [table, incoming] of rows) if (table !== 'entities' && incoming.length) await db.table(table).bulkAdd(incoming)
-  // Retained links must not keep edges to lore removed by the selected version.
+  // Prune deleted endpoints, but keep Book-owned relationships to World
+  // entries hidden in that Book. Visibility is reversible and checked on read.
   for (const member of members.filter(book => wanted.has(book.id))) {
-    const book = await db.table('entities').get(member.id)
+    const book = { ...member, hiddenWorldEntryIds: [] }
     const available = new Set((await db.table('entities').where('bookId').anyOf([member.id, worldId]).toArray() as ArcEntity[])
       .filter(row => row.type === 'codexEntry' && entityAvailableInBook(row, book)).map(row => row.id))
     await db.table('codexDependencies').where('bookId').equals(member.id)

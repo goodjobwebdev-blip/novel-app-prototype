@@ -19,6 +19,7 @@ import { buildLeonardoRequest } from '../features/images/leonardo-contracts'
 import type { ArcEntity, BookArchiveData, Illustration } from './persistence'
 import { assertImageFile } from '../features/images/illustration-image'
 import { validateArchiveChats } from './archive-chat.ts'
+import { independentEditorImage } from './archive-images.ts'
 import { BOOK_PROFILE_KINDS, sanitizeProfileSettings, sanitizeSettingsProfile, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
 const MAGIC = 'ARCBK001'
@@ -187,16 +188,6 @@ function archiveChatPassages(entities: ArcEntity[], sourceBookId: string, ids: M
 
 type StoredGalleryImage = Omit<GalleryImage, 'image' | 'thumbnail'> & { imageSize: number; imageType: string; thumbnailSize: number; thumbnailType: string }
 type StoredImage = Omit<Illustration, 'image' | 'thumbnail'> & { imageSize: number; imageType: string; thumbnailSize: number; thumbnailType: string }
-
-// Older EditorBlocks copied both Codex identifiers along with the pixels.
-// These rows are independent even if the original illustration was deleted.
-function independentEditorImage<T extends Pick<GalleryImage, 'id' | 'entryId' | 'illustrationId'>>(row: T): T {
-  if (!row.id.startsWith('editor-image-') || typeof row.entryId !== 'string' || typeof row.illustrationId !== 'string') return row
-  const copy = { ...row }
-  delete copy.entryId
-  delete copy.illustrationId
-  return copy
-}
 
 // Explicit connection schema plus credential aliases from historical adapters. Strip whole
 // connection objects, not just secrets: endpoint/account/fingerprint data is local-only too.
@@ -374,7 +365,11 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   const unique = (rows: any[]) => rows.every((row) => row && typeof row.id === 'string' && row.id.length > 0) && new Set(rows.map((row) => row.id)).size === rows.length
   valid(unique(manifest.snapshots) && unique(manifest.dependencies) && unique(manifest.illustrations))
   for (const snapshot of manifest.snapshots) valid(byId.has(snapshot.entityId) && typeof snapshot.content === 'string' && Number.isFinite(snapshot.createdAt))
-  for (const edge of manifest.dependencies) valid(edge.bookId === book.id && byId.get(edge.sourceId)?.type === 'codexEntry' && byId.get(edge.targetId)?.type === 'codexEntry' && edge.sourceId !== edge.targetId)
+  for (const edge of manifest.dependencies) {
+    valid(edge.bookId === book.id && byId.get(edge.sourceId)?.type === 'codexEntry' && byId.get(edge.targetId)?.type === 'codexEntry' && edge.sourceId !== edge.targetId)
+    valid(edge.includeWithSource === undefined || typeof edge.includeWithSource === 'boolean')
+    valid(edge.relationLabel === undefined || typeof edge.relationLabel === 'string')
+  }
   let offset = 12 + length
   const illustrations: Illustration[] = []
   const usedEntries = new Set<string>()

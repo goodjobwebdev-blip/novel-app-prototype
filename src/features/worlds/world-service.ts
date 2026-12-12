@@ -6,6 +6,7 @@ import { remapArticleLinks } from '../codex/codex-article-links.ts'
 import { isEventNotes } from '../character-timeline/event-note-data.ts'
 import type { GalleryImage } from '../images/image-generation-types'
 import type Dexie from 'dexie'
+import { independentEditorImage } from '../../data/archive-images.ts'
 
 export type { WorldEntity } from '../../data/persistence.ts'
 export { getWorld } from '../../data/persistence.ts'
@@ -285,7 +286,7 @@ async function transferEntry(db: Dexie, source: CodexEntryEntity, ownerId: strin
     if (!asset || (asset.bookId && asset.bookId !== source.bookId)) throw new Error(`The media in “${source.title}” is missing or belongs to another owner.`)
     if (move && asset.bookId === ownerId) { ids.set(assetId, assetId); continue }
     const newId = id('world-media'); ids.set(assetId, newId)
-    await db.table('galleryImages').add({ ...asset, id: newId, bookId: ownerId, kept: true, sourceIds: [] })
+    await db.table('galleryImages').add({ ...independentEditorImage(asset), id: newId, bookId: ownerId, kept: true, sourceIds: [] })
   }
   const type = await transferType(db, source, ownerId)
   const { worldId: _world, codexScope: _scope, seriesSourceId: _source, seriesSourceSeriesId: _series, seriesSnapshotSignature: _signature, hiddenInBook: _hidden, ...local } = source

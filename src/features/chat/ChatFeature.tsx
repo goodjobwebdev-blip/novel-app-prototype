@@ -1961,12 +1961,18 @@ function ChatPredefinedMessages({ messages, previewValues, onChange }: { message
   </section>
 }
 
+// Generated, imported and streaming messages must not load a remote image
+// automatically. Sent attachments and gallery previews have their own UI.
+function ChatImageDescription({ alt }: { alt?: string }) {
+  return <span>{alt?.trim() || 'Image'}</span>
+}
+
 export function MarkdownMessage({ content, mentions, onMention, onArticleLink, passages, onOpenPassage }: { content: string; mentions?: ChatMention[]; onMention?: (mention: ChatMention) => void; onArticleLink?: (articleId: string) => void; passages?: Map<string, PassageCitation>; onOpenPassage?: (citation: PassageCitation) => void }) {
   const selected = useMemo(() => validMentions(content, mentions), [content, mentions])
   const query = useContext(FindQuery)
   const plugins = useMemo(() => query ? [highlightMatches(query)] : [], [query])
   // Keep the saved message DOM (including link highlights) stable while other turns stream.
-  return useMemo(() => <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} urlTransform={url => (selected.length && url.startsWith('arc-mention:')) || url.startsWith('arc-passage:') || articleLinkTarget(url) ? url : defaultUrlTransform(url)} components={{ table: MarkdownTable, a: ({ href, children }) => {
+  return useMemo(() => <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} urlTransform={url => (selected.length && url.startsWith('arc-mention:')) || url.startsWith('arc-passage:') || articleLinkTarget(url) ? url : defaultUrlTransform(url)} components={{ table: MarkdownTable, img: ChatImageDescription, a: ({ href, children }) => {
     if (href?.startsWith('arc-mention:')) {
       const mention = selected[Number(href.slice('arc-mention:'.length))]
       return mention && onMention ? <button type="button" className="chat-mention-link" onClick={() => onMention(mention)}>{children}</button> : <span>{children}</span>

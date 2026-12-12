@@ -368,6 +368,7 @@ export default function Workspace() {
   const [lastGeneratedPassage, setLastGeneratedPassage] = useState('')
   const [sttState, setSttState] = useState<SttState>(() => getSttState())
   const startingDictation = useRef(false)
+  const dictationOwner = useRef(0)
   const [editorHistory, setEditorHistory] = useState({ canUndo: false, canRedo: false })
   const [autotitle, setAutotitle] = useState<AutotitleUiState | null>(null)
   const [reference, setReference] = useState<ReferencePreview | null>(null)
@@ -891,7 +892,7 @@ export default function Workspace() {
         persisted = await documentSaveQueueRef.current.run(documentId, async () => {
           if (articleIssueRef.current?.documentId === documentId) throw Object.assign(new Error('Resolve the article save conflict before retrying.'), { code: articleIssueRef.current.kind === 'access' ? 'ARTICLE_ACCESS_LOST' : 'DOCUMENT_CONFLICT' })
           const current = await getEntity<EditableEntity>(documentId)
-          if (!current) throw Object.assign(new Error(`Cannot save missing document ${documentId}`), documentBaselineRef.current?.type === 'codexEntry' ? { code: 'ARTICLE_ACCESS_LOST' } : {})
+          if (!current) throw Object.assign(new Error(`Cannot save missing document ${documentId}`), { code: 'ARTICLE_ACCESS_LOST' })
           if (!ownsEditor()) return undefined
           const baseline = documentBaselineRef.current
           if (!baseline || baseline.id !== documentId || baseline.type !== current.type || baseline.bookId !== current.bookId ||
@@ -2021,9 +2022,9 @@ export default function Workspace() {
   }
 
   async function addCodexDependency(sourceId: string, targetId: string) {
-    if (!currentBook || sourceId !== activeDocumentIdRef.current) return
+    if (!currentBook || sourceId !== activeDocumentIdRef.current || activeDocument?.type !== 'codexEntry' || activeDocument.id !== sourceId) return
     try {
-      const edge = await createCodexDependency(currentBook.id, sourceId, targetId)
+      const edge = await createCodexDependency(currentBook.id, sourceId, targetId, '', { expectedSourceOwnerId: activeDocument.bookId })
       setCodexDependencies((items) => [...items, edge].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)))
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not add the dependency.')
@@ -2031,8 +2032,10 @@ export default function Workspace() {
   }
 
   async function changeCodexDependency(edgeId: string, patch: { relationLabel?: string; includeWithSource?: boolean }) {
+    const expected = codexDependencies.find(edge => edge.id === edgeId)
+    if (!currentBook || !expected || expected.sourceId !== activeDocumentIdRef.current) return
     try {
-      const updated = await updateCodexDependency(edgeId, patch)
+      const updated = await updateCodexDependency(edgeId, patch, { workspaceId: currentBook.id, expected, from: 'article' })
       setCodexDependencies((items) => items.map((edge) => edge.id === updated.id ? updated : edge))
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not update the dependency.')
@@ -2040,28 +2043,43 @@ export default function Workspace() {
   }
 
   async function deleteCodexDependency(edgeId: string) {
+    const expected = codexDependencies.find(edge => edge.id === edgeId)
+    if (!currentBook || !expected || expected.sourceId !== activeDocumentIdRef.current) return
     try {
-      await removeCodexDependency(edgeId)
+      await removeCodexDependency(edgeId, { workspaceId: currentBook.id, expected, from: 'article' })
       setCodexDependencies((items) => items.filter((edge) => edge.id !== edgeId))
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not remove the dependency.')
     }
   }
 
+  function applyArchiveChange(updated: CodexEntryEntity, revision: number) {
+    if (activeDocumentIdRef.current !== updated.id || currentBookIdRef.current !== currentBook?.id) return
+    setActiveDocument(updated)
+    // An archive operation can outlast the dashboard. The writer may have
+    // resumed editing before IndexedDB finished updating the article status.
+    if (articleIssueRef.current?.documentId === updated.id ||
+        (editorContentRevisionRef.current !== revision && storyRef.current !== updated.content)) {
+      changedSinceSnapshotRef.current = true
+      reportArticleIssue(updated.id, 'conflict')
+      return
+    }
+    documentBaselineRef.current = updated
+    storyRef.current = updated.content
+    setStoryMarkdown(updated.content)
+    changedSinceSnapshotRef.current = false
+    setEditorRevision(value => value + 1)
+  }
+
   async function archiveCodex(entity: CodexEntryEntity) {
     if (!currentBook || isCodexEntryArchived(entity)) return
     if (entity.worldId && !window.confirm(`Archive “${entity.title}” in World and every linked Book? It will be excluded from AI context until restored.`)) return
     try {
+      if (activeDocumentIdRef.current === entity.id && (generationAbortRef.current || generationPreflightRef.current)) throw new Error('Stop generation before archiving the entry.')
       if (activeDocumentIdRef.current === entity.id && changedSinceSnapshotRef.current && !await flushDocument('navigation', true)) throw new Error('Save the entry before archiving it.')
+      const revision = editorContentRevisionRef.current
       const updated = await archiveCodexEntry(entity.id)
-      if (activeDocumentIdRef.current === entity.id) {
-        documentBaselineRef.current = updated
-        setActiveDocument(updated)
-        storyRef.current = updated.content
-        setStoryMarkdown(updated.content)
-        changedSinceSnapshotRef.current = false
-        setEditorRevision((revision) => revision + 1)
-      }
+      applyArchiveChange(updated, revision)
       await reloadBookContent(currentBook.id)
       showToast(`Archived “${entity.title}”.`)
     } catch (error) {
@@ -2072,15 +2090,10 @@ export default function Workspace() {
   async function restoreCodex(entity: CodexEntryEntity) {
     if (!currentBook || !isCodexEntryArchived(entity)) return
     try {
+      if (articleIssueRef.current?.documentId === entity.id) throw new Error('Resolve the article save issue before restoring the entry.')
+      const revision = editorContentRevisionRef.current
       const updated = await restoreCodexEntry(entity.id)
-      if (activeDocumentIdRef.current === entity.id) {
-        documentBaselineRef.current = updated
-        setActiveDocument(updated)
-        storyRef.current = updated.content
-        setStoryMarkdown(updated.content)
-        changedSinceSnapshotRef.current = false
-        setEditorRevision((revision) => revision + 1)
-      }
+      applyArchiveChange(updated, revision)
       await reloadBookContent(currentBook.id)
       showToast(`Restored “${entity.title}”.`)
     } catch (error) {
@@ -2976,6 +2989,7 @@ export default function Workspace() {
     const documentId = activeDocumentIdRef.current
     const editor = editorRef.current
     if (speechBusy || startingDictation.current || !currentBook || !documentId || !editor || activeDocument?.type === 'summary' || activeCodexArchived) return
+    const owner = dictationOwner.current
     const sessionId = editor.beginDictation()
     if (!sessionId) { showToast('The editor is busy and cannot start dictation right now.'); return }
     startingDictation.current = true
@@ -2984,7 +2998,8 @@ export default function Workspace() {
       await startSttSession(speech, {
         kind: 'editor',
         label: 'Dictate to editor',
-        isValid: () => activeDocumentIdRef.current === documentId && Boolean(editorRef.current),
+        isValid: () => dictationOwner.current === owner && currentBookIdRef.current === currentBook.id &&
+          activeDocumentIdRef.current === documentId && editorRef.current === editor,
         onProvisional: (transcript) => { if (!editorRef.current?.updateDictation(sessionId, transcript)) throw new Error('The original editor dictation target is no longer available.') },
         onFinal: (transcript) => { if (!editorRef.current?.finishDictation(sessionId, transcript)) throw new Error('The original editor dictation target is no longer available.') },
         onCancel: () => { editorRef.current?.cancelDictation(sessionId) },
@@ -3006,7 +3021,9 @@ export default function Workspace() {
     const setPrompt = isLore ? setLorePrompt : setArcPrompt
     const start = target?.selectionStart ?? input?.selectionStart ?? base.length
     const end = target?.selectionEnd ?? input?.selectionEnd ?? start
-    const targetIsValid = () => activeDocumentIdRef.current === documentId && (target ? target.isValid() : Boolean(promptRef.current))
+    const owner = dictationOwner.current
+    const targetIsValid = () => dictationOwner.current === owner && activeDocumentIdRef.current === documentId &&
+      (target ? target.isValid() : Boolean(input && promptRef.current === input))
     const setTargetValue = (nextValue: string) => {
       if (!targetIsValid()) return false
       if (target) return target.setValue(nextValue)
@@ -3020,7 +3037,8 @@ export default function Workspace() {
     startingDictation.current = true
     try {
       const speech = await currentSpeechSettings()
-      if (!targetIsValid()) return false
+      // A settings read can finish after the writer has edited the prompt.
+      if (!targetIsValid() || input?.value !== base) return false
       await startSttSession(speech, {
         kind: 'instruction',
         presentation: target ? 'expanded' : undefined,
@@ -3039,7 +3057,6 @@ export default function Workspace() {
       })
       return true
     } catch (error) {
-      setTargetValue(base)
       const message = error instanceof Error ? error.message : 'Could not start instruction dictation.'
       if (target) target.reportError(message)
       else showToast(message)
@@ -3087,6 +3104,13 @@ export default function Workspace() {
         : isWorldWorkspace ? `World / ${currentBook?.title ?? ''}` : ['Outline', activeAct?.title, activeChapter?.title, activeDocument?.title].filter(Boolean).join(' / ')
   const activeCodexArchived = activeDocument?.type === 'codexEntry' && isCodexEntryArchived(activeDocument)
   const activeSummarySourceArchived = Boolean(summaryCodexSource && isCodexEntryArchived(summaryCodexSource))
+  // A refresh can replace the editor without changing the scene ID. End the
+  // original recording immediately, including while permission is pending.
+  useLayoutEffect(() => () => {
+    const target = getSttState().target
+    if (target === 'editor' || target === 'instruction') cancelSttSession()
+    dictationOwner.current++
+  }, [screen, uiKitOpen, currentBook?.id, activeDocument?.id, editorRevision, drafts.editorKey, activeCodexArchived, articleIssue?.kind])
   const isReferenceDocument = activeDocument?.type === 'note' || activeDocument?.type === 'codexEntry'
   const pageLabel = activeDocument?.type === 'summary' ? 'Σ' : null
   const openSummaryState = summarySource ? summaryStates[summarySource.id] ?? 'missing' : 'missing'

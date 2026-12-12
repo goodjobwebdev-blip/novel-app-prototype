@@ -3,6 +3,21 @@ import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { IconButton } from '../../shared/ui/Button'
 
+// A workspace switch can unmount the fullscreen view before its open sheet.
+// Only the last dialog releases the original document's scroll lock.
+const locks = new WeakMap<HTMLElement, { count: number; overflow: string }>()
+function lockScroll(root: HTMLElement) {
+  const lock = locks.get(root) ?? { count: 0, overflow: root.style.overflow }
+  locks.set(root, lock)
+  lock.count++
+  root.style.overflow = 'hidden'
+  return () => {
+    if (--lock.count) return
+    root.style.overflow = lock.overflow
+    locks.delete(root)
+  }
+}
+
 /** Native modal focus handling, with a viewport that follows the phone keyboard. */
 export default function IllustrationModal({ title, onClose, children, headerActions, footer, fullScreen = false }: {
   title: string; onClose: () => void; children: ReactNode; headerActions?: ReactNode; footer?: ReactNode; fullScreen?: boolean
@@ -11,8 +26,6 @@ export default function IllustrationModal({ title, onClose, children, headerActi
   useEffect(() => {
     const element = dialog.current!
     const previous = document.activeElement as HTMLElement | null
-    const overflow = document.documentElement.style.overflow
-    document.documentElement.style.overflow = 'hidden'
     const viewport = window.visualViewport
     const resize = () => {
       element.style.setProperty('--image-viewport-height', `${viewport?.height ?? window.innerHeight}px`)
@@ -20,6 +33,7 @@ export default function IllustrationModal({ title, onClose, children, headerActi
     }
     resize()
     element.showModal()
+    const releaseScroll = lockScroll(element.ownerDocument.documentElement)
     element.querySelector<HTMLButtonElement>('header button')?.focus({ preventScroll: true })
     viewport?.addEventListener('resize', resize)
     viewport?.addEventListener('scroll', resize)
@@ -28,7 +42,7 @@ export default function IllustrationModal({ title, onClose, children, headerActi
       viewport?.removeEventListener('resize', resize)
       viewport?.removeEventListener('scroll', resize)
       window.removeEventListener('resize', resize)
-      document.documentElement.style.overflow = overflow
+      releaseScroll()
       element.close()
       if (previous?.isConnected) previous.focus({ preventScroll: true })
     }

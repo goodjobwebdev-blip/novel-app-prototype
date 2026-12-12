@@ -1,11 +1,11 @@
-import { orderedBookOutline, sceneDisplayTitle } from '../../data/outline-order'
+import { sceneDisplayTitle } from '../../data/outline-order'
 import {
-  database, getEntity, listBooks, type ArcEntity, type BookContextSettingsEntity,
+  database, getEntity, listBooks, type ArcEntity,
   type BookEntity, type CodexEntryEntity, type StructuralEntity,
 } from '../../data/persistence'
 import { buildBookPlan, type PlanCharacter } from '../book-plan/book-plan'
 import { isPlannerCharacter } from '../book-plan/plan-character'
-import { checkpointBookAvailable, codexProfileText, orderedSeriesBooks } from '../codex/codex-timeline'
+import { checkpointBookAvailable, codexProfileText, orderedSeriesBooks, visibleTimelineOutline } from '../codex/codex-timeline'
 import { proseText } from '../editor/document-projection'
 import { entityAvailableInBook } from '../worlds/world-service'
 import { readEventNote } from './event-note-data'
@@ -48,23 +48,6 @@ export type CharacterTimelineData = {
   warning?: string
 }
 
-// Clip the outline before matching, counting gaps or exposing any event data.
-// A second tab may have moved the saved position while this editor stayed open.
-function visibleOutline(bookId: string, rows: ArcEntity[], request?: TimelineRequest) {
-  const settings = rows.find((row): row is BookContextSettingsEntity =>
-    row.type === 'settings' && row.settingsType === 'context-book')?.value
-  const protectedBook = settings?.profiles?.codex?.loreAtCurrentScene === true
-  const limited = protectedBook || Boolean(request?.asOf)
-  const current = request?.currentSceneId || settings?.lastOpenedSceneId
-  const outline = orderedBookOutline(bookId, rows)
-  const index = (id?: string) => outline.findIndex(row => row.type === 'scene' && row.id === id)
-  const active = index(current)
-  if (!limited) return { outline, active, limited, missing: false }
-  const boundary = protectedBook && settings.lastOpenedSceneId
-    ? Math.min(active, index(settings.lastOpenedSceneId)) : active
-  return { outline: outline.slice(0, boundary + 1), active, limited, missing: boundary < 0 }
-}
-
 export async function readCharacterTimeline(request: TimelineRequest): Promise<CharacterTimelineData> {
   const db = await database()
   const entities = db.table('entities')
@@ -82,7 +65,7 @@ export async function readCharacterTimeline(request: TimelineRequest): Promise<C
       .filter((row: ArcEntity) => !row.worldId && (['act', 'chapter', 'scene', 'codexEntry'].includes(row.type)
         || (row.type === 'settings' && row.settingsType === 'context-book'))).toArray()
     const ownRows = await readRows(bookId)
-    const position = visibleOutline(bookId, ownRows, request)
+    const position = visibleTimelineOutline(bookId, ownRows, request)
     result.limited = position.limited
     if (position.missing) {
       result.warning = 'Open a scene to set the current story position.'
@@ -112,7 +95,7 @@ export async function readCharacterTimeline(request: TimelineRequest): Promise<C
     for (const book of books) {
       const local = book.id === bookId
       const rows = local ? ownRows : await readRows(book.id)
-      const visible = local ? position : visibleOutline(book.id, rows)
+      const visible = local ? position : visibleTimelineOutline(book.id, rows)
       if (visible.missing) continue
       const entries = rows.filter((row): row is CodexEntryEntity => row.type === 'codexEntry')
         .concat(shared.filter(row => entityAvailableInBook(row, book)))

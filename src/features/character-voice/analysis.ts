@@ -53,10 +53,10 @@ export async function analyzeVoice(
   if (!['nanogpt', 'litellm', 'fake'].includes(provider) || !model || (provider !== 'fake' && !apiKey.trim())) {
     throw new Error('Configure a text provider and Main model in Book AI settings.')
   }
-  const context = await voiceContext(capture, targets)
+  const { context, assertCurrent } = await voiceContext(capture, targets)
   signal.throwIfAborted()
   const limit = settings.mainModelContextLength ??
-    await fetchTextProviderModelContextLength({ provider, apiKey, baseUrl, model }).catch(() => undefined)
+    await fetchTextProviderModelContextLength({ provider, apiKey, baseUrl, model }, signal).catch(() => undefined)
   signal.throwIfAborted()
 
   // Shrink the batch before trimming optional references. Never truncate a target.
@@ -82,6 +82,8 @@ export async function analyzeVoice(
   const results: VoiceResult[] = []
   while (results.length < targets.length) {
     signal.throwIfAborted()
+    await assertCurrent()
+    signal.throwIfAborted()
     const offset = results.length
     const { size, prompt, maxTokens } = prepare(offset)
     let output = ''
@@ -95,6 +97,8 @@ export async function analyzeVoice(
     signal.throwIfAborted()
     if (completion.toolCalls.length || (completion.finishReason && completion.finishReason !== 'stop')) throw invalidResponse()
     const batch = parseVoiceResults(output, targets.slice(offset, offset + size))
+    await assertCurrent()
+    signal.throwIfAborted()
     results.push(...batch)
     onBatchDone?.(offset, batch)
   }

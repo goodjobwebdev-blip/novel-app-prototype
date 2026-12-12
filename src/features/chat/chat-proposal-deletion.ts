@@ -6,7 +6,7 @@ export function hasOutlineWork(row: ArcEntity) {
   // Draft metadata can contain named alternatives even when the main text
   // is blank. Do not rely on tolerant display readers for destructive checks.
   return Boolean(row.content?.trim() || row.sceneDrafts !== undefined || row.planDescription
-    || [row.planCharacterIds, row.planDismissedCharacterIds, row.plotThreadLinks]
+    || [row.planCharacterIds, row.planDismissedCharacterIds, row.plotThreadLinks, row.characterEventNotes]
       .some(value => value !== undefined && (!Array.isArray(value) || value.length > 0)))
 }
 
@@ -45,7 +45,7 @@ export async function deleteApprovedTree(
           throw new Error('The item contains unexpected references. Nothing was deleted.')
         }
         if (outline && hasOutlineWork(row)) {
-          throw new Error('This outline item contains drafts, plans or summaries. Review it in Outline before deleting.')
+          throw new Error('This outline item contains drafts, plans, event notes or summaries. Review it in Outline before deleting.')
         }
       }
       if (outline && await hasSavedOutlineHistory(ids)) {

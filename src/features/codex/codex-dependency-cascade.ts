@@ -20,7 +20,8 @@ export function cascadeAutomaticCodexDependencies(
     .filter((entry) => entry.id !== excludeEntryId)
     .map((entry) => [entry.id, entry]))
   const outgoing = new Map<string, CodexDependencyEdge[]>()
-  for (const edge of edges.filter((candidate) => candidate.includeWithSource).sort(edgeOrder)) {
+  // Previously imported values may be malformed. Only a boolean opt-in can extend AI context.
+  for (const edge of edges.filter((candidate) => candidate.includeWithSource === true).sort(edgeOrder)) {
     const list = outgoing.get(edge.sourceId) ?? []
     list.push(edge)
     outgoing.set(edge.sourceId, list)

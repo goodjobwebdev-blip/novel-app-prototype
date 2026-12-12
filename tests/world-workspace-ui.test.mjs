@@ -1022,3 +1022,43 @@ test('the Outline moves an edited scene before another scene and reveals its des
   assert.equal(editor().value, 'Edited before moving')
   assert.match(document.querySelector('.document-path').textContent, /Second act \/ The return/)
 })
+
+test('archiving a shared article preserves edits made while the archive transaction waits', async t => {
+  const f = await fixture()
+  const article = await addEntry(f.world.id, 'The coast', [], 'Original coastline.')
+  await mount(t)
+  await openBook(f.book)
+  await openEntry(article)
+
+  const original = db.transaction
+  const gate = Promise.withResolvers()
+  let held = false
+  t.mock.method(db, 'transaction', function (...args) {
+    if (!held && args[0] === 'rw' && String(args.at(-1)).includes('Cannot archive missing Codex entry')) {
+      held = true
+      return gate.promise.then(() => original.apply(this, args))
+    }
+    return original.apply(this, args)
+  })
+  const draft = 'A **new island** appears.'
+  try {
+    await entryActions(article, 'Archive in World')
+    await settle(() => held, 'The archive write has not acquired its lock yet')
+    await click(labeledButton('Close book workspace'))
+    await setTextarea(editor(), draft)
+  } finally { await act(async () => gate.resolve()) }
+  await settle(() => document.querySelector('[aria-label="Article save conflict"]') && editor()?.readOnly)
+  assert.equal(editor().value, draft)
+  await lifecycleSave()
+  await storageBarrier()
+  const archived = await p.getEntity(article.id)
+  assert.ok(p.isCodexEntryArchived(archived))
+  assert.equal(archived.content, article.content)
+  await recoverDraft(document, draft)
+  await click(button('Reload latest article'))
+  await settle(() => editor()?.value === article.content && editor()?.readOnly)
+  assert.equal(document.querySelector('[aria-label="Unsaved article draft"]')?.value, draft)
+  await click(button('Restore'))
+  await settle(() => editor() && !editor().readOnly)
+  assert.equal(editor().value, article.content)
+})
