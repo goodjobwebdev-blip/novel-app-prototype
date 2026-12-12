@@ -1584,10 +1584,11 @@ export async function placeStructuralEntity(id: string, targetParentId: string, 
 async function collectEntityTreeIdsWithDb(db: any, id: string): Promise<{ root?: ArcEntity; ids: string[]; chatIds: string[] }> {
   const chatIds: string[] = []
   const removedIds = new Set<string>()
+  const seen = new Set<string>()
   async function collect(entityId: string) {
-    if (removedIds.has(entityId)) return
+    seen.add(entityId)
     const children: ArcEntity[] = await db.table('entities').where('parentId').equals(entityId).toArray()
-    for (const child of children) await collect(child.id)
+    for (const child of children) if (!seen.has(child.id)) await collect(child.id)
     removedIds.add(entityId)
   }
   const root = await db.table('entities').get(id) as ArcEntity | undefined
@@ -1596,7 +1597,10 @@ async function collectEntityTreeIdsWithDb(db: any, id: string): Promise<{ root?:
     const bookEntities: ArcEntity[] = await db.table('entities').where('bookId').equals(id).toArray()
     for (const entity of bookEntities) {
       if (entity.type === 'chat') chatIds.push(entity.id)
-      await collect(entity.id)
+      // Most rows were reached through parentId already. Awaiting a resolved
+      // native promise per visited row can lose Dexie's transaction context
+      // before cleanup starts. Only await work that issues an IndexedDB read.
+      if (!seen.has(entity.id)) await collect(entity.id)
     }
   }
   return { root, ids: [...removedIds], chatIds }

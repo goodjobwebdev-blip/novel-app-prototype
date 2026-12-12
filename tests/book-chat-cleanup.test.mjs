@@ -5,7 +5,7 @@ import test from 'node:test'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { book, db, p } = await persistenceTestEnvironment()
-const { createChat } = await import('../src/features/chat/chat-service.ts')
+const { createChat, prepareChatMessage } = await import('../src/features/chat/chat-service.ts')
 const { draftKey, writeDraft, readDraft, setDraftPassage } = await import('../src/features/chat/chat-drafts.ts')
 const { createChatGenerationOwner, registerChatGeneration } = await import('../src/features/chat/chat-generation-owner.ts')
 const activity = await import('../src/features/chat/chat-activity.ts')
@@ -56,15 +56,34 @@ test('book deletion clears private drafts and replies only for the committed own
   const checkSecondChat = await seed(first.id)
   const checkOther = await seed(other.id)
   const table = db.table('entities')
-  const fail = id => { if (id === first.id) throw new Error('Abort deletion') }
+  // Exercise the second traversal of an already visited Book history. The
+  // attachment delete precedes the failing entity write and must roll back.
+  const history = await createChat(first.id)
+  const turns = Array.from({ length: 128 }, (_, order) => ({
+    ...prepareChatMessage(history, 'user', 'Local turn'), order,
+  }))
+  await db.transaction('rw', table, () => table.bulkAdd(turns))
+  const key = 'chat-attachments:' + turns[0].id
+  await db.table('meta').add({ key, value: 'original' })
+  let reachedDelete = false
+  const fail = id => {
+    if (id !== first.id) return
+    reachedDelete = true
+    throw new Error('Abort deletion')
+  }
   table.hook('deleting', fail)
   try {
     await assert.rejects(p.deleteEntityTree(first.id))
   } finally { table.hook('deleting').unsubscribe(fail) }
+  assert.ok(reachedDelete, 'the transaction stayed live up to the injected failure')
+  assert.equal((await db.table('meta').get(key))?.value, 'original')
+  assert.equal(await table.where('parentId').equals(history.id).count(), turns.length)
   assert.ok(await p.getEntity(first.id))
   checkFirst(true)
   checkSecondChat(true)
   await p.deleteEntityTree(first.id)
+  assert.equal(await db.table('meta').get(key), undefined)
+  assert.equal(await table.where('parentId').equals(history.id).count(), 0)
   checkFirst(false)
   checkSecondChat(false)
   checkOther(true)
