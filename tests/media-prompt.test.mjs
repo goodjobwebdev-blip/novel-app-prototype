@@ -74,3 +74,22 @@ test('durable workspace drafts round-trip original, enhanced, guidance, selectio
   assert.equal(restored.draft.promptSelection, 'enhanced')
   assert.equal(await restored.draft.sources[0].data.text(), 'SOURCE-SECRET')
 })
+
+test('enhancement sends Support thinking effort alongside the Support model', async t => {
+  const settings = {
+    ...initialAiSettings, provider: 'litellm', apiKey: 'fixture-only', baseUrl: 'https://provider.invalid/v1',
+    mainModel: 'writer', mainThinkingEffort: 'high', supportModel: 'helper', supportThinkingEffort: 'low', supportModelContextLength: 32000,
+  }
+  const abort = new AbortController()
+  t.after(() => abort.abort())
+  let body
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    body = JSON.parse(init.body)
+    const response = new Response('data: {"choices":[{"delta":{"content":"Moonlit arch"}}]}\n\ndata: [DONE]\n\n')
+    t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+    return response
+  })
+  assert.equal(await enhanceMediaPrompt(draft, 'Still', undefined, abort.signal, undefined, settings), 'Moonlit arch')
+  assert.equal(body.model, 'helper')
+  assert.equal(body.reasoning_effort, 'low')
+})

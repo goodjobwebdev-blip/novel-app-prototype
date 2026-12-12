@@ -2561,11 +2561,13 @@ export default function Workspace() {
           currentDocumentId: activeDocument.id,
           profile,
         })
-        const modelContextLength = (isCodex ? settings.codexModelContextLength || settings.mainModelContextLength : settings.mainModelContextLength)
+        const usesCodexModel = isCodex && Boolean(settings.codexModel.trim())
+        const knownContextLength = usesCodexModel ? settings.codexModelContextLength : settings.mainModelContextLength
+        const modelContextLength = knownContextLength
           ?? await fetchTextProviderModelContextLength({ provider: settings.provider, apiKey: settings.apiKey.trim(), baseUrl: settings.baseUrl, model: selectedModel }).catch(() => undefined)
-        if (modelContextLength) {
+        if (modelContextLength && modelContextLength !== knownContextLength) {
           // The metadata writer resolves live profiles; keep this operation's captured settings.
-          await saveBookAiSettings(currentBook.id, isCodex && settings.codexModel.trim()
+          await saveBookAiSettings(currentBook.id, usesCodexModel
             ? { ...settings, codexModelContextLength: modelContextLength }
             : { ...settings, mainModelContextLength: modelContextLength })
         }
@@ -2595,7 +2597,7 @@ export default function Workspace() {
         const systemPrompt = ''
         const contextMessage = ''
         const userMessage = ''
-        const effectiveLimit = isCodex && settings.codexModel.trim() ? settings.codexEffectiveContextLimit : settings.mainEffectiveContextLimit
+        const effectiveLimit = usesCodexModel ? settings.codexEffectiveContextLimit : settings.mainEffectiveContextLimit
         const messages = normalizedRequest.providerMessages
         const normalizedRequestText = textProviderRequestText({ systemPrompt, contextMessage, userMessage, messages })
         const diagnostics = generationContextDiagnostics(selectedModel, modelContextLength, effectiveLimit, normalizedRequestText)
