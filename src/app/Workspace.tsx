@@ -1,3 +1,4 @@
+import GenerationActivityStrip, { formatGenerationTime, generationPhaseLabel } from '../shared/ui/GenerationActivityStrip'
 import { entityAvailableInWorkspace, worldPromptValues, type WorkspaceOwner } from './workspace-owner'
 import AuthorGoalsTasks from '../features/author-planning/AuthorGoalsTasks'
 import BookPlan from '../features/book-plan/BookPlan'
@@ -3089,34 +3090,6 @@ function formatPlaybackTime(seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
   const whole = Math.floor(seconds)
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
-}
-
-function formatGenerationTime(seconds: number) {
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`
-}
-
-function generationPhaseLabel(phase: GenerationPhase) {
-  if (phase === 'sending') return 'Sending'
-  if (phase === 'thinking') return 'Thinking'
-  if (phase === 'stopping') return 'Stopping'
-  return 'Writing'
-}
-
-function GenerationActivityStrip({ phase, elapsedSeconds, placement, onOpenDetails }: {
-  phase: GenerationPhase
-  elapsedSeconds: number
-  placement: 'drawer' | 'floating'
-  onOpenDetails: () => void
-}) {
-  const label = generationPhaseLabel(phase)
-  return <button className={`generation-activity-strip ${placement} generation-phase-${phase}`} type="button" onClick={onOpenDetails} aria-label={`${label}, ${formatGenerationTime(elapsedSeconds)} elapsed. Open generation details.`} title="Open generation details">
-    <i aria-hidden="true" />
-    <span className="generation-phase" role="status" aria-live="polite">{label}</span>
-    <span className="generation-separator" aria-hidden="true">·</span>
-    <span className="generation-time" aria-hidden="true">{formatGenerationTime(elapsedSeconds)}</span>
-  </button>
 }
 
 function inlineDictationActive(sttState: SttState) {

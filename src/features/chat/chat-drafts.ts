@@ -5,7 +5,6 @@ type Draft = {
   start: number
   end: number
   scrollTop: number
-  height: number
 }
 
 const volatile = new Map<string, Draft>()
@@ -58,15 +57,15 @@ export function writeDraft(key: string, text: string, input: HTMLTextAreaElement
   store(key, {
     text, revision: crypto.randomUUID(),
     start: field?.selectionStart ?? text.length, end: field?.selectionEnd ?? text.length,
-    scrollTop: field?.scrollTop ?? 0, height: input?.offsetHeight ?? 0,
+    scrollTop: field?.scrollTop ?? 0,
   })
 }
 
 export function rememberDraftPosition(key: string, input: HTMLTextAreaElement) {
   const saved = readDraft(key)
   if (!saved || saved.text !== input.value) return
-  const { selectionStart: start, selectionEnd: end, scrollTop, offsetHeight: height } = input
-  if (start !== saved.start || end !== saved.end || scrollTop !== saved.scrollTop || height !== saved.height) {
-    store(key, { ...saved, start, end, scrollTop, height })
+  const { selectionStart: start, selectionEnd: end, scrollTop } = input
+  if (start !== saved.start || end !== saved.end || scrollTop !== saved.scrollTop) {
+    store(key, { ...saved, start, end, scrollTop })
   }
 }
