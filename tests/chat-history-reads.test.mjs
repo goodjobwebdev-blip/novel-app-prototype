@@ -17,9 +17,10 @@ test('checking a short history never reads unrelated messages or documents in th
   const table = db.table('entities')
   await table.update(hidden.id, { parkedUnder: hidden.id })
   const note = await p.createNote(owner.id, 'Unrelated')
-  await table.bulkAdd(Array.from({ length: 128 }, (_, order) => ({
+  const unrelated = Array.from({ length: 128 }, (_, order) => ({
     ...visible, order, id: crypto.randomUUID(), parentId: other.id, content: 'Unrelated history',
-  })))
+  }))
+  await db.transaction('rw', table, () => table.bulkAdd(unrelated))
   const read = new Set()
   const track = row => { if (row) read.add(row.id); return row }
   table.hook('reading', track)
@@ -29,5 +30,8 @@ test('checking a short history never reads unrelated messages or documents in th
     for (const id of [scene.id, other.id, note.id]) assert.equal(read.has(id), false)
     assert.ok(read.size <= 4, 'only owner, conversation and two sibling messages were materialized')
     assert.equal((await listChatMessages(foreign.id, chat.id)).length, 0)
-  } finally { table.hook('reading').unsubscribe(track) }
+  } finally {
+    table.hook('reading').unsubscribe(track)
+    await table.bulkDelete(unrelated.map(row => row.id))
+  }
 })

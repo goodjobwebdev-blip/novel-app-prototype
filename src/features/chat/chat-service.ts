@@ -424,12 +424,11 @@ export async function deleteChat(chatId: string) {
 async function chatRows(bookId: string, chatId: string): Promise<ChatMessageEntity[]> {
   const db = await database()
   const table = db.table('entities')
-  return db.transaction('r', table, async () => {
-    const [owner, chat] = await table.bulkGet([bookId, chatId]) as [BookEntity | WorldEntity | undefined, ChatEntity | undefined]
+  return db.transaction('r', table, () => table.bulkGet([bookId, chatId]).then(([owner, chat]: [BookEntity | WorldEntity | undefined, ChatEntity | undefined]) => {
     if (!owner || !['book', 'world'].includes(owner.type) || chat?.type !== 'chat' || !entityAvailableInOwner(chat, owner)) return []
-    const rows: ArcEntity[] = await table.where('parentId').equals(chatId).toArray()
-    return rows.filter((row): row is ChatMessageEntity => row.type === 'chatMessage' && entityAvailableInOwner(row, owner))
-  })
+    return table.where('parentId').equals(chatId).toArray().then((rows: ArcEntity[]) =>
+      rows.filter((row: ArcEntity): row is ChatMessageEntity => row.type === 'chatMessage' && entityAvailableInOwner(row, owner)))
+  }))
 }
 
 export async function listChatMessages(bookId: string, chatId: string): Promise<ChatMessageEntity[]> {
