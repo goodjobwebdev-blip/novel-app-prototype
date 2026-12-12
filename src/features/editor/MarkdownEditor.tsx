@@ -1,6 +1,8 @@
 import type { EditOrigin } from './writing-session'
 import { createEditorStateWithHistory } from './editor-history-bridge'
 import { scenePosition } from './scene-position'
+import { installTypewriterScroll } from './typewriter-scroll'
+import type { TypewriterSettings } from '../settings/ui-settings'
 import { installBlankSpaceFocus } from './editor-blank-space-focus'
 import { editorBlockPreview } from './EditorBlockPreview'
 import { rangeTouchesProtected, protectedRanges, type LocatedBlock } from './document-projection.ts'
@@ -37,6 +39,7 @@ export type EditorSelectionSnapshot = { editorId: string; revision: number; docu
 export type EditorSelectionInfo = { snapshot: EditorSelectionSnapshot; rect: { left: number; top: number; bottom: number }; protected: boolean }
 
 type MarkdownEditorProps = {
+  typewriterPosition?: TypewriterSettings['position']
   onTypingActivity?: (typedAt: number | null) => void
   onAutocompleteInput?: (snapshot: EditorSelectionSnapshot) => void
   onAutocompleteInvalidate?: () => void
@@ -514,7 +517,7 @@ function runHistoryCommand(view: EditorView | null, command: (target: EditorView
 }
 
 const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(function MarkdownEditor(
-  { value, onChange, historyKey, resumeSceneId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onTypingActivity, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept },
+  { value, onChange, historyKey, resumeSceneId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onTypingActivity, typewriterPosition, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -526,6 +529,16 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
   const onChangeRef = useRef(onChange)
   const onTypingActivityRef = useRef(onTypingActivity)
   onTypingActivityRef.current = onTypingActivity
+  const typewriter = useRef<ReturnType<typeof installTypewriterScroll> | null>(null)
+  useEffect(() => {
+    if (!typewriterPosition || !resumeSceneId || readOnly) return
+    const scroll = installTypewriterScroll(typewriterPosition)
+    typewriter.current = scroll
+    return () => {
+      scroll.destroy()
+      typewriter.current = null
+    }
+  }, [typewriterPosition, resumeSceneId, readOnly])
   const pendingLocalDocumentsRef = useRef<Text[]>([])
   const blockCompartmentRef = useRef(new Compartment())
   const dialogueCompartmentRef = useRef(new Compartment())
@@ -927,8 +940,15 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
             // Invalidate before onChange/input: otherwise the newly scheduled
             // debounce could be cancelled by the previous edit's invalidation.
             if (update.docChanged || update.selectionSet) {
-              onTypingActivityRef.current?.(userInput && update.view.hasFocus && !userInput.isUserEvent('delete.cut')
-                ? userInput.annotation(Transaction.time) ?? Date.now() : null)
+              const typing = userInput && update.view.hasFocus && !userInput.isUserEvent('delete.cut')
+              onTypingActivityRef.current?.(typing ? userInput.annotation(Transaction.time) ?? Date.now() : null)
+              if (typewriter.current) {
+                // CodeMirror's Enter command uses plain "input", unlike soft wraps and IME typing.
+                const newline = update.transactions.some(tr => tr.annotation(Transaction.userEvent) === 'input'
+                  && tr.newDoc.lines > tr.startState.doc.lines)
+                if (typing || newline) typewriter.current.follow(update.view)
+                else typewriter.current.cancel()
+              }
               if (!userInput) cancelCompositionInput()
               invalidateAutocomplete()
             }

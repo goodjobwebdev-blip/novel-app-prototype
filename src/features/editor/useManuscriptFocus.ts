@@ -38,6 +38,7 @@ export function useManuscriptFocus(sceneId: string | undefined, { mode, delaySec
   }
 
   return {
+    mobile,
     active: enabled && focused,
     enter: enabled && mode === 'manual' ? () => setFocused(true) : undefined,
     onTypingActivity: enabled && mode === 'automatic' && !focused ? onTypingActivity : undefined,

@@ -165,6 +165,9 @@ select {
 .ui-reveal-settings .arc-segmented-control { justify-self: start; }
 .ui-focus-settings p { color: var(--soft); font-size: 12px; line-height: 1.5; }
 .ui-focus-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: var(--control-gap); }
+.ui-typewriter-options { display: flex; flex-wrap: wrap; gap: var(--control-gap); }
+.ui-typewriter-options > label { flex: 1 1 140px; }
+.ui-typewriter-options > label:first-child { flex-basis: 184px; }
 .ui-focus-settings fieldset { min-width: 0; padding: 0; border: 0; }
 .ui-focus-settings legend { color: var(--soft); font-size: 12px; font-weight: 600; }
 

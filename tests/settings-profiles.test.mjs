@@ -114,14 +114,20 @@ test('legacy UI profiles get focus defaults and invalid focus settings cannot ov
   const ui = byId(profiles.loadSettingsProfiles().defaults.ui)
   const withFocus = focusMode => ({ ...ui, ui: { ...ui.ui, focusMode } })
   const legacy = withFocus(undefined)
+  delete legacy.ui.typewriter
   delete legacy.ui.showSessionWordCount
   delete legacy.ui.includeAIWords
   const restored = profiles.sanitizeSettingsProfile(legacy).ui
+  assert.deepEqual(restored.typewriter, { mode: 'off', position: 'center' })
   assert.equal(restored.showSessionWordCount, true)
   assert.equal(restored.includeAIWords, false)
   const defaults = restored.focusMode
   assert.deepEqual(defaults, { mode: 'automatic', delaySeconds: 2, keepWordCount: false, keepSaveIndicator: false, keepGenerate: false })
   const stored = storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY)
+  for (const typewriter of [null, [], 'always', { mode: 'manual' }, { position: 'bottom' }]) {
+    assert.throws(() => profiles.saveSettingsProfile({ ...ui, ui: { ...ui.ui, typewriter } }), /typewriter scrolling/)
+    assert.equal(storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY), stored)
+  }
   for (const invalid of [null, [], 'manual', { mode: 'always' }, { delaySeconds: 4 }, { keepSaveIndicator: 'false' }]) {
     assert.throws(() => profiles.saveSettingsProfile(withFocus(invalid)), /focus mode/)
     assert.equal(storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY), stored)

@@ -840,6 +840,30 @@ test('focus mode is a UI profile draft with automatic-only delay and independent
   assert.equal(field(host, 'Activation delay').value, '5')
 })
 
+test('typewriter scrolling shows the position only when enabled and saves to the chosen UI profile', async t => {
+  const custom = profiles.createSettingsProfile('ui', 'Typewriter')
+  const { host } = await mount(t, App, { initialProfileId: custom.id })
+  await click(button(host, 'Editor'))
+  const mode = field(host, 'Typewriter scrolling')
+  assert.equal(mode.value, 'off')
+  assert.equal(host.querySelectorAll('.ui-typewriter-options select').length, 1)
+  await change(mode, 'focus')
+  assert.equal(field(host, 'Cursor position').value, 'center')
+  await change(field(host, 'Cursor position'), 'upper')
+  await change(mode, 'off')
+  assert.equal(host.querySelectorAll('.ui-typewriter-options select').length, 1)
+  await change(mode, 'always')
+  assert.equal(field(host, 'Cursor position').value, 'upper')
+  assert.equal(profile(custom.id).ui.typewriter.mode, 'off')
+  await click(button(host, 'Save profile'))
+  assert.deepEqual(profile(custom.id).ui.typewriter, { mode: 'always', position: 'upper' })
+  await change(mode, 'focus')
+  await change(field(host, 'Cursor position'), 'lower')
+  await click(button(host, 'Discard'))
+  assert.equal(field(host, 'Typewriter scrolling').value, 'always')
+  assert.equal(field(host, 'Cursor position').value, 'upper')
+})
+
 test('controlled UI profile Save failures retain flags and speed, without touching legacy UI storage', async (t) => {
   const custom = profiles.createSettingsProfile('ui', 'UI failed save')
   const originalUi = profile(custom.id).ui
