@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Archive, ArchiveRestore, BookOpen, Copy, EyeOff, Link, Pencil, Plus, LayoutGrid, List, Search, Trash2, WandSparkles } from 'lucide-react'
+import { Archive, ArchiveRestore, BookOpen, BookOpenText, Copy, EyeOff, Link, Pencil, Plus, LayoutGrid, List, Search, Trash2, WandSparkles } from 'lucide-react'
 import CodexActionsMenu, { type CodexAction } from './CodexActionsMenu'
 import { useLoreTypes } from './LoreTypesControls'
 import { copyWorldEntryToBook, listBookCodexEntries, moveEntryToWorld, setWorldEntryHidden, worldTransferConflicts, type WorldTriggerConflict } from '../worlds/world-service'
@@ -26,6 +26,7 @@ function countLabel(count: number, singular: string) {
 
 type DashboardProps = {
   ownerKind?: 'world' | 'book'
+  onPreview?: (entry: CodexEntryEntity) => void
   bookId: string; entries: CodexEntryEntity[]; activeId: string | null; summaryStates: Record<string, SummaryState>; dependencies?: CodexDependencyEdge[]; management?: ReactNode
   onCreate: () => void; onOpen: (id: string) => void; onAutotitle: (entry: CodexEntryEntity) => void; onRename: (entry: CodexEntryEntity) => void; onArchive: (entry: CodexEntryEntity) => void; onRestore: (entry: CodexEntryEntity) => void; onDelete: (entry: CodexEntryEntity) => void; onBeforeChange: () => Promise<void>; onRefresh: () => Promise<void>
 }
@@ -38,7 +39,7 @@ export default function CodexDashboard(props: DashboardProps) {
   return <BookCodexDashboard key={props.bookId} {...props} />
 }
 
-function BookCodexDashboard({ ownerKind = 'book', bookId, entries, activeId, summaryStates, dependencies = [], management, onCreate, onOpen, onAutotitle, onRename, onArchive, onRestore, onDelete, onBeforeChange, onRefresh }: DashboardProps) {
+function BookCodexDashboard({ ownerKind = 'book', bookId, entries, activeId, summaryStates, dependencies = [], management, onCreate, onOpen, onPreview, onAutotitle, onRename, onArchive, onRestore, onDelete, onBeforeChange, onRefresh }: DashboardProps) {
   const key = `arc-codex-dashboard-${bookId}`
   const [prefs, setPrefs] = useState(() => { try { return dashboardPreferences(JSON.parse(localStorage.getItem(key) ?? 'null')) } catch { return { ...defaultCodexDashboard } } })
   const [page, setPage] = useState(0), [error, setError] = useState(''), [saveError, setSaveError] = useState(false), [busy, setBusy] = useState(''), [world, setWorld] = useState<TimelineWorld>()
@@ -130,6 +131,7 @@ function BookCodexDashboard({ ownerKind = 'book', bookId, entries, activeId, sum
         const actions: CodexAction[] = []
         const addAction = (label: string, icon: ReactNode, onSelect: () => void, disabled = false) => actions.push({ label, icon, onSelect, disabled: Boolean(busy) || disabled })
         if (!prefs.archived) {
+          if (onPreview) addAction('Preview', <BookOpenText />, () => onPreview(entry))
           addAction(`Rename${globalLabel}`, <Pencil />, () => onRename(entry))
           addAction(`Autotitle${globalLabel}`, <WandSparkles />, () => onAutotitle(entry))
           addAction(`${entry.codexStatus === 'draft' ? 'Activate' : 'Set draft'}${globalLabel}`, <Pencil />, () => { void run(entry.id, () => setCodexEntryStatus(entry.id, entry.codexStatus === 'draft' ? 'active' : 'draft')) })

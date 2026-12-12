@@ -64,7 +64,6 @@
 
 .codex-thumbnail { display: inline-grid; place-items: center; width: 44px; height: 44px; flex: none; overflow: hidden; border-radius: 9px; }
 .codex-thumbnail img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.codex-mention-preview-heading { display: flex; gap: 10px; align-items: center; }
 .book-storage { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--line); }
 .book-storage h3 { font: 500 18px var(--serif); }
 .book-storage > .book-field-pair { margin-block-end: var(--control-gap); }

@@ -254,3 +254,43 @@ for (const action of ['Escape', 'unrelated control']) {
     assert.equal(ui.host.querySelectorAll('.arc-toast[role="alert"]').length, 0)
   })
 }
+
+test('mention previews keep the live manuscript, caret, reading position and Arc drawer without calling AI', async t => {
+  for (const [title, body] of [['workspace', 'First place'], ['door', 'East door'], ['door', 'West door']]) {
+    const entry = await persistence.createCodexEntry(fixture.book.id, title)
+    await persistence.saveDocumentContent(entry.id, body)
+  }
+  const ui = await mount(t)
+  const view = ui.view
+  const page = document.scrollingElement ?? document.documentElement
+  const article = ui.host.querySelector('.story-editor')
+  const mention = name => [...article.querySelectorAll('.cm-codex-mention')].find(el => el.textContent === name)
+  const preview = () => document.querySelector('.reference-panel')
+  const action = label => preview()?.querySelector('button[aria-label="' + label + '"]')
+  await waitFor(() => mention('workspace') && mention('door'), 'The single and ambiguous terms are highlighted')
+  page.scrollTop = 90
+  const down = new window.MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true })
+  await act(async () => { mention('workspace').dispatchEvent(down); mention('workspace').click() })
+  assert.ok(down.defaultPrevented, 'The mention does not relocate the caret')
+  await waitFor(() => preview()?.textContent.includes('First place'), 'A single match opens directly')
+  await click(action('Pin reference'))
+  assert.equal(article.scrollTop, 90)
+  assert.ok(ui.view === view, 'Pinning preserves CodeMirror and its undo history')
+  await act(async () => mention('door').click())
+  const choices = document.querySelectorAll('.codex-mention-choices button')
+  assert.equal(choices.length, 2)
+  await click(choices[1])
+  await waitFor(() => /East door|West door/.test(preview()?.textContent), 'The chosen reference replaces the pinned one')
+  assert.ok(ui.host.querySelector('.reference-panel--pinned'))
+  assert.equal(ui.view.state.selection.main.head, initial.length)
+  assert.equal(fake.getFakeProviderTrace().length, 0)
+  await click(ui.composer.querySelector('button[aria-label="Hide Arc instructions"]'))
+  assert.ok(preview())
+  article.scrollTop = 135
+  await click(action('Unpin reference'))
+  await click(action('Close reference'))
+  assert.equal(page.scrollTop, 135)
+  assert.ok(ui.view === view)
+  assert.equal(ui.view.state.doc.toString(), initial)
+  assert.equal(fake.getFakeProviderTrace().length, 0)
+})

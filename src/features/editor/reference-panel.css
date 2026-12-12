@@ -1,0 +1,136 @@
+.reference-panel {
+  --reference-percent: var(--reference-drag, var(--reference-height));
+  display: flex;
+  flex-direction: column;
+  container: reference / size;
+  width: min(720px, 100% - 16px);
+  margin-inline: auto;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--ink) 18%, var(--line));
+  border-radius: var(--overlay-radius);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  color: var(--soft);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+.reference-panel--floating {
+  position: fixed;
+  inset: auto 0 calc(var(--reference-keyboard, 0px) + max(8px, env(safe-area-inset-bottom)));
+  z-index: 190;
+  height: calc(var(--reference-percent) * var(--reference-vh, 1dvh));
+  box-shadow: 0 16px 70px rgb(0 0 0 / 46%);
+}
+.reference-panel--pinned {
+  flex: 0 0 calc(var(--reference-percent) * 1%);
+  /* Keep room for typing even with an expanded panel and the keyboard up. */
+  max-height: max(45%, 100% - 96px);
+  min-height: min(96px, 45%);
+}
+.reference-panel__handle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 28px;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+.reference-panel--pinned .reference-panel__handle { order: 1; }
+.reference-panel__handle::after {
+  content: '';
+  width: 48px;
+  height: 4px;
+  background: var(--faint);
+  border-radius: var(--radius);
+}
+.reference-panel__handle:is(:hover, :focus-visible, :active)::after { background: var(--accent-bright); }
+.reference-panel__handle:focus-visible,
+.reference-panel__scroll:focus-visible,
+.reference-panel__thumbnail:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+
+.reference-panel__scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-inline: clamp(12px, 3vw, 22px);
+}
+.reference-panel__header,
+.reference-panel__views {
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+  padding-block: 4px;
+}
+.reference-panel--pinned .reference-panel__header { padding-top: 10px; }
+.reference-panel__views { justify-content: space-between; }
+.reference-panel__views .arc-segmented-control__option {
+  min-height: var(--control-height-small);
+  padding-block: 4px;
+}
+.reference-panel__thumbnail {
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.reference-panel__thumbnail img { display: block; object-fit: cover; }
+.reference-panel__identity { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.reference-panel__identity > * { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.reference-panel__identity small, .reference-panel__views small { font-size: 11px; font-weight: 600; }
+.reference-panel__identity small, .reference-panel__header [aria-pressed="true"] { color: var(--accent-bright); }
+.reference-panel__identity strong { color: var(--ink); font: 600 18px/1.2 var(--serif); }
+.reference-panel__body {
+  padding: 6px 0 14px;
+  font: .94rem/1.55 var(--editor-font-family, var(--serif));
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.reference-panel__body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1em 0 .45em;
+  font: 600 1.08rem/1.3 var(--serif);
+  letter-spacing: 0;
+}
+.reference-panel__body :is(p, ul, ol) { margin: .55em 0; }
+.reference-panel__body :is(ul, ol) { padding-inline-start: 1.5em; }
+.reference-panel__body a { color: var(--accent-bright); }
+.reference-panel__body img { max-width: 100%; height: auto; }
+.reference-panel__body pre { overflow: auto; }
+.reference-panel__body blockquote { margin-inline: 0; padding-inline-start: 1em; border-left: 2px solid var(--accent); }
+.reference-panel__body > :first-child { margin-top: 0; }
+.reference-panel__body > :last-child { margin-bottom: 0; }
+
+/* On short surfaces let the text scroll past all controls except the handle. */
+@container reference (min-height: 220px) {
+  .reference-panel__header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    padding-block: 8px;
+    margin-bottom: 4px;
+  }
+}
+
+/* With the keyboard open a compact pane may have just one line below its header. */
+@container reference (max-height: 164px) {
+  .reference-panel__scroll {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 10px;
+    align-content: start;
+    align-items: start;
+  }
+  .reference-panel__header { grid-column: 1 / -1; }
+  .reference-panel__views { padding: 0; }
+  .reference-panel__views small { display: none; }
+  .reference-panel__views .arc-segmented-control { flex-direction: column; }
+  .reference-panel__views .arc-segmented-control__option { padding-inline: 8px; border-right: 0; }
+  .reference-panel__views .arc-segmented-control__option + button { border-top: 1px solid var(--line); }
+  .reference-panel__body { padding-top: 2px; }
+}

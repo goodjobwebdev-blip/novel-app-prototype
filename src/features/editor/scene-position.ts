@@ -15,7 +15,7 @@ export function scenePosition(bookId: string, sceneId: string) {
 
   const extension = ViewPlugin.define(view => {
     const doc = view.dom.ownerDocument
-    const page = doc.scrollingElement ?? doc.documentElement
+    const page = () => view.dom.closest<HTMLElement>('.writing-surfaces.is-pinned > .story-editor') ?? doc.scrollingElement ?? doc.documentElement
     let pending: ScenePosition | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     const flush = () => {
@@ -27,22 +27,22 @@ export function scenePosition(bookId: string, sceneId: string) {
     }
     const capture = () => {
       const { anchor, head } = view.state.selection.main
-      pending = { anchor, head, scrollTop: Math.max(0, page.scrollTop) }
+      pending = { anchor, head, scrollTop: Math.max(0, page().scrollTop) }
       if (timer === undefined) timer = setTimeout(flush, 200)
     }
-    const onScroll = (event: Event) => { if (event.target === doc || event.target === page) capture() }
+    const onScroll = (event: Event) => { if (event.target === page() || (event.target === doc && page() === (doc.scrollingElement ?? doc.documentElement))) capture() }
     const onVisibility = () => { if (doc.visibilityState === 'hidden') flush() }
-    doc.addEventListener('scroll', onScroll)
+    doc.addEventListener('scroll', onScroll, true)
     doc.addEventListener('visibilitychange', onVisibility)
     doc.defaultView?.addEventListener('pagehide', flush)
     if (saved) {
       const scrollTop = saved.scrollTop
-      view.requestMeasure({ read: () => scrollTop, write: top => { if (!pending) page.scrollTop = top } })
+      view.requestMeasure({ read: () => scrollTop, write: top => { if (!pending) page().scrollTop = top } })
     }
     return {
       update(update: ViewUpdate) { if (update.selectionSet || update.docChanged) capture() },
       destroy() {
-        doc.removeEventListener('scroll', onScroll)
+        doc.removeEventListener('scroll', onScroll, true)
         doc.removeEventListener('visibilitychange', onVisibility)
         doc.defaultView?.removeEventListener('pagehide', flush)
         flush()

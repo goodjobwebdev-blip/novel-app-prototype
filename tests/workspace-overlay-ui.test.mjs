@@ -40,9 +40,8 @@ test('autotitle is a portaled modal above workspace panels', () => {
   assert.ok(zIndex(autotitleStyles, '.autotitle-backdrop') > zIndex(styles, '.book-panel'))
 })
 
-test('mobile Codex preview uses a bounded bottom sheet and scoped typography', () => {
+test('ambiguous Codex mentions retain a bounded mobile chooser', () => {
   assert.match(codexMentionStyles, /\.codex-mention-popover \{ left: 10px !important; right: 10px; top: auto !important; bottom:/)
-  assert.match(codexMentionStyles, /\.codex-mention-markdown h1, \.codex-mention-markdown h2, \.codex-mention-markdown h3/)
+  assert.match(workspace, /Multiple Codex entries use this name/)
   assert.match(codexMentionStyles, /\.codex-mention-close \{ appearance: none;/)
-  assert.doesNotMatch(workspace, /lines\.shift\(\)/, 'Author-written headings are retained in the preview')
 })
