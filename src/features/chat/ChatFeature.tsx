@@ -26,7 +26,8 @@ import { imageModelInstructions } from '../images/image-settings'
 import type { ImageSettings } from '../images/image-generation-types'
 import { SETTINGS_PROFILES_EVENT } from '../settings/settings-profiles'
 import ImageProposalCard from '../images/ImageProposalCard'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { clearDraft, draftKey, readDraft, rememberDraftPosition, subscribeToDrafts, writeDraft } from './chat-drafts'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import { articleLinkTarget } from '../codex/codex-article-links'
 import remarkGfm from 'remark-gfm'
@@ -203,6 +204,10 @@ function messageToolExecutions(message: ChatMessageEntity): ChatToolExecution[] 
   }))
 }
 
+function useDraftText(key: string) {
+  return useSyncExternalStore(subscribeToDrafts, () => readDraft(key)?.text ?? '', () => '')
+}
+
 export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
   const [chat, setChat] = useState<ChatEntity | null>(null)
   const [messages, setMessages] = useState<ChatMessageEntity[]>([])
@@ -210,7 +215,8 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
     ...group,
     passages: group.role === 'assistant' && !chat?.character && !chat?.worldId ? answerPassageLinks(group.messages, bookId) : undefined,
   })), [messages, bookId, chat?.character, chat?.worldId])
-  const [draft, setDraft] = useState('')
+  const key = draftKey(bookId, chatId)
+  const draft = useDraftText(key)
   const [models, setModels] = useState<ChatModel[]>([])
   const [modelStatus, setModelStatus] = useState('')
   const [promptOpen, setPromptOpen] = useState(false)
@@ -242,6 +248,17 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
   const [farFromLatest, setFarFromLatest] = useState(false)
   const [sttState, setSttState] = useState<SttState>(() => getSttState())
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const setDraft = (text: string) => writeDraft(key, text, inputRef.current)
+  useLayoutEffect(() => {
+    const input = inputRef.current
+    if (!input || chat?.id !== chatId || chat.bookId !== bookId) return
+    const saved = readDraft(key)
+    if (!saved) return
+    if (saved.height > 0) input.style.height = `${saved.height}px`
+    input.setSelectionRange(saved.start, saved.end)
+    input.scrollTop = saved.scrollTop
+  }, [key, chat?.id, bookId, chatId])
+
   const generationOwnersRef = useRef<ChatGenerationOwners>(new Map())
   const startedAtRef = useRef(0)
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -1088,7 +1105,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
       return false
     }
     beginGenerationUi(owner)
-    if (textOverride === undefined) setDraft('')
+    const submitted = textOverride === undefined ? readDraft(key) : undefined
     let persisted = false
 
     try {
@@ -1104,6 +1121,7 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
           assertGenerationOwnerCurrent(owner, sourceChat)
           const userMessage = await createChatMessage(sourceChat, 'user', text)
           persisted = true
+          if (submitted?.text === draft) clearDraft(key, submitted.revision)
           const history = [...durableHistory, userMessage]
           if (generationOwnsCurrentUi(owner)) {
             setMessages(history)
@@ -1123,7 +1141,6 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
       })
     } catch (error) {
       finishGenerationOwner(owner)
-      if (!persisted && textOverride === undefined) applyIfCurrentChat(sourceChat, () => setDraft(text))
       if (!(error instanceof DOMException && error.name === 'AbortError')) {
         onToast(error instanceof Error ? error.message : 'Could not send the message.')
       }
@@ -1490,8 +1507,12 @@ export function ChatView({ bookId, chatId, bookPromptValues, currentSceneId, onO
           {modelStatus && <small className="chat-model-status">{modelStatus}</small>}
         </div>
       </details>}>
-        <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} readOnly={sttState.target === 'chat' && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)} onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey) {
+        <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
+          onSelect={event => rememberDraftPosition(key, event.currentTarget)}
+          onBlur={event => rememberDraftPosition(key, event.currentTarget)}
+          onScroll={event => rememberDraftPosition(key, event.currentTarget)}
+          readOnly={sttState.target === 'chat' && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)} onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !generating) {
             event.preventDefault()
             void send()
           }
@@ -1725,8 +1746,9 @@ function ChatSidebarRow({ chat, selected, onOpen, onRename, onDelete }: { chat: 
     { label: 'Rename', icon: <Pencil />, onSelect: onRename },
     { label: 'Delete', icon: <Trash2 />, onSelect: onDelete, danger: true },
   ]
-  const preview = chat.lastMessagePreview || 'No messages yet'
-  return <ResourceListRow selected={selected} icon={<MessageCircle />} title={chat.title} meta={`${preview} · ${formatChatEdited(chat.updatedAt)}`} onOpen={onOpen} actions={<ActionMenu title={chat.title} open={menuOpen} onToggle={() => setMenuOpen(value => !value)} onClose={() => setMenuOpen(false)} actions={actions} />} />
+  const draft = useDraftText(draftKey(chat.bookId, chat.id))
+  const preview = draft ? <><b className="chat-draft-label">Draft</b> {draft}</> : chat.lastMessagePreview || 'No messages yet'
+  return <ResourceListRow selected={selected} icon={<MessageCircle />} title={chat.title} meta={<>{preview} · {formatChatEdited(chat.updatedAt)}</>} onOpen={onOpen} actions={<ActionMenu title={chat.title} open={menuOpen} onToggle={() => setMenuOpen(value => !value)} onClose={() => setMenuOpen(false)} actions={actions} />} />
 }
 
 export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, onBeforeCreate, currentSceneId, caret }: { ownerKind?: 'world' | 'book'; bookId: string; activeChatId: string; onOpen: (chatId: string, contextSourceTitle?: string) => void; onBeforeCreate?: () => Promise<boolean>; currentSceneId?: string; caret?: number }) {

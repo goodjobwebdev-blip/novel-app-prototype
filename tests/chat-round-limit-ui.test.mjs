@@ -55,17 +55,24 @@ const ai = await moduleAt('shared/ai/ai-settings')
 const profiles = await moduleAt('features/settings/settings-profiles')
 const chatService = await moduleAt('features/chat/chat-service')
 const api = await moduleAt('features/chat/chat-api')
-const { ChatView } = await moduleAt('features/chat/ChatFeature')
+const { ChatView, ChatSidebar } = await moduleAt('features/chat/ChatFeature')
 const { normalizeChatRoundLimit, validateChatRoundLimit } = await moduleAt('features/chat/chat-round-limit')
 after(async () => { (await p.database()).close(); dom.window.close(); rmSync(directory, { recursive: true, force: true }) })
 const h = React.createElement
 const button = text => [...document.querySelectorAll('button')].find(item => item.textContent.trim() === text)
 async function click(text) { assert.ok(button(text), `Missing ${text}: ${document.body.textContent}`); await act(async () => button(text).click()) }
 async function settle(predicate) { for (let i = 0; i < 500 && !predicate(); i++) await act(async () => new Promise(resolve => setTimeout(resolve, 10))); assert.ok(predicate(), document.body.textContent) }
+const composer = () => document.querySelector('textarea[aria-label="Chat message"]')
+async function typeDraft(text) {
+  await settle(() => Boolean(composer()))
+  const input = composer()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(input, text)
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+}
 async function send() {
-  await settle(() => Boolean(document.querySelector('textarea[aria-label="Chat message"]')))
-  const input = document.querySelector('textarea[aria-label="Chat message"]')
-  await act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(input, 'Please help'); input.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+  await typeDraft('Please help')
   await click('Send')
 }
 async function fixture(limit) {
@@ -79,6 +86,108 @@ async function fixture(limit) {
   return { book, chat }
 }
 function view(f) { return h(ChatView, { bookId: f.book.id, chatId: f.chat.id, bookPromptValues: { title: f.book.title }, onChatChange() {}, onToast(message) { if (!/^(Created|Applied|Approved|Regenerated|Renamed|Deleted|Updated)/.test(message)) throw new Error(message) } }) }
+
+test('drafts follow the chat across books and remounts without changing chat order or saved previews', async t => {
+  const first = await fixture(1)
+  await chatService.createChatMessage(first.chat, 'assistant', 'Saved answer')
+  const second = { book: first.book, chat: await chatService.createChat(first.book.id, 'Other conversation') }
+  const differentBook = await fixture(1)
+  const rows = () => [...document.querySelectorAll('.chat-sidebar-list .arc-resource-row__copy')]
+  const titles = () => rows().map(row => row.querySelector('strong').textContent)
+  const preview = () => document.querySelector('.chat-sidebar-list .selected .arc-resource-row__copy small')?.textContent ?? ''
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const open = async f => {
+    await act(async () => root.render(h(React.Fragment, null, view(f),
+      h(ChatSidebar, { bookId: f.book.id, activeChatId: f.chat.id, onOpen() {} }))))
+    await settle(() => Boolean(composer()) && Boolean(preview()))
+  }
+  await open(first)
+  const order = titles()
+  assert.match(preview(), /Saved answer/)
+  const firstText = 'Unsent opening\nwith another line'
+  await typeDraft(firstText)
+  await act(async () => {
+    composer().focus()
+    composer().setSelectionRange(2, 8)
+    composer().dispatchEvent(new dom.window.KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }))
+    composer().blur()
+  })
+  await settle(() => /Draft.*Unsent opening/s.test(preview()))
+  assert.doesNotMatch(preview(), /Saved answer/)
+  assert.deepEqual(titles(), order)
+  assert.doesNotMatch(JSON.stringify(await chatService.getChat(first.chat.id)), /Unsent opening/)
+  await open(second)
+  assert.equal(composer().value, '')
+  await typeDraft('Private second draft')
+  await open(differentBook)
+  assert.equal(composer().value, '')
+  await act(async () => root.render(null))
+  await open(first)
+  assert.equal(composer().value, firstText)
+  assert.ok(document.activeElement !== composer(), 'restoring a draft should not focus the textarea')
+  assert.deepEqual([composer().selectionStart, composer().selectionEnd], [2, 8])
+  assert.deepEqual(titles(), order)
+  assert.match(preview(), /Draft.*Unsent opening/s)
+  await typeDraft('')
+  await settle(() => /Saved answer/.test(preview()))
+  await open(second)
+  assert.equal(composer().value, 'Private second draft')
+  await open(first)
+  assert.equal(composer().value, '')
+  assert.match(JSON.stringify(localStorage), /Private second draft/)
+  await act(async () => { await chatService.deleteChat(second.chat.id) })
+  await settle(() => rows().length === 1)
+  assert.doesNotMatch(JSON.stringify(localStorage), /Private second draft|Unsent opening/)
+})
+
+test('preflight failure keeps the original untrimmed draft and saves no message', async t => {
+  const f = await fixture(1)
+  api.configure('complete')
+  const toasts = []
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(React.cloneElement(view(f), {
+    onBeforeGeneration: async () => false, onToast: text => toasts.push(text),
+  })))
+  const text = '  Please help\n '
+  await typeDraft(text)
+  await click('Send')
+  await settle(() => toasts.length > 0 && Boolean(button('Send')))
+  assert.equal(composer().value, text)
+  assert.equal(api.calls.length, 0)
+  assert.equal((await chatService.listChatMessages(f.book.id, f.chat.id)).length, 0)
+})
+
+test('sending does not discard newer edits during preflight or leak them to later model rounds', async t => {
+  const f = await fixture(2)
+  const preflight = Promise.withResolvers()
+  const stream = Promise.withResolvers()
+  api.configure('reads', async count => {
+    if (count === 1) await stream.promise
+    else api.setMode('complete')
+  })
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => {
+    await act(async () => root.unmount())
+    preflight.resolve(false)
+    stream.resolve()
+  })
+  await act(async () => root.render(React.cloneElement(view(f), { onBeforeGeneration: () => preflight.promise })))
+  await send()
+  await typeDraft('Newer draft')
+  await act(async () => { preflight.resolve(true) })
+  await settle(() => api.calls.length === 1)
+  assert.equal(composer().value, 'Newer draft')
+  assert.ok(!composer().disabled && !composer().readOnly, 'the next draft remains editable while streaming')
+  await typeDraft('Next unsent question')
+  await act(async () => { stream.resolve() })
+  await settle(() => api.calls.length === 2 && Boolean(button('Send')))
+  assert.equal(composer().value, 'Next unsent question')
+  assert.doesNotMatch(JSON.stringify(api.calls), /Newer draft|Next unsent question/)
+  const messages = await chatService.listChatMessages(f.book.id, f.chat.id)
+  assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.content), ['Please help'])
+})
 
 test('a continued passage search keeps the writing scene from the original request', async t => {
   const f = await fixture(1)
@@ -119,6 +228,8 @@ test('failed rounds keep their error in the answer after reload, including an em
     const saved = await chatService.listChatMessages(f.book.id, f.chat.id)
     const failed = saved.at(-1)
     assert.equal(failed.status, 'failed')
+    assert.equal(composer().value, '', 'a failed reply should not restore the submitted user message')
+    assert.deepEqual(saved.filter(message => message.role === 'user').map(message => message.content), ['Please help'])
     assert.ok(api.calls.every(request => request.validateChatResponse === true), 'Every real chat round enables completion validation')
     assert.deepEqual(api.calls.map(request => request.diagnosticRound), mode === 'failed-empty' ? [1, 2] : [1])
     assert.equal(failed.generationError, toasts.at(-1))

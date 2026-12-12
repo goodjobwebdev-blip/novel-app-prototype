@@ -300,3 +300,5 @@
 .character-speech.speaker-color-4 { border-color: #658dc1; }
 .character-speech.speaker-color-5 { border-color: #c07689; }
 .chat-image-references { max-height: 20rem; overflow: auto; font-size: .82rem; }
+
+.chat-draft-label { color: var(--accent); font-weight: 600; }

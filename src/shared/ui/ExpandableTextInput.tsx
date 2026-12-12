@@ -28,6 +28,8 @@ type ExpandableTextInputProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>
   value: string
   onChange: (value: string) => void
   dialogTitle?: string
+  /** Opt in to restoring in-progress edits after a reload. Cancel restores the opening value. */
+  liveDraft?: boolean
   onOpenChange?: (open: boolean) => void
   onDictate?: (target: ExpandableTextInputDictationTarget) => Promise<boolean>
   dictationError?: string
@@ -47,6 +49,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
   onChange,
   dialogTitle = 'Edit prompt',
   onOpenChange,
+  liveDraft = false,
   onDictate,
   dictationStatus = 'idle',
   dictationError,
@@ -58,6 +61,17 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
 }, forwardedRef) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState(value)
+  const openingValue = useRef(value)
+  function editDraft(text: string) {
+    setDraft(text)
+    if (liveDraft) onChange(text)
+  }
+  useEffect(() => {
+    // A pending send may commit while the expanded editor is already open.
+    if (!liveDraft || !open || value === draft) return
+    openingValue.current = value
+    setDraft(value)
+  }, [liveDraft, open, value, draft])
   const [expandedDictation, setExpandedDictation] = useState(false)
   const [error, setError] = useState('')
   const attemptedDictationRef = useRef(false)
@@ -154,6 +168,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
   }
 
   function openDialog() {
+    openingValue.current = value
     setDraft(value)
     setError('')
     attemptedDictationRef.current = false
@@ -163,6 +178,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
   }
 
   function closeDialog() {
+    if (liveDraft && value === draft && value !== openingValue.current) onChange(openingValue.current)
     openRef.current = false
     onOpenChange?.(false)
     if (expandedDictationRef.current) onCancelDictation?.()
@@ -173,7 +189,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
 
   function applyDraft() {
     if (expandedDictationRef.current) return
-    onChange(draft)
+    if (!liveDraft) onChange(draft)
     openRef.current = false
     onOpenChange?.(false)
     setOpen(false)
@@ -193,7 +209,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
       isValid: () => openRef.current && expandedRef.current === element,
       setValue: (nextValue) => {
         if (!openRef.current || expandedRef.current !== element) return false
-        setDraft(nextValue)
+        editDraft(nextValue)
         return true
       },
       reportError: (message) => { if (openRef.current) setError(message) },
@@ -270,7 +286,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
               <X aria-hidden="true" />
             </IconButton>
           </header>
-          <textarea ref={expandedRef} value={draft} onChange={(event) => setDraft(event.target.value)} aria-label={`Expanded ${ariaLabel}`} placeholder={textareaProps.placeholder} maxLength={textareaProps.maxLength} readOnly={textareaProps.readOnly || expandedDictation} disabled={textareaProps.disabled} spellCheck={textareaProps.spellCheck} />
+          <textarea ref={expandedRef} value={draft} onChange={(event) => editDraft(event.target.value)} aria-label={`Expanded ${ariaLabel}`} placeholder={textareaProps.placeholder} maxLength={textareaProps.maxLength} readOnly={textareaProps.readOnly || expandedDictation} disabled={textareaProps.disabled} spellCheck={textareaProps.spellCheck} />
           {error && <p className="expandable-dictation-error" role="alert">{error}</p>}
           <footer>
             {onDictate && (expandedDictation ? <div className="expandable-dictation-status" role="status" aria-live="polite">

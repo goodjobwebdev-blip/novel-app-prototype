@@ -1,3 +1,4 @@
+import { clearDraft, draftKey } from './chat-drafts'
 import { normalizeThinkingEffort, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import type { CharacterBoundary, CharacterChatConfig } from './character-chat'
 import { getEffectiveLoreTypes } from '../codex/lore-types-service'
@@ -377,6 +378,7 @@ export async function deleteChat(chatId: string) {
   const chat = await getChat(chatId)
   if (!chat) return
   await deleteEntityTree(chatId)
+  clearDraft(draftKey(chat.bookId, chatId))
   notifyChatChange(chat.bookId)
 }
 
@@ -387,26 +389,29 @@ export async function listChatMessages(bookId: string, chatId: string): Promise<
     .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
 }
 
-async function touchFromMessages(bookId: string, chatId: string, autoTitle?: string) {
+async function touchFromMessages(bookId: string, chatId: string) {
   await chatWriteQueue.run(chatId, async () => {
     const messages = await listChatMessages(bookId, chatId)
     const last = messages[messages.length - 1]
-    const preview = last?.content.trim().replace(/\s+/g, ' ').slice(0, 120) ?? ''
     const next = await updateEntityAtomically<ChatEntity>(chatId, (current) => {
       if (current.type !== 'chat' || current.bookId !== bookId) throw new Error('Chat is no longer available.')
-      return {
-        ...current,
-        ...(autoTitle && current.title === 'New chat' ? { title: autoTitle } : {}),
-        lastMessagePreview: preview,
-        updatedAt: Date.now(),
-      }
+      return withPreview(current, last?.content ?? '')
     })
     notifyChatChange(next.bookId)
   })
 }
 
+function withPreview(current: ChatEntity, content: string, autoTitle?: string): ChatEntity {
+  const preview = content.trim().replace(/\s+/g, ' ').slice(0, 120)
+  return {
+    ...current,
+    ...(autoTitle && current.title === 'New chat' ? { title: autoTitle } : {}),
+    lastMessagePreview: preview,
+    updatedAt: Date.now(),
+  }
+}
+
 export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: Pick<ChatMessageEntity, 'thoughts' | 'status' | 'generationError' | 'responseId' | 'toolActivity' | 'toolExecutions' | 'roundNumber' | 'continuation' | 'continuedAt' | 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms' | 'characterBoundary'> = {}): Promise<ChatMessageEntity> {
-  const messages = await listChatMessages(chat.bookId, chat.id)
   const now = Date.now()
   const message: ChatMessageEntity = {
     id: makeId('chat-message'),
@@ -414,7 +419,7 @@ export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntit
     bookId: chat.bookId,
     ...(chat.worldId ? { worldId: chat.worldId } : {}),
     parentId: chat.id,
-    order: messages.length ? Math.max(...messages.map((item) => item.order)) + 1 : 0,
+    order: 0,
     role,
     content,
     thoughts: extra.thoughts,
@@ -437,19 +442,18 @@ export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntit
     updatedAt: now,
   }
   const db = await database()
-  await db.transaction('rw', db.table('entities'), async () => {
+  // The composer can acknowledge the submission only once the turn and preview
+  // have both committed. A failed metadata update must roll back the insert.
+  await chatWriteQueue.run(chat.id, () => db.transaction('rw', db.table('entities'), async () => {
     const current = await db.table('entities').get(chat.id) as ChatEntity | undefined
     if (current?.type !== 'chat' || current.bookId !== chat.bookId) throw new Error('The Chat owner changed or no longer exists.')
     const siblings = await db.table('entities').where('parentId').equals(chat.id).toArray() as ArcEntity[]
     message.order = siblings.filter(row => row.type === 'chatMessage').reduce((maximum, row) => Math.max(maximum, Number(row.order ?? -1)), -1) + 1
     await db.table('entities').add(message)
-  })
-  if (role === 'user' && chat.title === 'New chat') {
-    const title = content.trim().replace(/\s+/g, ' ').slice(0, 54) || 'New chat'
-    await touchFromMessages(chat.bookId, chat.id, title)
-  } else {
-    await touchFromMessages(chat.bookId, chat.id)
-  }
+    const title = role === 'user' && chat.title === 'New chat' ? content.trim().replace(/\s+/g, ' ').slice(0, 54) : undefined
+    await db.table('entities').put(withPreview(current, content, title))
+  }))
+  notifyChatChange(chat.bookId)
   return message
 }
 
