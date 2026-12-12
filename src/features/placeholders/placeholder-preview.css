@@ -1,0 +1,21 @@
+.markdown-editor .cm-manuscript-placeholder {
+  padding-inline: .1em;
+  border-radius: .18em;
+  background: rgba(233, 159, 30, .18);
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline dotted #d89521;
+  text-underline-offset: .17em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.markdown-editor .cm-manuscript-placeholder::before { content: '['; }
+.markdown-editor .cm-manuscript-placeholder::after { content: ']'; }
+.markdown-editor .cm-manuscript-placeholder[role="button"] { cursor: pointer; }
+.markdown-editor .cm-manuscript-placeholder[role="button"]:hover,
+.markdown-editor .cm-manuscript-placeholder:focus-visible { background: rgba(233, 159, 30, .29); }
+.markdown-editor .cm-manuscript-placeholder:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

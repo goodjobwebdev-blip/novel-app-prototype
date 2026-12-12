@@ -1,5 +1,5 @@
 import { defaultTtsOwner, pinTtsCache, readTtsCachePlan, readTtsModelInfo, saveTtsModelInfo, writeTtsCacheChunk, type TtsOwner, type TtsCacheIdentity, type TtsCachePlan } from './tts-cache.ts'
-import { proseText } from '../editor/document-projection.ts'
+import { readingProse } from '../placeholders/placeholders.ts'
 import type { SpeechSettings } from '../../shared/ai/ai-settings'
 
 export type SpeechModel = {
@@ -134,7 +134,7 @@ export async function fetchSpeechModels(apiKey = '', signal?: AbortSignal): Prom
 }
 
 export function normalizeSpeakableText(markdown: string) {
-  return proseText(markdown)
+  return readingProse(markdown)
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -185,7 +185,12 @@ function splitOversizedUnit(text: string, maxChars: number) {
 }
 
 export function buildTtsChunks(markdown: string, model: string, modelInfo?: SpeechModel) {
-  const normalized = normalizeSpeakableText(markdown)
+  return chunkSpeakableText(normalizeSpeakableText(markdown), model, modelInfo)
+}
+
+// Stripping Markdown can expose literal [[example]] text from inline code.
+// Only recognize placeholders in the original source, once per playback plan.
+function chunkSpeakableText(normalized: string, model: string, modelInfo?: SpeechModel) {
   if (!normalized) return []
   const hardMax = Math.max(500, Math.floor(modelInfo?.maxChars ?? knownMaxChars(model)))
   const preferred = Math.max(500, Math.min(hardMax, Math.floor(hardMax * 0.72)))
@@ -205,7 +210,7 @@ export function buildTtsChunks(markdown: string, model: string, modelInfo?: Spee
 
 export function estimateSpeechRequest(settings: SpeechSettings, markdown: string, modelInfo?: SpeechModel) {
   const text = normalizeSpeakableText(markdown)
-  const chunks = buildTtsChunks(markdown, settings.model, modelInfo)
+  const chunks = chunkSpeakableText(text, settings.model, modelInfo)
   return {
     characters: text.length,
     words: text ? text.split(/\s+/).length : 0,
@@ -225,7 +230,7 @@ export async function prepareSpeechPlayback(settings: SpeechSettings, markdown: 
   const identity = ttsAudioIdentity(settings)
   let modelInfo = await readTtsModelInfo<SpeechModel>(settings.model)
   signal?.throwIfAborted()
-  let chunks = buildTtsChunks(text, settings.model, modelInfo), cache = await readTtsCachePlan(owner, identity, chunks)
+  let chunks = chunkSpeakableText(text, settings.model, modelInfo), cache = await readTtsCachePlan(owner, identity, chunks)
   signal?.throwIfAborted()
   if (cache.cached.some(blob => !blob)) {
     if (!settings.apiKey.trim()) throw new Error('Add a NanoGPT Speech API key in Speech settings to generate missing audio.')
@@ -235,7 +240,7 @@ export async function prepareSpeechPlayback(settings: SpeechSettings, markdown: 
     if (models.length && !currentInfo) throw new Error(`Saved TTS model “${settings.model}” is unavailable. Choose another model in Speech settings.`)
     if (currentInfo?.voices.length && !currentInfo.voices.includes(settings.voice)) throw new Error(`Saved voice “${settings.voice}” is unavailable for ${settings.model}.`)
     if (currentInfo) { modelInfo = currentInfo; await saveTtsModelInfo(settings.model, modelInfo) }
-    const currentChunks = buildTtsChunks(text, settings.model, modelInfo)
+    const currentChunks = chunkSpeakableText(text, settings.model, modelInfo)
     if (JSON.stringify(chunks) !== JSON.stringify(currentChunks)) { chunks = currentChunks; cache = await readTtsCachePlan(owner, identity, chunks) }
   }
   const missing = new Map<string, string>()
