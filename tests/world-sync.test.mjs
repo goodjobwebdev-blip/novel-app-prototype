@@ -94,6 +94,28 @@ test('archive replacement detaches against old type registry and prunes only una
   assert.equal((await db.table('codexDependencies').get('retained-valid-edge')).targetId, 'retain-entry-two')
 })
 
+test('a World update preserves the private relationship to a temporarily hidden entry', async () => {
+  const { archiveContentHash } = await import('../src/features/sync/sync-hash.ts')
+  const data = fixture('world-hidden-edge'), bookId = 'book-hidden-edge', sharedId = data.entities[1].id
+  const db = await p.database()
+  await a.importWorldArchiveBlob(a.encodeWorldArchive(data))
+  await db.table('entities').add({ id: bookId, type: 'book', title: 'Book', createdAt: 1, updatedAt: 1 })
+  await worlds.setBookWorld(bookId, data.worldId)
+  const local = await p.createCodexEntry(bookId, 'Local')
+  const edge = await p.createCodexDependency(bookId, local.id, sharedId, 'Grew up here', { includeWithSource: false, color: '#667799' })
+  await worlds.setWorldEntryHidden(bookId, sharedId, true)
+  assert.equal((await p.listCodexDependencies(bookId)).length, 0)
+
+  const incoming = await a.readWorldArchive(data.worldId)
+  assert.equal(incoming.dependencies.length, 0)
+  const expectedLocalHash = await archiveContentHash(a.encodeWorldArchive(incoming))
+  incoming.entities.find(row => row.type === 'world').title = 'New World title'
+  assert.equal((await a.importWorldArchiveBlob(a.encodeWorldArchive(incoming), { expectedLocalHash })).kind, 'imported')
+  assert.equal((await p.listCodexDependencies(bookId)).length, 0)
+  await worlds.setWorldEntryHidden(bookId, sharedId, false)
+  assert.deepEqual(await p.listCodexDependencies(bookId), [edge])
+})
+
 test('remote World checks and disconnect notify status without emitting content edits', async () => {
   const settings = await import('../src/features/sync/sync-settings.ts')
   settings.saveSyncSettings({ endpoint: 'https://sync.example.test', basicUsername: 'writer', basicPassword: 'secret', token: 'x'.repeat(32), automaticUpload: false })
