@@ -127,7 +127,7 @@ export default function RelationshipMap({ owner, bookId, entries, dependencies, 
           <Button size="small" onClick={onClose}>Back to Codex</Button>
         </div> : <>
           {list ? <RelationshipList key={revision} graph={graph} visible={visible} selected={selected} onSelect={select} onEdge={edit} />
-            : <GraphStage key={revision} graph={graph} visible={visible} selected={selected} saved={saved} disabled={Boolean(editor)}
+            : <GraphStage key={revision} graph={graph} visible={visible} selected={selected} saved={saved} disabled={Boolean(editor)} fitAll={scope.all}
               onSelect={select} onOpen={open} onCreate={create} onEdge={edit} />}
           <div className="map-selection">
             {!visible.edges.length && <p>{graph.entries.length === 1 ? 'Add another Codex entry to start connecting.'

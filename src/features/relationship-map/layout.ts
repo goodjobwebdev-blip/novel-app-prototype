@@ -37,7 +37,7 @@ function placeNodes(graph: Graph, visible: VisibleGraph) {
         if (used.has(key(x, y))) continue
         const score = near.reduce((sum, p) => sum + (x - p.x) ** 2 + 3 * (y - p.y) ** 2, 0)
         // Prefer compact turns over lengthening a chain in one direction.
-        if (score < best || (score === best && choice && x*x + 3*y*y < choice.x**2 + 3*choice.y**2)) {
+        if (score < best || (score === best && choice && x * x + 3 * y * y < choice.x ** 2 + 3 * choice.y ** 2)) {
           best = score
           choice = { x, y }
         }
@@ -126,7 +126,7 @@ export function frameGraph(positions: Map<string, Point>, size: Size, centerId?:
     top = Math.min(top, y); bottom = Math.max(bottom, y)
   }
   const fit = Math.min(1.25, size.width / (right - left + 156), size.height / (bottom - top + 138))
-  const center = centerId && fit < 0.68 ? positions.get(centerId) : undefined
+  const center = centerId && fit < 0.53 ? positions.get(centerId) : undefined
   const zoom = Math.max(center ? 0.85 : MIN_ZOOM, fit)
   const x = center?.x ?? (left + right) / 2, y = center?.y ?? (top + bottom) / 2
   return { x: size.width / 2 - x * zoom, y: size.height / 2 - y * zoom, zoom }

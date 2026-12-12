@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Archive, ArchiveRestore, BookOpen, BookOpenText, Copy, EyeOff, Link, Pencil, Plus, LayoutGrid, List, Search, Trash2, WandSparkles, Network } from 'lucide-react'
 import CodexActionsMenu, { type CodexAction } from './CodexActionsMenu'
 import { useLoreTypes } from './LoreTypesControls'
@@ -18,9 +18,8 @@ import PanelHeader from '../../shared/ui/PanelHeader'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import Select from '../../shared/ui/Select'
 import ResourceListRow from '../../shared/ui/ResourceListRow'
+import RelationshipMap from '../relationship-map/RelationshipMap'
 import './codex-ui-kit.css'
-
-const RelationshipMap = lazy(() => import('../relationship-map/RelationshipMap'))
 
 function countLabel(count: number, singular: string) {
   return `${count} ${count === 1 ? singular : `${singular}s`}`
@@ -182,10 +181,8 @@ function BookCodexDashboard({ ownerKind = 'book', bookId, entries, activeId, sum
     {actionsId && currentData?.book.worldId && (!transferCheck || transferCheck.id !== actionsId || transferCheck.data !== currentData) && <p role="status">Checking transfer trigger conflicts…</p>}
     {transferCheck && transferCheck.id === actionsId && transferCheck.data === currentData && transferCheck.error && <p role="alert">Could not check trigger conflicts: {transferCheck.error}</p>}
     {busy && <p role="status">Working…</p>}{(error || loadError) && <p role="alert">{error || loadError}</p>}{saveError && <p role="status">View preferences could not be saved on this device.</p>}
-    {mapOwner && <Suspense fallback={<p role="status">Opening map…</p>}>
-      <RelationshipMap owner={currentData?.book ?? mapOwner} bookId={bookId} activeId={activeId} entries={visibleEntries}
-        dependencies={dependencies} onOpen={onOpen} onBeforeChange={onBeforeChange} onRefresh={onRefresh} onClose={() => setMapOwner(undefined)} />
-    </Suspense>}
+    {mapOwner && <RelationshipMap owner={currentData?.book ?? mapOwner} bookId={bookId} activeId={activeId} entries={visibleEntries}
+        dependencies={dependencies} onOpen={onOpen} onBeforeChange={onBeforeChange} onRefresh={onRefresh} onClose={() => setMapOwner(undefined)} />}
     {conflictDialog && <TriggerConflictsDialog title={conflictDialog.title} conflicts={conflictDialog.conflicts} onClose={() => setConflictDialog(undefined)} />}
   </section>
 }

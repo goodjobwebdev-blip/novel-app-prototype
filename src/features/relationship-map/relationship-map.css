@@ -37,7 +37,7 @@
 .map-stage {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
+  overflow: clip;
   border-block: 1px solid var(--line);
   background: radial-gradient(circle, color-mix(in srgb, var(--soft) 16%, transparent) 0.8px, transparent 1px) center / 24px 24px, var(--canvas);
 }
@@ -216,6 +216,11 @@
 .map-list li button:is(:hover, [aria-pressed="true"]) { border-color: var(--line); background: var(--surface-2); color: var(--accent-bright); }
 .map-list nav { display: flex; justify-content: space-between; align-items: center; padding-top: 6px; font-size: 12px; }
 
+@media (max-width: 510px) and (min-height: 501px) {
+  .map-selected-name { flex-basis: 100%; }
+  .map-actions { width: 100%; }
+  .map-actions .arc-button--primary { margin-left: auto; }
+}
 @media (max-width: 410px) {
   .map-tools { gap: 5px; }
   .map-tools :is(.arc-input, .arc-select) { padding-left: 8px; }

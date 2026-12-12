@@ -15,6 +15,7 @@ type Props = {
   selected: string
   saved: RefObject<Frame | undefined>
   disabled: boolean
+  fitAll: boolean
   onSelect: (id: string) => void
   onOpen: (id: string) => void
   onCreate: (id: string) => void
@@ -24,27 +25,30 @@ type Props = {
 // Batch indexed reads, including for entries whose dashboard image ID predates
 // an illustration edit. Retain thumbnails only, and release them on leaving the view.
 function usePortraits(entries: CodexEntryEntity[]) {
-  const [images, setImages] = useState(new Map<string, Blob>())
+  const [images, setImages] = useState(new Map<string, Blob | undefined>())
   const cache = useRef(new Map<string, Blob | undefined>())
   useEffect(() => {
-    let current = true
+    let current = true, request = 0
     const load = async (changed?: string) => {
       const ids = entries.map(entry => entry.id)
       if (changed && !ids.includes(changed)) return
+      const version = ++request
       const next = new Map<string, Blob | undefined>()
       for (const id of ids) if (id !== changed && cache.current.has(id)) next.set(id, cache.current.get(id))
       const missing = ids.filter(id => !next.has(id))
       if (missing.length) {
         const db = await database()
-        const rows: Illustration[] = await db.table('illustrations').where('entryId').anyOf(missing).toArray()
-        for (const id of missing) next.set(id, undefined)
-        for (const row of rows) next.set(row.entryId, row.thumbnail)
+        for (let i = 0; i < missing.length; i += 24) {
+          if (!current || request !== version) return
+          const batch = missing.slice(i, i + 24)
+          const rows: Illustration[] = await db.table('illustrations').where('entryId').anyOf(batch).toArray()
+          for (const id of batch) next.set(id, undefined)
+          for (const row of rows) next.set(row.entryId, row.thumbnail)
+        }
       }
-      if (!current) return
+      if (!current || request !== version) return
       cache.current = next
-      const thumbnails = new Map<string, Blob>()
-      next.forEach((value, id) => { if (value) thumbnails.set(id, value) })
-      setImages(thumbnails)
+      setImages(next)
     }
     const refresh = (event?: Event) => { void load((event as CustomEvent | undefined)?.detail?.entryId).catch(() => {}) }
     refresh()
@@ -124,7 +128,7 @@ const Scene = memo(function Scene({ graph, visible, selected, layout, left, top,
   </>
 })
 
-export default function GraphStage({ graph, visible, selected, saved, disabled, onSelect, onOpen, onCreate, onEdge }: Props) {
+export default function GraphStage({ graph, visible, selected, saved, disabled, fitAll, onSelect, onOpen, onCreate, onEdge }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const layout = useMemo(() => layoutGraph(graph, visible), [graph, visible])
   const [frame, setFrame] = useState(saved.current)
@@ -137,7 +141,7 @@ export default function GraphStage({ graph, visible, selected, saved, disabled, 
       const width = element.clientWidth, height = element.clientHeight
       if (!width || !height) return
       setFrame(old => {
-        if (!old) return { width, height, ...frameGraph(layout.positions, { width, height }, selected) }
+        if (!old) return { width, height, ...frameGraph(layout.positions, { width, height }, fitAll ? undefined : selected) }
         if (width === old.width && height === old.height) return old
         return { width, height, zoom: old.zoom, x: old.x + (width - old.width) / 2, y: old.y + (height - old.height) / 2 }
       })
@@ -146,7 +150,7 @@ export default function GraphStage({ graph, visible, selected, saved, disabled, 
     observer.observe(element)
     resize()
     return () => observer.disconnect()
-  }, [layout, selected])
+  }, [layout, selected, fitAll])
   useLayoutEffect(() => { saved.current = frame }, [frame, saved])
   useMapGestures({ host, viewport: view, onChange, disabled: disabled || !frame, onSelect, onOpen, onCreate, onEdge })
   const zoom = (by: number) => {
@@ -161,7 +165,16 @@ export default function GraphStage({ graph, visible, selected, saved, disabled, 
   const bound = (value: number) => Math.floor(value / view.zoom / 256) * 256
   const overview = view.zoom < 0.53
   return <div className="map-stage">
-    <div ref={host} className="map-surface" tabIndex={0} role="group" aria-label="Relationship graph. Drag or use arrow keys to pan. Pinch or use plus and minus to zoom.">
+    <div ref={host} className="map-surface" tabIndex={0} role="group" onFocus={event => {
+      // Tab navigation through the overscan buffer must pan via the transform,
+      // never via a second, invisible scroll offset on the clipping element.
+      if (!frame || event.target === host.current || !event.target.matches(':focus-visible')) return
+      const rect = event.target.getBoundingClientRect(), stage = event.currentTarget.getBoundingClientRect()
+      if (rect.left < stage.left || rect.top < stage.top || rect.right > stage.right || rect.bottom > stage.bottom) {
+        onChange({ ...frame, x: frame.x + (stage.left + stage.right - rect.left - rect.right) / 2,
+          y: frame.y + (stage.top + stage.bottom - rect.top - rect.bottom) / 2 })
+      }
+    }} aria-label="Relationship graph. Drag or use arrow keys to pan. Pinch or use plus and minus to zoom.">
       {frame && <div className={`map-layer${overview ? ' is-overview' : ''}`}
         style={{ transform: `translate(${frame.x}px, ${frame.y}px) scale(${frame.zoom})` }}>
         <Scene graph={graph} visible={visible} selected={selected} layout={layout} overview={overview}
