@@ -1,0 +1,37 @@
+.draft-diff { min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.draft-diff-key, .draft-diff-equal { margin: 0; font-size: 13px; line-height: 1.6; color: var(--soft); }
+.draft-diff-key { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+.draft-diff-key span { min-width: 0; }
+.draft-diff-text {
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  white-space: pre-wrap;
+  font: 17px/1.6 var(--serif);
+}
+.draft-diff-cue {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.draft-diff-change + .draft-diff-change { margin-inline-start: .2em; }
+.draft-diff del, .draft-diff ins, .draft-diff-removed, .draft-diff-added {
+  color: var(--ink);
+  text-decoration-thickness: 1.5px;
+  border-radius: 2px;
+}
+.draft-diff del, .draft-diff-removed {
+  background: color-mix(in srgb, var(--danger) 20%, transparent);
+  text-decoration-line: line-through;
+}
+.draft-diff ins, .draft-diff-added {
+  background: color-mix(in srgb, var(--accent) 23%, transparent);
+  text-decoration-line: underline;
+  text-underline-offset: .15em;
+}
+.draft-diff [data-space]::before { content: '␣'; font: 12px/1 ui-monospace, monospace; }

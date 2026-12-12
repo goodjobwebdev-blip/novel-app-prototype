@@ -11,7 +11,7 @@ export const quickTools: QuickTool[] = [
   { id: 'show-dont-tell', label: 'Show, don’t tell', kind: 'rewrite', examples: ['Keep it subtle', 'Keep the dialogue unchanged'] },
   { id: 'sensory-detail', label: 'Sensory detail', kind: 'rewrite', examples: ['Keep the pacing brisk', 'Use restrained detail'] },
 ]
-export type QuickToolCapture = { bookId: string; book: BookPromptValues; document: EditableEntity; snapshot: EditorSelectionSnapshot }
+export type QuickToolCapture = { bookId: string; alternateDraft?: boolean; book: BookPromptValues; document: EditableEntity; snapshot: EditorSelectionSnapshot }
 export function selectionWordCount(text: string) { return readingProse(text).match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length ?? 0 }
 export function selectionProse(capture: Pick<QuickToolCapture, 'snapshot'>) {
   const { snapshot } = capture

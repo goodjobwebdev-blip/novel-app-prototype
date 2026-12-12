@@ -62,6 +62,7 @@ type MarkdownEditorProps = {
   className?: string
   historyKey?: string
   resumeSceneId?: string
+  draftPositionId?: string
   readOnly?: boolean
   mentionTerms?: CodexMentionTerm[]
   onMentionClick?: (mention: CodexMentionClick) => void
@@ -560,7 +561,7 @@ function runHistoryCommand(view: EditorView | null, command: (target: EditorView
 }
 
 const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(function MarkdownEditor(
-  { value, onChange, historyKey, resumeSceneId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onTypingActivity, typewriterPosition, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept,
+  { value, onChange, historyKey, resumeSceneId, draftPositionId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onTypingActivity, typewriterPosition, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept,
     onPlaceholder, onPlaceholderReplay, onPlaceholderError },
   ref,
 ) {
@@ -953,7 +954,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     if (!hostRef.current) return
     pendingLocalDocumentsRef.current = []
 
-    const position = resumeSceneId ? scenePosition(bookId, resumeSceneId) : undefined
+    const position = resumeSceneId ? scenePosition(bookId, draftPositionId ?? resumeSceneId) : undefined
     const markers = resumeSceneId ? placeholderPreview(item => {
       if (!activeGenerationRef.current && !activeDictationRef.current) placeholders.current.onPlaceholder?.(item)
     }) : undefined
@@ -1137,7 +1138,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       view.destroy()
       if (viewRef.current === view) viewRef.current = null
     }
-  }, [ariaLabel, readOnly, historyKey, bookId, resumeSceneId])
+  }, [ariaLabel, readOnly, historyKey, bookId, resumeSceneId, draftPositionId])
 
   useEffect(() => {
     const view = viewRef.current
