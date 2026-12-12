@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
@@ -29,33 +29,46 @@ export function ReplyVersions({ versions, activeId, disabled, onSelect }: Props)
   const previous = versions[index - 1]?.id
   const next = versions[index + 1]?.id
 
-  useEffect(() => {
+  // Chat renders can replace the callback between touchstart and touchend.
+  // Keep the gesture for the same answer and use its latest committed handler.
+  const select = useRef(onSelect)
+  useLayoutEffect(() => { select.current = onSelect }, [onSelect])
+
+  useLayoutEffect(() => {
     const article = bar.current?.closest('article')
     if (!article || disabled || open) return
     let start: Touch | undefined
+    const cancel = () => {
+      start = undefined
+      document.removeEventListener('touchstart', cancel, true)
+    }
     // Keep vertical scrolling, text selection and embedded media gestures native.
     const begin = (event: TouchEvent) => {
-      start = event.touches.length === 1 && canSwipe(event.target, article) ? event.touches[0] : undefined
+      if (event.touches.length !== 1 || !canSwipe(event.target, article)) return
+      start = event.touches[0]
+      // A second finger can land outside this reply and lift before the first.
+      document.addEventListener('touchstart', cancel, { capture: true, passive: true })
     }
-    const cancel = () => { start = undefined }
     const end = (event: TouchEvent) => {
       const first = start, last = event.changedTouches[0]
-      start = undefined
+      cancel()
+      if (event.touches.length || event.changedTouches.length !== 1) return
       if (!first || !last || first.identifier !== last.identifier || window.getSelection()?.isCollapsed === false) return
       const dx = last.clientX - first.clientX, dy = last.clientY - first.clientY
       if (Math.abs(dx) < 44 || Math.abs(dx) < Math.abs(dy) * 1.5) return
       const target = dx < 0 ? next : previous
-      if (target) onSelect(target)
+      if (target) select.current(target)
     }
     article.addEventListener('touchstart', begin, { passive: true })
     article.addEventListener('touchcancel', cancel)
     article.addEventListener('touchend', end, { passive: true })
     return () => {
+      cancel()
       article.removeEventListener('touchstart', begin)
       article.removeEventListener('touchcancel', cancel)
       article.removeEventListener('touchend', end)
     }
-  }, [previous, next, disabled, open, onSelect])
+  }, [activeId, previous, next, disabled, open])
 
   if (versions.length < 2 || index < 0) return null
   return <>
