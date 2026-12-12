@@ -2,6 +2,7 @@ import { arcPresets } from '../features/writing/arc-presets.ts'
 import { ChangeSet } from '@codemirror/state'
 import { validateAuthorPlanning, type AuthorPlanning } from '../features/author-planning/author-planning'
 import { isThreadCatalog, isThreadLinks } from '../features/plot-threads/threads.ts'
+import { isEventNotes } from '../features/character-timeline/event-note-data.ts'
 import { BUILTIN_LORE_TYPES, storedLoreTypes } from '../features/codex/lore-types.ts'
 import { remapArticleLinkDocument, remapArticleLinks } from '../features/codex/codex-article-links.ts'
 import type { ChatMessageEntity, ChatToolExecution } from '../features/chat/chat-service'
@@ -17,6 +18,7 @@ import { buildLeonardoRequest } from '../features/images/leonardo-contracts'
 import type { ArcEntity, BookArchiveData, Illustration } from './persistence'
 import { assertImageFile } from '../features/images/illustration-image'
 import { validateArchiveChats } from './archive-chat.ts'
+import { independentEditorImage } from './archive-images.ts'
 import { BOOK_PROFILE_KINDS, sanitizeProfileSettings, sanitizeSettingsProfile, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
 const MAGIC = 'ARCBK001'
@@ -181,16 +183,6 @@ function archiveChatPassages(entities: ArcEntity[], sourceBookId: string, ids: M
 type StoredGalleryImage = Omit<GalleryImage, 'image' | 'thumbnail'> & { imageSize: number; imageType: string; thumbnailSize: number; thumbnailType: string }
 type StoredImage = Omit<Illustration, 'image' | 'thumbnail'> & { imageSize: number; imageType: string; thumbnailSize: number; thumbnailType: string }
 
-// Older EditorBlocks copied both Codex identifiers along with the pixels.
-// These rows are independent even if the original illustration was deleted.
-function independentEditorImage<T extends Pick<GalleryImage, 'id' | 'entryId' | 'illustrationId'>>(row: T): T {
-  if (!row.id.startsWith('editor-image-') || typeof row.entryId !== 'string' || typeof row.illustrationId !== 'string') return row
-  const copy = { ...row }
-  delete copy.entryId
-  delete copy.illustrationId
-  return copy
-}
-
 // Explicit connection schema plus credential aliases from historical adapters. Strip whole
 // connection objects, not just secrets: endpoint/account/fingerprint data is local-only too.
 const CONNECTION_FIELDS = new Set(['apikey', 'openaiapikey', 'baseurl', 'providerprofiles', 'keys', 'connections', 'connection', 'connectionid', 'connectionids', 'connectionconfig', 'endpoint', 'endpoints', 'account', 'accountid', 'accountname', 'accountfingerprint', 'connectionfingerprint', 'localconnectionfingerprint', 'credentialfingerprint', 'credentials', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'authorization', 'password', 'secret', 'token', 'owner', 'heartbeat', 'providerjobid'])
@@ -236,6 +228,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
   const ids = new Map<string, string>()
   if (book.worldId) ids.set(book.worldId, bookId)
   const sharedIds = new Set(data.entities.filter(entity => entity.worldId && entity.type !== 'book').map(entity => entity.id))
+  const entryIds = new Set(data.entities.filter(entity => entity.type === 'codexEntry').map(entity => entity.id))
   const snapshotId = (value: string) => `world-snapshot-${bookId}-${value}`
   for (const value of sharedIds) ids.set(value, snapshotId(value))
   for (const row of data.snapshots) if (sharedIds.has(row.entityId)) ids.set(row.id, snapshotId(row.id))
@@ -247,6 +240,8 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     if (depth > 80) throw new Error('This snapshot contains excessively nested data.')
     // Thread IDs are local to the book, even when they match a World ID.
     if (key === 'plotThreads') return structuredClone(value)
+    // Hidden World entries are absent from this snapshot. Omit their private notes as well.
+    if (key === 'characterEventNotes' && isEventNotes(value)) value = value.filter(note => entryIds.has(note.entryId))
     if (value instanceof Blob) return value
     if (Array.isArray(value)) return value.map(item => remap(item, key, depth + 1))
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([name]) => !['worldId', 'hiddenWorldEntryIds'].includes(name)).map(([name, item]) => [name, remap(item, name, depth + 1)]))
@@ -336,6 +331,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     if (entity.content !== undefined) valid(typeof entity.content === 'string')
     if (entity.plotThreads !== undefined) valid(entity.type === 'book' && isThreadCatalog(entity.plotThreads))
     if (entity.plotThreadLinks !== undefined) valid(entity.type === 'scene' && isThreadLinks(entity.plotThreadLinks))
+    if (entity.characterEventNotes !== undefined) valid(entity.type === 'scene' && isEventNotes(entity.characterEventNotes))
     if (entity.type === 'series') { valid(!entity.parentId && !entity.bookId); continue }
     if (entity.type === 'book') continue
     if (['act', 'chapter', 'scene', 'note', 'codexEntry', 'summary', 'chat'].includes(entity.type)) valid(typeof entity.title === 'string')
@@ -523,6 +519,13 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
     if (depth > 80) throw new Error('This backup contains excessively nested data.')
     // Preserve the same local IDs as the copied scene links.
     if (key === 'plotThreads') return structuredClone(value)
+    if (key === 'characterEventNotes' && isEventNotes(value)) return value.flatMap(note => {
+      const entryId = ids.get(note.entryId)
+      const checkpointId = note.checkpointId && ids.get(note.checkpointId)
+      // A deleted checkpoint's note must never become an appearance note.
+      if (!entryId || (note.checkpointId && !checkpointId)) return []
+      return [{ ...note, entryId, checkpointId }]
+    })
     if (Array.isArray(value) && key === 'compatibleLoreTypeIds') return value.map(id => ids.get(id) ?? `missing-type-${id}`)
     if (Array.isArray(value) && key === 'skillNoteIds') return value.map(id => ids.get(id) ?? `missing-skill-${id}`)
     if (Array.isArray(value) && key === 'directImageReferenceIds') return value.map(id => typeof id === 'string' && id.startsWith('codex:') ? (ids.has(id.slice(6)) ? `codex:${ids.get(id.slice(6))}` : '') : ids.get(id)).filter(Boolean)

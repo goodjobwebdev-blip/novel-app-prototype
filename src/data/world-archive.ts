@@ -8,6 +8,7 @@ import { deleteWorld, setBookWorld, entityAvailableInBook } from '../features/wo
 import { archiveContentHash } from '../features/sync/sync-hash'
 import { ensureLoreTypesWithDb } from '../features/codex/lore-types'
 import { validateArchiveChats } from './archive-chat.ts'
+import { independentEditorImage } from './archive-images.ts'
 import { BOOK_PROFILE_KINDS, importSettingsProfiles, sanitizeProfileSettings, sanitizeSettingsProfile, settingsProfilesForSelections, withProfileReferenceLock, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
 /** Same binary transport envelope as Book; a distinct canonical manifest contract. */
@@ -182,7 +183,7 @@ async function capture(db: any, worldId: string): Promise<WorldArchiveData | und
   const allGallery = await db.table('galleryImages').where('bookId').equals(worldId).toArray() as GalleryImage[]
   const references = new Set<string>()
   for (const row of [...entities, ...snapshots, ...entities.flatMap(entity => Array.isArray(entity.checkpoints) ? entity.checkpoints : [])]) for (const block of documentBlocks(row.content ?? '')) if (block.block.assetId) references.add(block.block.assetId)
-  const galleryImages = allGallery.filter(row => row.kept || references.has(row.id))
+  const galleryImages = allGallery.filter(row => row.kept || references.has(row.id)).map(independentEditorImage)
   const assetIds = new Set(galleryImages.map(row => row.id))
   const imageJobs = (await db.table('imageJobs').where('bookId').equals(worldId).toArray() as ImageJob[]).filter(row => row.status === 'completed' && row.decision === 'kept' && assetIds.has(row.assetId ?? ''))
   const members = (await db.table('entities').where('worldId').equals(worldId).toArray() as ArcEntity[]).filter(row => row.type === 'book').map(row => row.id)

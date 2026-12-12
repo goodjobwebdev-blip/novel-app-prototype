@@ -3,8 +3,10 @@ import type { AiSettings } from '../../shared/ai/ai-settings'
 import { ensureLoreTypesWithDb, resolveLoreType, storedLoreTypes, type LoreType } from '../codex/lore-types.ts'
 import { documentBlocks, remapDocumentBlocks } from '../editor/document-projection.ts'
 import { remapArticleLinks } from '../codex/codex-article-links.ts'
+import { isEventNotes } from '../character-timeline/event-note-data.ts'
 import type { GalleryImage } from '../images/image-generation-types'
 import type Dexie from 'dexie'
+import { independentEditorImage } from '../../data/archive-images.ts'
 
 export type { WorldEntity } from '../../data/persistence.ts'
 export { getWorld } from '../../data/persistence.ts'
@@ -284,7 +286,7 @@ async function transferEntry(db: Dexie, source: CodexEntryEntity, ownerId: strin
     if (!asset || (asset.bookId && asset.bookId !== source.bookId)) throw new Error(`The media in “${source.title}” is missing or belongs to another owner.`)
     if (move && asset.bookId === ownerId) { ids.set(assetId, assetId); continue }
     const newId = id('world-media'); ids.set(assetId, newId)
-    await db.table('galleryImages').add({ ...asset, id: newId, bookId: ownerId, kept: true, sourceIds: [] })
+    await db.table('galleryImages').add({ ...independentEditorImage(asset), id: newId, bookId: ownerId, kept: true, sourceIds: [] })
   }
   const type = await transferType(db, source, ownerId)
   const { worldId: _world, codexScope: _scope, seriesSourceId: _source, seriesSourceSeriesId: _series, seriesSnapshotSignature: _signature, hiddenInBook: _hidden, ...local } = source
@@ -369,8 +371,15 @@ export async function copyWorldEntryToAllBooksAndRemove(worldId: string, entryId
       for (const edge of incoming.filter(edge => edge.bookId === book.id)) await db.table('codexDependencies').update(edge.id, { targetId: copied.id })
       // Explicit context selections follow the new local identity, including hidden books.
       const rows = await db.table('entities').where('bookId').equals(book.id).toArray() as ArcEntity[]
+      const checkpointIds = new Map(entry.checkpoints?.map((point, index) => [point.id, copied.checkpoints?.[index]?.id] as const))
       for (const row of rows) {
         const replacement = replaceEntryReferences(row, entryId, copied.id)
+        if (row.type === 'scene' && isEventNotes(replacement.characterEventNotes)) {
+          replacement.characterEventNotes = replacement.characterEventNotes.map(note => {
+            const checkpointId = note.entryId === copied.id && note.checkpointId && checkpointIds.get(note.checkpointId)
+            return checkpointId ? { ...note, checkpointId } : note
+          })
+        }
         if (JSON.stringify(replacement) !== JSON.stringify(row)) {
           // A planner attachment can follow the local copy without changing the scene prose revision.
           if (replacement.type !== 'scene' || replacement.content !== row.content) replacement.updatedAt = revision(row)
