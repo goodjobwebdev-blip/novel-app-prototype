@@ -70,16 +70,18 @@ const section = (heading: string, content: string) => `## ${heading}\n\n${conten
 
 function summaryMap(entities: ArcEntity[], outline: StructuralEntity[], alternateSceneId?: string) {
   const summaries = new Map(entities.filter((item): item is SummaryEntity => item.type === 'summary' && Boolean(String(item.content ?? '').trim())).map((item) => [item.sourceEntityId, item]))
-  // A chapter or act may also describe a superseded draft. Visit children
-  // first so each ancestor inherits the latest promotion in its subtree.
+  // Mirror the summary editor's source revisions in one bottom-up pass.
+  // A moved scene is no longer a descendant, but the old parent's revision
+  // still invalidates its summary, which may now contain future events.
   const minimumRevision = new Map<string, number>()
   for (let i = outline.length - 1; i >= 0; i--) {
     const item = outline[i]
-    const revision = item.type !== 'scene' ? minimumRevision.get(item.id)
-      : item.id === alternateSceneId ? Infinity : sceneDraftPromotion(item)
-    if (revision === undefined) continue
-    if ((summaries.get(item.id)?.summarizedSourceRevision ?? 0) < revision) summaries.delete(item.id)
-    minimumRevision.set(item.parentId, Math.max(minimumRevision.get(item.parentId) ?? 0, revision))
+    const summary = summaries.get(item.id)
+    const revision = item.type === 'scene'
+      ? item.id === alternateSceneId ? Infinity : Math.max(item.updatedAt, sceneDraftPromotion(item) ?? 0)
+      : Math.max(item.updatedAt, minimumRevision.get(item.id) ?? 0)
+    if (summary && (summary.summarizedSourceRevision ?? 0) < revision) summaries.delete(item.id)
+    minimumRevision.set(item.parentId, Math.max(minimumRevision.get(item.parentId) ?? 0, revision, summary?.updatedAt ?? 0))
   }
   return summaries
 }
@@ -130,6 +132,8 @@ function summaryMatches(source: StructuralEntity, outline: StructuralEntity[], c
 }
 
 function additionalContextOrder(a: AdditionalContextSection, b: AdditionalContextSection) {
+  // Keep the cache-friendly prefix, but an edit must not reorder a chapter.
+  if (a.stabilityRank === 0 && b.stabilityRank === 0) return a.outlineIndex - b.outlineIndex
   return a.stabilityRank - b.stabilityRank
     || a.updatedAt - b.updatedAt
     || a.typeRank - b.typeRank
