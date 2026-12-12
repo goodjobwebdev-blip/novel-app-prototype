@@ -317,8 +317,8 @@ function sessionState(session: ActiveSession, status: SttStatus, patch: Partial<
 
 async function finalize(session: ActiveSession, transcript: string) {
   if (!checkRecordingOwner(session)) return
+  if (!transcript.trim()) throw new Error('The transcription provider returned no text.')
   if (session.target.kind === 'memo') {
-    if (!transcript.trim()) throw new Error('The transcription provider returned no text.')
     session.memo = transcript
     sessionState(session, 'finalizing')
     if (!session.target.isValid()) throw new Error('The original book is no longer available.')

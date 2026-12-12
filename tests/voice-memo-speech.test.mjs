@@ -116,6 +116,20 @@ test('NanoGPT failures and blank results retry the same audio without a second r
   }
 })
 
+test('blank plain-text transcription cannot replace a manuscript selection or Arc instruction', async t => {
+  const h = harness(t, () => new Response(' \r\n '))
+  for (const kind of ['editor', 'instruction']) {
+    await startSttSession({ ...settings, streamTranscription: false }, { ...h.target, kind })
+    stopSttSession()
+    await settle()
+    assert.equal(getSttState().status, 'failed')
+    assert.match(getSttState().error, /no text/i)
+  }
+  assert.equal(h.saved.length, 0)
+  assert.equal(h.cancelled, 2)
+  assert.equal(h.stopped, 2)
+})
+
 test('a failed note save retries only the transcript', async t => {
   const h = harness(t, () => Response.json({ text: 'A final twist.' }))
   let attempts = 0
