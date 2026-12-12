@@ -100,6 +100,7 @@ async function fixture(t, items, vision = true) {
   await open()
   return { book, chat, draft, toasts, messages: () => listChatMessages(book.id, chat.id),
     sent: id => readSentAttachments(book.id, chat.id, id),
+    close: async () => { await act(async () => root.render(null)) },
     reopen: async () => { await act(async () => root.render(null)); await open() } }
 }
 
@@ -313,4 +314,77 @@ test('regeneration after reopening uses the sent image, mention and passage and 
   assert.equal(readDraft(key).mentions[0].label, '@Evening')
   assert.equal((await f.draft()).items[0].source.id, 'later')
   assert.equal(composer().value, '@Evening compare')
+})
+
+test('a Note restores the compressed answer to an illustrated question about an alternate draft', async t => {
+  const { changeSceneDrafts, saveSceneDraft, sceneDrafts } = await moduleAt('features/scene-drafts/drafts')
+  const { captureDiscussionPassage, locateDiscussionPassage } = await moduleAt('features/chat/discussion-passage')
+  const { draftKey, writeDraft, setDraftPassage, clearDraft } = await moduleAt('features/chat/chat-drafts')
+  const { activeMemory, memoryCutoff } = await moduleAt('features/chat/chat-memory')
+  const { summarizeEarlier } = await moduleAt('features/chat/useChatMemory')
+  const { getChat, saveChatMemory, createChatMessage } = await moduleAt('features/chat/chat-service')
+  const { switchReplyVersion, activateNoteReply } = await moduleAt('features/chat/chat-versions')
+  const abort = new AbortController()
+  t.after(() => abort.abort())
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected external request') })
+  const f = await fixture(t, [attachment('Coast')])
+  const key = draftKey(f.book.id, f.chat.id)
+  t.after(() => clearDraft(key))
+  const [scene] = await persistence.listEntitiesByBook(f.book.id, 'scene')
+  const main = await persistence.saveDocumentContent(scene.id, 'Main manuscript.')
+  const created = await changeSceneDrafts(main, { type: 'create', name: 'Cliffs' })
+  const draftId = sceneDrafts(created)[1].id
+  const selected = 'The cliffs were silent.'
+  const source = 'Other draft material.\n' + selected + ' <!-- Hidden plan -->'
+  const from = source.indexOf(selected)
+  await saveSceneDraft(created, draftId, source)
+  const quote = captureDiscussionPassage({
+    bookId: f.book.id, sceneId: scene.id, draftId, chapterTitle: 'Coast', sceneTitle: scene.title, scrollTop: 140,
+  }, { document: source, from, to: source.length })
+  const character = await persistence.createCodexEntry(f.book.id, 'Mira', 'Character')
+  await persistence.saveDocumentContent(character.id, 'A coastal guide.')
+  await act(async () => {
+    writeDraft(key, '@Mira compare', null, [{ entityId: character.id, from: 0, to: 5, label: '@Mira' }])
+    setDraftPassage(key, quote)
+  })
+  await f.reopen()
+  await click('Send')
+  await waitFor(() => calls.length === 1 && button('Send') && !button('Remove Coast'), 'Question and image sent')
+  const [question, first] = await f.messages()
+  await click('Regenerate answer')
+  await waitFor(() => calls.length === 2 && button('Browse reply versions') && button('Send'), 'New answer saved')
+  for (const request of calls) {
+    const payload = JSON.stringify(request)
+    assert.equal(payload.split(selected).length - 1, 1)
+    assert.equal(payload.split('A coastal guide.').length - 1, 1)
+    assert.doesNotMatch(payload, /Hidden plan|Other draft material/)
+    assert.equal(request.at(-1).content[1].image_url.url, 'data:image/png;base64,' + png)
+  }
+  await f.close()
+  const [, second] = await f.messages()
+  assert.notEqual(first.id, second.id)
+  const next = await createChatMessage(f.chat, 'user', 'What would she say?')
+  const history = await f.messages()
+  const memory = await summarizeEarlier(f.chat, history, memoryCutoff(history), abort.signal, false)
+  assert.equal(memory.count, 2)
+  assert.equal(calls.length, 3)
+  assert.doesNotMatch(JSON.stringify(calls[2]), /base64|Hidden plan|Other draft material|The cliffs were silent/)
+  await saveChatMemory(f.chat, memory)
+  const note = await persistence.createReplyNote(f.book.id, f.chat.id, second.id, 'Cliffs', second.content)
+  await switchReplyVersion(f.chat, second.id, first.id)
+  assert.deepEqual((await f.messages()).map(m => m.id), [question.id, first.id])
+  await activateNoteReply(note, abort.signal)
+  const restored = await f.messages()
+  assert.deepEqual(restored.map(m => m.id), [question.id, note.sourceChat.messageId, next.id])
+  assert.equal(activeMemory(restored, (await getChat(f.chat.id)).chatMemory)?.text, memory.text)
+  assert.equal(restored[0].mentions[0].entityId, character.id)
+  assert.equal((await f.sent(question.id)).sources[0].id, 'Coast')
+  const passage = restored[0].discussion
+  const saved = await persistence.getEntity(passage.sceneId)
+  assert.equal(saved.content, 'Main manuscript.')
+  assert.equal(passage.draftId, draftId)
+  const alternate = sceneDrafts(saved).find(draft => draft.id === passage.draftId)
+  assert.equal(alternate.content, source)
+  assert.equal(locateDiscussionPassage(alternate.content, passage)[0]?.from, from)
+  assert.equal(locateDiscussionPassage(saved.content, passage).length, 0)
 })
