@@ -1,3 +1,4 @@
+import { activeMemory, memoryContent, type ChatMemory } from './chat-memory'
 import type { ChatMention } from './chat-mentions'
 import type { MentionSource } from './mention-sources'
 import type { DiscussionPassage } from './discussion-passage'
@@ -133,6 +134,7 @@ export function assembleChatGenerationRequest(input: {
   book: BookPromptValues
   context: PreparedContextValues
   history: ChatRequestHistoryItem[]
+  chatMemory?: ChatMemory
   mentionSources?: MentionSource[]
   loreTypes?: LoreType[]
   skills?: CapturedChatSkill[]
@@ -150,7 +152,9 @@ export function assembleChatGenerationRequest(input: {
   const dedupe = dedupeDynamicSources(automaticSources, (input.context.additionalSources ?? []).filter(item => !skillIds.has(item.sourceId)))
   values['context.additional'] = dedupe.additional.map((item) => item.content.trim()).filter(Boolean).join('\n\n')
   const latestUserIndex = input.history.at(-1)?.role === 'user' ? input.history.length - 1 : -1
+  const memory = activeMemory(input.history, input.chatMemory)
   const historyParts = input.history.flatMap((message, index) => {
+    if (memory && index < memory.count) return []
     const id = message.id || `chat-history-${index + 1}`
     const executions = message.role === 'assistant' ? message.toolExecutions ?? [] : []
     // Attach only to this turn. A later question should not resubmit the manuscript.
@@ -204,6 +208,10 @@ export function assembleChatGenerationRequest(input: {
       ...(input.restrictedInstructions && input.mediaSettings ? [normalizeAppManagedPart({ id: 'character-media-models', role: 'system', sourceKind: 'app-managed', name: 'Available media models', ownership: 'app-managed', content: imageModelInstructions(input.mediaSettings) })] : []),
       ...chatSkillParts(input.restrictedInstructions ? [] : input.skills),
       ...(!input.history[latestUserIndex]?.discussion && !input.restrictedInstructions && input.context.sceneBeats?.length ? [normalizeAppManagedPart({ id: 'scene-planning-beats', role: 'system', sourceKind: 'app-managed', sourceId: input.context.currentSceneId, name: 'Scene planning beats', ownership: 'app-managed', content: `Planning only, distinct from manuscript facts. Use propose_scene_beat to suggest changes; approval is required.\n${JSON.stringify(input.context.sceneBeats)}` })] : []),
+      ...(memory ? [normalizeAppManagedPart({
+        id: 'chat-memory', sourceKind: 'app-managed', ownership: 'conversation', role: 'user',
+        name: 'Conversation memory', content: memoryContent(memory.text),
+      })] : []),
       ...historyParts,
     ],
     structuredParts: [normalizeStructuredTools(loreTypesForTools(input.tools ?? CHAT_TOOL_DEFINITIONS, input.loreTypes) as unknown as Array<Record<string, unknown>>)],

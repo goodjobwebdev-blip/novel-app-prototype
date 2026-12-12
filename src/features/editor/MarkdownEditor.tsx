@@ -89,6 +89,7 @@ export type MarkdownEditorHandle = {
   beginGeneration: (mode?: 'generate' | 'regenerate', placement?: 'append' | 'replace') => GenerationContext | null
   appendGenerationChunk: (text: string) => boolean
   finishGeneration: (status: GenerationStatus) => GenerationResult | null
+  switchContinuation: (expected: GenerationResult, text: string) => GenerationResult | null
   beginDictation: () => string | null
   updateDictation: (sessionId: string, transcript: string) => boolean
   finishDictation: (sessionId: string, transcript: string) => boolean
@@ -112,6 +113,7 @@ export type GenerationResult = GenerationContext & {
 
 type GenerationRecord = GenerationResult & {
   preDocument: string
+  placement: 'append' | 'replace'
 }
 
 type ActiveGeneration = {
@@ -435,6 +437,21 @@ function generationSeparators(document: string, position: number) {
   return { beforeSeparator, afterSeparator }
 }
 
+// Reconstruct the original insertion, including separators outside the editable
+// passage. Searching for the generated words could select an identical paragraph.
+function continuationRange(latest: GenerationRecord, current: string) {
+  const { preDocument, insertionPosition, generatedText } = latest
+  if (latest.placement !== 'append' || latest.status !== 'complete' || current !== latest.resultDocument) return null
+  const { beforeSeparator, afterSeparator } = generationSeparators(preDocument, insertionPosition)
+  const from = insertionPosition + beforeSeparator.length
+  const to = from + generatedText.length
+  if (current.slice(0, from) !== preDocument.slice(0, insertionPosition) + beforeSeparator
+    || current.slice(from, to) !== generatedText
+    || current.slice(to) !== afterSeparator + preDocument.slice(insertionPosition)
+    || rangeTouchesProtected(current, from, to)) return null
+  return { from, to }
+}
+
 function beginGeneration(
   view: EditorView,
   mode: 'generate' | 'regenerate',
@@ -444,14 +461,16 @@ function beginGeneration(
   const current = view.state.doc.toString()
   if (mode === 'regenerate') {
     if (!latest || current !== latest.resultDocument) return null
+    const target = placement === 'append' ? continuationRange(latest, current) : { from: 0, to: current.length }
+    if (!target) return null
     return {
       mode,
       preDocument: placement === 'replace' ? current : latest.preDocument,
       insertionPosition: latest.insertionPosition,
       historyTime: Date.now(),
       generatedText: '',
-      generatedFrom: latest.insertionPosition,
-      generatedTo: latest.insertionPosition,
+      generatedFrom: target.from,
+      generatedTo: target.to,
       resultDocument: current,
       placement,
       trailingCarriageReturn: false,
@@ -507,11 +526,10 @@ function appendGenerationChunk(view: EditorView, session: ActiveGeneration, text
     const insertion = `${beforeSeparator}${text}${afterSeparator}`
     const generatedFrom = session.insertionPosition + beforeSeparator.length
     const generatedTo = generatedFrom + text.length
-    const nextDocument = `${session.preDocument.slice(0, session.insertionPosition)}${insertion}${session.preDocument.slice(session.insertionPosition)}`
 
     view.dispatch({
       changes: session.mode === 'regenerate'
-        ? { from: 0, to: current.length, insert: nextDocument }
+        ? { from: session.generatedFrom, to: session.generatedTo, insert: text }
         : { from: session.insertionPosition, insert: insertion },
       effects: setGenerationHighlight.of({ from: generatedFrom, to: generatedTo, active: true }),
       annotations: [...annotations, isolateHistory.of('before')],
@@ -832,6 +850,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
         })
       const result: GenerationRecord = {
         preDocument: session.preDocument,
+        placement: session.placement,
         sceneText: session.preDocument,
         insertionPosition: session.insertionPosition,
         resultDocument: session.resultDocument,
@@ -839,6 +858,28 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
         status,
       }
       if (status === 'complete') latestGenerationRef.current = result
+      return result
+    },
+    switchContinuation: (expected, text) => {
+      const view = viewRef.current
+      const latest = latestGenerationRef.current
+      if (!view || !latest || latest !== expected || updatingRef.current || activeGenerationRef.current
+        || activeDictationRef.current || composingRef.current || view.composing || compositionTimerRef.current !== null
+        || view.dom.inert || view.state.readOnly || !view.state.facet(EditorView.editable)) return null
+      const range = continuationRange(latest, view.state.doc.toString())
+      const generatedText = text.replace(/\r\n?/g, '\n')
+      if (!range || !generatedText.trim() || protectedRanges(generatedText).length) return null
+      if (generatedText === latest.generatedText) return latest
+      const to = range.from + generatedText.length
+      view.dispatch({
+        changes: { ...range, insert: generatedText },
+        selection: { anchor: to },
+        effects: setGenerationHighlight.of({ from: range.from, to, active: false }),
+        scrollIntoView: true,
+        annotations: [Transaction.userEvent.of('input.replace.ai'), isolateHistory.of('full')],
+      })
+      const result = { ...latest, generatedText, resultDocument: view.state.doc.toString() }
+      latestGenerationRef.current = result
       return result
     },
     beginDictation: () => {
@@ -1091,6 +1132,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       removeBlankSpaceFocus()
       onSelectionChangeRef.current?.(null)
       activeGenerationRef.current = null
+      latestGenerationRef.current = null
       activeDictationRef.current = null
       view.destroy()
       if (viewRef.current === view) viewRef.current = null
