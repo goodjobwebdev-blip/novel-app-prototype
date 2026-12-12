@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { orderedBookChapters, sceneDisplayTitle } from '../../data/outline-order'
+import { orderedBookOutline, sceneDisplayTitle } from '../../data/outline-order'
 import type { StructuralEntity } from '../../data/persistence'
 import Button from '../../shared/ui/Button'
 import Select from '../../shared/ui/Select'
@@ -16,10 +16,10 @@ export default function MoveSceneDialog({ scene, entities, onMove, onClose }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const moving = useRef(false)
-  const chapters = orderedBookChapters(scene.bookId, entities)
+  const outline = orderedBookOutline(scene.bookId, entities)
+  const chapters = outline.filter(item => item.type === 'chapter')
   const chapter = chapters.find(item => item.id === chapterId)
-  const siblings = entities.filter(item => item.type === 'scene' && item.parentId === chapterId)
-    .sort((a, b) => a.order - b.order)
+  const siblings = outline.filter(item => item.type === 'scene' && item.parentId === chapterId)
 
   async function move() {
     if (!chapter || moving.current) return

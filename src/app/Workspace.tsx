@@ -36,7 +36,7 @@ import { useManuscriptFocus } from '../features/editor/useManuscriptFocus'
 import { SETTINGS_PROFILES_EVENT, defaultBookProfileSelections, resolveProfileSettings, resolveProfileUiSettings } from '../features/settings/settings-profiles'
 import { loadLastBookLocation, rememberLastBookLocation, type LastBookLocation } from './last-book'
 import ContinueWriting from './ContinueWriting'
-import { orderedBookChapters } from '../data/outline-order'
+import { compareOutlineSiblings, orderedBookOutline } from '../data/outline-order'
 import { getChat } from '../features/chat/chat-service'
 import { NoteSourceLink, type ReplySource } from '../features/chat/ReplyNotes'
 import { loadBookImageSettings } from '../features/images/book-image-settings'
@@ -745,7 +745,7 @@ export default function Workspace() {
 
         if (!isCurrent()) return
         if (activeDocumentIdRef.current && detail.deletedIds?.includes(activeDocumentIdRef.current)) {
-          const fallback = structural.find((entity) => entity.type === 'scene')
+          const fallback = orderedBookOutline(expectedBookId, structural).find(entity => entity.type === 'scene')
           if (fallback) {
             await loadDocument(fallback.id, false)
           } else if (bookScopeMatches(expectedBookId, currentBookIdRef.current)) {
@@ -1369,13 +1369,10 @@ export default function Workspace() {
       return
     }
 
-    const children = (parentId: string, type: StructuralEntityType) => content.structural
-      .filter((entity) => entity.parentId === parentId && entity.type === type)
-      .sort((a, b) => a.order - b.order)
-    const chapters = orderedBookChapters(book.id, content.structural)
-    const scene = content.structural.find((entity) => entity.id === preferredSceneId && entity.type === 'scene')
-      ?? chapters.flatMap((chapter) => children(chapter.id, 'scene')).at(-1)
-      ?? content.structural.filter((entity) => entity.type === 'scene').sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).at(-1)
+    const scene = content.structural.find(entity => entity.id === preferredSceneId && entity.type === 'scene' && !entity.hiddenInBook)
+      ?? orderedBookOutline(book.id, content.structural).filter(entity => entity.type === 'scene').at(-1)
+      // Preserve access to older books whose scenes have no chapter.
+      ?? content.structural.filter(entity => entity.type === 'scene' && !entity.hiddenInBook).sort(compareOutlineSiblings).at(-1)
     if (scene) {
       await rememberLastOpenedScene(book.id, scene.id)
       if (!bookOpenIntentRef.current.isCurrent(intent)) return
@@ -1835,7 +1832,7 @@ export default function Workspace() {
     const entities = await reloadBookContent(currentBook.id)
     if (!entities) return
     if (activeDocumentIdRef.current && removedIds.includes(activeDocumentIdRef.current)) {
-      const nextScene = entities.find((candidate) => candidate.type === 'scene')
+      const nextScene = orderedBookOutline(currentBook.id, entities).find(candidate => candidate.type === 'scene')
       activeDocumentIdRef.current = null
       setActiveDocument(null)
       activeSceneIdRef.current = null
@@ -2358,8 +2355,8 @@ export default function Workspace() {
       let text = ''
       if (entity.type === 'scene') text = !drafts.alternate && activeDocument?.id === entity.id ? storyMarkdown : String(entity.content ?? '')
       else text = outlineEntities
-        .filter((item) => item.type === 'scene' && item.parentId === entity.id)
-        .sort((a, b) => a.order - b.order)
+        .filter((item) => item.type === 'scene' && item.parentId === entity.id && !item.hiddenInBook)
+        .sort(compareOutlineSiblings)
         .map((scene) => !drafts.alternate && activeDocument?.id === scene.id ? storyMarkdown : String(scene.content ?? ''))
         .filter((content) => content.trim())
         .join('\n\n')
@@ -3927,9 +3924,18 @@ function Outline({ onDrafts, onPlaceholder, onPlan, book, entities, activeSceneI
   const [movingSceneId, setMovingSceneId] = useState<string | null>(null)
   const movingScene = movingSceneId && entities.find(item => item.id === movingSceneId && item.type === 'scene' && item.bookId === book?.id)
   if (!book) return <section className="outline-empty"><BookOpenText aria-hidden="true" /><p>Create or open a book to see its outline.</p></section>
-  const children = (parentId: string, type: StructuralEntityType) => entities
-    .filter((entity) => entity.parentId === parentId && entity.type === type)
-    .sort((a, b) => a.order - b.order)
+  // Number every chapter, including those under collapsed Acts. Movement
+  // controls still use the local sibling index within each parent.
+  const chapterNumbers = new Map<string, number>()
+  const byParent = new Map<string, StructuralEntity[]>()
+  for (const item of orderedBookOutline(book.id, entities)) {
+    if (item.type === 'chapter') chapterNumbers.set(item.id, chapterNumbers.size + 1)
+    const siblings = byParent.get(item.parentId)
+    if (siblings) siblings.push(item)
+    else byParent.set(item.parentId, [item])
+  }
+  const children = (parentId: string, type: StructuralEntityType) =>
+    (byParent.get(parentId) ?? []).filter(entity => entity.type === type)
   const acts = children(book.id, 'act')
   const directChapters = children(book.id, 'chapter')
   const wordCounts = new Map<string, number>()
@@ -3947,7 +3953,7 @@ function Outline({ onDrafts, onPlaceholder, onPlan, book, entities, activeSceneI
     const scenes = children(chapter.id, 'scene')
     const open = expandedIds.has(chapter.id)
     return <li className="outline-branch" key={chapter.id}>
-      <OutlineRow entity={chapter} label={`Chapter ${index + 1}`} wordCount={wordCountFor(chapter)} summaryState={summaryStates[chapter.id] ?? 'missing'} expanded={open} expandable onToggle={onToggle} onOpenScene={onOpenScene} onOpenSummary={onOpenSummary} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onDelete={onDelete} first={index === 0} last={index === count - 1} />
+      <OutlineRow entity={chapter} label={`Chapter ${chapterNumbers.get(chapter.id)}`} wordCount={wordCountFor(chapter)} summaryState={summaryStates[chapter.id] ?? 'missing'} expanded={open} expandable onToggle={onToggle} onOpenScene={onOpenScene} onOpenSummary={onOpenSummary} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onDelete={onDelete} first={index === 0} last={index === count - 1} />
       {open && <ul className="outline-children" role="group">{scenes.map((scene, sceneIndex) => <li key={scene.id}><OutlineRow entity={scene} onDrafts={() => onDrafts(scene)} label={`Scene ${sceneIndex + 1}`} wordCount={wordCountFor(scene)} summaryState={summaryStates[scene.id] ?? 'missing'} selected={activeSceneId === scene.id} onToggle={onToggle} onOpenScene={onOpenScene} onOpenSummary={onOpenSummary} onCreate={onCreate} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onMove={onMove} onChooseMove={() => setMovingSceneId(scene.id)} onDelete={onDelete} first={sceneIndex === 0} last={sceneIndex === scenes.length - 1} /></li>)}{!scenes.length && <li className="outline-empty-item"><p className="tree-empty">No scenes yet</p></li>}<li className="outline-add-item"><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('scene', chapter.id)}>Add scene</Button></li></ul>}
     </li>
   }

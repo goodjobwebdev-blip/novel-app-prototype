@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { proseText } from '../features/editor/document-projection'
-import { orderedBookChapters } from './outline-order'
+import { orderedBookOutline } from './outline-order'
 import { database, type ArcEntity, type BookEntity, type StructuralEntity } from './persistence'
 
 export type ManuscriptFormat = 'md' | 'html'
@@ -74,15 +74,14 @@ export async function exportManuscript(bookId: string, chapterId: string, format
       .filter((entity: ArcEntity) => ['act', 'chapter', 'scene'].includes(entity.type)).toArray() as StructuralEntity[]
     return { book, outline }
   })
-  const ordered = orderedBookChapters(bookId, outline)
-  const selected = chapterId ? ordered.filter(chapter => chapter.id === chapterId) : ordered
+  const ordered = orderedBookOutline(bookId, outline)
+  const selected = ordered.filter(entity => entity.type === 'chapter' && (!chapterId || entity.id === chapterId))
   if (!selected.length) throw new Error(chapterId ? 'The selected chapter is no longer available.' : 'Add a chapter before exporting this manuscript.')
 
   const scenesByChapter = new Map<string, string[]>()
-  const scenes = outline.filter(entity => entity.type === 'scene').sort((a, b) => a.order - b.order)
   const selectedIds = new Set(selected.map(chapter => chapter.id))
-  for (const scene of scenes) {
-    if (!selectedIds.has(scene.parentId)) continue
+  for (const scene of ordered) {
+    if (scene.type !== 'scene' || !selectedIds.has(scene.parentId)) continue
     const text = proseText(scene.content ?? '').replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, '')
     if (!text.trim()) continue
     const siblings = scenesByChapter.get(scene.parentId) ?? []
