@@ -1,0 +1,233 @@
+/* Reuse the app's fullscreen, keyboard-aware native dialog and bottom sheet. */
+.image-modal-full:has(.relationship-map) .image-modal-header {
+  gap: var(--space-2);
+  padding-block: max(6px, env(safe-area-inset-top)) 6px;
+}
+.image-modal-full:has(.relationship-map) .image-modal-header h2 {
+  flex: 1;
+  font: 500 clamp(20px, 4vw, 25px)/1.1 var(--serif);
+}
+.image-modal-full:has(.relationship-map) .image-modal-content { padding: 0; }
+.relationship-map {
+  --icon-button-size: 42px;
+  --map-padding: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.image-modal .relationship-map .arc-button { min-height: 42px; }
+.map-tools, .map-selection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: var(--map-padding);
+}
+.map-tools { padding-bottom: 10px; }
+.map-tools :is(.arc-input, .arc-select) { min-height: 42px; font-size: 16px; }
+.map-tools .arc-select { padding-right: 28px; text-overflow: ellipsis; }
+.map-tools > .arc-field { flex: 1 1 0; max-width: 205px; }
+.map-tools > button { flex: none; }
+.map-search { flex: 1.5 1 0; min-width: 0; position: relative; }
+.map-search input::-webkit-search-cancel-button { display: none; }
+.map-search:has(button) input { padding-right: 40px; }
+.map-search > button { position: absolute; inset: 0 0 0 auto; }
+
+.map-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-block: 1px solid var(--line);
+  background: radial-gradient(circle, color-mix(in srgb, var(--soft) 16%, transparent) 0.8px, transparent 1px) center / 24px 24px, var(--canvas);
+}
+.map-surface {
+  position: absolute;
+  inset: 0 0 50px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+}
+.map-surface:active { cursor: grabbing; }
+.map-surface:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.map-layer {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.map-lines { position: absolute; inset: 0 auto auto 0; overflow: visible; }
+.map-lines g {
+  color: color-mix(in srgb, var(--map-color) 76%, var(--ink));
+  opacity: .58;
+  cursor: pointer;
+}
+.map-lines g:is(:hover, .is-incident) { opacity: 1; }
+.map-layer .map-node, .map-layer .map-line-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+  background: none;
+  border: none;
+  padding: 0;
+}
+.map-layer .map-line-label { height: 42px; font-size: 12px; font-weight: 500; color: var(--soft); }
+.map-line-label > span {
+  padding: 4px 7px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--map-color) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--map-color) 40%, var(--line));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+.map-line-label:is(:hover, :focus-visible, .is-incident) { color: var(--ink); z-index: 1; }
+.map-line-label:is(:hover, :focus-visible, .is-incident) > span { border-color: color-mix(in srgb, var(--map-color) 68%, var(--line)); }
+.map-layer .map-node {
+  width: 126px;
+  height: 94px;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 2;
+  color: var(--soft);
+}
+.map-portrait {
+  width: 60px;
+  height: 60px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--ink) 24%, var(--surface));
+  background: var(--surface-2);
+  box-shadow: 0 0 0 3px var(--canvas);
+  overflow: hidden;
+  font: 500 24px/1 var(--serif);
+}
+.map-portrait img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.map-node strong {
+  max-width: 100%;
+  padding: 3px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: var(--radius);
+  background: var(--canvas);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.map-layer .map-node.is-connected { color: var(--ink); }
+.map-node.is-connected .map-portrait {
+  border-color: color-mix(in srgb, var(--accent) 56%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-2));
+}
+.map-node:is(:hover, [aria-pressed="true"]) .map-portrait {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--canvas), 0 0 0 5px var(--accent);
+  color: var(--accent-bright);
+}
+.map-node[aria-pressed="true"] strong { color: var(--accent-bright); }
+.is-overview .map-node:not([aria-pressed="true"]) .map-portrait { color: transparent; background: var(--soft); }
+.is-overview .map-node.is-connected:not([aria-pressed="true"]) .map-portrait { background: var(--accent); }
+.map-zoom {
+  display: flex;
+  position: absolute;
+  bottom: 8px;
+  right: var(--map-padding);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.map-zoom button:hover { color: var(--ink); background: var(--surface-2); }
+
+.map-selection {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding-block: 10px max(10px, env(safe-area-inset-bottom));
+}
+.map-selection p, .map-empty p, .map-search-results p {
+  margin: 0;
+  flex-basis: 100%;
+  color: var(--soft);
+  font-size: 13px;
+}
+.map-selected-name { flex: 1 1 165px; min-width: 0; display: grid; }
+.map-selected-name strong { font: 500 21px/1.2 var(--serif); overflow-wrap: anywhere; max-height: 2.4em; overflow-y: auto; }
+.relationship-map small { color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+.map-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.map-actions .arc-button--small, .map-tools .arc-button--small { padding-inline: 10px; font-size: 13px; }
+.map-empty {
+  align-self: center;
+  justify-self: center;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  max-width: 36ch;
+  padding: 18px;
+}
+.map-empty > svg { color: var(--accent); width: 32px; height: 32px; }
+.map-empty strong { font: 500 23px/1.2 var(--serif); }
+.map-search-results, .map-list {
+  width: min(100%, 800px);
+  margin-inline: auto;
+  padding-inline: var(--map-padding);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.map-search-results { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.map-search-results .map-search-result {
+  width: 100%;
+  padding: 10px 0;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  display: flex;
+  justify-content: space-between;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  background: transparent;
+  font-size: 15px;
+}
+.map-list { display: flex; flex-direction: column; overflow: hidden; }
+.map-list ul { min-height: 0; overflow: auto; list-style: none; padding: 0; margin: 0; }
+.map-list li {
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+  padding-block: 6px;
+}
+.map-list li > small { grid-column: span 2; text-align: center; }
+.map-list li button {
+  padding: 8px 4px;
+  background: transparent;
+  flex-direction: column;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.25;
+}
+.map-list li button > * { max-width: 100%; }
+.map-list .map-relation-link { color: var(--soft); gap: 4px; font-weight: 500; font-size: 13px; }
+.map-list li button:is(:hover, [aria-pressed="true"]) { border-color: var(--line); background: var(--surface-2); color: var(--accent-bright); }
+.map-list nav { display: flex; justify-content: space-between; align-items: center; padding-top: 6px; font-size: 12px; }
+
+@media (max-width: 410px) {
+  .map-tools { gap: 5px; }
+  .map-tools :is(.arc-input, .arc-select) { padding-left: 8px; }
+  .map-tools .arc-input__icon { display: none; }
+  .map-tools .arc-input-wrap .arc-input { padding-left: 9px; }
+  .map-actions .arc-button--small { padding-inline: 7px; }
+}
+@media (max-height: 500px) {
+  .image-modal-full:has(.relationship-map) .image-modal-header { padding-block: 0; }
+  .map-tools { padding-bottom: 4px; }
+  .map-selection { padding-block: 4px max(4px, env(safe-area-inset-bottom)); }
+  .map-selection p { display: none; }
+  .map-surface { inset: 0 50px 0 0; }
+  .map-zoom { flex-direction: column; bottom: auto; top: 50%; transform: translateY(-50%); right: 4px; }
+}

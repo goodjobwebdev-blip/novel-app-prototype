@@ -36,6 +36,7 @@ export function useMapGestures(options: Options) {
     const controller = new window.AbortController()
     const { signal } = controller
     const pointers = new Map<number, Point>()
+    let bounds: DOMRect | undefined
     let press: ReturnType<typeof hit> | undefined
     let lastTap: { node: string; time: number } | undefined
     let hold: number | undefined
@@ -50,12 +51,12 @@ export function useMapGestures(options: Options) {
       view.current = { ...next, x: next.x + delta.x, y: next.y + delta.y }
       frame ??= window.requestAnimationFrame(publish)
     }
-    const position = (event: MouseEvent) => {
-      const rect = surface.getBoundingClientRect()
+    const position = (event: MouseEvent, rect = surface.getBoundingClientRect()) => {
       return { x: event.clientX - rect.left, y: event.clientY - rect.top }
     }
     function clearPress() {
-      window.clearTimeout(hold)
+      if (hold !== undefined) window.clearTimeout(hold)
+      hold = undefined
       press = undefined
     }
     const cancel = () => {
@@ -69,8 +70,10 @@ export function useMapGestures(options: Options) {
 
     surface.addEventListener('pointerdown', event => {
       if (event.button !== 0) return
-      surface.setPointerCapture?.(event.pointerId)
-      pointers.set(event.pointerId, position(event))
+      // The surface stays fixed while its contents move. Avoid layout reads on drag.
+      if (!pointers.size) bounds = surface.getBoundingClientRect()
+      if (event.isTrusted) surface.setPointerCapture?.(event.pointerId)
+      pointers.set(event.pointerId, position(event, bounds))
       if (pointers.size > 1) {
         clearPress()
         lastTap = undefined
@@ -87,7 +90,7 @@ export function useMapGestures(options: Options) {
     const move = (event: PointerEvent) => {
       const previous = pointers.get(event.pointerId)
       if (!previous) return
-      const next = position(event)
+      const next = position(event, bounds)
       const delta = { x: next.x - previous.x, y: next.y - previous.y }
       if (!delta.x && !delta.y) return
       // Until the threshold is crossed, measure from the initial contact.

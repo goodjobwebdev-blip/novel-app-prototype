@@ -36,7 +36,11 @@ function placeNodes(graph: Graph, visible: VisibleGraph) {
         const x = parent.x + dx, y = parent.y + dy
         if (used.has(key(x, y))) continue
         const score = near.reduce((sum, p) => sum + (x - p.x) ** 2 + 3 * (y - p.y) ** 2, 0)
-        if (score < best) { best = score; choice = { x, y } }
+        // Prefer compact turns over lengthening a chain in one direction.
+        if (score < best || (score === best && choice && x*x + 3*y*y < choice.x**2 + 3*choice.y**2)) {
+          best = score
+          choice = { x, y }
+        }
       }
     }
     while (!choice) {
@@ -80,7 +84,7 @@ function reservations() {
 
 function endpoint(from: Point, toward: Point) {
   const dx = toward.x - from.x, dy = toward.y - from.y
-  const factor = Math.min(0.8, 39 / Math.hypot(dx, dy), 45 / Math.abs(dy))
+  const factor = Math.min(0.8, (dy < 0 ? 50 : 39) / Math.hypot(dx, dy))
   // Connect below the name when the path exits downwards.
   if (dy > 0 && Math.abs(dx / dy) < 1.15) return { x: from.x + dx / dy * 54, y: from.y + 54 }
   return { x: from.x + dx * factor, y: from.y + dy * factor }
@@ -115,6 +119,7 @@ export function layoutGraph(graph: Graph, visible: VisibleGraph) {
 export type Layout = ReturnType<typeof layoutGraph>
 
 export function frameGraph(positions: Map<string, Point>, size: Size, centerId?: string): Viewport {
+  if (!positions.size) return { x: size.width / 2, y: size.height / 2, zoom: 1 }
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
   for (const { x, y } of positions.values()) {
     left = Math.min(left, x); right = Math.max(right, x)
