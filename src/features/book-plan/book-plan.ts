@@ -1,7 +1,8 @@
-import { orderedBookChapters } from '../../data/outline-order.ts'
+import { orderedBookOutline } from '../../data/outline-order.ts'
 import type { CodexEntryEntity, StructuralEntity } from '../../data/persistence'
 import { automaticCodexCandidates, normalizeCodexTriggerList, triggerMatchesText } from '../codex/codex-trigger-service.ts'
 import { proseText } from '../editor/document-projection.ts'
+import { matchesThreads } from '../plot-threads/threads.ts'
 import { isPlannerCharacter } from './plan-character.ts'
 
 export type PlanCharacter = {
@@ -26,6 +27,7 @@ export type PlanChapter = {
 }
 
 export type PlanFilters = {
+  threadIds?: readonly string[]
   chapterId?: string
   characterId?: string
   progress?: 'all' | 'planned' | 'drafted'
@@ -69,18 +71,19 @@ export function buildBookPlan(bookId: string, entities: StructuralEntity[], entr
       ? normalizeCodexTriggerList(entry.autoIncludeTriggers)
       : [],
   }))
+  const outline = orderedBookOutline(bookId, entities)
   const scenesByChapter = new Map<string, StructuralEntity[]>()
-  for (const scene of entities) {
-    if (scene.type !== 'scene' || scene.bookId !== bookId) continue
+  for (const scene of outline) {
+    if (scene.type !== 'scene') continue
     const siblings = scenesByChapter.get(scene.parentId)
     if (siblings) siblings.push(scene)
     else scenesByChapter.set(scene.parentId, [scene])
   }
-  return orderedBookChapters(bookId, entities).map((chapter, index) => {
+  return outline.filter(item => item.type === 'chapter').map((chapter, index) => {
     const chapterNumber = index + 1
     const numberLabel = `Chapter ${chapterNumber}`
     const chapterLabel = chapter.title && chapter.title !== numberLabel ? `${numberLabel} · ${chapter.title}` : numberLabel
-    const scenes = (scenesByChapter.get(chapter.id) ?? []).sort((a, b) => a.order - b.order).map(scene => {
+    const scenes = (scenesByChapter.get(chapter.id) ?? []).map(scene => {
       const prose = scene.content ? proseText(scene.content) : ''
       return { scene, chapterLabel, hasDraft: Boolean(prose.trim()), characters: sceneCharacters(scene, prose, candidates) }
     })
@@ -88,15 +91,16 @@ export function buildBookPlan(bookId: string, entities: StructuralEntity[], entr
   })
 }
 
-export function filterBookPlan(chapters: PlanChapter[], { chapterId, characterId, progress }: PlanFilters): PlanChapter[] {
+export function filterBookPlan(chapters: PlanChapter[], { chapterId, characterId, progress, threadIds = [] }: PlanFilters): PlanChapter[] {
   const scope = chapterId ? chapters.filter(group => group.chapter.id === chapterId) : chapters
-  if (!characterId && (!progress || progress === 'all')) return scope
+  if (!threadIds.length && !characterId && (!progress || progress === 'all')) return scope
   return scope.map(group => ({
     ...group,
     scenes: group.scenes.filter(scene =>
       (!characterId || scene.characters.some(({ entry }) => entry.id === characterId))
       && (progress !== 'planned' || !scene.hasDraft)
       && (progress !== 'drafted' || scene.hasDraft)
+      && matchesThreads(scene.scene, threadIds)
     ),
   }))
 }

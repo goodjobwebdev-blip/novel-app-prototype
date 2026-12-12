@@ -96,3 +96,17 @@ test('a connection lookup failure is reported and never starts sync', async () =
   assert.equal(f.calls.length, 0)
   assert.ok(f.errors.includes('Connection lookup failed'))
 })
+
+test('a background pull refreshes Book Plan in place without closing unsaved thread editors', async () => {
+  const f = fixture()
+  f.context.screenRef = { current: 'editor' }
+  f.context.syncBookNow = async () => ({ kind: 'pulled' })
+  f.context.refreshWorldCodexWorkspace = async () => { f.calls.push('refresh') }
+  f.context.importedBook = async () => { f.calls.push('open editor') }
+  f.schedule()
+  await settle()
+  f.context.screenRef.current = 'plan'
+  await f.fire()
+  assert.deepEqual(f.errors, [])
+  assert.deepEqual(f.calls, ['refresh'])
+})
