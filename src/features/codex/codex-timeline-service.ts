@@ -5,15 +5,21 @@ import { proseText } from '../editor/document-projection.ts'
 import { loadAiSettings } from '../../shared/ai/ai-settings'
 import { streamTextProviderCompletion } from '../../shared/ai/text-provider'
 
-export async function readTimelineWorld(bookId: string): Promise<TimelineWorld> {
+export async function readTimelineWorld(bookId: string, entry?: CodexEntryEntity): Promise<TimelineWorld> {
   const db = await database()
-  const all = await db.table('entities').where('type').equals('book').toArray() as BookEntity[]
-  const book = all.find(e => e.id === bookId)
-  if (!book) throw new Error('This book no longer exists.')
-  const books = all.filter(e => e.id === bookId || Boolean(book.seriesId && e.seriesId === book.seriesId))
-  const outline = await db.table('entities').where('bookId').anyOf(books.map(b => b.id))
-    .filter((e: ArcEntity) => ['act', 'chapter', 'scene'].includes(e.type)).toArray() as ArcEntity[]
-  return { books, outline }
+  const entities = db.table('entities')
+  return db.transaction('r', entities, async () => {
+    const all = await entities.where('type').equals('book').toArray() as BookEntity[]
+    const book = all.find(e => e.id === bookId)
+    if (!book) throw new Error('This book no longer exists.')
+    const books = all.filter(e => e.id === bookId || Boolean(book.seriesId && e.seriesId === book.seriesId))
+    // Keep every series order for ambiguity checks, but the article editor
+    // needs scenes only from books where the entry can have an anchor.
+    const sources = entry ? books.filter(b => checkpointBookAvailable(entry, b.id, bookId, { books, outline: [] })) : books
+    const outline = await entities.where('bookId').anyOf(sources.map(b => b.id))
+      .filter((e: ArcEntity) => ['act', 'chapter', 'scene'].includes(e.type)).toArray() as ArcEntity[]
+    return { books, outline }
+  })
 }
 function notify(bookId: string, entityId: string) { if (typeof window !== 'undefined') { window.dispatchEvent(new CustomEvent('arc-entity-changed', { detail: { bookId, entityId } })); window.dispatchEvent(new Event('arc-worlds-changed')) } }
 export async function saveCodexCheckpoints(bookId: string, entryId: string, before: CodexCheckpoint[], checkpoints: CodexCheckpoint[]) {

@@ -31,6 +31,7 @@ export type CharacterEvent = {
   future: boolean
   preview: string
   gap: number
+  chapterGap?: number
   note: string
   source?: PlanCharacter['source']
   checkpointId?: string
@@ -106,7 +107,7 @@ export async function readCharacterTimeline(request: TimelineRequest): Promise<C
       ? await entities.where('bookId').equals(entry.worldId).filter((row: ArcEntity) => row.type === 'codexEntry').toArray()
       : []
     let previous: { text: string; label?: string } = { text: codexProfileText(entry) }
-    let previousAppearance: number | undefined
+    let previousAppearance: { ordinal: number; chapter: number; book: string } | undefined
     let ordinal = 0
     for (const book of books) {
       const local = book.id === bookId
@@ -134,17 +135,19 @@ export async function readCharacterTimeline(request: TimelineRequest): Promise<C
             }
             if (appearance) {
               result.events.push({
-                ...base, key: JSON.stringify([book.id, scene.id]), kind: 'appearance', source: appearance.source,
-                note: readEventNote(scene, entryId), gap: previousAppearance === undefined ? 0 : ordinal - previousAppearance - 1,
+                ...base, key: JSON.stringify([book.id, scene.id, scene.createdAt]), kind: 'appearance', source: appearance.source,
+                note: readEventNote(scene, entryId), gap: previousAppearance ? ordinal - previousAppearance.ordinal - 1 : 0,
+                // Empty planned chapters can separate two consecutive scenes.
+                chapterGap: previousAppearance?.book === book.id ? Math.max(0, chapter.chapterNumber - previousAppearance.chapter - 1) : 0,
               })
-              previousAppearance = ordinal
+              previousAppearance = { ordinal, chapter: chapter.chapterNumber, book: book.id }
               result.appearances++
             }
             if (checkpoint) {
               const label = proseText(checkpoint.label)
               const after = codexProfileText(entry, checkpoint)
               result.events.push({
-                ...base, key: JSON.stringify([book.id, scene.id, checkpoint.id]), kind: 'checkpoint',
+                ...base, key: JSON.stringify([book.id, scene.id, scene.createdAt, checkpoint.id]), kind: 'checkpoint',
                 label, checkpointId: checkpoint.id, gap: 0, note: readEventNote(scene, entryId, checkpoint.id),
                 comparison: { before: previous.text, after, previousLabel: previous.label },
               })

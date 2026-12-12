@@ -60,7 +60,21 @@ export default function CharacterTimeline({ request, initial, onClose, onOpenSce
   }, [])
 
   useEffect(() => {
-    const subscription = liveQuery(() => readCharacterTimeline(request)).subscribe({
+    // Committed entity notifications also refresh nested transaction reads
+    // and recover the subscription after a transient database error.
+    const refresh = () => setRetry(value => value + 1)
+    window.addEventListener('arc-entity-changed', refresh)
+    window.addEventListener('arc-worlds-changed', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.removeEventListener('arc-entity-changed', refresh)
+      window.removeEventListener('arc-worlds-changed', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+
+  useEffect(() => {
+    const subscription = liveQuery(async () => readCharacterTimeline(request)).subscribe({
       next: value => { setData(value); setLoadError('') },
       error: reason => {
         setData(undefined)
@@ -113,6 +127,7 @@ export default function CharacterTimeline({ request, initial, onClose, onOpenSce
         setDraft(undefined)
         setNotice(draft.text.trim() ? 'Note saved.' : 'Note removed.')
       }
+      if (action !== 'open') setRetry(value => value + 1)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not update this event.')
     } finally { setBusy(false) }
@@ -179,7 +194,9 @@ export default function CharacterTimeline({ request, initial, onClose, onOpenSce
               const checkpoint = event.kind === 'checkpoint'
               return <li key={event.key} data-future={event.future || undefined} data-current={event.current || undefined}>
                 {event.bookId !== events[index - 1]?.bookId && <h2>{event.bookTitle}</h2>}
-                {event.gap > 0 && <p className="character-gap">{count(event.gap, 'scene')} without an appearance</p>}
+                {Boolean(event.chapterGap || event.gap) && <p className="character-gap">
+                  {event.chapterGap ? count(event.chapterGap, 'chapter') : count(event.gap, 'scene')} without an appearance
+                </p>}
                 <article className={`plan-scene${open ? ' is-expanded' : ''}`} aria-current={event.current ? 'step' : undefined}>
                   <button type="button" className="plan-scene-toggle" aria-expanded={open} disabled={busy} onClick={() => {
                     if (leaveNote()) { setExpanded(open ? '' : event.key); setPreview(!checkpoint) }

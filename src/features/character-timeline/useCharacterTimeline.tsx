@@ -5,7 +5,7 @@ import Button from '../../shared/ui/Button'
 import { matchesTimelineScene, type CharacterEvent, type TimelineRequest } from './character-timeline'
 import CharacterTimeline, { type TimelinePosition } from './CharacterTimeline'
 
-type Visit = { request: TimelineRequest; initial?: TimelinePosition }
+type Visit = { request: TimelineRequest; initial?: TimelinePosition; sceneCreatedAt?: number }
 type Options = {
   bookId?: string
   document: EditableEntity | null
@@ -43,20 +43,21 @@ export function useCharacterTimeline({ bookId, document, sceneId, disabled, prep
     }
     setResume({
       request: { bookId: event.bookId, entryId: visit.request.entryId, currentSceneId: event.sceneId, asOf: limited },
-      initial,
+      initial, sceneCreatedAt: event.sceneCreatedAt,
     })
     setVisit(undefined)
   }
 
-  const returning = resume && document?.type === 'scene' && bookId === resume.request.bookId && document.id === resume.request.currentSceneId
+  const returning = resume && resume.sceneCreatedAt === document?.createdAt && document?.type === 'scene' && bookId === resume.request.bookId && document.id === resume.request.currentSceneId
   return {
+    disabled,
     open: (asOf: boolean) => {
       if (bookId && document?.type === 'codexEntry') {
         void show({ request: { bookId, entryId: document.id, currentSceneId: sceneId ?? undefined, asOf } })
       }
     },
     dialog: visit && <CharacterTimeline {...visit} onClose={() => setVisit(undefined)} onOpenScene={openScene} />,
-    returnAction: returning && <Button aria-label="Return to character timeline" size="small" leadingIcon={<CornerUpLeft />}
+    returnAction: resume && returning && <Button aria-label="Return to character timeline" size="small" leadingIcon={<CornerUpLeft />}
       disabled={disabled} onClick={() => { void show(resume) }}>Timeline</Button>,
   }
 }

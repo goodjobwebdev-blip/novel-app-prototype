@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
-const { p, book } = await persistenceTestEnvironment()
+const { p, book, db } = await persistenceTestEnvironment()
 const { readCharacterTimeline, matchesTimelineScene } = await import('../src/features/character-timeline/character-timeline.ts')
 const { saveEventNote } = await import('../src/features/character-timeline/event-notes.ts')
-const { saveCodexCheckpoints } = await import('../src/features/codex/codex-timeline-service.ts')
+const { saveCodexCheckpoints, readTimelineWorld } = await import('../src/features/codex/codex-timeline-service.ts')
 const { metadataValues } = await import('../src/features/chat/chat-management-schema.ts')
 const worlds = await import('../src/features/worlds/world-service.ts')
 
@@ -45,6 +45,14 @@ test('Book Plan assignments, dismissed matches and prose determine appearances a
   assert.equal(result.events[1].gap, 1)
   assert.match(result.events[2].preview, /Mara lands/)
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE/)
+  await p.createStructuralEntity('chapter', id, id, 'Still planning')
+  const last = await p.createStructuralEntity('chapter', id, id, 'Destination')
+  await p.createPlannedScene(id, last.id, 'Mara arrives.')
+  const afterEmptyChapter = (await read(planned, entry)).events.at(-1)
+  assert.deepEqual([afterEmptyChapter.gap, afterEmptyChapter.chapterGap], [0, 1])
+  await db.table('entities').update(drafted.id, { createdAt: drafted.createdAt + 1 })
+  const replaced = (await read(planned, entry)).events.find(event => event.sceneId === drafted.id)
+  assert.notEqual(replaced.key, result.events[2].key, 'a reused scene ID cannot inherit a pending note draft')
   await p.archiveCodexEntry(entry.id)
   await assert.rejects(read(planned, entry))
 })
@@ -133,6 +141,9 @@ test('a shared World character follows numeric series order and each book’s vi
   assert.equal(timeline.events.filter(e => e.kind === 'checkpoint')[1].comparison.before, 'Ship')
   const local = await p.createCodexEntry(late.book.id, 'Mara')
   await assert.rejects(read(early.scene, local))
+  const localWorld = await readTimelineWorld(late.book.id, local)
+  assert.deepEqual([...new Set(localWorld.outline.map(row => row.bookId))], [late.book.id])
+  assert.equal(localWorld.books.length, 2, 'ordering checks retain series metadata without unrelated manuscripts')
   const place = await p.createCodexEntry(late.book.id, 'Port', 'Place')
   await p.updateCodexAutoIncludeTriggers(place.id, ['Captain'])
   assert.equal((await read(late.scene, shared)).appearances, 1, 'a local trigger reserves the entire World entry')

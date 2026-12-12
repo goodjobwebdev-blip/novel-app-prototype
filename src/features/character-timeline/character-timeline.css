@@ -34,4 +34,4 @@ dialog.character-timeline {
 .character-preview { max-height: 36dvh; overflow-y: auto; font: 17px/1.55 var(--serif); }
 .character-note { padding-left: 10px; border-left: 2px solid var(--accent); font-size: 14px; line-height: 1.5; }
 .character-timeline .arc-segmented-control__option { overflow-wrap: anywhere; }
-.character-timeline-action { margin-bottom: var(--space-2); }
+.character-timeline-action { min-height: 44px; margin-bottom: var(--space-2); }

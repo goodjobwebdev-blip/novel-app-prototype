@@ -13,11 +13,11 @@ import { ListTree } from 'lucide-react'
 import { isPlannerCharacter } from '../book-plan/plan-character'
 import './codex-ui-kit.css'
 
-export default function CodexTimeline({ bookId, entry, currentSceneId, disabled, onBeforeChange, onRefresh, onViewChange, onShowTimeline }: { bookId: string; entry: CodexEntryEntity; currentSceneId?: string; disabled?: boolean; onBeforeChange: () => Promise<void>; onRefresh: () => Promise<void>; onViewChange?: (nonBaseline: boolean) => void; onShowTimeline?: (asOf: boolean) => void }) {
+export default function CodexTimeline({ bookId, entry, currentSceneId, disabled, onBeforeChange, onRefresh, onViewChange, onShowTimeline, timelineDisabled }: { bookId: string; entry: CodexEntryEntity; currentSceneId?: string; disabled?: boolean; onBeforeChange: () => Promise<void>; onRefresh: () => Promise<void>; onViewChange?: (nonBaseline: boolean) => void; onShowTimeline?: (asOf: boolean) => void; timelineDisabled?: boolean }) {
   const [world, setWorld] = useState<TimelineWorld>(), [value, setValue] = useState(entry), [view, setView] = useState('baseline'), [draft, setDraft] = useState<CodexCheckpoint>(), [error, setError] = useState(''), [busy, setBusy] = useState(false), [summaryMode, setSummaryMode] = useState<TimelineMode>('cutoff')
   const controller = useRef<AbortController | null>(null)
-  const refresh = async () => { const latest = await getEntity<CodexEntryEntity>(entry.id); if (latest) setValue(latest); setWorld(await readTimelineWorld(bookId)) }
-  useEffect(() => { let live = true; const load = () => { void Promise.all([getEntity<CodexEntryEntity>(entry.id), readTimelineWorld(bookId)]).then(([entry, world]) => { if (live) { if (entry) setValue(entry); setWorld(world) } }).catch(e => { if (live) setError(e.message) }) }; load(); window.addEventListener('focus', load); window.addEventListener('arc-worlds-changed', load); window.addEventListener('arc-entity-changed', load); return () => { live = false; controller.current?.abort(); window.removeEventListener('focus', load); window.removeEventListener('arc-worlds-changed', load); window.removeEventListener('arc-entity-changed', load) } }, [bookId, entry.id])
+  const refresh = async () => { const latest = await getEntity<CodexEntryEntity>(entry.id); if (latest) setValue(latest); setWorld(await readTimelineWorld(bookId, entry)) }
+  useEffect(() => { let live = true; const load = () => { void Promise.all([getEntity<CodexEntryEntity>(entry.id), readTimelineWorld(bookId, entry)]).then(([entry, world]) => { if (live) { if (entry) setValue(entry); setWorld(world) } }).catch(e => { if (live) setError(e.message) }) }; load(); window.addEventListener('focus', load); window.addEventListener('arc-worlds-changed', load); window.addEventListener('arc-entity-changed', load); return () => { live = false; controller.current?.abort(); window.removeEventListener('focus', load); window.removeEventListener('arc-worlds-changed', load); window.removeEventListener('arc-entity-changed', load) } }, [bookId, entry.id, entry.bookId, entry.worldId])
   const readOnly = disabled || isCodexEntryArchived(value) || !entityAvailableInBook(value, world?.books.find(book => book.id === bookId))
   const points = value.checkpoints ?? []
   let resolved: ReturnType<typeof resolveCodexState> | undefined, resolutionError = ''
@@ -27,7 +27,7 @@ export default function CodexTimeline({ bookId, entry, currentSceneId, disabled,
   const selected = points.find(point => point.id === view)
   return <>
     {onShowTimeline && isPlannerCharacter(value) && <Button className="character-timeline-action" size="small"
-      leadingIcon={<ListTree />} disabled={readOnly || busy || Boolean(draft)} onClick={() => onShowTimeline(view === 'as-of')}>Timeline</Button>}
+      leadingIcon={<ListTree />} disabled={timelineDisabled || readOnly || busy || Boolean(draft)} onClick={() => onShowTimeline(view === 'as-of')}>Timeline</Button>}
     <Disclosure className="codex-timeline" title={`Story checkpoints · ${points.length}`} description={resolved ? (resolved.checkpointId === 'baseline' ? 'Baseline active' : 'Checkpoint active') : undefined}>
     <p>Baseline contains facts valid at the start. Checkpoints take effect at the start of their scene. Inspecting or editing one does not move the AI’s story cutoff.</p>
     <Select label="View" aria-label="Codex timeline view" disabled={busy || Boolean(draft)} value={view} onChange={e => choose(e.target.value)}><option value="baseline">Baseline</option><option value="as-of">As of current scene</option>{points.map(point => <option key={point.id} value={point.id}>{point.label}{world && !checkpointPlaced(point, world) ? ' · Unplaced' : ''}{point.id === resolved?.checkpointId ? ' · Active' : ''}</option>)}</Select>

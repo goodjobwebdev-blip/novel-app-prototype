@@ -55,7 +55,8 @@ async function waitFor(get, description) {
     if (value) return value
     await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
   }
-  assert.fail(description)
+  const failure = document.querySelector('dialog.character-timeline [role="alert"]')?.textContent
+  assert.fail(failure ? description + ' — ' + failure : description)
 }
 async function click(get, description) {
   const button = await waitFor(() => {
@@ -155,11 +156,13 @@ test('filter, preview, compare, edit and dismiss without changing prose or expos
   await tap('Add note')
   await type('Watch the tide')
   await tap('Save note')
-  await waitFor(() => text().includes('Watch the tide'), 'Note saved')
+  await waitFor(() => document.querySelector('dialog .character-note')?.textContent === 'Watch the tide', 'Note saved')
+  assert.equal((await p.getEntity(scene.id)).characterEventNotes[0].text, 'Watch the tide')
   await tap('Edit note')
   await type('Revisit at dawn')
   await tap('Save note')
-  await waitFor(() => text().includes('Revisit at dawn'), 'Edit saved')
+  await waitFor(() => document.querySelector('dialog .character-note')?.textContent === 'Revisit at dawn', 'Edit saved')
+  assert.equal((await p.getEntity(scene.id)).characterEventNotes[0].text, 'Revisit at dawn')
   await tap('All events')
   assert.equal(rows().length, 3)
   await click(() => rows()[0], 'Automatic appearance')
