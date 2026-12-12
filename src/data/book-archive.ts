@@ -4,7 +4,8 @@ import { validateAuthorPlanning, type AuthorPlanning } from '../features/author-
 import { isThreadCatalog, isThreadLinks } from '../features/plot-threads/threads.ts'
 import { BUILTIN_LORE_TYPES, storedLoreTypes } from '../features/codex/lore-types.ts'
 import { remapArticleLinkDocument, remapArticleLinks } from '../features/codex/codex-article-links.ts'
-import type { ChatToolExecution } from '../features/chat/chat-service'
+import type { ChatMessageEntity, ChatToolExecution } from '../features/chat/chat-service'
+import { activeMemory, createMemory, type ChatMemory } from '../features/chat/chat-memory.ts'
 import { locateCitedSourceRange, type CitedSourcePassage } from '../features/chat/passage-location.ts'
 
 import type { CodexEntryEntity } from './persistence'
@@ -341,6 +342,55 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   return { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations, galleryImages, imageJobs }
 }
 
+// A memory signs its original ordered prefix, including message IDs. Rebuild
+// that signature only after checking the exact path it was approved against.
+function copyChatMemories(source: ArcEntity[], copies: ArcEntity[]) {
+  if (!source.some(row => row.chatMemory || row.parkedMemory)) return
+  const bySourceId = new Map(source.map((row, i) => [row.id, copies[i]]))
+  const paths = new Map<string, ChatMessageEntity[]>()
+  const selected = new Map<string, ChatMessageEntity>()
+  for (const row of source) {
+    if (row.type !== 'chatMessage') continue
+    const message = row as ChatMessageEntity
+    const key = message.parkedUnder || message.parentId
+    const path = paths.get(key) ?? []
+    path.push(message)
+    paths.set(key, path)
+    if (message.versionSetId && message.parkedUnder !== message.id) selected.set(message.versionSetId, message)
+  }
+  for (const path of paths.values()) path.sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+
+  for (const owner of source) {
+    const field = owner.type === 'chat' ? 'chatMemory' : 'parkedMemory'
+    const memory = owner[field] as ChatMemory | undefined
+    if (!memory) continue
+    const copy = bySourceId.get(owner.id)!
+    delete copy[field]
+    const path = paths.get(owner.id)
+    if (!path || (owner.type !== 'chat' && path[0] !== owner)) continue
+
+    // A parked suffix shares everything before its selected sibling. That
+    // sibling can itself be inside another parked suffix.
+    const chatId = owner.type === 'chat' ? owner.id : owner.parentId
+    const segments = [path]
+    const seen = new Set<string>()
+    let head = path[0]
+    while (head.parkedUnder && !seen.has(head.id)) {
+      seen.add(head.id)
+      const sibling = head.versionSetId && selected.get(head.versionSetId)
+      if (!sibling || sibling.parentId !== chatId) break
+      const parent = paths.get(sibling.parkedUnder || sibling.parentId)!
+      segments.push(parent.slice(0, parent.indexOf(sibling)))
+      head = parent[0]
+    }
+    if (head.parkedUnder) continue
+    const history = segments.reverse().flat()
+    if (history.some(row => row.parentId !== chatId || row.bookId !== owner.bookId) || !activeMemory(history, memory)) continue
+    const imported = history.map(row => bySourceId.get(row.id) as ChatMessageEntity)
+    copy[field] = createMemory(imported, memory.count, memory.text)
+  }
+}
+
 /** Import as a new book; preserve prose while remapping structural and article references. */
 export function copyBookArchive(data: BookArchiveData, newId = () => crypto.randomUUID()): { data: BookArchiveData; bookId: string } {
   data = portableBookData(data)
@@ -406,12 +456,16 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
       delete copy.continuation; delete copy.continuedAt
       if (Array.isArray(copy.toolExecutions)) copy.toolExecutions = copy.toolExecutions.map(copyExecution)
     }
-    // Old chat proposals cannot safely apply to a newly imported book.
-    if (copy.type === 'chatMessage') for (const key of ['documentEdits', 'codexCreations', 'outlineActions', 'entityActions', 'imageGenerations']) {
-      if (Array.isArray(copy[key])) copy[key] = (copy[key] as any[]).map((proposal) => ({ ...proposal, status: 'stale' }))
-    }
     return copy.type === 'settings' ? withoutKeys(copy) : copy
   })
+  copyChatMemories(data.entities, entities)
+  // Old proposals cannot apply to the imported book. Mark them stale after
+  // rebinding so a changed outcome still invalidates any covering memory.
+  for (const copy of entities) if (copy.type === 'chatMessage') {
+    for (const key of ['documentEdits', 'codexCreations', 'outlineActions', 'entityActions', 'imageGenerations']) {
+      if (Array.isArray(copy[key])) copy[key] = (copy[key] as any[]).map((proposal) => ({ ...proposal, status: 'stale' }))
+    }
+  }
   const book = entities.find((entity) => entity.type === 'book')!
   book.title = `${book.title} (imported)`
   book.updatedAt = Date.now()
