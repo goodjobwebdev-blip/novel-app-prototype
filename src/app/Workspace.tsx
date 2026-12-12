@@ -43,6 +43,7 @@ import { sceneWritingValues, resolveSceneWriting } from '../features/writing/sce
 import { useSceneAutocomplete } from '../features/writing/useSceneAutocomplete'
 import { applyChatManagementChange } from '../data/persistence'
 import Composer from '../features/chat/Composer'
+import ArcDrawer from '../features/writing/ArcDrawer'
 import { startImageQueue } from '../features/images/image-queue'
 import ImageWorkspace from '../features/images/ImageWorkspace'
 import ActionMenu, { type ActionMenuItem } from '../shared/ui/ActionMenu'
@@ -2686,6 +2687,25 @@ export default function Workspace() {
     } finally { startingDictation.current = false }
   }
 
+  const sceneArc = activeDocument?.type === 'scene'
+  const generationInput = <ExpandableTextInput ref={promptRef}
+    value={sceneArc ? arcPrompt : lorePrompt} onChange={sceneArc ? setArcPrompt : setLorePrompt}
+    readOnly={sttState.target === 'instruction' && dictating}
+    aria-label="generation prompt" dialogTitle="Edit generation prompt" placeholder={sceneArc ? 'Arc instructions' : undefined}
+    onDictate={dictateInstruction} dictationStatus={sttState.target === 'instruction' ? sttState.status : 'idle'}
+    dictationError={sttState.target === 'instruction' ? sttState.error : undefined} dictationDisabled={generationActive}
+    onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />
+  const generationControls = <GenerateControl focusMode={focus.active ? focusMode : undefined} sceneArc={sceneArc} hasDetails={Boolean(generationDetails)}
+    autocompleteReady={Boolean(autocomplete.suggestion)} onAcceptAutocomplete={autocomplete.accept} onCancelAutocomplete={autocomplete.cancel}
+    drawerCollapsed={drawerCollapsed} onToggleDrawer={() => setDrawerCollapsed(value => !value)}
+    onInsertImage={activeDocument ? () => setImageInsertRequest(activeDocument.id) : undefined}
+    isGenerating={generationActive} phase={generationPhase} elapsedSeconds={generationElapsedSeconds} sttState={sttState}
+    canUndo={editorHistory.canUndo} canRedo={editorHistory.canRedo} onOpenDetails={() => setGenerationDetailsOpen(true)}
+    onGenerate={generate} onStop={stopGeneration} onMicro={() => { void dictateEditor() }}
+    onMicro2={() => { void dictateInstruction() }} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()}
+    onRegenerate={regenerate} onReadAloud={() => { void readCurrentDocument() }}
+    readAloudDisabled={sceneArc && !lastGeneratedPassage.trim()} readAloudTitle={sceneArc ? 'Read latest generated passage' : 'Read full Codex entry'} />
+
   const activeScene = activeDocument?.type === 'scene'
     ? activeDocument
     : outlineEntities.find((entity) => entity.id === activeSceneId && entity.type === 'scene')
@@ -2874,18 +2894,23 @@ export default function Workspace() {
 
       {screen === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions"><GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: () => setImageInsertRequest(activeDocument.id) }]} /></div>}
       {screen === 'editor' && activeDocument?.type === 'summary' && !activeSummarySourceArchived && <div className="summary-generate-wrap"><button className="summary-generate" type="button" onClick={generationActive ? stopGeneration : generate}>{generationActive ? <Square aria-hidden="true" fill="currentColor" /> : <RefreshCw aria-hidden="true" />} {generationActive ? 'Stop' : openSummaryState === 'missing' ? 'Summarize' : 'Re-summarize'}</button></div>}
-      {screen === 'editor' && !(timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline) && (activeDocument?.type === 'scene' || (activeDocument?.type === 'codexEntry' && !activeCodexArchived)) && <Composer key={activeDocument.id} className={`workspace-composer ${drawerCollapsed ? 'is-collapsed' : ''}`} strip={drawerCollapsed ? null :
-        <div className="workspace-composer-header" inert={focus.active}><details className="chat-config-strip">
+      {screen === 'editor' && activeDocument?.type === 'scene' &&
+        <ArcDrawer key={activeDocument.id} bookId={activeDocument.bookId} value={arcPrompt} onChange={setArcPrompt}
+          input={generationInput} inputRef={promptRef} collapsed={drawerCollapsed} onCollapse={setDrawerCollapsed}
+          focused={focus.active} busy={generationActive || inlineDictationActive(sttState)} requesting={autocomplete.requesting}>
+          {generationControls}
+        </ArcDrawer>}
+      {screen === 'editor' && activeDocument?.type === 'codexEntry' && !activeCodexArchived &&
+        !(timelineView?.entryId === activeDocument.id && timelineView?.nonBaseline) && <Composer key={activeDocument.id} className={`workspace-composer ${drawerCollapsed ? 'is-collapsed' : ''}`} strip={drawerCollapsed ? null :
+        <div className="workspace-composer-header"><details className="chat-config-strip">
           <summary><span role="status">{generationActive && generationPhase ? `${generationPhaseLabel(generationPhase)} · ${generationElapsedSeconds}s` : generationDetails ? `${generationDetails.status === 'complete' ? 'Complete' : generationDetails.status === 'cancelled' ? 'Stopped' : 'Failed'} · ${generationElapsedSeconds}s` : 'Ready to generate'}{autocomplete.requesting && <span className="autocomplete-request-status"> / Auto completing…</span>}</span><small>Thoughts and status</small><ChevronDown aria-hidden="true" /></summary>
           <div className="composer-status-body">
             {generationDetails ? <><p>{generationDetails.provider} · {generationDetails.requestedModel} · {generationDetails.targetTitle}</p>{generationDetails.thoughts ? <pre>{generationDetails.thoughts}</pre> : <p>No thoughts provided by this model.</p>}<button type="button" onClick={() => setGenerationDetailsOpen(true)}>Request details</button></> : <p>Start a generation to see its status and any thoughts provided by the model.</p>}
           </div>
         </details></div>
       }>
-        <div className="arc-prompt-field" hidden={drawerCollapsed} inert={focus.active}>
-          <ExpandableTextInput ref={promptRef} value={activeDocument.type === 'codexEntry' ? lorePrompt : arcPrompt} onChange={activeDocument.type === 'codexEntry' ? setLorePrompt : setArcPrompt} readOnly={sttState.target === 'instruction' && dictating} aria-label="generation prompt" dialogTitle="Edit generation prompt" onDictate={dictateInstruction} dictationStatus={sttState.target === 'instruction' ? sttState.status : 'idle'} dictationError={sttState.target === 'instruction' ? sttState.error : undefined} dictationDisabled={generationActive} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />
-        </div>
-        <GenerateControl focusMode={focus.active ? focusMode : undefined} autocompleteReady={Boolean(autocomplete.suggestion)} onAcceptAutocomplete={autocomplete.accept} onCancelAutocomplete={autocomplete.cancel} inDrawer={!drawerCollapsed} drawerCollapsed={drawerCollapsed} onToggleDrawer={() => setDrawerCollapsed(value => !value)} onInsertImage={() => setImageInsertRequest(activeDocument.id)} isGenerating={generationActive} phase={generationPhase} elapsedSeconds={generationElapsedSeconds} sttState={sttState} canUndo={editorHistory.canUndo} canRedo={editorHistory.canRedo} onOpenDetails={() => setGenerationDetailsOpen(true)} onGenerate={generate} onStop={stopGeneration} onMicro={() => { void dictateEditor() }} onMicro2={() => { void dictateInstruction() }} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} onRegenerate={regenerate} onReadAloud={() => { void readCurrentDocument() }} readAloudDisabled={activeDocument?.type === 'scene' && !lastGeneratedPassage.trim()} readAloudTitle={activeDocument?.type === 'scene' ? 'Read latest generated passage' : 'Read full Codex entry'} />
+        <div className="arc-prompt-field" hidden={drawerCollapsed}>{generationInput}</div>
+        {generationControls}
       </Composer>}
 
       {leftOpen && <aside className="settings-sidebar" aria-label="Workspace settings">
@@ -3064,12 +3089,17 @@ function GenerationActivityStrip({ phase, elapsedSeconds, placement, onOpenDetai
   </button>
 }
 
-function GenerateControl({ focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, inDrawer = false, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
+function inlineDictationActive(sttState: SttState) {
+  return sttState.presentation !== 'expanded' && (sttState.target === 'editor' || sttState.target === 'instruction') && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
+}
+
+function GenerateControl({ focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, sceneArc, hasDetails, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
   focusMode?: FocusModeSettings
   autocompleteReady?: boolean
   onAcceptAutocomplete?: () => boolean
   onCancelAutocomplete?: () => void
-  inDrawer?: boolean
+  sceneArc: boolean
+  hasDetails: boolean
   drawerCollapsed?: boolean
   onToggleDrawer?: () => void
   onInsertImage?: () => void
@@ -3092,10 +3122,11 @@ function GenerateControl({ focusMode, autocompleteReady = false, onAcceptAutocom
   readAloudTitle?: string
 }) {
   const [speechElapsed, setSpeechElapsed] = useState(0)
-  const sttActive = sttState.presentation !== 'expanded' && (sttState.target === 'editor' || sttState.target === 'instruction') && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
+  const sttActive = inlineDictationActive(sttState)
   const sttRecording = sttActive && ['recording', 'recording-live'].includes(sttState.status)
   const sttPermissionPending = sttActive && sttState.status === 'requesting-permission'
   const generationActions = [
+    ...(sceneArc && hasDetails ? [{ id: 'details', label: 'Generation details', icon: <FileText aria-hidden="true" />, onSelect: onOpenDetails }] : []),
     ...(onInsertImage ? [{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: onInsertImage }] : []),
     ...(onToggleDrawer ? [{ id: 'drawer', label: drawerCollapsed ? 'Show instruction drawer' : 'Hide instruction drawer', icon: <ChevronDown aria-hidden="true" />, onSelect: onToggleDrawer }] : []),
     { id: 'instruction', label: 'Dictate instruction', icon: <Mic aria-hidden="true" />, onSelect: onMicro2 },
@@ -3114,16 +3145,9 @@ function GenerateControl({ focusMode, autocompleteReady = false, onAcceptAutocom
     return () => window.clearInterval(timer)
   }, [sttActive, sttRecording, sttState.startedAt])
 
-  if (drawerCollapsed && isGenerating && phase && !focusMode) return <div className="generate-control-shell generation-running collapsed-generate-control">
-    <GenerationActivityStrip phase={phase} elapsedSeconds={elapsedSeconds} placement="floating" onOpenDetails={onOpenDetails} />
-    <IconButton className="collapsed-dictation-button" type="button" disabled aria-label="Dictation unavailable during generation"><Mic aria-hidden="true" /></IconButton>
-    <IconButton className="generation-stop-circle" type="button" onClick={onStop} aria-label="Stop generation"><Square aria-hidden="true" fill="currentColor" /></IconButton>
-  </div>
-
-  if (inDrawer && isGenerating && phase && !focusMode) return <div className="generate-control-shell drawer-generation-stop"><IconButton className="generation-stop-circle" type="button" onClick={onStop} aria-label="Stop generation"><Square aria-hidden="true" fill="currentColor" /></IconButton></div>
-
   if (isGenerating && phase) return <div className="generate-control-shell generation-running">
-    <GenerationActivityStrip phase={phase} elapsedSeconds={elapsedSeconds} placement="floating" onOpenDetails={onOpenDetails} />
+    {(sceneArc || drawerCollapsed) && <GenerationActivityStrip phase={phase} elapsedSeconds={elapsedSeconds} placement="floating" onOpenDetails={onOpenDetails} />}
+    {!sceneArc && drawerCollapsed && <IconButton className="collapsed-dictation-button" type="button" disabled aria-label="Dictation unavailable during generation"><Mic aria-hidden="true" /></IconButton>}
     <IconButton className="generation-stop-circle" type="button" onClick={onStop} aria-label="Stop generation"><Square aria-hidden="true" fill="currentColor" /></IconButton>
   </div>
 
@@ -3134,7 +3158,7 @@ function GenerateControl({ focusMode, autocompleteReady = false, onAcceptAutocom
       : sttState.status === 'transcribing' ? 'Transcribing…'
       : sttState.status === 'finalizing' ? 'Finalizing…'
       : 'Stopping…'
-    if (drawerCollapsed) return <div className="generate-control-shell collapsed-generate-control collapsed-dictation-mode">
+    if (drawerCollapsed || sceneArc) return <div className="generate-control-shell collapsed-generate-control collapsed-dictation-mode">
       <div className="generation-activity-strip floating dictation-activity-strip" role="status" aria-live="polite">
         <i aria-hidden="true" /><span className="generation-phase">{label}</span>
         {sttRecording && <><span className="generation-separator" aria-hidden="true">·</span><span className="generation-time" aria-hidden="true">{formatGenerationTime(speechElapsed)}</span></>}
@@ -3154,7 +3178,7 @@ function GenerateControl({ focusMode, autocompleteReady = false, onAcceptAutocom
   </div>
 
   const hideGenerate = Boolean(focusMode && !focusMode.keepGenerate)
-  if (drawerCollapsed) return <div className="generate-control-shell collapsed-generate-control" inert={hideGenerate}>
+  if (drawerCollapsed || sceneArc) return <div className="generate-control-shell collapsed-generate-control" inert={hideGenerate}>
     {autocompleteAction}
     <IconButton className="collapsed-dictation-button" inert={Boolean(focusMode)} type="button" onClick={onMicro} aria-label="Dictate into editor" title="Dictate into editor"><Mic aria-hidden="true" /></IconButton>
     <GenerationActions label="Generate" primaryOnly={Boolean(focusMode)} onGenerate={onGenerate} actions={generationActions} />

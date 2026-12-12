@@ -18,8 +18,8 @@ test('collapsed composer owns a single transient activity status and keeps edito
 
   assert.match(workspace, /strip=\{drawerCollapsed \? null :/)
   assert.doesNotMatch(workspace, /composer-collapsed-status/)
-  assert.match(control, /drawerCollapsed && isGenerating && phase[\s\S]*GenerationActivityStrip[\s\S]*collapsed-dictation-button[\s\S]*disabled[\s\S]*generation-stop-circle/)
-  assert.match(control, /if \(drawerCollapsed\) return[\s\S]*collapsed-dictation-button[\s\S]*onClick=\{onMicro\}[\s\S]*GenerationActions/)
+  assert.match(control, /isGenerating && phase[\s\S]*sceneArc \|\| drawerCollapsed[\s\S]*GenerationActivityStrip[\s\S]*!sceneArc && drawerCollapsed[\s\S]*collapsed-dictation-button[\s\S]*disabled[\s\S]*generation-stop-circle/)
+  assert.match(control, /if \(drawerCollapsed \|\| sceneArc\) return[\s\S]*collapsed-dictation-button[\s\S]*onClick=\{onMicro\}[\s\S]*GenerationActions/)
   assert.match(control, /id: 'editor', label: 'Dictate editor'/)
 })
 
