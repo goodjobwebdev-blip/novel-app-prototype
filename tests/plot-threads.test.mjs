@@ -85,3 +85,34 @@ test('plan order drives each timeline across acts, standalone chapters and moved
   assert.equal(newLetter.gap, 0)
   assert.equal(letter.gap, 1)
 })
+
+test('imported scenes with tied positions follow manuscript order and hidden scenes do not count as appearances', () => {
+  const outline = [
+    chapter('Harbor', 0), chapter('Hill', 1), chapter('Road', 2), chapter('Home', 3),
+    { ...scene('Arrival', 'Harbor', 0, [link('Key')]), createdAt: 2 },
+    scene('Dock', 'Harbor', 0, [link('Key')]),
+    scene('Boat', 'Harbor', 0, [link('Key')]),
+    { ...scene('Hidden', 'Home', 0, [link('Key')]), hiddenInBook: true },
+  ]
+  const [key] = timelines([thread('Key')], outline)
+  assert.deepEqual(key.events.map(event => event.scene.id), ['Boat', 'Dock', 'Arrival'])
+  assert.equal(key.gap, 3)
+  assert.ok(key.overdue)
+})
+
+test('moving an entire chapter reorders thread events, carries their notes and updates the gap', () => {
+  const outline = [
+    chapter('Harbor', 0), chapter('Road', 1), chapter('Hill', 2), chapter('Lake', 3), chapter('Home', 4),
+    scene('Dock', 'Harbor', 0, [link('Key', 'Lost')]),
+    scene('Crossing', 'Road', 0, [link('Key', 'Found')]),
+  ]
+  const [before] = timelines([thread('Key')], outline)
+  assert.deepEqual(before.events.map(event => event.scene.id), ['Dock', 'Crossing'])
+  assert.ok(before.overdue)
+  const [after] = timelines([thread('Key')], outline.map(item => item.id === 'Harbor' ? { ...item, order: 5 } : item))
+  assert.deepEqual(after.events.map(event => [event.scene.id, event.chapterLabel, event.note]), [
+    ['Crossing', 'Chapter 1 · Road', 'Found'], ['Dock', 'Chapter 5 · Harbor', 'Lost'],
+  ])
+  assert.equal(after.gap, 0)
+  assert.ok(!after.overdue)
+})
