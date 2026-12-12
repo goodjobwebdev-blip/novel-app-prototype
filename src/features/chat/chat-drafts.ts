@@ -1,6 +1,8 @@
+import { moveMentions, validMentions, type ChatMention } from './chat-mentions.ts'
 import type { DiscussionPassage } from './discussion-passage'
 // Device-only state. Never write drafts to chat entities, book archives or request history.
 type Draft = {
+  mentions?: ChatMention[]
   discussion?: DiscussionPassage
   text: string
   revision: string
@@ -62,13 +64,15 @@ export function setDraftPassage(key: string, discussion?: DiscussionPassage) {
   })
 }
 
-export function writeDraft(key: string, text: string, input: HTMLTextAreaElement | null) {
-  const discussion = readDraft(key)?.discussion
+export function writeDraft(key: string, text: string, input: HTMLTextAreaElement | null, selected?: ChatMention[], caret?: number) {
+  const prior = readDraft(key)
+  const discussion = prior?.discussion
+  const mentions = selected ? validMentions(text, selected) : moveMentions(prior?.text ?? '', text, prior?.mentions)
   if (!text && !discussion) return clearDraft(key)
   const field = input?.value === text ? input : null
   store(key, {
-    text, discussion, revision: crypto.randomUUID(),
-    start: field?.selectionStart ?? text.length, end: field?.selectionEnd ?? text.length,
+    text, discussion, mentions: mentions.length ? mentions : undefined, revision: crypto.randomUUID(),
+    start: caret ?? field?.selectionStart ?? text.length, end: caret ?? field?.selectionEnd ?? text.length,
     scrollTop: field?.scrollTop ?? 0,
   })
 }
