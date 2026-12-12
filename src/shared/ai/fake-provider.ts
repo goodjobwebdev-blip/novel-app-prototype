@@ -5,7 +5,7 @@ export const FAKE_PROVIDER_MODEL = {
   context_length: 32_768,
 } as const
 
-export type FakeProviderTask = 'story' | 'codex' | 'summary' | 'autotitle' | 'autocomplete' | 'chat' | 'unknown'
+export type FakeProviderTask = 'story' | 'codex' | 'summary' | 'autotitle' | 'autocomplete' | 'character-voice' | 'chat' | 'unknown'
 
 export type FakeProviderToolCall = {
   id: string
@@ -166,7 +166,14 @@ function abortableDelay(ms: number, signal: AbortSignal) {
   })
 }
 
-function defaultOutput(task: FakeProviderTask) {
+function defaultOutput(task: FakeProviderTask, messages: FakeProviderMessage[]) {
+  if (task === 'character-voice') {
+    const { lines } = JSON.parse(messages.at(-1)?.content || '{}')
+    return JSON.stringify({ results: lines.map(({ id, text }: { id: number; text: string }) =>
+      text === 'I would greatly appreciate your assistance in this matter.'
+        ? { id, explanation: 'Fake example of overly formal speech.', alternative: 'Give me a hand with this, would you?' }
+        : { id, explanation: 'Fake provider simulated no mismatch.', alternative: null }) })
+  }
   if (task === 'story') return 'FAKE TEST OUTPUT — Story generation.'
   if (task === 'codex') return 'FAKE TEST OUTPUT — Codex generation.'
   if (task === 'summary') return 'FAKE TEST OUTPUT — Summary generation.'
@@ -384,8 +391,8 @@ export async function streamFakeProvider(
     }
 
     const output = parsed.sourceIndex >= 0
-      ? (parsed.streamFailure ? parsed.beforeStreamFailure : parsed.visibleText) || defaultOutput(task)
-      : defaultOutput(task)
+      ? (parsed.streamFailure ? parsed.beforeStreamFailure : parsed.visibleText) || defaultOutput(task, request.messages)
+      : defaultOutput(task, request.messages)
     await emitText(output, parsed.delayMs, signal, (chunk) => {
       trace.emittedContent += chunk
       callbacks.onContent?.(chunk)

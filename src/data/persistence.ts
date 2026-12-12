@@ -4,6 +4,7 @@ import { clearDraft, draftKey } from '../features/chat/chat-drafts.ts'
 import { recentMentionKey } from '../features/chat/chat-mentions.ts'
 import { clearTtsCache, deleteTtsCacheOwners } from '../features/speech/tts-cache.ts'
 import { applyAuthorPlanOperation, authorPlanning } from '../features/author-planning/author-planning'
+import type { VoiceProfile } from '../features/character-voice/voice-profile'
 import type { CodexCheckpoint, TimelineSummary } from '../features/codex/codex-timeline'
 import { ensureLoreTypesWithDb, resolveLoreType, type LoreType } from '../features/codex/lore-types.ts'
 import { buildSummarySource } from '../features/writing/summary-service.ts'
@@ -55,6 +56,7 @@ export type CodexDependencyEdge = {
   sourceId: string
   targetId: string
   relationLabel: string
+  color?: string
   includeWithSource: boolean
   createdAt: number
   updatedAt: number
@@ -104,7 +106,7 @@ export type NoteEntity = ArcEntity & {
   compatibleLoreTypeIds?: string[]
   sourceChat?: { chatId: string; messageId: string }
 }
-export type CodexEntryEntity = ArcEntity & { type: 'codexEntry'; checkpoints?: CodexCheckpoint[]; timelineSummaries?: TimelineSummary[]; bookId: string; parentId: string; title: string; category: string; typeId?: string; content: string; primaryImageId?: string; worldId?: string; codexStatus?: 'draft' | 'active'; archivedAt?: number; preferSummaryForContext?: boolean; sourceRevision?: number; autoIncludeTriggers?: string[]; codexScope?: 'series' | 'inherited' | 'override'; seriesSourceId?: string; seriesSourceSeriesId?: string; seriesSnapshotSignature?: string; hiddenInBook?: boolean }
+export type CodexEntryEntity = ArcEntity & { type: 'codexEntry'; voiceProfile?: VoiceProfile; checkpoints?: CodexCheckpoint[]; timelineSummaries?: TimelineSummary[]; bookId: string; parentId: string; title: string; category: string; typeId?: string; content: string; primaryImageId?: string; worldId?: string; codexStatus?: 'draft' | 'active'; archivedAt?: number; preferSummaryForContext?: boolean; sourceRevision?: number; autoIncludeTriggers?: string[]; codexScope?: 'series' | 'inherited' | 'override'; seriesSourceId?: string; seriesSourceSeriesId?: string; seriesSnapshotSignature?: string; hiddenInBook?: boolean }
 export type SummaryEntity = ArcEntity & {
   type: 'summary'
   bookId: string
@@ -578,7 +580,17 @@ export async function listIncomingCodexDependencies(bookId: string, targetId: st
   return edges.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
 }
 
-export async function createCodexDependency(bookId: string, sourceId: string, targetId: string, relationLabel = ''): Promise<CodexDependencyEdge> {
+type CodexDependencyOptions = { includeWithSource?: boolean; color?: string | null }
+const defaultDependencyOptions = { includeWithSource: true }
+
+function dependencyColor(value: string | null | undefined) {
+  if (value == null) return undefined
+  if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) throw new Error('Choose a valid relationship color.')
+  return value
+}
+
+export async function createCodexDependency(bookId: string, sourceId: string, targetId: string, relationLabel = '', options: CodexDependencyOptions = {}): Promise<CodexDependencyEdge> {
+  const color = dependencyColor(options.color)
   await getEntity(sourceId)
   if (sourceId === targetId) throw new Error('A Codex entry cannot depend on itself.')
   const db = await database()
@@ -591,6 +603,7 @@ export async function createCodexDependency(bookId: string, sourceId: string, ta
     if (!context || !['book', 'world'].includes(context.type)) throw new Error('The dependency owner is unavailable.')
     if (!source || source.type !== 'codexEntry' || (context.type === 'book' ? !entityAvailableInBook(source, context) : source.worldId !== context.id || source.bookId !== context.id)) throw new Error('The dependency source is not available in this Book or World.')
     if (!target || target.type !== 'codexEntry' || (context.type === 'book' && !entityAvailableInBook(target, context)) || (source.worldId && (target.worldId !== source.worldId || target.bookId !== source.bookId))) throw new Error('The dependency target is not available in this Book or World.')
+    if (isCodexEntryArchived(source)) throw new Error('Restore the source Codex entry before adding a dependency.')
     if (isCodexEntryArchived(target)) throw new Error('Restore the target Codex entry before adding it as a dependency.')
     const duplicate = await db.table('codexDependencies').where('[sourceId+targetId]').equals([sourceId, targetId]).first() as CodexDependencyEdge | undefined
     if (duplicate) throw new Error('This dependency already exists.')
@@ -602,7 +615,8 @@ export async function createCodexDependency(bookId: string, sourceId: string, ta
       sourceId,
       targetId,
       relationLabel: relationLabel.trim(),
-      includeWithSource: true,
+      ...(color ? { color } : {}),
+      includeWithSource: options.includeWithSource ?? defaultDependencyOptions.includeWithSource,
       createdAt: now,
       updatedAt: now,
     }
@@ -618,7 +632,7 @@ async function requireCodexDependencySource(db: Dexie, edge: CodexDependencyEdge
   return { source, owner }
 }
 
-export async function updateCodexDependency(id: string, patch: { relationLabel?: string; includeWithSource?: boolean }): Promise<CodexDependencyEdge> {
+export async function updateCodexDependency(id: string, patch: CodexDependencyOptions & { relationLabel?: string }, workspaceId?: string): Promise<CodexDependencyEdge> {
   const db = await database()
   return db.transaction('rw', db.table('entities'), db.table('codexDependencies'), async () => {
     const current = await db.table('codexDependencies').get(id) as CodexDependencyEdge | undefined
@@ -626,10 +640,18 @@ export async function updateCodexDependency(id: string, patch: { relationLabel?:
     const { source, owner } = await requireCodexDependencySource(db, current)
     const target = await db.table('entities').get(current.targetId) as CodexEntryEntity | undefined
     if (!target || target.type !== 'codexEntry' || (source.worldId ? target.worldId !== source.worldId || target.bookId !== source.bookId : !entityAvailableInBook(target, owner.type === 'book' ? owner : undefined))) throw new Error('The dependency target is not available in this Book or World.')
-    if ((patch.relationLabel === undefined || patch.relationLabel.trim() === current.relationLabel) && (patch.includeWithSource === undefined || patch.includeWithSource === current.includeWithSource)) return current
+    // A shared edge can outlive a Book's access to one of its endpoints.
+    if (workspaceId !== undefined) {
+      const workspace = workspaceId === owner.id ? owner : await db.table('entities').get(workspaceId) as BookEntity | WorldEntity | undefined
+      if (!workspace || !['book', 'world'].includes(workspace.type) || !entityAvailableInOwner(source, workspace) || !entityAvailableInOwner(target, workspace)) throw new Error('This relationship is no longer available in this Book or World.')
+      if (isCodexEntryArchived(source) || isCodexEntryArchived(target)) throw new Error('Restore the archived Codex entry before editing this relationship.')
+    }
+    const color = patch.color === undefined ? current.color : dependencyColor(patch.color)
+    if (color === current.color && (patch.relationLabel === undefined || patch.relationLabel.trim() === current.relationLabel) && (patch.includeWithSource === undefined || patch.includeWithSource === current.includeWithSource)) return current
     await db.table('entities').update(source.id, { updatedAt: Math.max(Date.now(), source.updatedAt + 1), sourceRevision: Math.max(Date.now(), Number(source.sourceRevision ?? 0) + 1) })
     const next = {
       ...(patch.relationLabel !== undefined ? { relationLabel: patch.relationLabel.trim() } : {}),
+      ...(patch.color !== undefined ? { color } : {}),
       ...(patch.includeWithSource !== undefined ? { includeWithSource: patch.includeWithSource } : {}),
       updatedAt: Date.now(),
     }
@@ -1439,6 +1461,13 @@ export async function restoreCodexEntry(id: string): Promise<CodexEntryEntity> {
   })
 }
 
+// Metadata-only edits can leave updatedAt behind a restored sourceRevision.
+// A title, category or body edit must advance beyond both before AI can reuse a summary.
+export function nextSummarySourceRevision(entry: ArcEntity) {
+  const revision = typeof entry.sourceRevision === 'number' ? entry.sourceRevision : 0
+  return Math.max(Date.now(), entry.updatedAt + 1, revision + 1)
+}
+
 export async function updateCodexCategory(id: string, category: string): Promise<CodexEntryEntity> {
   const db = await database()
   return db.transaction('rw', db.table('entities'), async () => {
@@ -1446,7 +1475,7 @@ export async function updateCodexCategory(id: string, category: string): Promise
     if (!current || current.type !== 'codexEntry') throw new Error(`Cannot update missing Codex entry ${id}`)
     const loreType = resolveLoreType(await ensureLoreTypesWithDb(db, current.bookId), category)
     if (!loreType) throw new Error('This lore type is unavailable in this scope.')
-    const now = Date.now()
+    const now = nextSummarySourceRevision(current)
     await db.table('entities').update(id, { category: loreType.name, typeId: loreType.id, sourceRevision: now, updatedAt: now })
     await touchAncestors(db, current.bookId, now)
     const updated = await db.table('entities').get(id) as CodexEntryEntity | undefined
@@ -1495,8 +1524,8 @@ export async function renameEntity(id: string, title: string): Promise<ArcEntity
     const summary = structural || entity.type === 'codexEntry'
       ? await storedSourceSummary(db, entity)
       : undefined
-    const now = structural
-      ? Math.max(Date.now(), entity.updatedAt + 1, (summary?.summarizedSourceRevision ?? 0) + 1)
+    const now = structural || entity.type === 'codexEntry'
+      ? Math.max(nextSummarySourceRevision(entity), (summary?.summarizedSourceRevision ?? 0) + 1)
       : Date.now()
     const nextTitle = title.trim() || entity.title || 'Untitled'
     const patch: Record<string, unknown> = { title: nextTitle, updatedAt: now }
@@ -1736,7 +1765,7 @@ export async function saveDocumentContent(entityId: string, content: string, exp
     if (!current) throw new Error(`Cannot save missing entity ${entityId}`)
     if (expected && (current.bookId !== expected.bookId || current.updatedAt !== expected.updatedAt || String(current.content ?? '') !== expected.content)) throw Object.assign(new Error('This document changed after the proposal was created. Read it again and prepare a new edit.'), { code: 'DOCUMENT_CONFLICT' })
 
-    const now = Math.max(Date.now(), current.updatedAt + 1)
+    const now = current.type === 'codexEntry' ? nextSummarySourceRevision(current) : Math.max(Date.now(), current.updatedAt + 1)
     const patch: Record<string, unknown> = { content, updatedAt: now }
     if (current.type === 'codexEntry') patch.sourceRevision = now
     await db.table('entities').update(entityId, patch)

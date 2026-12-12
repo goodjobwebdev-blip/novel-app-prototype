@@ -1,4 +1,4 @@
-import { database, type ArcEntity, type CodexEntryEntity } from '../../data/persistence'
+import { database, nextSummarySourceRevision, type ArcEntity, type CodexEntryEntity } from '../../data/persistence'
 import type Dexie from 'dexie'
 import { ensureLoreTypesWithDb, loreTypeNameKey, resolveLoreType, storedLoreTypes, type LoreType } from './lore-types'
 function registryTransaction<T>(db: Dexie, action: () => Promise<T>) { return db.transaction('rw', db.table('entities'), action) }
@@ -79,7 +79,10 @@ export async function retireLoreType(ownerId: string, typeId: string, replacemen
     if (!type || type.builtin) throw new Error('Built-in lore types cannot be retired.')
     if (!replacement) throw new Error('Choose an available replacement type in this scope.')
     if (usage.token !== expectedToken) throw new Error('Affected entries or templates changed. Review the reassignment count again.')
-    for (const entry of usage.entries) await db.table('entities').update(entry.id, { typeId: replacement.id, category: replacement.name, updatedAt: Date.now(), sourceRevision: Date.now() })
+    for (const entry of usage.entries) {
+      const revision = nextSummarySourceRevision(entry)
+      await db.table('entities').update(entry.id, { typeId: replacement.id, category: replacement.name, updatedAt: revision, sourceRevision: revision })
+    }
     for (const note of usage.templates) await db.table('entities').update(note.id, { compatibleLoreTypeIds: [...new Set((note.compatibleLoreTypeIds as string[]).map(id => id === typeId ? replacement.id : id))], updatedAt: Date.now() })
     await db.table('entities').update(ownerId, { loreTypes: own.filter(item => item.id !== typeId) })
   }); notify()
