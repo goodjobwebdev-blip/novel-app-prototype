@@ -4,9 +4,10 @@ import type { EditorSelectionSnapshot } from '../editor/MarkdownEditor'
 import { projectProse, rangeTouchesProtected } from '../editor/document-projection.ts'
 import { readingProse } from '../placeholders/placeholders.ts'
 
-export type QuickTool = { id: string; label: string; kind: 'rewrite' | 'synonyms'; examples: string[]; maxWords?: number }
+export type QuickTool = { id: string; label: string; kind: 'rewrite' | 'synonyms' | 'voice'; examples: string[]; maxWords?: number }
 export const quickTools: QuickTool[] = [
   { id: 'make-more', label: 'Make it more…', kind: 'rewrite', examples: ['Make it darker', 'Fix grammar', 'Make the dialogue more natural', 'Make it more concise'] },
+  { id: 'character-voice', label: 'Check character voice', kind: 'voice', examples: [] },
   { id: 'synonyms', label: 'Synonyms', kind: 'synonyms', maxWords: 6, examples: [] },
   { id: 'show-dont-tell', label: 'Show, don’t tell', kind: 'rewrite', examples: ['Keep it subtle', 'Keep the dialogue unchanged'] },
   { id: 'sensory-detail', label: 'Sensory detail', kind: 'rewrite', examples: ['Keep the pacing brisk', 'Use restrained detail'] },

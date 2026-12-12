@@ -12,6 +12,7 @@ import { defaultKeymap, history, historyKeymap, invertedEffects, isolateHistory,
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { markdownTablePreview } from './MarkdownTablePreview'
 import { dialogueHighlight } from './DialogueHighlight'
+import { markVoiceDialogue, voiceHighlights, type VoiceHighlight } from '../character-voice/highlights'
 import { validReplacement, type PlaceholderOccurrence } from '../placeholders/placeholders'
 import { placeholderPreview } from '../placeholders/placeholder-preview'
 import {
@@ -83,6 +84,7 @@ export type MarkdownEditorHandle = {
   placeCursor: (position: number) => boolean
   revealPassage: (from: number, to: number, quote: string) => boolean
   revealDiscussion: (passage: DiscussionPassage) => boolean
+  markVoiceDialogue: (snapshot: EditorSelectionSnapshot, ranges: VoiceHighlight[]) => void
   captureSelection: (from?: number, to?: number) => EditorSelectionSnapshot | null
   replaceRange: (snapshot: EditorSelectionSnapshot, insert: string, allowProtected?: boolean, origin?: 'writer' | 'ai') => boolean
   applyPlaceholderBatch: (snapshot: EditorSelectionSnapshot, batch: PlaceholderBatch) => boolean
@@ -770,6 +772,11 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       if (Number.isFinite(passage.scrollTop)) page.scrollTop = Math.max(0, passage.scrollTop)
       return ranges.length > 0
     },
+    markVoiceDialogue: (snapshot, ranges) => {
+      const view = !ranges.length && snapshot.editorId === editorIdRef.current && snapshot.revision === documentRevisionRef.current
+        ? viewRef.current : replacementView(snapshot)
+      if (view) markVoiceDialogue(view, ranges)
+    },
     captureSelection: (from, to) => {
       const view = viewRef.current
       if (!view) return null
@@ -987,6 +994,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
         livePreview,
         generationHighlightField,
         discussionHighlights,
+        voiceHighlights,
         autocompleteDecorationField,
         mentionField,
         EditorView.domEventHandlers({

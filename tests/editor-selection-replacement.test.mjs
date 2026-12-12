@@ -8,6 +8,7 @@ import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import 'fake-indexeddb/auto'
 const dom = new JSDOM('<html><body><div id="root"></div></body></html>', { url: 'https://arc.test/', pretendToBeVisual: true })
+after(() => dom.window.close())
 for (const key of ['window', 'document', 'HTMLElement', 'Element', 'Node', 'MutationObserver', 'Window', 'DOMRect', 'Range']) globalThis[key] = dom.window[key]
 globalThis.getComputedStyle = dom.window.getComputedStyle
 globalThis.localStorage = dom.window.localStorage
@@ -17,13 +18,13 @@ globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(dom.windo
 dom.window.Range.prototype.getClientRects = () => [new dom.window.DOMRect(10, 10, 20, 20)]
 dom.window.Range.prototype.getBoundingClientRect = () => new dom.window.DOMRect(10, 10, 20, 20)
 const directory = mkdtempSync(new URL('../node_modules/.editor-selection-test-', import.meta.url))
+after(() => rmSync(directory, { recursive: true, force: true }))
 buildSync({ entryPoints: [new URL('../src/features/editor/MarkdownEditor.tsx', import.meta.url).pathname], jsx: 'automatic', bundle: true, packages: 'external', format: 'esm', outfile: `${directory}/editor.mjs`, loader: { '.css': 'empty' }, logLevel: 'silent' })
 const React = await import('react')
 const { act } = React
 const { createRoot } = await import('react-dom/client')
 const { EditorView } = await import('@codemirror/view')
 const { default: MarkdownEditor } = await import(pathToFileURL(`${directory}/editor.mjs`))
-after(() => { dom.window.close(); rmSync(directory, { recursive: true, force: true }) })
 const h = React.createElement
 let root
 
@@ -32,6 +33,50 @@ async function mount(key, value, changed, selections, historyKey = 'book:scene')
   await act(async () => root.render(h(MarkdownEditor, { key, ref, value, historyKey, ariaLabel: 'Scene Markdown editor', onChange: text => changed.push(text), onSelectionChange: value => { if (value) selections.push(value) } })))
   return ref
 }
+
+test('voice review highlights are temporary and only the chosen repeated line enters history', async t => {
+  root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const source = '“Stay,” Jack said. “Stay,” Jill said. <!-- private -->'
+  const changes = []
+  const ref = await mount('voice', source, changes, [], 'book:voice')
+  const editor = ref.current
+  const selection = editor.captureSelection()
+  const first = source.indexOf('Stay'), second = source.lastIndexOf('Stay')
+  const ranges = [
+    { from: first, to: first + 4, active: false },
+    { from: second, to: second + 4, active: true },
+    { from: source.indexOf('private'), to: source.length, active: false },
+    { from: -1, to: 5, active: false },
+  ]
+  const marked = selector => [...document.querySelectorAll(selector)].map(node => node.textContent).join('')
+  const focused = document.activeElement
+  await act(async () => editor.markVoiceDialogue(selection, ranges))
+  assert.equal(marked('.cm-voice-question'), 'StayStay')
+  assert.equal(marked('.cm-voice-current'), 'Stay')
+  assert.ok(document.activeElement === focused, 'Review should not open the editor keyboard')
+  assert.deepEqual(editor.captureSelection(), selection)
+  await act(async () => editor.markVoiceDialogue(selection, []))
+  assert.equal(marked('.cm-voice-question'), '')
+  assert.deepEqual(changes, [])
+  await act(async () => assert.equal(editor.undo(), false))
+
+  const target = editor.captureSelection(second, second + 4)
+  await act(async () => {
+    editor.markVoiceDialogue(target, ranges)
+    assert.ok(editor.replaceRange(target, 'Wait here', false, 'ai'))
+  })
+  const revised = '“Stay,” Jack said. “Wait here,” Jill said. <!-- private -->'
+  assert.equal(marked('.cm-voice-question'), '')
+  assert.equal(editor.captureSelection().document, revised)
+  await act(async () => assert.ok(editor.undo()))
+  assert.equal(editor.captureSelection().document, source)
+  await act(async () => editor.markVoiceDialogue(target, ranges))
+  assert.equal(marked('.cm-voice-question'), '', 'Undo cannot revive a stale review')
+  assert.ok(!editor.replaceRange(target, 'Stale', false, 'ai'))
+  await act(async () => assert.ok(editor.redo()))
+  assert.deepEqual(changes, [revised, source, revised])
+})
 
 test('reopening a document restores undo history without restoring old editor callbacks', async () => {
   root = createRoot(document.getElementById('root'))
