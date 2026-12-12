@@ -1,0 +1,18 @@
+name: Relationship map branch validation
+on:
+  push:
+    branches: [manuscript/399-relationship-map]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm install --no-package-lock
+      - run: npm test -- tests/relationship-map*.test.mjs tests/codex-dependencies.test.mjs tests/codex-dependency-cascade.test.mjs tests/codex-dashboard-ui.test.mjs tests/world-codex-ui.test.mjs
+      - run: npm run build
