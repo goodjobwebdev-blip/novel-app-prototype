@@ -1,3 +1,7 @@
+import { Fragment } from 'react'
+import { MemoryDivider, MemorySettings, MemorySuggestion } from './ChatMemory'
+import { summarizeEarlier, useChatMemory } from './useChatMemory'
+import { activeMemory, memoryCutoff, type ChatMemory } from './chat-memory'
 import { mentionMarkdown, trimMentions, validMentions, type ChatMention } from './chat-mentions'
 import { resolveMentionSources, type MentionSource } from './mention-sources'
 import { MentionComposer, MentionPreview } from './MentionComposer'
@@ -114,6 +118,7 @@ import {
   listChats,
   resetChatPromptComposition,
   updateChat,
+  saveChatMemory,
   updateChatMessage,
   type ChatCodexCreationProposal,
   type ChatDocumentEditProposal,
@@ -263,6 +268,9 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const [copiedMessageId, setCopiedMessageId] = useState('')
   const reply = useSyncExternalStore(subscribeActivity, () => liveReply(bookId, chatId), () => undefined)
   const generating = Boolean(reply)
+  const memoryControls = useChatMemory(chat, messages, () => settingsDialog.current?.close(),
+    updated => applyIfCurrentChat(updated, () => setChat(updated)), onToast)
+  const [contextPercent, setContextPercent] = useState<number>()
   const phase = reply?.phase ?? null
   const roundProgress = reply?.progress ?? { round: 0, limit: 8 }
   const streamedContent = reply?.content ?? ''
@@ -677,6 +685,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   }
 
   type PreparedAssistantGeneration = {
+    chatMemory?: ChatMemory
     mentionSources: MentionSource[]
     settings: Awaited<ReturnType<typeof getChatBookAiSettings>>
     mediaSettings: ImageSettings
@@ -728,7 +737,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   function buildNormalizedRequest(
     activeChat: ChatEntity,
     history: ChatRequestHistoryItem[],
-    prepared: PreparedAssistantGeneration,
+    prepared: Omit<PreparedAssistantGeneration, 'settings'>,
   ) {
     return assembleChatGenerationRequest({
       scope: activeChat.worldId ? 'world' : 'book',
@@ -736,6 +745,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       book: bookPromptValues,
       context: prepared.context,
       mentionSources: prepared.mentionSources,
+      chatMemory: prepared.chatMemory,
       mediaSettings: prepared.mediaSettings,
       skills: prepared.skills,
       loreTypes: prepared.loreTypes,
@@ -745,12 +755,42 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     })
   }
 
+  // Local preview only. Use the same tool definitions, context and final payload
+  // as Send, so a reopened chat can warn before the next provider request.
+  useEffect(() => {
+    if (!chat || !visible || !isCurrentChat(chat) || generating || !memoryControls.canCompress) {
+      setContextPercent(undefined)
+      return
+    }
+    let live = true
+    const source = chat
+    async function estimate() {
+      const turn = { role: 'user' as const, content: draft.trim(), discussion: passage, mentions }
+      const history = [...messages, turn]
+      const character = source.character ? await captureCharacterFrame(source, history) : undefined
+      const prepared = character ? { context: character.context, skills: [], loreTypes: [] }
+        : await prepareChatSkillContext(source, source.worldId ? undefined : currentSceneId || undefined, source.worldId ? turn.content : undefined)
+      if (!live) return
+      const mediaSettings = await loadBookImageSettings(source.bookId)
+      const mentionSources = await resolveMentionSources(source, mentions.map(item => item.entityId), currentSceneId, character, prepared.context)
+      if (!live) return
+      const request = buildNormalizedRequest(source, history, { ...prepared, character, mediaSettings, mentionSources, chatMemory: source.chatMemory })
+      const diagnostic = generationContextDiagnostics(source.model, source.modelContextLength, source.effectiveContextLimit,
+        finalizeChatProviderRequest(request).diagnosticText)
+      setContextPercent(diagnostic.limitValid && diagnostic.usageRatio >= .85 && diagnostic.usableInputTokens > 0
+        ? diagnostic.usageRatio * 100 : undefined)
+    }
+    const timer = window.setTimeout(() => { void estimate().catch(() => { if (live) setContextPercent(undefined) }) }, 350)
+    return () => { live = false; window.clearTimeout(timer) }
+  }, [chat, messages, draftData, visible, generating, currentSceneId, memoryControls.canCompress, bookPromptValues])
+
   async function prepareAssistantGeneration(
     activeChat: ChatEntity,
     history: ChatRequestHistoryItem[],
     owner: ChatGenerationOwner,
     requestSnapshot?: NormalizedAssembledRequest,
     storyPosition?: ChatContinuation['storyPosition'],
+    originalMessages?: ChatMessageEntity[],
   ): Promise<PreparedAssistantGeneration> {
     assertGenerationOwnerCurrent(owner, activeChat)
     if (await onBeforeGeneration?.() === false) throw new Error('Save Context in Settings before generating a reply.')
@@ -803,11 +843,30 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       ? validMentions(turn.content, turn.mentions).map(mention => mention.entityId) : []
     const mentionSources = ids.length ? await resolveMentionSources(contextChat, ids, currentSceneId, character, context) : []
     assertGenerationOwnerCurrent(owner, activeChat)
-    const prepared = { settings, mediaSettings, context, skills, loreTypes, character, mentionSources }
+    const prepared = { settings, mediaSettings, context, skills, loreTypes, character, mentionSources, chatMemory: activeChat.chatMemory }
     const normalizedRequest = requestSnapshot ?? buildNormalizedRequest(activeChat, history, prepared)
     const finalizedRequest = finalizeChatProviderRequest(normalizedRequest)
-    const diagnostics = generationContextDiagnostics(activeChat.model, activeChat.modelContextLength, activeChat.effectiveContextLimit, finalizedRequest.diagnosticText)
+    let diagnostics = generationContextDiagnostics(activeChat.model, activeChat.modelContextLength, activeChat.effectiveContextLimit, finalizedRequest.diagnosticText)
     if (!diagnostics.limitValid) throw new Error(diagnostics.limitError ?? 'The Chat context cap is invalid.')
+    // Opt-in applies to a new send only. Never change cached continuations or
+    // charge for automatic compression when regenerating a partial history.
+    if (originalMessages && activeChat.autoCompressHistory && diagnostics.usageRatio >= .85) {
+      const count = memoryCutoff(originalMessages)
+      if (count > (activeMemory(originalMessages, activeChat.chatMemory)?.count ?? 0)) {
+        const memory = await summarizeEarlier(activeChat, originalMessages, count, owner.controller.signal, true)
+        assertGenerationOwnerCurrent(owner, activeChat)
+        const candidate = buildNormalizedRequest(activeChat, history, { ...prepared, chatMemory: memory })
+        const reduced = generationContextDiagnostics(activeChat.model, activeChat.modelContextLength,
+          activeChat.effectiveContextLimit, finalizeChatProviderRequest(candidate).diagnosticText)
+        if (reduced.requestTokens < diagnostics.requestTokens) {
+          const updated = await saveChatMemory(activeChat, memory, true)
+          prepared.chatMemory = memory
+          diagnostics = reduced
+          applyIfCurrentChat(updated, () => setChat(updated))
+          assertGenerationOwnerCurrent(owner, activeChat)
+        }
+      }
+    }
     if (!diagnostics.fits) {
       const dependencyTitles = context.automaticCodex.filter((item) => item.source === 'dependency').map((item) => item.title)
       throw new Error(`Context is too large: ~${diagnostics.requestTokens.toLocaleString()} input tokens for a ${diagnostics.usableInputTokens.toLocaleString()}-token usable Chat budget (${diagnostics.effectiveContextTokens.toLocaleString()} effective limit, ${diagnostics.responseReserveTokens.toLocaleString()} reserved for the response). Reduce Chat context, summarize older material, raise the cap, or choose a larger model.${dependencyTitles.length ? ` Dependency cascade includes: ${dependencyTitles.join(', ')}.` : ''}`)
@@ -1208,7 +1267,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           const durableHistory = await listChatMessages(sourceChat.bookId, sourceChat.id)
           assertGenerationOwnerCurrent(owner, sourceChat)
           const previewHistory: ChatRequestHistoryItem[] = [...durableHistory, { role: 'user', content: text, discussion, mentions: attached }]
-          const prepared = await prepareAssistantGeneration(sourceChat, previewHistory, owner)
+          const prepared = await prepareAssistantGeneration(sourceChat, previewHistory, owner, undefined, undefined, durableHistory)
           return { durableHistory, prepared }
         },
         persist: async ({ durableHistory }) => {
@@ -1561,7 +1620,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const safeBookPromptValues = chat?.character || chat?.worldId ? emptyCharacterBook : bookPromptValues
   const compositionDiagnostics = compositionTemplates.flatMap((template) => promptTemplateDiagnostics(template, 'assistant', previewContext ? chatRequestValues(safeBookPromptValues, previewContext, previewCharacter?.instructions, previewMediaSettings) : bookTemplateValues(safeBookPromptValues)))
   const draftNormalizedRequest = chat && previewContext
-    ? assembleChatGenerationRequest({ scope: chat.worldId ? 'world' : 'book', composition: compositionDraft, book: safeBookPromptValues, context: previewContext, mediaSettings: previewMediaSettings, skills: promptPreviewSkills, loreTypes: promptPreviewTypes, history: messages, restrictedInstructions: previewCharacter?.instructions, tools: availableChatTools(Boolean(chat.character), messages, chat.worldId ? 'world' : 'book') })
+    ? assembleChatGenerationRequest({ scope: chat.worldId ? 'world' : 'book', composition: compositionDraft, book: safeBookPromptValues, context: previewContext, mediaSettings: previewMediaSettings, skills: promptPreviewSkills, loreTypes: promptPreviewTypes, history: messages, chatMemory: chat.chatMemory, restrictedInstructions: previewCharacter?.instructions, tools: availableChatTools(Boolean(chat.character), messages, chat.worldId ? 'world' : 'book') })
     : null
   const previewRequest = promptOpen ? draftNormalizedRequest : lastNormalizedRequest
   const previewFinalizedRequest = previewRequest ? finalizeChatProviderRequest(previewRequest) : null
@@ -1576,6 +1635,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
   return <>
     {replyNotes.confirmation}
+    {memoryControls.dialog}
     {previewMention && <MentionPreview chat={chat} currentSceneId={currentSceneId} mention={previewMention} onClose={() => setPreviewMention(undefined)} />}
     <section className="conversation functional-chat">
       <header><small>{chat.character ? 'Character chat' : chat.worldId ? 'World chat' : 'Book chat'}</small><h1>{chat.title}</h1></header>
@@ -1583,7 +1643,11 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       <div className="messages" ref={messagesRef}>
         {!messages.length && !generating && <div className="chat-first-message"><Feather aria-hidden="true" /><strong>Start this conversation</strong><p>The model, prompt, and context are saved independently for this chat.</p></div>}
         <FindQuery.Provider value={find?.query.trim() ?? ''}>
-          {answerGroups.map(group => group.role === 'user' ? renderUserMessage(group.messages[0]) : renderAssistantAnswer(group.messages, group.passages))}
+          {answerGroups.map(group => <Fragment key={group.id}>
+            {memoryControls.memory && memoryControls.onView && group.messages[0] === messages[memoryControls.memory.count] &&
+              <MemoryDivider count={memoryControls.memory.count} onView={memoryControls.onView} />}
+            {group.role === 'user' ? renderUserMessage(group.messages[0]) : renderAssistantAnswer(group.messages, group.passages)}
+          </Fragment>)}
         </FindQuery.Provider>
         {generating && <article className={`message assistant streaming ${generationContinuesAnswer ? 'continuing-answer' : ''}`}><div className="chat-message-stack chat-live-generation">
           <header className="chat-round-heading"><strong>Round {roundProgress.round || 1}</strong><span>{generationPhaseLabel(phase ?? 'sending')} · {formatGenerationTime(elapsed)}</span></header>
@@ -1610,6 +1674,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             <Select label="Thinking effort" value={normalizeThinkingEffort(chat.thinkingEffort)} disabled={!chat.thinking} onChange={event => { void setThinking(true, normalizeThinkingEffort(event.target.value)) }} description="Higher effort may take longer and use more tokens. Supported levels depend on the model.">{THINKING_EFFORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>
           </div>
           {!chat.character && <ChatSkillsPicker key={chat.id} chat={chat} onChange={updated => applyIfCurrentChat(chat, () => setChat(updated))} />}
+          <MemorySettings auto={Boolean(chat.autoCompressHistory)} onAuto={memoryControls.onAuto} disabled={generating}
+            canCompress={memoryControls.canCompress} onCompress={memoryControls.onCompress} onView={memoryControls.onView} />
           <ChatImageReferences chat={chat} disabled={generating} onChange={updated => applyIfCurrentChat(chat, () => setChat(updated))} />
           <Select className="chat-round-limit" label="Max model rounds per response" value={normalizeChatRoundLimit(chat.maxModelRounds)} onChange={event => { const captured = chat; void updateChat(captured.id, { maxModelRounds: Number(event.target.value) }).then(updated => applyIfCurrentChat(captured, () => setChat(updated))).catch(error => onToast(error.message)) }} description="One model request is one round, even with several tool calls.">{Array.from({ length: 32 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</Select>
           <Input className="chat-context-limit" label="Context cap" value={limitDraft} onChange={(event) => setLimitDraft(event.target.value)} onBlur={() => { void saveEffectiveContextLimit() }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} placeholder="Model max" inputMode="text" aria-label="Chat effective context cap" error={contextLimitInputError(limitDraft) || undefined} description={contextLimitInputError(limitDraft) ? undefined : 'Empty uses the model maximum. 32k / 1m supported.'} />
@@ -1622,6 +1688,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     <ChatDrawer value={draft} collapsed={collapsed} onCollapse={collapse}
       onSettings={() => settingsDialog.current?.showModal()} inputRef={inputRef}
       input={<>
+        {contextPercent !== undefined && memoryControls.canCompress && !generating &&
+          <MemorySuggestion percent={contextPercent} disabled={generating} onCompress={memoryControls.onCompress} />}
         {passage && <PassageQuote passage={passage} onRemove={() => setDraftPassage(key)} />}
         <MentionComposer key={key} chat={chat} currentSceneId={currentSceneId} value={draft} mentions={mentions} inputRef={inputRef}
           onChange={(text, next, caret) => writeDraft(key, text, inputRef.current, next, caret)}>

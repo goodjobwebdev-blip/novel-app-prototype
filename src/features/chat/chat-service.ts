@@ -1,3 +1,4 @@
+import { activeMemory, type ChatMemory } from './chat-memory'
 import { moveMentions, validMentions, type ChatMention } from './chat-mentions'
 import type { DiscussionPassage } from './discussion-passage'
 import { forgetConversation } from './chat-activity'
@@ -41,6 +42,8 @@ import {
 
 export type ChatEntity = ArcEntity & {
   type: 'chat'
+  chatMemory?: ChatMemory
+  autoCompressHistory?: boolean
   bookId: string
   parentId: string
   title: string
@@ -320,7 +323,7 @@ export async function createChatWithContextSource(bookId: string, title = 'New c
   return { chat, contextSourceTitle }
 }
 
-export async function updateChat(chatId: string, patch: Partial<Pick<ChatEntity, 'title' | 'model' | 'modelContextLength' | 'effectiveContextLimit' | 'promptComposition' | 'thinking' | 'thinkingEffort' | 'contextProfile' | 'lastMessagePreview' | 'maxModelRounds' | 'skillNoteIds' | 'directImageReferenceIds'>>): Promise<ChatEntity> {
+export async function updateChat(chatId: string, patch: Partial<Pick<ChatEntity, 'autoCompressHistory' | 'title' | 'model' | 'modelContextLength' | 'effectiveContextLimit' | 'promptComposition' | 'thinking' | 'thinkingEffort' | 'contextProfile' | 'lastMessagePreview' | 'maxModelRounds' | 'skillNoteIds' | 'directImageReferenceIds'>>): Promise<ChatEntity> {
   if (patch.maxModelRounds !== undefined) validateChatRoundLimit(patch.maxModelRounds)
   const patchSnapshot = {
     ...patch,
@@ -341,6 +344,26 @@ export async function updateChat(chatId: string, patch: Partial<Pick<ChatEntity,
     })
     notifyChatChange(next.bookId)
     return next
+  })
+}
+
+export function saveChatMemory(source: ChatEntity, memory?: ChatMemory, automatic = false) {
+  return chatWriteQueue.run(source.id, async () => {
+    const db = await database()
+    const saved = await db.transaction('rw', db.table('entities'), async () => {
+      const current = await getEntity<ChatEntity>(source.id)
+      if (!current || current.type !== 'chat' || current.bookId !== source.bookId ||
+        (automatic && !current.autoCompressHistory) ||
+        JSON.stringify(current.chatMemory) !== JSON.stringify(source.chatMemory) ||
+        (memory && !activeMemory(await listChatMessages(source.bookId, source.id), memory))) {
+        throw new Error('Chat history or memory changed. Review the conversation and try again.')
+      }
+      return updateEntityAtomically<ChatEntity>(source.id, item => ({
+        ...item, chatMemory: memory, ...(!memory ? { autoCompressHistory: false } : {}), updatedAt: Date.now(),
+      }))
+    })
+    notifyChatChange(saved.bookId)
+    return saved
   })
 }
 
@@ -573,6 +596,7 @@ export async function forkChat(source: ChatEntity, throughOrder: number): Promis
   const now = Date.now()
   const fork: ChatEntity = {
     ...source,
+    chatMemory: undefined, autoCompressHistory: false,
     id: makeId('chat'),
     title: `${source.title} — fork`,
     promptComposition: clonePromptComposition(source.promptComposition),
