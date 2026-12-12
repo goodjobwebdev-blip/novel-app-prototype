@@ -231,6 +231,50 @@ test('preflight failure keeps the original untrimmed draft and saves no message'
   assert.equal((await chatService.listChatMessages(f.book.id, f.chat.id)).length, 0)
 })
 
+test('another tab advancing history during preflight keeps the unsent draft and makes no request', async t => {
+  const f = await fixture(1)
+  api.configure('complete')
+  const toasts = []
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(React.cloneElement(view(f), {
+    onBeforeGeneration: async () => {
+      await chatService.createChatMessage(f.chat, 'user', 'From another tab')
+      return true
+    },
+    onToast: text => toasts.push(text),
+  })))
+  await send()
+  await settle(() => toasts.some(message => /history changed/i.test(message)) && Boolean(button('Send')))
+  assert.equal(composer().value, 'Please help')
+  assert.equal(api.calls.length, 0)
+  assert.deepEqual((await chatService.listChatMessages(f.book.id, f.chat.id)).map(row => row.content), ['From another tab'])
+})
+
+for (const interrupted of [false, true]) {
+  test('a ' + (interrupted ? 'failed' : 'completed') + ' stream cannot append to or mark another tab’s reply', async t => {
+    const f = await fixture(1)
+    const toasts = []
+    api.configure('complete', async (_, push) => {
+      push({ content: 'Shared text' })
+      await chatService.createChatMessage(f.chat, 'user', 'From another tab')
+      await chatService.createChatMessage(f.chat, 'assistant', 'Shared text', { responseId: 'other', roundNumber: 1 })
+      if (interrupted) throw new Error('Interrupted stream')
+    })
+    const root = createRoot(document.getElementById('root'))
+    t.after(async () => { await act(async () => root.unmount()) })
+    await act(async () => root.render(React.cloneElement(view(f), { onToast: text => toasts.push(text) })))
+    await send()
+    await settle(() => toasts.length > 0 && Boolean(button('Send')) && !button('Send').disabled)
+    assert.equal(api.calls.length, 1)
+    const rows = await chatService.listChatMessages(f.book.id, f.chat.id)
+    assert.deepEqual(rows.map(row => row.content), ['Please help', 'From another tab', 'Shared text'])
+    assert.equal(rows.at(-1).responseId, 'other')
+    assert.equal(rows.at(-1).status, 'complete')
+    assert.equal((await chatService.getChat(f.chat.id)).lastMessagePreview, 'Shared text')
+  })
+}
+
 test('sending does not discard newer edits during preflight or leak them to later model rounds', async t => {
   const f = await fixture(2)
   const { draftKey, readDraft, setDraftPassage } = await moduleAt('features/chat/chat-drafts')
