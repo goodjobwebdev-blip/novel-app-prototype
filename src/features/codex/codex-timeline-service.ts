@@ -1,6 +1,6 @@
 import { database, getEntity, getBookAiSettings, isCodexEntryArchived, type ArcEntity, type BookEntity, type CodexEntryEntity } from '../../data/persistence'
 import { entityAvailableInBook } from '../worlds/world-service'
-import { checkpointBookAvailable, checkpointPlaced, resolveCodexState, timelineOrderSignature, type CodexCheckpoint, type StoryCutoff, type TimelineMode, type TimelineWorld } from './codex-timeline'
+import { checkpointBookAvailable, checkpointPlaced, resolveCodexState, timelineOrderSignature, visibleTimelineOutline, type CodexCheckpoint, type StoryCutoff, type TimelineMode, type TimelineWorld } from './codex-timeline'
 import { proseText } from '../editor/document-projection.ts'
 import { loadAiSettings } from '../../shared/ai/ai-settings'
 import { streamTextProviderCompletion } from '../../shared/ai/text-provider'
@@ -16,8 +16,22 @@ export async function readTimelineWorld(bookId: string, entry?: CodexEntryEntity
     // Keep every series order for ambiguity checks, but the article editor
     // needs scenes only from books where the entry can have an anchor.
     const sources = entry ? books.filter(b => checkpointBookAvailable(entry, b.id, bookId, { books, outline: [] })) : books
-    const outline = await entities.where('bookId').anyOf(sources.map(b => b.id))
-      .filter((e: ArcEntity) => ['act', 'chapter', 'scene'].includes(e.type)).toArray() as ArcEntity[]
+    const rows = await entities.where('bookId').anyOf(sources.map(b => b.id))
+      .filter((e: ArcEntity) => !e.worldId && (['act', 'chapter', 'scene'].includes(e.type)
+        || (e.type === 'settings' && e.settingsType === 'context-book' && e.bookId !== bookId))).toArray() as ArcEntity[]
+    // The active book uses the caller's explicit scene. Other volumes must
+    // respect their own protected position before resolving body or voice.
+    const byBook = new Map<string, ArcEntity[]>()
+    for (const row of rows) {
+      if (!row.bookId) continue
+      const group = byBook.get(row.bookId)
+      if (group) group.push(row)
+      else byBook.set(row.bookId, [row])
+    }
+    const outline = sources.flatMap(source => {
+      const group = byBook.get(source.id) ?? []
+      return source.id === bookId ? group : visibleTimelineOutline(source.id, group).outline
+    })
     return { books, outline }
   })
 }

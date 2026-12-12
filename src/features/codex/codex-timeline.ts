@@ -1,5 +1,5 @@
 import { orderedBookOutline } from '../../data/outline-order'
-import type { ArcEntity, BookEntity, CodexEntryEntity, StructuralEntity } from '../../data/persistence'
+import type { ArcEntity, BookContextSettingsEntity, BookEntity, CodexEntryEntity, StructuralEntity } from '../../data/persistence'
 import { readVoiceProfile, resolveVoiceProfile, type VoiceProfile } from '../character-voice/voice-profile.ts'
 import { proseText } from '../editor/document-projection.ts'
 import { entityAvailableInBook } from '../worlds/world-service'
@@ -9,6 +9,23 @@ export type TimelineMode = 'cutoff' | 'strict'
 export type TimelineSummary = { checkpointId: string; sourceText: string; orderSignature: string; mode: TimelineMode; content: string }
 export type StoryCutoff = { bookId: string; sceneId: string; position?: number }
 export type TimelineWorld = { books: BookEntity[]; outline: ArcEntity[] }
+// Clip the outline before matching, counting gaps or exposing any event data.
+// A second tab may have moved the saved position while this editor stayed open.
+export function visibleTimelineOutline(bookId: string, rows: ArcEntity[], request?: { currentSceneId?: string; asOf?: boolean }) {
+  const settings = rows.find((row): row is BookContextSettingsEntity =>
+    row.type === 'settings' && row.settingsType === 'context-book')?.value
+  const protectedBook = settings?.profiles?.codex?.loreAtCurrentScene === true
+  const limited = protectedBook || Boolean(request?.asOf)
+  const current = request?.currentSceneId || settings?.lastOpenedSceneId
+  const outline = orderedBookOutline(bookId, rows)
+  const index = (id?: string) => outline.findIndex(row => row.type === 'scene' && row.id === id)
+  const active = index(current)
+  if (!limited) return { outline, active, limited, missing: false }
+  const boundary = protectedBook && settings.lastOpenedSceneId
+    ? Math.min(active, index(settings.lastOpenedSceneId)) : active
+  return { outline: outline.slice(0, boundary + 1), active, limited, missing: boundary < 0 }
+}
+
 export function timelineScenes(world: TimelineWorld, bookId: string): StructuralEntity[] {
   return orderedBookOutline(bookId, world.outline).filter(item => item.type === 'scene')
 }
@@ -45,7 +62,7 @@ export function checkpointBookAvailable(entry: CodexEntryEntity, bookId: string,
   // Keep old snapshot chronology readable without treating Series as an owner.
   return Boolean(entry.seriesSourceId || entry.codexScope === 'series')
 }
-export function resolveCodexState(entry: CodexEntryEntity, cutoff: StoryCutoff, world: TimelineWorld, mode: TimelineMode = 'cutoff') {
+export function inspectCodexTimeline(entry: CodexEntryEntity, cutoff: StoryCutoff, world: TimelineWorld, mode: TimelineMode = 'cutoff') {
   if (!entityAvailableInBook(entry, world.books.find(book => book.id === cutoff.bookId))) throw new Error('The entry is unavailable in this book.')
   if (!timelineScenes(world, cutoff.bookId).some(scene => scene.id === cutoff.sceneId)) throw new Error('Choose an existing scene for the Codex cutoff.')
   const allowedBook = (bookId: string) => checkpointBookAvailable(entry, bookId, cutoff.bookId, world)
@@ -56,7 +73,10 @@ export function resolveCodexState(entry: CodexEntryEntity, cutoff: StoryCutoff, 
   const summary = entry.timelineSummaries?.find(item => item.checkpointId === checkpointId && item.sourceText === content && item.orderSignature === orderSignature && item.mode === mode)
   const voice = readVoiceProfile(resolveVoiceProfile(entry.voiceProfile, eligible), true)
   const voiceProfile = Object.keys(voice).length ? voice : undefined
-  return { checkpointId, content, voiceProfile, summary: summary?.content, orderSignature, mode }
+  return { eligible, state: { checkpointId, content, voiceProfile, summary: summary?.content, orderSignature, mode } }
+}
+export function resolveCodexState(entry: CodexEntryEntity, cutoff: StoryCutoff, world: TimelineWorld, mode: TimelineMode = 'cutoff') {
+  return inspectCodexTimeline(entry, cutoff, world, mode).state
 }
 /** Resolve once, then discard all alternate bodies and cached summaries from the request snapshot. */
 export function resolveTimelineEntities(entities: ArcEntity[], cutoff: StoryCutoff, world: TimelineWorld): ArcEntity[] {

@@ -81,6 +81,24 @@ test('checkpoint editor saves an independent state without changing baseline or 
   await settle(() => alternate === false)
   assert.equal((await p.getEntity(f.entry.id)).checkpoints.length, 1)
 })
+test('as-of view hides future labels, scene titles and counts while retaining all authoring states', async t => {
+  const f = await fixture()
+  const later = await p.createStructuralEntity('scene', f.book.id, f.scene.parentId, 'SECRET scene')
+  const point = (scene, label) => ({ id: crypto.randomUUID(), anchorBookId: f.book.id, sceneId: scene.id, label, content: label + ' body', revision: 1 })
+  const points = [point(f.scene, 'Arrival'), point(later, 'SECRET label')]
+  await service.saveCodexCheckpoints(f.book.id, f.entry.id, [], points)
+  await mount(t, f)
+  const panel = () => document.querySelector('.codex-timeline').textContent
+  assert.match(panel(), /SECRET label/)
+  await chooseView('as-of')
+  assert.match(panel(), /Story checkpoints · 1/)
+  assert.match(panel(), /Arrival body/)
+  assert.doesNotMatch(panel(), /SECRET/)
+  await chooseView('baseline')
+  assert.match(panel(), /Story checkpoints · 2/)
+  assert.match(panel(), /SECRET label/)
+  assert.equal((await p.getEntity(f.entry.id)).checkpoints.length, 2)
+})
 test('World checkpoint edits save directly to canonical lore while copied checkpoint edits stay Book-local', async t => {
   const f = await fixture(), second = await p.createBook(ai.initialAiSettings, 'Second timeline Book'), world = await w.createWorld('Timeline UI World'), series = await p.createSeries('Timeline order')
   for (const [book, order] of [[f.book, '1'], [second.book, '2']]) {
