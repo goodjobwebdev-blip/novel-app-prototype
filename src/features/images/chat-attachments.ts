@@ -81,8 +81,11 @@ export async function readSentAttachments(bookId: string, chatId: string, messag
   return row.selection
 }
 
-export async function copySentAttachments(sourceId: string, messageId: string, bookId: string, chatId: string) {
+export async function copySentAttachments(sourceId: string, messageId: string, bookId: string, sourceChatId: string, chatId: string) {
   const meta = (await database()).table('meta')
   const row = await meta.get(attachmentKey(sourceId))
-  if (row?.bookId === bookId && row.selection) await meta.add({ ...row, key: attachmentKey(messageId), chatId })
+  // Backups omit device-only originals. Preserve their existing unavailable state.
+  if (!row) return
+  if (row.bookId !== bookId || row.chatId !== sourceChatId || !row.selection) throw new Error('The original attachments do not match this conversation.')
+  await meta.add({ key: attachmentKey(messageId), bookId, chatId, selection: row.selection })
 }
