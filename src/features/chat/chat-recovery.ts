@@ -124,7 +124,7 @@ export async function recoverInterruptedChat(chat: ChatEntity): Promise<void> {
       const current = await table.get(chat.id) as ChatEntity | undefined
       if (current?.type !== 'chat' || current.bookId !== chat.bookId) return false
       const rows = await table.where('parentId').equals(chat.id).toArray() as ChatMessageEntity[]
-      const messages = rows.filter(row => row.type === 'chatMessage' && row.bookId === chat.bookId)
+      const messages = rows.filter(row => row.type === 'chatMessage' && !row.parkedUnder && row.bookId === chat.bookId)
         .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
       const { historyLength, historyChecksum, responseId, roundNumber, content, thoughts } = progress
       if (messages.length < historyLength || checksum(chatHistorySignature(messages.slice(0, historyLength))) !== historyChecksum) return false
@@ -134,7 +134,7 @@ export async function recoverInterruptedChat(chat: ChatEntity): Promise<void> {
       const reply: ChatMessageEntity = {
         id: 'chat-message-' + crypto.randomUUID(), type: 'chatMessage', parentId: current.id,
         bookId: chat.bookId, ...(current.worldId ? { worldId: current.worldId } : {}),
-        role: 'assistant', order: (messages.at(-1)?.order ?? -1) + 1, createdAt: now, updatedAt: now,
+        role: 'assistant', order: rows.reduce((max, row) => Math.max(max, row.order ?? -1), -1) + 1, generationModel: current.model, createdAt: now, updatedAt: now,
         responseId, roundNumber, content, thoughts: thoughts || undefined, status: 'failed',
         generationError: 'The response was interrupted. Choose Regenerate answer to send a new request.',
       }
