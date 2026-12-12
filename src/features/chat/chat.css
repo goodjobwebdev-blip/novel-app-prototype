@@ -302,3 +302,19 @@
 .chat-image-references { max-height: 20rem; overflow: auto; font-size: .82rem; }
 
 .chat-draft-label { color: var(--accent); font-weight: 600; }
+
+.chat-answer-round { scroll-margin-block-start: calc(var(--shell-header-height) + 12px); }
+.note-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin-bottom: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-bright);
+  font: 500 .82rem/1.35 system-ui, sans-serif;
+  cursor: pointer;
+}
+.note-source-link svg { width: 15px; height: 15px; }
+.note-source-link:is(:hover, :focus-visible) { text-decoration: underline; }

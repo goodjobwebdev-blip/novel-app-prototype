@@ -1,4 +1,5 @@
 import ChatFindBar from './ChatFindBar'
+import { useReplyNotes } from './ReplyNotes'
 import ChatSearchResults, { type ChatSearchTarget } from './ChatSearchResults'
 import { highlightMatches } from './chat-find'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
@@ -147,6 +148,9 @@ type GenerationPhase = 'sending' | 'thinking' | 'using-tools' | 'writing' | 'sto
 const FindQuery = createContext('')
 
 type ChatViewProps = {
+  onOpenNote?: (noteId: string) => void
+  sourceMessageId?: string
+  onSourceHandled?: () => void
   searchTarget?: ChatSearchTarget
   onSearchHandled?: () => void
   visible?: boolean
@@ -207,9 +211,10 @@ function useDraftText(key: string) {
   return useSyncExternalStore(subscribeToDrafts, () => readDraft(key)?.text ?? '', () => '')
 }
 
-export function ChatView({ searchTarget, onSearchHandled, visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
+export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchTarget, onSearchHandled, visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
   const [chat, setChat] = useState<ChatEntity | null>(null)
   const [messages, setMessages] = useState<ChatMessageEntity[]>([])
+  const replyNotes = useReplyNotes(chat, onOpenNote, onToast)
   const answerGroups = useMemo(() => groupChatAnswers(messages).map(group => ({
     ...group,
     passages: group.role === 'assistant' && !chat?.character && !chat?.worldId ? answerPassageLinks(group.messages, bookId) : undefined,
@@ -287,6 +292,20 @@ export function ChatView({ searchTarget, onSearchHandled, visible = true, bookId
     startFind(searchTarget)
     onSearchHandled?.()
   }, [bookId, chatId, chat?.id, chat?.bookId, searchTarget, onSearchHandled])
+  const openedSource = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!sourceMessageId) { openedSource.current = undefined; return }
+    if (openedSource.current === sourceMessageId || chat?.id !== chatId || chat.bookId !== bookId) return
+    openedSource.current = sourceMessageId
+    const source = Array.from(messagesRef.current?.querySelectorAll<HTMLElement>('.chat-answer-round') ?? [])
+      .find(row => row.dataset.messageId === sourceMessageId)
+    if (source) {
+      followOutputRef.current = false
+      setFollowOutput(false)
+      source.scrollIntoView({ block: 'start', inline: 'nearest' })
+    } else onToast('The original reply is no longer available.', 'warning')
+    onSourceHandled?.()
+  }, [bookId, chatId, chat?.id, chat?.bookId, sourceMessageId, onSourceHandled, onToast])
   const selectedBookIdRef = useRef(bookId)
   const selectedChatIdRef = useRef(chatId)
   selectedBookIdRef.current = bookId
@@ -1492,6 +1511,7 @@ export function ChatView({ searchTarget, onSearchHandled, visible = true, bookId
           {last.continuation && !last.continuedAt && messages.at(-1)?.id === last.id && !waitingForApproval && <Button className="chat-continue" disabled={generating} onClick={() => { void continueResponse(last) }}>Continue</Button>}
           <div className="message-tools chat-answer-tools">
             <IconButton className="chat-icon-action" variant="ghost" aria-label={copiedMessageId === last.id ? 'Copied answer' : 'Copy answer'} title={copiedMessageId === last.id ? 'Copied' : 'Copy'} disabled={!prose} onClick={() => { void copyMessage({ ...last, content: prose }) }}>{copiedMessageId === last.id ? <Check /> : <Copy />}</IconButton>
+            {replyNotes.button(answerMessages, Boolean(prose))}
             {answerMessages.length === 1 && <IconButton className="chat-icon-action" variant="ghost" aria-label="Edit answer" title="Edit" disabled={generating || Boolean(summaryProposalId)} onClick={() => beginEdit(last)}><Pencil /></IconButton>}
             <IconButton className="chat-icon-action" variant="ghost" aria-label="Fork from answer" title="Fork" onClick={() => { void fork(last) }}><GitFork /></IconButton>
             <IconButton className="chat-icon-action" variant="ghost" aria-label="Read answer aloud" title="Read aloud" disabled={!prose} onClick={() => { void readAloud({ ...last, content: prose }) }}><Volume2 /></IconButton>
@@ -1523,6 +1543,7 @@ export function ChatView({ searchTarget, onSearchHandled, visible = true, bookId
   if (!chat || !isCurrentChat(chat)) return <section className="conversation chat-empty"><span className="chat-loading" /> <p>Loading chat…</p></section>
 
   return <>
+    {replyNotes.confirmation}
     <section className="conversation functional-chat">
       <header><small>{chat.character ? 'Character chat' : chat.worldId ? 'World chat' : 'Book chat'}</small><h1>{chat.title}</h1></header>
       <CharacterPosition chat={chat} disabled={generating} onOpen={onChatChange} />
