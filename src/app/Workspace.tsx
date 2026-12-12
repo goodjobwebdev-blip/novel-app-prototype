@@ -508,7 +508,7 @@ export default function Workspace() {
     promptValues: book => toBookPromptValues(book, seriesList),
     editor: editorRef, entities: outlineEntities, entries: codexEntries, disabled: editorBusy, report: showToast,
     session: uiSettings.showSessionWordCount !== false ? writingSession : null,
-    flush: () => flushDocument('manual', true, true), queue: documentSaveQueueRef.current,
+    flush: () => flushDocument('manual', true), queue: documentSaveQueueRef.current,
     onSaved: (active, updated) => {
       documentBaselineRef.current = active
       setActiveDocument(active)
@@ -847,13 +847,13 @@ export default function Workspace() {
     } catch (error) { showToast(error instanceof Error ? error.message : 'The latest article could not be loaded.') }
   }
 
-  async function flushDocument(reason: SnapshotReason = 'autosave', snapshot = false, verifyExportBaseline = false): Promise<boolean> {
+  async function flushDocument(reason: SnapshotReason = 'autosave', snapshot = false): Promise<boolean> {
     const documentId = activeDocumentIdRef.current
     if (!storageReadyRef.current || !documentId || deletingEntityIdsRef.current.has(documentId)) return false
     if (articleIssueRef.current?.documentId === documentId) return false
     const workspaceOwnerId = currentBookIdRef.current
     const draft = drafts.active(documentBaselineRef.current)
-    const ownsEditor = () => activeDocumentIdRef.current === documentId &&
+    const ownsEditor = () => currentBookIdRef.current === workspaceOwnerId && activeDocumentIdRef.current === documentId &&
       (!draft || drafts.active(documentBaselineRef.current)?.id === draft.id)
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current)
@@ -871,28 +871,33 @@ export default function Workspace() {
           if (articleIssueRef.current?.documentId === documentId) throw Object.assign(new Error('Resolve the article save conflict before retrying.'), { code: articleIssueRef.current.kind === 'access' ? 'ARTICLE_ACCESS_LOST' : 'DOCUMENT_CONFLICT' })
           const current = await getEntity<EditableEntity>(documentId)
           if (!current) throw Object.assign(new Error(`Cannot save missing document ${documentId}`), documentBaselineRef.current?.type === 'codexEntry' ? { code: 'ARTICLE_ACCESS_LOST' } : {})
-          if (draft && !ownsEditor()) return undefined
+          if (!ownsEditor()) return undefined
           const baseline = documentBaselineRef.current
-          if (draft && current.type === 'scene' && baseline?.type === 'scene' &&
+          if (!baseline || baseline.id !== documentId || baseline.type !== current.type || baseline.bookId !== current.bookId ||
+              baseline.worldId !== current.worldId || baseline.createdAt !== current.createdAt) {
+            throw Object.assign(new Error('The document was replaced in another editor.'), { code: 'DOCUMENT_CONFLICT' })
+          }
+          if (draft && current.type === 'scene' && baseline.type === 'scene' &&
               (current.sceneDrafts || baseline.sceneDrafts)) {
             const saved = await saveSceneDraft(baseline, draft.id, contentSnapshot)
             if (ownsEditor()) documentBaselineRef.current = saved
             return saved
           }
-          if (current.type === 'codexEntry' && baseline?.id !== documentId) throw Object.assign(new Error('The article baseline is no longer available.'), { code: 'DOCUMENT_CONFLICT' })
           // Late debounce/lifecycle saves may still owe a snapshot of an already saved draft.
           // Keep that history without writing the old draft back over a newer revision.
-          if ((current.type === 'scene' || current.type === 'note') && baseline?.id === documentId && contentSnapshot === String(baseline.content ?? '')) {
+          if (current.type !== 'codexEntry' && contentSnapshot === String(baseline.content ?? '')) {
             return String(current.content ?? '') === contentSnapshot ? current : baseline
           }
-          if (verifyExportBaseline && (baseline?.id !== documentId || (current.content !== baseline.content && current.content !== contentSnapshot))) {
+          // Compare against the editor's last accepted prose on every save. A
+          // metadata-only change can be merged, but a second write after this
+          // read must still fail the transaction's revision check.
+          if (current.content !== baseline.content && current.content !== contentSnapshot) {
             throw Object.assign(new Error('The document changed in another editor.'), { code: 'DOCUMENT_CONFLICT' })
           }
-          const expected = current.type === 'codexEntry' && baseline
-            ? { bookId: baseline.bookId, updatedAt: baseline.updatedAt, content: String(baseline.content ?? ''), workspaceOwnerId: workspaceOwnerId ?? undefined }
-            : verifyExportBaseline ? { bookId: current.bookId, updatedAt: current.updatedAt, content: String(current.content ?? '') } : undefined
+          const expectedRow = current.type === 'codexEntry' ? baseline : current
+          const expected = { bookId: expectedRow.bookId, updatedAt: expectedRow.updatedAt, content: String(expectedRow.content ?? ''), workspaceOwnerId: workspaceOwnerId ?? undefined }
           const saved = current.type === 'summary'
-            ? await saveSummaryContent(current.id, contentSnapshot, (await buildSummarySource(current.sourceEntityId, currentBookIdRef.current ?? undefined)).sourceRevision, verifyExportBaseline ? current : undefined, undefined, currentBookIdRef.current ?? undefined)
+            ? await saveSummaryContent(current.id, contentSnapshot, (await buildSummarySource(current.sourceEntityId, workspaceOwnerId ?? undefined)).sourceRevision, current, undefined, workspaceOwnerId ?? undefined)
             : await saveDocumentContent(documentId, contentSnapshot, expected) as EditableEntity
           // Advance only on our successful commit, before a second queued save.
           if (ownsEditor()) documentBaselineRef.current = saved
@@ -1427,7 +1432,7 @@ export default function Workspace() {
     const baseline = documentBaselineRef.current
     // An autosave may already have committed the draft while a periodic snapshot is still due.
     if (baseline?.id === documentId && storyRef.current === (drafts.active(baseline)?.content ?? String(baseline.content ?? ''))) return
-    if (!await flushDocument('manual', true, true)) throw new Error('The current document could not be saved. Resolve the save issue before exporting.')
+    if (!await flushDocument('manual', true)) throw new Error('The current document could not be saved. Resolve the save issue before exporting.')
   }
 
   async function deleteWithSaveBarrier(rootId: string) {
@@ -1738,7 +1743,7 @@ export default function Workspace() {
     const canLeave = captureEditorTransition()
     const stillHere = () => currentBookIdRef.current === bookId && screenRef.current === screen
     try {
-      if (!await saveRequiredBeforeNavigation(changedSinceSnapshotRef.current, () => flushDocument('navigation', true, true))) {
+      if (!await saveRequiredBeforeNavigation(changedSinceSnapshotRef.current, () => flushDocument('navigation', true))) {
         if (stillHere()) showToast('Save the current draft before opening the book plan.')
         return
       }
@@ -2774,6 +2779,13 @@ export default function Workspace() {
         return
       }
 
+      const baseline = documentBaselineRef.current
+      if (baseline?.id !== summary.id || baseline.createdAt !== summary.createdAt || baseline.content !== summary.content) {
+        reportArticleIssue(summary.id, 'conflict')
+        status = 'error'
+        return
+      }
+
       const { settings, source, action, messages, diagnostics } = await prepareSummaryGeneration(book, summary, controller.signal, toBookPromptValues(book, seriesList))
       if (cancelledDuringPreflight()) return
       if (diagnostics.warning) showToast(`Summary context is near the model limit (${Math.round(diagnostics.usageRatio * 100)}%).`)
@@ -2834,7 +2846,11 @@ export default function Workspace() {
         // Autosave and generation use the same queue. Never replace a manual
         // draft that arrived while this generated result was waiting to save.
         if (editorContentRevisionRef.current !== startingEditorRevision) return null
-        return saveSummaryContent(summary.id, generated, source.sourceRevision, summary, undefined, owner.bookId)
+        const committed = await saveSummaryContent(summary.id, generated, source.sourceRevision, summary, undefined, owner.bookId)
+        // Manual edits queued during this write must compare against our own
+        // commit, even if they prevent installing its result in the editor.
+        if (activeDocumentIdRef.current === summary.id && currentBookIdRef.current === owner.bookId) documentBaselineRef.current = committed
+        return committed
       })
       if (!saved || editorContentRevisionRef.current !== startingEditorRevision) {
         await retainGeneratedDraft()
