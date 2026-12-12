@@ -20,6 +20,7 @@ export type PlaceholderEdit =
 type Props = {
   capture: QuickToolCapture
   item?: PlaceholderOccurrence
+  alternateDraft?: boolean
   book: BookEntity
   entities: StructuralEntity[]
   entries: CodexEntryEntity[]
@@ -28,7 +29,7 @@ type Props = {
   onSuggest?: typeof suggestPlaceholders
 }
 
-export default function PlaceholderSheet({ capture, item, book, entities, entries, onApply, onClose, onSuggest = suggestPlaceholders }: Props) {
+export default function PlaceholderSheet({ alternateDraft, capture, item, book, entities, entries, onApply, onClose, onSuggest = suggestPlaceholders }: Props) {
   const titleId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const [description, setDescription] = useState(item?.description ?? '')
@@ -176,7 +177,7 @@ export default function PlaceholderSheet({ capture, item, book, entities, entrie
           </div>}
           <footer>
             <Button variant="ghost" disabled={busy} onClick={() => void apply({ kind: 'resolve', text: '', origin: 'writer' })}>Remove</Button>
-            <Button disabled={!canReplace || busy} onClick={reviewAll}>Replace all</Button>
+            {!alternateDraft && <Button disabled={!canReplace || busy} onClick={reviewAll}>Replace all</Button>}
             <Button variant="primary" disabled={!canReplace || busy}
               onClick={() => void apply({ kind: 'resolve', text: replacement, origin })}>Replace</Button>
           </footer>

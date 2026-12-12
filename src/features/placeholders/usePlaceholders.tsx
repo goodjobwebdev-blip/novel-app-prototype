@@ -14,6 +14,7 @@ import { validDescription, type PlaceholderOccurrence } from './placeholders'
 type Props = {
   book: BookEntity | null
   scene: StructuralEntity | null
+  alternateDraft?: boolean
   promptValues: (book: BookEntity) => BookPromptValues
   entities: StructuralEntity[]
   entries: CodexEntryEntity[]
@@ -30,7 +31,7 @@ type Target = { capture: QuickToolCapture; item?: PlaceholderOccurrence }
 const stale = 'The scene changed. Open the placeholder again.'
 
 export function usePlaceholders({
-  book, scene, promptValues, entities, entries, editor, disabled, report, session, flush, queue, onSaved,
+  book, scene, alternateDraft, promptValues, entities, entries, editor, disabled, report, session, flush, queue, onSaved,
 }: Props) {
   const [target, setTarget] = useState<Target | null>(null)
   const [saving, setSaving] = useState(false)
@@ -49,7 +50,7 @@ export function usePlaceholders({
     if (disabled || pending.current || !book || scene?.type !== 'scene' || scene.bookId !== book.id || !editor.current) return
     const snapshot = capturePlaceholder(editor.current, item)
     if (!snapshot) { report(stale); return }
-    setTarget({ capture: { bookId: book.id, book: promptValues(book), document: scene, snapshot }, item })
+    setTarget({ capture: { bookId: book.id, book: promptValues(book), alternateDraft, document: scene, snapshot }, item })
   }
 
   function convert(snapshot: EditorSelectionSnapshot) {
@@ -67,7 +68,7 @@ export function usePlaceholders({
     const change = plan.changes.find(change => change.sceneId === sceneId)
     const expected = direction === 'undo' ? change?.after : change?.before
     const isCurrent = () => editor.current === owner && current()
-    if (pending.current || disabled || !owner || !change || sceneId !== scene?.id || plan.bookId !== book?.id || !isCurrent()
+    if (alternateDraft || pending.current || disabled || !owner || !change || sceneId !== scene?.id || plan.bookId !== book?.id || !isCurrent()
       || owner.captureSelection()?.document !== expected?.replace(/\r\n?/g, '\n')) throw new Error(stale)
     pending.current = true
     setSaving(true)
@@ -116,7 +117,7 @@ export function usePlaceholders({
 
   const replay: ReplayPlaceholderBatch = saveBatch
   const sheet = target && book && target.capture.bookId === book.id && target.capture.document.id === scene?.id
-    ? <PlaceholderSheet capture={target.capture} item={target.item} book={book} entities={entities} entries={entries}
+    ? <PlaceholderSheet alternateDraft={alternateDraft} capture={target.capture} item={target.item} book={book} entities={entities} entries={entries}
         onApply={apply} onClose={() => setTarget(null)} />
     : null
   return { open, convert, replay, sheet, busy: Boolean(sheet) || saving }

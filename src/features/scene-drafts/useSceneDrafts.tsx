@@ -1,0 +1,106 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { getEntity, type EditableEntity, type StructuralEntity } from '../../data/persistence'
+import Button from '../../shared/ui/Button'
+import type { KeyedAsyncQueue } from '../../shared/utils/keyed-async-queue'
+import DraftSheet from './DraftSheet'
+import { changeSceneDrafts, sceneDrafts, type DraftAction } from './drafts'
+import './draft-selector.css'
+
+type Selection = { sceneId: string; id: string }
+
+export function useSceneDrafts({ scene, bookId, disabled, queue, flush, capture, onUpdate, onOpen, report }: {
+  scene?: StructuralEntity
+  bookId?: string
+  disabled: boolean
+  queue: KeyedAsyncQueue
+  flush: () => Promise<boolean>
+  capture: () => () => boolean
+  onUpdate: (updated: StructuralEntity, draftChanged: boolean, content: string) => void
+  onOpen: (sceneId: string, draftId: string) => Promise<void>
+  report: (message: string) => void
+}) {
+  // Read synchronously in debounced, lifecycle and queued saves. A save for
+  // one editor must never follow a later selection within the same scene.
+  const selected = useRef<Selection | null>(null)
+  const [target, setTarget] = useState<StructuralEntity>()
+  const [busy, setBusy] = useState(false)
+  const pending = useRef(false)
+  const scope = useRef(0)
+  useLayoutEffect(() => {
+    setTarget(undefined)
+    return () => { scope.current++ }
+  }, [bookId])
+
+  function active(entity?: EditableEntity | null) {
+    if (entity?.type !== 'scene') return
+    const drafts = sceneDrafts(entity)
+    const selection = selected.current
+    return (selection?.sceneId === entity.id && drafts.find(item => item.id === selection.id)) || drafts[0]
+  }
+  function bind(entity?: EditableEntity | null, id?: string) {
+    selected.current = entity?.type === 'scene' ? { sceneId: entity.id, id: id ?? sceneDrafts(entity)[0].id } : null
+  }
+  const current = active(scene)
+  const alternate = Boolean(current && !current.main)
+  const editorKey = scene && current && current.id !== 'original' ? scene.id + '/draft/' + current.id : scene?.id
+  async function run(task: (valid: () => boolean) => Promise<void>) {
+    if (pending.current) return
+    if (disabled) { report('Finish the current edit before managing drafts.'); return }
+    pending.current = true
+    setBusy(true)
+    const epoch = scope.current
+    const sameEditor = capture()
+    const valid = () => scope.current === epoch && sameEditor()
+    try {
+      if (!await flush()) throw new Error('Save the current draft before continuing.')
+      if (valid()) await task(valid)
+    } catch (error) {
+      if (scope.current === epoch) {
+        setTarget(undefined)
+        report(error instanceof Error ? error.message : 'Could not update scene drafts.')
+      }
+    } finally { pending.current = false; setBusy(false) }
+  }
+
+  function open(entity: StructuralEntity) {
+    void run(async valid => {
+      const row = await getEntity<StructuralEntity>(entity.id)
+      if (!valid()) return
+      if (!row || row.type !== 'scene' || row.bookId !== bookId || row.hiddenInBook) throw new Error('This scene is no longer available.')
+      setTarget(row)
+    })
+  }
+  async function choose(entity: StructuralEntity, id: string) {
+    setTarget(undefined)
+    await onOpen(entity.id, id)
+  }
+  function change(action: DraftAction) {
+    if (!target) return
+    void run(async valid => {
+      const updated = await queue.run(target.id, () => changeSceneDrafts(target, action))
+      if (!valid()) return
+      const next = sceneDrafts(updated)
+      const editing = scene?.id === target.id
+      const retained = editing && next.find(item => item.id === current?.id)
+      const visible = retained || next[0]
+      if (editing) bind(updated, visible.id)
+      onUpdate(updated, editing && !retained, visible.content)
+      if (action.type === 'create') await choose(updated, next[next.length - 1].id)
+      else setTarget(updated)
+    })
+  }
+
+  return {
+    active, bind, alternate, editorKey, open, busy,
+    selector: scene && current && sceneDrafts(scene).length > 1 &&
+      <Button className="scene-draft-selector" size="small" variant="ghost" aria-label="Scene drafts"
+        aria-haspopup="dialog" disabled={busy || disabled} onClick={() => open(scene)} trailingIcon={<ChevronDown />}>
+        {current.name}{current.main ? ' · Main' : ''}
+      </Button>,
+    sheet: target && target.bookId === bookId && <DraftSheet
+      sceneTitle={target.title} drafts={sceneDrafts(target)} activeId={active(target)!.id} busy={busy || disabled}
+      onSelect={id => { void run(() => choose(target, id)) }} onAction={change}
+      onClose={() => { if (!pending.current) setTarget(undefined) }} />,
+  }
+}
