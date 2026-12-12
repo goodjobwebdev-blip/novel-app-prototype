@@ -2817,6 +2817,7 @@ export default function Workspace() {
         return
       }
 
+      if (!generated.trim()) throw new Error('The summary model returned no text. The previous summary was kept.')
       await createSnapshot(summary.id, 'generation', summary.content)
       if (controller.signal.aborted) {
         status = 'cancelled'

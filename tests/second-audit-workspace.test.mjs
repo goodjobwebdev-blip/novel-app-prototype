@@ -268,6 +268,37 @@ test('B1: edits made while loading another note are not discarded', async t => {
   assert.equal((await p.getEntity(f.scene.id)).content, 'Edit during destination read')
 })
 
+test('failed or blank summary streams keep the saved text and allow an immediate retry', async t => {
+  let summary
+  const f = await mount(t, async ({ scene }) => {
+    summary = await p.getOrCreateSummary(await p.getEntity(scene.id))
+    await p.saveDocumentContent(summary.id, 'Keep this summary')
+  })
+  await click(button('Open book workspace'))
+  await click([...document.querySelectorAll('.book-panel nav button')].find(row => row.textContent === 'outline'))
+  const row = [...document.querySelectorAll('.outline-row')].find(row => row.querySelector('strong')?.textContent === f.scene.title)
+  await click(row.querySelector('.summary-status'))
+  await settle(() => editor()?.value === 'Keep this summary')
+  const responses = [
+    'data: {"choices":[{"delta":{"content":"Only half"}}]}\n\n',
+    'data: {"choices":[{"delta":{"content":"  "}}]}\n\ndata: [DONE]\n\n',
+    'data: {"choices":[{"delta":{"content":"Finished summary"}}]}\n\ndata: [DONE]\n\n',
+  ]
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    const response = new Response(responses[calls++])
+    t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+    return response
+  })
+  for (const [index, expected] of ['Keep this summary', 'Keep this summary', 'Finished summary'].entries()) {
+    await click(button('Re-summarize'))
+    await settle(() => calls >= index + 1 && button('Re-summarize') && !button('Stop'))
+    assert.equal(calls, index + 1)
+    assert.equal(editor().value, expected)
+    assert.equal((await p.getEntity(summary.id)).content, expected)
+  }
+})
+
 test('B2: re-summarize retains a draft edited before autosave and keeps generated text in history', async t => {
   const f = await mount(t)
   let summary
