@@ -41,3 +41,17 @@ test('a draft can hold a passage on its own and preserves text and selection whe
     assert.equal(readDraft(key).discussion, undefined)
   } finally { clearDraft(key) }
 })
+
+test('sending an old revision never consumes a reattached copy of the same selection', t => {
+  const key = draftKey('book', 'reattached')
+  t.after(() => clearDraft(key))
+  const quote = captureDiscussionPassage(origin, { document: 'Window', from: 0, to: 6 })
+  setDraftPassage(key, quote)
+  writeDraft(key, 'First', null)
+  const submitted = readDraft(key)
+  writeDraft(key, 'Next', null)
+  setDraftPassage(key, quote)
+  clearDraft(key, submitted.revision)
+  assert.equal(readDraft(key).text, 'Next')
+  assert.equal(readDraft(key).discussion.text, 'Window')
+})
