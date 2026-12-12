@@ -12,9 +12,10 @@ type Action = {
 }
 
 /** Shared by Chat, the floating editor control, and the instruction drawer. */
-export default function GenerationActions({ label, onGenerate, actions, menuOnly = false, menuAlign = 'end', shape = 'square' }: {
+export default function GenerationActions({ label, onGenerate, actions, menuOnly = false, primaryOnly = false, menuAlign = 'end', shape = 'square' }: {
   label: string
   menuOnly?: boolean
+  primaryOnly?: boolean
   menuAlign?: 'start' | 'end'
   shape?: 'circle' | 'square'
   onGenerate: () => void
@@ -47,6 +48,10 @@ export default function GenerationActions({ label, onGenerate, actions, menuOnly
     if (holdRef.current) clearTimeout(holdRef.current)
     if (feedbackRef.current) clearTimeout(feedbackRef.current)
   }, [])
+
+  useEffect(() => {
+    if (primaryOnly) { cancelHold(); heldRef.current = false; close() }
+  }, [primaryOnly])
 
   useEffect(() => {
     if (!open) return
@@ -88,13 +93,13 @@ export default function GenerationActions({ label, onGenerate, actions, menuOnly
         </button>)}
       </div>
     </div>}
-    {!menuOnly && <IconButton ref={menuRef} type="button" className="generation-more" aria-label={`Open ${label} actions`} aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => open ? close(true) : focusFirstAction(menuRef.current)}><Ellipsis aria-hidden="true" /></IconButton>}
+    {!menuOnly && <IconButton ref={menuRef} inert={primaryOnly} type="button" className="generation-more" aria-label={`Open ${label} actions`} aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => open ? close(true) : focusFirstAction(menuRef.current)}><Ellipsis aria-hidden="true" /></IconButton>}
     <button ref={primaryRef} type="button" className={`play generation-primary ${pressing ? 'pressing' : ''}`} aria-label={open ? 'Close quick actions' : label}
-      aria-expanded={open} aria-controls={open ? panelId : undefined}
-      aria-description="Hold or press Arrow Up for quick actions."
+      aria-expanded={primaryOnly ? undefined : open} aria-controls={open ? panelId : undefined}
+      aria-description={primaryOnly ? undefined : 'Hold or press Arrow Up for quick actions.'}
       onContextMenu={(event) => event.preventDefault()}
       onPointerDown={(event) => {
-        if (event.button !== 0 || event.pointerType === 'mouse') return
+        if (primaryOnly || event.button !== 0 || event.pointerType === 'mouse') return
         heldRef.current = false
         cancelHold()
         setPressing(true)
@@ -102,7 +107,7 @@ export default function GenerationActions({ label, onGenerate, actions, menuOnly
       }}
       onPointerUp={cancelHold} onPointerCancel={cancelHold} onPointerLeave={cancelHold}
       onKeyDown={(event) => {
-        if (event.key === 'ArrowUp') { event.preventDefault(); cancelHold(); focusFirstAction() }
+        if (!primaryOnly && event.key === 'ArrowUp') { event.preventDefault(); cancelHold(); focusFirstAction() }
       }}
       onClick={() => {
         if (heldRef.current) { heldRef.current = false; return }

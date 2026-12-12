@@ -36,6 +36,7 @@ export type EditorSelectionSnapshot = { editorId: string; revision: number; docu
 export type EditorSelectionInfo = { snapshot: EditorSelectionSnapshot; rect: { left: number; top: number; bottom: number }; protected: boolean }
 
 type MarkdownEditorProps = {
+  onTypingActivity?: (typedAt: number | null) => void
   onAutocompleteInput?: (snapshot: EditorSelectionSnapshot) => void
   onAutocompleteInvalidate?: () => void
   onAutocompleteAccept?: () => boolean
@@ -498,7 +499,7 @@ function runHistoryCommand(view: EditorView | null, command: (target: EditorView
 }
 
 const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(function MarkdownEditor(
-  { value, onChange, historyKey, resumeSceneId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept },
+  { value, onChange, historyKey, resumeSceneId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onTypingActivity, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -508,6 +509,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
   const onSelectionChangeRef = useRef(onSelectionChange)
   onSelectionChangeRef.current = onSelectionChange
   const onChangeRef = useRef(onChange)
+  const onTypingActivityRef = useRef(onTypingActivity)
+  onTypingActivityRef.current = onTypingActivity
   const pendingLocalDocumentsRef = useRef<Text[]>([])
   const blockCompartmentRef = useRef(new Compartment())
   const dialogueCompartmentRef = useRef(new Compartment())
@@ -900,7 +903,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
           updatingRef.current = true
           try {
             if (update.docChanged) documentRevisionRef.current += 1
-            const userInput = update.docChanged && update.transactions.some(transaction => {
+            const userInput = update.docChanged && update.transactions.find(transaction => {
               if (!transaction.docChanged || transaction.annotation(dictationProvisional) || transaction.annotation(externalValueUpdate)) return false
               const event = transaction.annotation(Transaction.userEvent) ?? ''
               return event === 'input.type' || /^input\.type\.compose(?:\.start)?$/.test(event) || /^delete(?:\.|$)/.test(event)
@@ -908,6 +911,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
             // Invalidate before onChange/input: otherwise the newly scheduled
             // debounce could be cancelled by the previous edit's invalidation.
             if (update.docChanged || update.selectionSet) {
+              onTypingActivityRef.current?.(userInput && update.view.hasFocus && !userInput.isUserEvent('delete.cut')
+                ? userInput.annotation(Transaction.time) ?? Date.now() : null)
               if (!userInput) cancelCompositionInput()
               invalidateAutocomplete()
             }

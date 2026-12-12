@@ -152,6 +152,20 @@ select {
 
 .ui-editor-toggles { display: grid; gap: 8px; }
 
+.ui-focus-settings {
+  display: grid;
+  gap: var(--field-stack-gap);
+  margin-top: var(--group-gap);
+  padding-top: var(--group-gap);
+  border-top: 1px solid var(--line);
+}
+.ui-focus-settings :is(h3, p, fieldset) { margin: 0; }
+.ui-focus-settings h3 { font-size: 15px; }
+.ui-focus-settings p { color: var(--soft); font-size: 12px; line-height: 1.5; }
+.ui-focus-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: var(--control-gap); }
+.ui-focus-settings fieldset { min-width: 0; padding: 0; border: 0; }
+.ui-focus-settings legend { color: var(--soft); font-size: 12px; font-weight: 600; }
+
 .expandable-text-input textarea,
 .expandable-text-dialog textarea,
 .arc-drawer textarea,

@@ -28,7 +28,27 @@ export type CustomUiTheme = {
   palette: ThemePalette
 }
 
+export const focusDelays = [1, 2, 3, 5] as const
+export type FocusModeSettings = {
+  mode: 'off' | 'manual' | 'automatic'
+  delaySeconds: typeof focusDelays[number]
+  keepWordCount: boolean
+  keepSaveIndicator: boolean
+  keepGenerate: boolean
+}
+
+/** Older UI profiles have no focus settings. Only carry known options across the profile boundary. */
+export function readFocusMode(value: Partial<FocusModeSettings> = {}): FocusModeSettings | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const { mode = 'automatic', delaySeconds = 2, keepWordCount = false, keepSaveIndicator = false, keepGenerate = false } = value
+  if (mode !== 'off' && mode !== 'manual' && mode !== 'automatic') return
+  if (!focusDelays.includes(delaySeconds)) return
+  if ([keepWordCount, keepSaveIndicator, keepGenerate].some(flag => typeof flag !== 'boolean')) return
+  return { mode, delaySeconds, keepWordCount, keepSaveIndicator, keepGenerate }
+}
+
 export type UiSettings = {
+  focusMode: FocusModeSettings
   highlightDialogue?: boolean
   sceneBeats?: boolean
   saveArcAsBeat?: boolean
@@ -152,6 +172,7 @@ export const builtInThemes: BuiltInTheme[] = [
 ]
 
 export const defaultUiSettings: UiSettings = {
+  focusMode: readFocusMode()!,
   highlightDialogue: false,
   sceneBeats: true,
   saveArcAsBeat: true,
@@ -235,6 +256,7 @@ export function loadUiSettings(): UiSettings {
       ? stored.activeThemeId
       : defaultUiSettings.activeThemeId
     return {
+      focusMode: readFocusMode(stored.focusMode) ?? defaultUiSettings.focusMode,
       highlightDialogue: stored.highlightDialogue === true,
       sceneBeats: stored.sceneBeats !== false,
       saveArcAsBeat: stored.saveArcAsBeat ?? (stored.sceneBeats !== false),
@@ -266,6 +288,7 @@ export function setActiveUiSettings(settings: UiSettings) {
 
 export function saveUiSettings(settings: UiSettings) {
   const next: UiSettings = {
+    focusMode: readFocusMode(settings.focusMode) ?? defaultUiSettings.focusMode,
     highlightDialogue: settings.highlightDialogue === true,
     sceneBeats: settings.sceneBeats !== false,
     saveArcAsBeat: settings.saveArcAsBeat !== false,

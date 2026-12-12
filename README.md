@@ -55,6 +55,12 @@ Structured content is stored in IndexedDB through Dexie. The entity model includ
 
 The shared profile/preset library, default selections, global Connections, model favorites, and last-book location use device-local `localStorage`. UI profiles contain theme/typography/editor settings and custom themes. Shared profile edits are live after Save; the library is not automatically synchronized as a whole. A book archive carries only its selected definitions and dependencies.
 
+### Mobile focus mode
+
+In **Global Settings > UI > Editor**, choose a focus mode and **Save profile**. On phones, **Automatic** hides scene controls after two seconds of continuous typing. You can choose 1, 2, 3 or 5 seconds. **Manual** adds an **Enter focus mode** button to the top bar. **Off** keeps the controls visible.
+
+Tap the manuscript to restore the controls and your Arc draft. Scrolling keeps controls hidden, and selecting text still opens the selection tools. **Keep visible** lets you show the net word change since opening the scene, the save indicator, or Generate in any combination. Save errors, sync conflicts, generation progress and Stop remain visible when needed.
+
 ### Autocomplete
 
 Open **Global Settings > AI > Models > Text models > your profile > Autocomplete**, explicitly choose a model, enable autocomplete, and **Save profile**. Books using that shared profile receive the saved configuration; use **Duplicate** and select the copy under book **Profiles** for independent settings. Enabling it automatically sends manuscript excerpts while typing and can incur provider charges.

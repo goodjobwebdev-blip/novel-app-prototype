@@ -110,6 +110,18 @@ test('invalid theme IDs, typography, model context metadata, caps, role options 
   storage.set(profiles.SETTINGS_PROFILES_STORAGE_KEY, stored)
 })
 
+test('legacy UI profiles get focus defaults and invalid focus settings cannot overwrite them', () => {
+  const ui = byId(profiles.loadSettingsProfiles().defaults.ui)
+  const withFocus = focusMode => ({ ...ui, ui: { ...ui.ui, focusMode } })
+  const defaults = profiles.sanitizeSettingsProfile(withFocus(undefined)).ui.focusMode
+  assert.deepEqual(defaults, { mode: 'automatic', delaySeconds: 2, keepWordCount: false, keepSaveIndicator: false, keepGenerate: false })
+  const stored = storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY)
+  for (const invalid of [null, [], 'manual', { mode: 'always' }, { delaySeconds: 4 }, { keepSaveIndicator: 'false' }]) {
+    assert.throws(() => profiles.saveSettingsProfile(withFocus(invalid)), /focus mode/)
+    assert.equal(storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY), stored)
+  }
+})
+
 test('book references are live, defaults affect only new books, saves are explicit and deletion guards all references', async () => {
   const first = await p.createBook(ai.initialAiSettings, 'First'), second = await p.createBook(ai.initialAiSettings, 'Second')
   const firstSelections = await p.getBookProfileSelections(first.book.id)

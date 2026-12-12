@@ -32,6 +32,7 @@ import '../features/settings/ai-settings-ux.css'
 import '../shared/ui/generation-actions.css'
 import '../features/settings/theme-accents.css'
 import '../features/chat/composer.css'
+import '../features/editor/manuscript-focus.css'
 
 try {
   setActiveUiSettings(resolveProfileUiSettings())
