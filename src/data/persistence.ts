@@ -89,7 +89,17 @@ export type OwnerWorkspaceState = { lastOpenedCodexEntryId: string }
 export type WorldEntity = ArcEntity & { type: 'world'; title: string }
 export type BookEntity = ArcEntity & { type: 'book'; title: string; worldId?: string; hiddenWorldEntryIds?: string[] } & Partial<Omit<BookMetadata, 'title'>>
 export type SeriesEntity = ArcEntity & { type: 'series'; title: string }
-export type NoteEntity = ArcEntity & { type: 'note'; bookId: string; parentId: string; title: string; content: string; useAsChatSkill?: boolean; useAsCodexTemplate?: boolean; compatibleLoreTypeIds?: string[] }
+export type NoteEntity = ArcEntity & {
+  type: 'note'
+  bookId: string
+  parentId: string
+  title: string
+  content: string
+  useAsChatSkill?: boolean
+  useAsCodexTemplate?: boolean
+  compatibleLoreTypeIds?: string[]
+  sourceChat?: { chatId: string; messageId: string }
+}
 export type CodexEntryEntity = ArcEntity & { type: 'codexEntry'; checkpoints?: CodexCheckpoint[]; timelineSummaries?: TimelineSummary[]; bookId: string; parentId: string; title: string; category: string; typeId?: string; content: string; primaryImageId?: string; worldId?: string; codexStatus?: 'draft' | 'active'; archivedAt?: number; preferSummaryForContext?: boolean; sourceRevision?: number; autoIncludeTriggers?: string[]; codexScope?: 'series' | 'inherited' | 'override'; seriesSourceId?: string; seriesSourceSeriesId?: string; seriesSnapshotSignature?: string; hiddenInBook?: boolean }
 export type SummaryEntity = ArcEntity & {
   type: 'summary'
@@ -1231,17 +1241,38 @@ export async function saveOutlinePlan(bookId: string, id: string, changes: Outli
 }
 
 export async function createNote(bookId: string, title = 'Untitled Note'): Promise<NoteEntity> {
+  return insertNote(bookId, title, '')
+}
+
+export async function createReplyNote(bookId: string, chatId: string, messageId: string, title: string, content: string): Promise<NoteEntity> {
+  if (!content.trim()) throw new Error('This reply has no text to save.')
+  return insertNote(bookId, title, content, { chatId, messageId })
+}
+
+async function insertNote(bookId: string, title: string, content: string, sourceChat?: NoteEntity['sourceChat']): Promise<NoteEntity> {
   const db = await database()
-  const now = Date.now()
-  const note: NoteEntity = { id: makeId('note'), type: 'note', bookId, parentId: bookId, title, content: '', createdAt: now, updatedAt: now }
-  await db.transaction('rw', db.table('entities'), async () => {
-    const owner = await db.table('entities').get(bookId) as ArcEntity | undefined
+  const entities = db.table('entities')
+  return db.transaction('rw', entities, async () => {
+    const owner = await entities.get(bookId) as ArcEntity | undefined
     if (!owner || !['book', 'world'].includes(owner.type)) throw new Error('This workspace owner no longer exists.')
+    const now = Date.now()
+    const note: NoteEntity = { id: makeId('note'), type: 'note', bookId, parentId: bookId, title, content, createdAt: now, updatedAt: now }
     if (owner.type === 'world') note.worldId = bookId
-    await db.table('entities').put(note)
+    if (sourceChat) {
+      // Check the source under the write lock, but keep the workspace as the
+      // parent so deleting the conversation never cascades to its saved Notes.
+      const [chat, message] = await entities.bulkGet([sourceChat.chatId, sourceChat.messageId]) as (ArcEntity | undefined)[]
+      if (chat?.type !== 'chat' || chat.bookId !== bookId || chat.worldId !== note.worldId ||
+          message?.type !== 'chatMessage' || message.parentId !== chat.id || message.role !== 'assistant' ||
+          message.bookId !== bookId || message.worldId !== note.worldId) {
+        throw new Error('This reply is no longer available in this workspace.')
+      }
+      note.sourceChat = sourceChat
+    }
+    await entities.add(note)
     await touchAncestors(db, bookId, now)
+    return note
   })
-  return note
 }
 
 export async function createCodexEntry(bookId: string, title = 'Untitled Entry', category = 'Character'): Promise<CodexEntryEntity> {

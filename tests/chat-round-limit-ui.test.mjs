@@ -11,6 +11,7 @@ import 'fake-indexeddb/auto'
 import { assignBookTestProfiles } from './settings-profile-fixture.mjs'
 
 const dom = new JSDOM('<html><body><div id="root"></div></body></html>', { url: 'https://arc.test/', pretendToBeVisual: true })
+after(() => dom.window.close())
 for (const key of ['window', 'document', 'Node', 'NodeFilter', 'Text', 'HTMLElement', 'HTMLDialogElement', 'sessionStorage', 'localStorage', 'Event', 'CustomEvent']) globalThis[key] = dom.window[key]
 globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window)
 globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(dom.window)
@@ -30,6 +31,7 @@ const React = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { act } = React
 const directory = mkdtempSync(new URL('../node_modules/.arc-generation-ui-test-', import.meta.url))
+after(() => rmSync(directory, { recursive: true, force: true }))
 transpileSourceTree(directory)
 const moduleAt = (name) => import(pathToFileURL(`${directory}/${name}.mjs`))
 writeFileSync(`${directory}/features/chat/chat-api.mjs`, `
@@ -53,6 +55,7 @@ export async function streamChatCompletion(request, onChunk, signal) {
 }
 `)
 const p = await moduleAt('data/persistence')
+after(async () => { (await p.database()).close() })
 const ai = await moduleAt('shared/ai/ai-settings')
 const profiles = await moduleAt('features/settings/settings-profiles')
 const chatService = await moduleAt('features/chat/chat-service')
@@ -61,7 +64,6 @@ const { ChatView, ChatSidebar } = await moduleAt('features/chat/ChatFeature')
 const { ChatResponseToast, ChatWorkspaceButton } = await moduleAt('features/chat/ChatActivity')
 const { chatStatus, onResponseReady } = await moduleAt('features/chat/chat-activity')
 const { normalizeChatRoundLimit, validateChatRoundLimit } = await moduleAt('features/chat/chat-round-limit')
-after(async () => { (await p.database()).close(); dom.window.close(); rmSync(directory, { recursive: true, force: true }) })
 const h = React.createElement
 const button = text => [...document.querySelectorAll('button')].find(item => item.getAttribute('aria-label') === text || item.textContent.trim() === text)
 async function click(text) { assert.ok(button(text), `Missing ${text}: ${document.body.textContent}`); await act(async () => button(text).click()) }
@@ -146,6 +148,70 @@ test('drafts follow the chat across books and remounts without changing chat ord
   await settle(() => rows().length === 1)
   assert.doesNotMatch(JSON.stringify(localStorage), /Private second draft|Unsent opening/)
 })
+
+for (const scope of ['book', 'world']) {
+  test(scope + ' chat saves a complete Markdown reply once, keeping the draft and reading position', async t => {
+    api.configure('complete')
+    const { createWorld } = await moduleAt('features/worlds/world-service')
+    const owner = scope === 'world' ? await createWorld('Reply notes') : (await fixture(1)).book
+    const chat = await chatService.createChat(owner.id, 'Travel plans')
+    await chatService.createChatMessage(chat, 'user', 'Where next?')
+    const opening = '## The crossing\n\n- **Dawn**\n- Pack supplies'
+    const closing = '| Time | Place |\n| --- | --- |\n| Noon | Bridge |'
+    const first = await chatService.createChatMessage(chat, 'assistant', opening, {
+      responseId: 'trip', roundNumber: 1, thoughts: 'Private reasoning',
+      toolExecutions: [{ callId: 'lookup', name: 'read_outline', arguments: '{}', ok: true, result: 'Private lookup' }],
+    })
+    await chatService.createChatMessage(chat, 'assistant', closing, { responseId: 'trip', roundNumber: 2 })
+    await chatService.createChatMessage(chat, 'user', 'What else?')
+    await chatService.createChatMessage(chat, 'assistant', 'A different answer.', { responseId: 'later' })
+    const opened = [], scrolls = []
+    const renderChat = extra => React.cloneElement(view({ book: owner, chat }), {
+      onOpenNote: id => opened.push(id), ...extra,
+    })
+    const toast = () => [...document.querySelectorAll('.arc-toast')].find(item => item.querySelector('strong')?.textContent === 'Saved to Notes')
+    t.mock.method(dom.window.HTMLElement.prototype, 'scrollIntoView', function () { scrolls.push(this.dataset.messageId ?? 'other') })
+    const root = createRoot(document.getElementById('root'))
+    t.after(async () => { await act(async () => root.unmount()) })
+    await act(async () => root.render(renderChat()))
+    await typeDraft('My next question')
+    await settle(() => document.querySelectorAll('.chat-answer-tools').length === 2)
+    const row = document.querySelector('.chat-answer-tools')
+    const save = row.querySelector('button[aria-label="Save to Notes"]')
+    assert.ok(save && save.previousElementSibling?.getAttribute('aria-label') === 'Copy answer')
+    await act(async () => new Promise(resolve => requestAnimationFrame(resolve)))
+    scrolls.length = 0
+    const timer = t.mock.method(window, 'setTimeout')
+    await act(async () => { save.click(); save.click(); save.click() })
+    await settle(() => Boolean(toast()) && Boolean(row.querySelector('[aria-label="Saved to Notes"]')))
+    const expiry = timer.mock.calls.filter(call => call.arguments[1] === 3000)
+    assert.ok(expiry.length, 'The toast expires after three seconds')
+    const notes = await p.listEntitiesByBook(owner.id, 'note')
+    assert.equal(notes.length, 1)
+    const [note] = notes
+    assert.equal(note.bookId, owner.id)
+    if (scope === 'world') assert.equal(note.worldId, owner.id)
+    assert.equal(note.title, 'The crossing')
+    assert.equal(note.content, opening + '\n\n' + closing)
+    assert.equal(note.sourceChat?.chatId, chat.id)
+    assert.equal(note.sourceChat?.messageId, first.id)
+    assert.equal(api.calls.length, 0)
+    assert.equal(composer().value, 'My next question')
+    assert.deepEqual(opened, [])
+    assert.deepEqual(scrolls, [])
+    if (scope === 'world') {
+      await act(async () => { for (const call of expiry) call.arguments[0]() })
+      assert.ok(!toast())
+      assert.ok(row.querySelector('[aria-label="Save to Notes"]'))
+      assert.deepEqual(opened, [])
+      return
+    }
+    const open = toast().querySelector('button.arc-toast__action')
+    assert.equal(open?.textContent, 'Open')
+    await act(async () => open.click())
+    assert.deepEqual(opened, [note.id])
+  })
+}
 
 test('preflight failure keeps the original untrimmed draft and saves no message', async t => {
   const f = await fixture(1)
