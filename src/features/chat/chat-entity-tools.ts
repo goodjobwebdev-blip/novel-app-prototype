@@ -1,3 +1,4 @@
+import { deleteApprovedTree } from './chat-proposal-deletion'
 import { entityAvailableInBook } from '../worlds/world-service'
 import { BUILTIN_LORE_TYPES } from '../codex/lore-types'
 import { requireLoreType } from '../codex/lore-types-service'
@@ -12,7 +13,6 @@ import {
 } from './chat-service'
 import {
   createNote,
-  deleteEntityTree,
   getEntity,
   isCodexEntryArchived,
   listEntitiesByBook,
@@ -349,9 +349,7 @@ export async function applyChatEntityAction(messageId: string, proposalId: strin
   }
 
   if (proposal.action === 'delete') {
-    const removedIds = await deleteEntityTree(entity.id)
-    const appliedAt = Date.now()
-    await setActionStatus(message.id, proposal.id, { status: 'applied', appliedAt })
+    const { deletedIds: removedIds, appliedAt } = await deleteApprovedTree(message, 'entityActions', proposal, entity)
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('arc-entity-changed', { detail: { bookId: message.bookId, entityId: entity.id, deletedIds: removedIds } }))
     return { entityId: entity.id, appliedAt, removedIds }
   }
