@@ -275,6 +275,23 @@ test('opening the active scene from a plot thread keeps its selected alternate d
   assert.equal((await p.getEntity(scene.id)).content, manuscript)
 })
 
+test('renaming the active scene from Outline updates the editor title without replacing the draft', async t => {
+  const { scene, stored } = await openStory(t, 'Island crossing')
+  await outline()
+  await draftsFromOutline(scene)
+  await createDraft('North', 'blank', '')
+  await overwrite('Unfinished alternate.')
+  await outline()
+  t.mock.method(window, 'prompt', () => 'North passage')
+  await click('Actions for ' + scene.title)
+  await click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === 'Rename'))
+  await waitFor(() => row('North passage') && button('Edit scene title: North passage'), 'The editor and Outline show the new name')
+  assert.equal(source(), 'Unfinished alternate.')
+  await waitFor(async () => (await stored())[1]?.content === 'Unfinished alternate.', 'The alternate is saved')
+  assert.equal((await p.getEntity(scene.id)).title, 'North passage')
+  assert.deepEqual((await stored()).map(draft => draft.content), [manuscript, 'Unfinished alternate.'])
+})
+
 test('renaming a scene cannot adopt a deleted alternate as the main document', async t => {
   const { scene, stored } = await openStory(t, 'Safe harbor')
   await outline()

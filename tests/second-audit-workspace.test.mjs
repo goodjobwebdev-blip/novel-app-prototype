@@ -165,6 +165,41 @@ test('a timeline event for the active scene reopens its latest saved prose after
   assert.ok(!document.querySelector('dialog'))
 })
 
+test('a Plan conflict keeps local text when another tab moves the scene out of focus and reopens fresh data', async t => {
+  const { scene, chapter } = await mount(t)
+  const remote = await otherTabEntities(t)
+  t.mock.method(window, 'confirm', () => true)
+  await click(button('Open book plan'))
+  await settle(() => button('Focus on ' + chapter.title) && !editor())
+  await click(button('Focus on ' + chapter.title))
+  await click(button('Plan ' + scene.title))
+  await click(button('Add description'))
+  const draft = () => document.querySelector('.plan-form textarea')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(draft(), 'My description')
+    draft().dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+
+  const destination = { ...chapter, id: crypto.randomUUID(), title: 'The attic', order: 1 }
+  await remote.put(destination)
+  await remote.update(scene.id, { parentId: destination.id, title: 'Return', planDescription: 'Their description' })
+  await click(button('Save description'))
+  await settle(() => document.querySelector('.plan-form [role="alert"]'))
+  assert.match(document.querySelector('.plan-form [role="alert"]').textContent, /changed in another editor/)
+  assert.equal(draft().value, 'My description')
+  assert.equal((await remote.get(scene.id)).planDescription, 'Their description')
+  assert.ok(!button('Plan ' + scene.title), 'The stale card is gone')
+  await click(button('Cancel'))
+  await act(async () => {
+    const scope = document.querySelector('select[aria-label="Planning scope"]')
+    scope.value = destination.id
+    scope.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+  })
+  await click(button('Plan Return'))
+  await click(button('Edit description'))
+  assert.equal(draft().value, 'Their description')
+})
+
 test('Workspace retains unsaved edits after conflicts and reopens fresh versions of threads and scene notes', async t => {
   const { book, scene, remote } = await openThreadPlan(t)
   t.mock.method(window, 'confirm', () => true)
