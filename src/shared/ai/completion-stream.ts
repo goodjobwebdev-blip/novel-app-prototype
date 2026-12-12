@@ -70,7 +70,7 @@ export async function consumeCompletionStream(
   }
 }
 
-export async function readCompletionError(response: Response, signal: AbortSignal): Promise<unknown> {
+export async function readCompletionJson(response: Response, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted()
   if (!response.body) return null
   try {
@@ -82,3 +82,5 @@ export async function readCompletionError(response: Response, signal: AbortSigna
     return null
   }
 }
+
+export const readCompletionError = readCompletionJson
