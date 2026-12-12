@@ -1,3 +1,5 @@
+import type { DiscussionPassage } from './discussion-passage'
+import { PassageQuote } from './DiscussionPicker'
 import ChatFindBar from './ChatFindBar'
 import { useReplyNotes } from './ReplyNotes'
 import ChatSearchResults, { type ChatSearchTarget } from './ChatSearchResults'
@@ -39,7 +41,7 @@ import type { ImageSettings } from '../images/image-generation-types'
 import { SETTINGS_PROFILES_EVENT } from '../settings/settings-profiles'
 import ImageProposalCard from '../images/ImageProposalCard'
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { clearDraft, draftKey, readDraft, rememberDraftPosition, subscribeToDrafts, writeDraft } from './chat-drafts'
+import { clearDraft, draftKey, readDraft, rememberDraftPosition, subscribeToDrafts, writeDraft, setDraftPassage } from './chat-drafts'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import { articleLinkTarget } from '../codex/codex-article-links'
 import remarkGfm from 'remark-gfm'
@@ -148,6 +150,7 @@ type GenerationPhase = 'sending' | 'thinking' | 'using-tools' | 'writing' | 'sto
 const FindQuery = createContext('')
 
 type ChatViewProps = {
+  onOpenDiscussion?: (passage: DiscussionPassage) => void
   onOpenNote?: (noteId: string) => void
   sourceMessageId?: string
   onSourceHandled?: () => void
@@ -211,7 +214,7 @@ function useDraftText(key: string) {
   return useSyncExternalStore(subscribeToDrafts, () => readDraft(key)?.text ?? '', () => '')
 }
 
-export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchTarget, onSearchHandled, visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
+export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSourceHandled, searchTarget, onSearchHandled, visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
   const [chat, setChat] = useState<ChatEntity | null>(null)
   const [messages, setMessages] = useState<ChatMessageEntity[]>([])
   const replyNotes = useReplyNotes(chat, onOpenNote, onToast)
@@ -220,7 +223,10 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
     passages: group.role === 'assistant' && !chat?.character && !chat?.worldId ? answerPassageLinks(group.messages, bookId) : undefined,
   })), [messages, bookId, chat?.character, chat?.worldId])
   const key = draftKey(bookId, chatId)
-  const draft = useDraftText(key)
+  const draftRevision = useSyncExternalStore(subscribeToDrafts, () => readDraft(key)?.revision, () => undefined)
+  const draftData = useMemo(() => readDraft(key), [key, draftRevision])
+  const draft = draftData?.text ?? ''
+  const passage = draftData?.discussion?.bookId === bookId && !chat?.worldId && !chat?.character ? draftData.discussion : undefined
   const [models, setModels] = useState<ChatModel[]>([])
   const [modelStatus, setModelStatus] = useState('')
   const [promptOpen, setPromptOpen] = useState(false)
@@ -228,6 +234,9 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
   const [collapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('arc:chat-drawer-collapsed') === 'true' } catch { return false }
   })
+  useLayoutEffect(() => {
+    if (passage) setCollapsed(false)
+  }, [key, passage?.sceneId, passage?.from, passage?.to])
   function collapse(next: boolean) {
     setCollapsed(next)
     try { localStorage.setItem('arc:chat-drawer-collapsed', String(next)) } catch { /* Keep the choice in this view. */ }
@@ -1170,7 +1179,8 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
       return false
     }
     beginGenerationUi(owner)
-    const submitted = textOverride === undefined ? readDraft(key) : undefined
+    const submitted = textOverride === undefined ? draftData : undefined
+    const discussion = submitted && passage
     let persisted = false
 
     try {
@@ -1178,7 +1188,7 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
         preflight: async () => {
           const durableHistory = await listChatMessages(sourceChat.bookId, sourceChat.id)
           assertGenerationOwnerCurrent(owner, sourceChat)
-          const previewHistory: ChatRequestHistoryItem[] = [...durableHistory, { role: 'user', content: text }]
+          const previewHistory: ChatRequestHistoryItem[] = [...durableHistory, { role: 'user', content: text, discussion }]
           const prepared = await prepareAssistantGeneration(sourceChat, previewHistory, owner)
           return { durableHistory, prepared }
         },
@@ -1189,7 +1199,7 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
             owner.controller.abort()
             throw new DOMException('Book changed during send.', 'AbortError')
           }
-          const userMessage = await createChatMessage(sourceChat, 'user', text)
+          const userMessage = await createChatMessage(sourceChat, 'user', text, { discussion })
           persisted = true
           if (submitted?.text === draft) clearDraft(key, submitted.revision)
           const history = [...durableHistory, userMessage]
@@ -1459,7 +1469,10 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
   function renderUserMessage(message: ChatMessageEntity) {
     return <article className="message user" key={message.id} data-message-id={message.id}>
       {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} onSaveAndRegenerate={() => { void saveEdit(message, true) }} /> : <>
-        <div className="bubble chat-markdown-bubble"><MarkdownMessage onArticleLink={onOpenArticle} content={message.content} /></div>
+        <div className="bubble chat-markdown-bubble">
+          {message.discussion?.bookId === bookId && <PassageQuote passage={message.discussion} onOpen={onOpenDiscussion} />}
+          <MarkdownMessage onArticleLink={onOpenArticle} content={message.content} />
+        </div>
         <div className="message-tools"><IconButton className="chat-icon-action" variant="ghost" aria-label={copiedMessageId === message.id ? 'Copied message' : 'Copy message'} title={copiedMessageId === message.id ? 'Copied' : 'Copy'} onClick={() => { void copyMessage(message) }}>{copiedMessageId === message.id ? <Check /> : <Copy />}</IconButton><IconButton className="chat-icon-action" variant="ghost" aria-label="Edit message" disabled={generating || Boolean(summaryProposalId)} title={summaryProposalId ? 'Stop summary generation before changing history' : generating ? 'Stop the current response before editing history' : 'Edit'} onClick={() => beginEdit(message)}><Pencil /></IconButton><IconButton className="chat-icon-action" variant="ghost" aria-label="Delete message and following messages" disabled={generating || Boolean(summaryProposalId)} title={summaryProposalId ? 'Stop summary generation before changing history' : generating ? 'Stop the current response before deleting history' : 'Delete'} onClick={() => { void deleteFrom(message) }}><Trash2 /></IconButton></div>
       </>}
     </article>
@@ -1588,7 +1601,9 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
 
     <ChatDrawer value={draft} collapsed={collapsed} onCollapse={collapse}
       onSettings={() => settingsDialog.current?.showModal()} inputRef={inputRef}
-      input={<ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
+      input={<>
+        {passage && <PassageQuote passage={passage} onRemove={() => setDraftPassage(key)} />}
+        <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
           onSelect={event => rememberDraftPosition(key, event.currentTarget)}
           onBlur={event => rememberDraftPosition(key, event.currentTarget)}
           onScroll={event => rememberDraftPosition(key, event.currentTarget)}
@@ -1597,7 +1612,7 @@ export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchT
             event.preventDefault()
             void send()
           }
-        }} placeholder="Ask about the book…" aria-label="Chat message" dialogTitle="Write chat message" onDictate={dictateMessage} dictationStatus={sttState.target === 'chat' ? sttState.status : 'idle'} dictationError={sttState.target === 'chat' ? sttState.error : undefined} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />}>
+        }} placeholder="Ask about the book…" aria-label="Chat message" dialogTitle="Write chat message" onDictate={dictateMessage} dictationStatus={sttState.target === 'chat' ? sttState.status : 'idle'} dictationError={sttState.target === 'chat' ? sttState.error : undefined} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} /></>}>
       <ChatGenerateButton onFind={() => startFind()} sttState={sttState} phase={phase} elapsed={elapsed} onLatest={jumpToLatest} thinking={chat.thinking} onGenerate={() => { void send() }} onStop={stop} onMicro={() => { void dictateMessage() }} onThinking={setThinking} />
     </ChatDrawer>
 

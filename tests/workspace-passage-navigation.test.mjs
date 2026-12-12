@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import 'fake-indexeddb/auto'
+import { assignBookTestProfiles } from './settings-profile-fixture.mjs'
 
 const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://arc.test/', pretendToBeVisual: true })
 after(() => dom.window.close())
@@ -27,12 +28,15 @@ buildSync({
     export { default as Workspace } from './src/app/Workspace'
     export * as p from './src/data/persistence'
     export * as chat from './src/features/chat/chat-service'
-    export { initialAiSettings } from './src/shared/ai/ai-settings'
+    export * as ai from './src/shared/ai/ai-settings'
+    export * as profiles from './src/features/settings/settings-profiles'
+    export * as drafts from './src/features/chat/chat-drafts'
   `, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', packages: 'external', format: 'esm', jsx: 'automatic',
   outfile: `${directory}/workspace.mjs`, loader: { '.css': 'empty' }, logLevel: 'silent',
 })
-const { Workspace, p, chat, initialAiSettings } = await import(pathToFileURL(`${directory}/workspace.mjs`))
+const { Workspace, p, chat, ai, profiles, drafts } = await import(pathToFileURL(`${directory}/workspace.mjs`))
+const { initialAiSettings } = ai
 after(async () => (await p.database()).close())
 const React = await import('react')
 const { act } = React
@@ -51,7 +55,7 @@ async function click(control) {
   await act(async () => control.click())
 }
 
-async function openWorkspaceChat(t, book, conversation) {
+async function openWorkspaceBook(t, book) {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -59,7 +63,13 @@ async function openWorkspaceChat(t, book, conversation) {
   await act(async () => root.render(React.createElement(Workspace)))
   const button = (label, selector = 'button') => [...host.querySelectorAll(selector)].find(row => row.textContent === label)
   await click(await waitFor(() => [...host.querySelectorAll('.library-book')].find(row => row.textContent.includes(book.title)), 'Library loads the book'))
-  await click(await waitFor(() => host.querySelector('[aria-label="Open book workspace"]'), 'Book opens'))
+  await waitFor(() => host.querySelector('[aria-label="Open book workspace"]'), 'Book opens')
+  return { host, button }
+}
+
+async function openWorkspaceChat(t, book, conversation) {
+  const { host, button } = await openWorkspaceBook(t, book)
+  await click(host.querySelector('[aria-label="Open book workspace"]'))
   await click(button('chat', '.book-panel nav button'))
   await click(await waitFor(() => [...host.querySelectorAll('.chat-sidebar-list .arc-resource-row__open')].find(row => row.textContent.includes(conversation.title)), 'Chat list loads'))
   return { host, button }
@@ -160,4 +170,106 @@ test('the toast opens an editable Note whose source link returns to the exact re
   await waitFor(() => !source(), 'Deleting the source chat removes the obsolete link')
   assert.equal(noteView().state.doc.toString(), original + addition)
   assert.ok(noteView().contentDOM.isContentEditable || noteView().contentDOM.getAttribute('contenteditable') === 'true')
+})
+
+async function typeValue(input, text) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, text)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+async function askChat(t, host, button, from, to, scrollTop = 0) {
+  const editor = await waitFor(() => host.querySelector('.story-editor .cm-editor'), 'Scene editor mounts')
+  const view = EditorView.findFromDOM(editor)
+  t.mock.method(view, 'coordsAtPos', () => new DOMRect(30, 180, 10, 18))
+  await act(async () => { view.focus(); view.dispatch({ selection: { anchor: from, head: to } }) })
+  const ask = await waitFor(() => button('Ask Chat', '.selection-tools button'), 'Selection offers Ask Chat')
+  assert.ok(button('Rewrite…', '.selection-tools button'))
+  const page = document.scrollingElement ?? document.documentElement
+  page.scrollTop = scrollTop
+  await click(ask)
+  return waitFor(() => document.querySelector('.discussion-picker'), 'Discussion picker opens')
+}
+
+test('Ask Chat filters recent conversations by book, preserves an existing draft and quotes only prose', async t => {
+  await p.ensurePrototypeSeed('demo')
+  const other = await p.createBook(initialAiSettings, 'Another manuscript')
+  await chat.createChat(other.book.id, 'Foreign chat')
+  const { book, scene, chapter } = await p.createBook(initialAiSettings, 'Choosing conversations')
+  const prose = 'Blue sky. <!-- Private comment -->\n\n<!--arc:block {"id":"b","type":"beat","text":"Hidden beat"}-->\n\nGreen sea.'
+  await p.saveDocumentContent(scene.id, prose)
+  const older = await chat.createChat(book.id, 'Weather ideas')
+  await (await p.database()).table('entities').update(older.id, { updatedAt: 1 })
+  const latest = await chat.createChat(book.id, 'At sea')
+  await chat.createChatMessage(latest, 'user', 'Hello')
+  const key = drafts.draftKey(book.id, older.id)
+  drafts.writeDraft(key, 'An unfinished question', null)
+  const { host, button } = await openWorkspaceBook(t, book)
+  const picker = await askChat(t, host, button, 0, prose.length)
+  const rows = () => [...picker.querySelectorAll('.discussion-conversation')]
+  await waitFor(() => rows().length === 2, 'Only conversations from this book appear')
+  assert.match(rows()[0].textContent, /At sea/)
+  await typeValue(picker.querySelector('input'), 'weather')
+  await waitFor(() => rows().length === 1, 'Search filters the conversations')
+  assert.match(rows()[0].textContent, /Weather ideas/)
+  await click(rows()[0])
+  const quote = await waitFor(() => host.querySelector('.passage-quote'), 'An existing chat receives an unsent passage')
+  const composer = () => host.querySelector('textarea[aria-label="Chat message"]')
+  assert.equal(composer().value, 'An unfinished question')
+  assert.ok(quote.textContent.includes(scene.title) && quote.textContent.includes(chapter.title))
+  await click(quote.querySelector('.passage-quote__toggle'))
+  assert.match(quote.textContent, /Blue sky[\s\S]*Green sea/)
+  assert.doesNotMatch(JSON.stringify(drafts.readDraft(key)), /Private comment|Hidden beat|arc:block/)
+  assert.equal(drafts.readDraft(key).discussion.wordCount, 4)
+  await click(quote.querySelector('[aria-label="Remove passage"]'))
+  assert.ok(!host.querySelector('.passage-quote'))
+  assert.equal(composer().value, 'An unfinished question')
+  assert.equal(drafts.readDraft(key).discussion, undefined)
+  assert.equal((await chat.listChatMessages(book.id, older.id)).length, 0)
+})
+
+test('a new discussion returns to the selected words and Arc prompt, then reports edits without selecting stale text', async t => {
+  await p.ensurePrototypeSeed('demo')
+  const settings = { ...ai.copyAiSettings(initialAiSettings), provider: 'fake', mainModel: 'fake/test', mainModelContextLength: 100000 }
+  const { book, scene } = await p.createBook(settings, 'Returning to a selection')
+  await assignBookTestProfiles({ persistence: p, ai, profiles }, book.id, settings)
+  const prefix = 'Silence.\n\n', selected = 'The lamp faded.', prose = prefix + selected
+  await p.saveDocumentContent(scene.id, prose)
+  const { host, button } = await openWorkspaceBook(t, book)
+  const prompt = () => host.querySelector('textarea[aria-label="generation prompt"]')
+  await typeValue(await waitFor(prompt, 'Arc drawer is ready'), 'Keep the suspense')
+  const page = document.scrollingElement ?? document.documentElement
+  const picker = await askChat(t, host, button, prefix.length, prose.length, 90)
+  await click([...picker.querySelectorAll('button')].find(row => row.textContent.trim() === 'New chat'))
+  await waitFor(() => host.querySelector('.passage-quote'), 'New chat opens with a passage')
+  const [conversation] = await chat.listChats(book.id)
+  assert.equal((await chat.listChatMessages(book.id, conversation.id)).length, 0)
+  await typeValue(host.querySelector('textarea[aria-label="Chat message"]'), 'How is the pacing?')
+  await click(host.querySelector('[aria-label="Send"]'))
+  await waitFor(() => host.querySelector('.chat-answer-tools'), 'The fake provider finishes')
+  const original = (await chat.listChatMessages(book.id, conversation.id))[0]
+  assert.equal(original.discussion.text, selected)
+  assert.equal(original.discussion.scrollTop, 90)
+  page.scrollTop = 0
+  await click(button('Open in manuscript'))
+  const editor = await waitFor(() => host.querySelector('.story-editor .cm-editor'), 'Quotation opens the manuscript')
+  const view = EditorView.findFromDOM(editor)
+  await waitFor(() => editor.querySelector('.cm-discussion-passage'), 'Original selection is highlighted')
+  assert.equal(page.scrollTop, 90)
+  const range = view.state.selection.main
+  assert.equal(view.state.sliceDoc(range.from, range.to), selected)
+  assert.equal(prompt().value, 'Keep the suspense')
+  assert.equal((await p.getEntity(scene.id)).content, prose)
+  const replacement = 'The door opened.'
+  await act(async () => view.dispatch({ changes: { from: range.from, to: range.to, insert: replacement } }))
+  await click(host.querySelector('[aria-label="Open book workspace"]'))
+  await click(button('chat', '.book-panel nav button'))
+  await click(await waitFor(() => host.querySelector('.chat-sidebar-list .arc-resource-row__open'), 'Reopen discussion'))
+  await click(await waitFor(() => button('Open in manuscript'), 'Saved message retains its return link'))
+  await waitFor(() => [...document.querySelectorAll('.arc-toast')].some(item => /Passage changed/.test(item.textContent)), 'Source change is explained')
+  const current = EditorView.findFromDOM(await waitFor(() => host.querySelector('.story-editor .cm-editor'), 'Changed scene opens'))
+  assert.equal(current.state.doc.toString(), prefix + replacement)
+  assert.ok(current.state.selection.main.empty, 'A stale offset must not select unrelated words')
+  assert.equal((await p.getEntity(original.id)).discussion.text, selected)
 })
