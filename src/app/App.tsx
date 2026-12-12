@@ -996,7 +996,7 @@ function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookP
         const character = chat?.character ? await captureCharacterFrame(chat, history, profile) : undefined
         if (cancelled) return
         const chatContext = chat && !character ? await prepareChatSkillContext({ ...chat, contextProfile: profile }, currentSceneId, chat.worldId ? history.filter(item => item.role === 'user').at(-1)?.content : undefined) : undefined
-        const prepared = character?.context ?? chatContext?.context ?? await buildContextValues({ bookId, type, currentSceneId, alternateDraft, currentSceneText: type === 'scene' ? currentDocumentText : undefined, currentDocumentId, previousScenesForCodexTriggers: value.previousScenesForCodexTriggers, profile })
+        const prepared = character?.context ?? chatContext?.context ?? await buildContextValues({ bookId, type, currentSceneId, alternateDraft, currentSceneText: type === 'scene' || (type === 'codex' && ownerKind === 'world') ? currentDocumentText : undefined, currentDocumentId, previousScenesForCodexTriggers: value.previousScenesForCodexTriggers, profile })
         if (!cancelled) {
           setPreviewChatOptions(chatContext ? { skills: chatContext.skills, loreTypes: chatContext.loreTypes } : undefined)
           setPreviewCharacter(character)
@@ -1020,7 +1020,7 @@ function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookP
     const timer = embedded ? window.setTimeout(() => { void prepare() }, 200) : undefined
     if (!embedded) void prepare()
     return () => { cancelled = true; if (timer !== undefined) window.clearTimeout(timer) }
-  }, [embedded, bookId, chatId, currentDocumentId, currentDocumentText, alternateDraft, profile, sources, type, value.lastOpenedSceneId, value.previousScenesForCodexTriggers, settings])
+  }, [embedded, ownerKind, bookId, chatId, currentDocumentId, currentDocumentText, alternateDraft, profile, sources, type, value.lastOpenedSceneId, value.previousScenesForCodexTriggers, settings])
 
   const currentDocument = sources.find((item) => item.id === currentDocumentId)
   const anchor = sources.find(item => item.id === (type === 'scene' ? currentDocumentId : previewChat?.character?.cutoff.sceneId ?? value.lastOpenedSceneId) && item.type === 'scene')

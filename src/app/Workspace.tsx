@@ -2556,7 +2556,7 @@ export default function Workspace() {
           bookId: currentBook.id,
           type: contextType,
           currentSceneId,
-          currentSceneText: isCodex ? undefined : context.sceneText,
+          currentSceneText: !isCodex || currentBook.type === 'world' ? context.sceneText : undefined,
           alternateDraft: !isCodex && drafts.alternate,
           currentDocumentId: activeDocument.id,
           profile,

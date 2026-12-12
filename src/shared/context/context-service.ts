@@ -143,7 +143,8 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
   const rawEntities = world ? loadedEntities.filter(entity => ['codexEntry', 'summary', 'note'].includes(entity.type) && entityAvailableInOwner(entity, owner)) : loadedEntities
   const ids = new Set(rawEntities.map(entity => entity.id))
   const dependencyEdges = world ? loadedEdges.filter(edge => ids.has(edge.sourceId) && ids.has(edge.targetId)) : loadedEdges
-  const worldTriggerText = world ? options.currentSceneText ?? String(rawEntities.find(entity => entity.id === options.currentDocumentId)?.content ?? '') : ''
+  // World articles and chat use their own prose for triggers, never a Book scene.
+  const worldTriggerText = world ? proseText(options.currentSceneText ?? String(rawEntities.find(entity => entity.id === options.currentDocumentId)?.content ?? '')) : ''
   const contextSettings = world ? { ...loadedSettings, lastOpenedSceneId: '' } : loadedSettings
   if (world) options = { ...options, currentSceneId: undefined, currentSceneText: undefined, profile: { ...options.profile, structuralIds: [], summaryRange: 'none', includeLastScene: false, includePreviousSceneWhenEmpty: false, loreAtCurrentScene: false, codexEntryIds: options.profile.codexEntryIds.filter(id => ids.has(id)), noteIds: options.profile.noteIds.filter(id => ids.has(id)) } }
   // A resumed Book Chat can have an explicitly empty scene anchor.
