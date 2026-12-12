@@ -129,6 +129,10 @@ test('locked saves merge sibling edits and metadata but reject conflicting conte
   const promoted = await changeSceneDrafts(identical, { type: 'promote', id: last(identical).id })
   await assert.rejects(saveSceneDraft(identical, 'original', 'Wrong main.'), conflict)
   assert.deepEqual(await p.getEntity(scene.id), promoted)
+  const restored = await changeSceneDrafts(promoted, { type: 'promote', id: 'original' })
+  assert.equal(restored.content, identical.content)
+  await assert.rejects(saveSceneDraft(identical, 'original', 'Obsolete editor.'), conflict)
+  assert.deepEqual(await p.getEntity(scene.id), restored)
 })
 
 test('missing owners and scenes never receive a late autosave', async t => {

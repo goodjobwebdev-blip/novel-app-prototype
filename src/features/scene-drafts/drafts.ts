@@ -58,15 +58,17 @@ function draftName(name: string) {
 async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Promise<StructuralEntity> {
   const { id, bookId, createdAt } = scene
   const baseline = readDrafts(scene)
+  const lastPromotion = sceneDraftPromotion(scene)
   if (scene.type !== 'scene' || !baseline) conflict()
   const db = await database()
   const entities = db.table('entities')
   return db.transaction('rw', entities, async () => {
     const owner = await entities.get(bookId) as BookEntity | undefined
     const current = await entities.get(id) as StructuralEntity | undefined
-    if (owner?.type !== 'book' || current?.type !== 'scene' || current.bookId !== bookId || current.createdAt !== createdAt) conflict()
+    if (owner?.type !== 'book' || current?.type !== 'scene' || current.bookId !== bookId
+      || current.worldId !== undefined || current.hiddenInBook || current.createdAt !== createdAt) conflict()
     const drafts = readDrafts(current)
-    if (!drafts || drafts[0].id !== baseline[0].id) conflict()
+    if (!drafts || drafts[0].id !== baseline[0].id || sceneDraftPromotion(current) !== lastPromotion) conflict()
 
     // Compare the drafts this action uses. Other drafts may have been saved
     // independently since the sheet opened, so always merge into the live row.
@@ -106,9 +108,9 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
 
     const [main, ...others] = drafts
     let saved = current
-    let promotedAt = sceneDraftPromotion(current)
+    let promotedAt = lastPromotion
     if (publish) {
-      let updatedAt = current.updatedAt
+      let updatedAt = Math.max(current.updatedAt, lastPromotion ?? 0)
       if (action.type === 'promote') {
         // A sibling may have pushed an ancestor summary ahead of the clock.
         // Advance the document save's revision past every superseded summary.
@@ -117,12 +119,13 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
         if (chapter?.parentId && chapter.parentId !== bookId) sources.push(chapter.parentId)
         const summaries = await entities.bulkGet(sources.map(source => `summary-${source}`)) as (SummaryEntity | undefined)[]
         for (const summary of summaries) {
-          if (summary?.type === 'summary' && summary.bookId === bookId && Number.isSafeInteger(summary.summarizedSourceRevision)) {
-            updatedAt = Math.max(updatedAt, summary.summarizedSourceRevision!)
+          const revision = summary?.summarizedSourceRevision
+          if (summary?.type === 'summary' && summary.bookId === bookId && typeof revision === 'number' && Number.isSafeInteger(revision)) {
+            updatedAt = Math.max(updatedAt, revision)
           }
         }
-        if (updatedAt > current.updatedAt) await entities.update(id, { updatedAt })
       }
+      if (updatedAt > current.updatedAt) await entities.update(id, { updatedAt })
       // The nested document save shares this transaction, including ancestor
       // updates. A failed promotion cannot leave a half-switched manuscript.
       saved = await saveDocumentContent(id, main.content, {
