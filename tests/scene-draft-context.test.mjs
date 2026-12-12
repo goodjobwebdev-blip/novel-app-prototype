@@ -6,7 +6,7 @@ import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { book, p } = await persistenceTestEnvironment()
 const { changeSceneDrafts, saveSceneDraft, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
-const { buildContextValues } = await import('../src/shared/context/context-service.ts')
+const { buildContextValues, selectOutlineContext } = await import('../src/shared/context/context-service.ts')
 const { buildSummarySource } = await import('../src/features/writing/summary-service.ts')
 const { executeChatOutlineTool } = await import('../src/features/chat/chat-outline-tools.ts')
 
@@ -76,4 +76,55 @@ test('chat cannot delete a blank scene or parent containing private alternate pr
     assert.equal(JSON.parse(result.content).nonEmptyScenes[0].id, scene.id)
     assert.doesNotMatch(result.content, /Private title|Private prose/)
   }
+})
+
+test('context reads a bounded number of outline rows while selecting overlapping summaries and full scenes', t => {
+  let reads = 0
+  const outline = [], summaries = new Map()
+  function add(id, type, parentId) {
+    outline.push({ id, parentId, get type() { reads++; return type } })
+    summaries.set(id, { sourceEntityId: id })
+  }
+  add('a', 'act', 'book')
+  for (let chapter = 0; chapter < 16; chapter++) {
+    add('c' + chapter, 'chapter', 'a')
+    for (let i = 0; i < 16; i++) add('s' + chapter + '-' + i, 'scene', 'c' + chapter)
+  }
+  const profile = { ...p.defaultGenerationContextProfile, summaryRange: 'before', structuralIds: ['a', 'c8', 's8-5'] }
+  const result = selectOutlineContext(outline, summaries, profile, 's8-4', true, 's8-3')
+  t.diagnostic(reads + ' type reads for ' + outline.length + ' rows')
+  assert.ok(reads > 0 && reads <= outline.length * 6, 'Do not rescan the entire outline for every item')
+  assert.deepEqual(result.earlier.map(row => row.sourceEntityId), [
+    'c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 's8-0', 's8-1', 's8-2',
+  ])
+  assert.equal(result.additional.length, 129)
+  assert.equal(result.additional.at(-1).sourceEntityId, 's8-3')
+  assert.equal(result.fullSceneIds.size, 254)
+  assert.equal(result.fullSceneIds.has('s8-3'), false)
+  assert.equal(result.fullSceneIds.has('s8-4'), false)
+})
+
+test('context summary ranges exclude a spanning chapter and preserve the empty-scene fallback', async t => {
+  const { book: { id }, chapter, scene } = await book(t)
+  const anchor = await p.createStructuralEntity('scene', id, chapter.id)
+  const later = await p.createStructuralEntity('scene', id, chapter.id)
+  await p.saveDocumentContent(scene.id, 'Previous prose')
+  await summarize(scene, 'First summary')
+  await summarize(anchor, 'Anchor summary')
+  await summarize(later, 'Last summary')
+  await summarize(chapter, 'Spanning chapter summary')
+  const read = summaryRange => buildContextValues({
+    type: 'scene', bookId: id, currentSceneId: anchor.id,
+    profile: { ...p.defaultGenerationContextProfile, includePreviousSceneWhenEmpty: true, summaryRange },
+  })
+  const before = await read('before')
+  assert.equal(before.previousSceneText, 'Previous prose')
+  assert.equal(before.summaryContext, '')
+  assert.match(before.additionalContext, /First summary/)
+  assert.doesNotMatch(before.additionalContext, /Anchor summary|Last summary|Spanning chapter summary/)
+  const after = await read('after')
+  assert.match(after.additionalContext, /Last summary/)
+  assert.doesNotMatch(after.additionalContext, /First summary|Anchor summary|Spanning chapter summary/)
+  assert.match((await read('all')).additionalContext, /Spanning chapter summary/)
+  assert.equal((await read('none')).additionalContext, '')
 })
