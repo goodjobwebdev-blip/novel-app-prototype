@@ -1,9 +1,9 @@
-/* Scene-only layout. Keep Chat and Codex on their original composer grid. */
+/* Story and Chat use the same drawer. Codex keeps the original composer grid. */
 .workspace-composer.scene-arc {
   bottom: var(--arc-keyboard, 0px);
   grid-template-columns: minmax(0, 1fr);
 }
-.workspace-screen:has(.scene-arc) .story-editor {
+.workspace-screen:has(.scene-arc) :is(.story-editor, .functional-chat) {
   padding-bottom: calc(var(--composer-height, 160px) + var(--arc-keyboard, 0px) + 48px);
 }
 .scene-arc-grid {

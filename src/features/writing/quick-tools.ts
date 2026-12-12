@@ -2,6 +2,7 @@ import type { BookEntity, EditableEntity } from '../../data/persistence'
 import type { BookPromptValues } from '../../shared/ai/prompt-template'
 import type { EditorSelectionSnapshot } from '../editor/MarkdownEditor'
 import { projectProse, rangeTouchesProtected } from '../editor/document-projection.ts'
+import { readingProse } from '../placeholders/placeholders.ts'
 
 export type QuickTool = { id: string; label: string; kind: 'rewrite' | 'synonyms'; examples: string[]; maxWords?: number }
 export const quickTools: QuickTool[] = [
@@ -11,7 +12,7 @@ export const quickTools: QuickTool[] = [
   { id: 'sensory-detail', label: 'Sensory detail', kind: 'rewrite', examples: ['Keep the pacing brisk', 'Use restrained detail'] },
 ]
 export type QuickToolCapture = { bookId: string; book: BookPromptValues; document: EditableEntity; snapshot: EditorSelectionSnapshot }
-export function selectionWordCount(text: string) { return text.trim().match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length ?? 0 }
+export function selectionWordCount(text: string) { return readingProse(text).match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length ?? 0 }
 export function selectionProse(capture: Pick<QuickToolCapture, 'snapshot'>) {
   const { snapshot } = capture
   if (snapshot.from < 0 || snapshot.to <= snapshot.from || snapshot.to > snapshot.document.length || snapshot.document.slice(snapshot.from, snapshot.to) !== snapshot.text || !snapshot.text.trim()) throw new Error('Select the prose you want to change.')

@@ -1,3 +1,8 @@
+import ChatFindBar from './ChatFindBar'
+import { useReplyNotes } from './ReplyNotes'
+import ChatSearchResults, { type ChatSearchTarget } from './ChatSearchResults'
+import { highlightMatches } from './chat-find'
+import SegmentedControl from '../../shared/ui/SegmentedControl'
 import { ChatStatus } from './ChatActivity'
 import {
   beginReply, clearReviewStatus, finishReply, generationOwners, liveReply, onSavedTurn,
@@ -25,14 +30,15 @@ import ProposalDraftEditor from './ProposalDraftEditor'
 import type { ReactNode } from 'react'
 import { groupChatAnswers, answerProse } from './chat-answer-groups'
 import { chatListPageForIndex, paginateChatList } from './chat-list-pagination'
-import Composer from './Composer'
+import { ChatDrawer } from '../writing/ArcDrawer'
+import GenerationActivityStrip, { formatGenerationTime, generationPhaseLabel } from '../../shared/ui/GenerationActivityStrip'
 import { executeImageProposal } from '../images/image-tools'
 import { loadBookImageSettings } from '../images/book-image-settings'
 import { imageModelInstructions } from '../images/image-settings'
 import type { ImageSettings } from '../images/image-generation-types'
 import { SETTINGS_PROFILES_EVENT } from '../settings/settings-profiles'
 import ImageProposalCard from '../images/ImageProposalCard'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { clearDraft, draftKey, readDraft, rememberDraftPosition, subscribeToDrafts, writeDraft } from './chat-drafts'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import { articleLinkTarget } from '../codex/codex-article-links'
@@ -139,7 +145,14 @@ import '../../shared/context/context-limit-settings.css'
 
 type GenerationPhase = 'sending' | 'thinking' | 'using-tools' | 'writing' | 'stopping'
 
+const FindQuery = createContext('')
+
 type ChatViewProps = {
+  onOpenNote?: (noteId: string) => void
+  sourceMessageId?: string
+  onSourceHandled?: () => void
+  searchTarget?: ChatSearchTarget
+  onSearchHandled?: () => void
   visible?: boolean
   bookId: string
   chatId: string
@@ -151,19 +164,6 @@ type ChatViewProps = {
   onBeforeGeneration?: () => Promise<boolean>
   onChatChange: (chatId: string) => void
   onToast: (message: string, variant?: ToastVariant) => void
-}
-
-function formatElapsed(seconds: number) {
-  if (seconds < 60) return `${seconds}s`
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
-}
-
-function generationPhaseLabel(phase: GenerationPhase | null) {
-  if (phase === 'sending') return 'Sending'
-  if (phase === 'using-tools') return 'Using tools'
-  if (phase === 'writing') return 'Writing'
-  if (phase === 'stopping') return 'Stopping'
-  return 'Thinking'
 }
 
 function hasPendingApproval(message: ChatMessageEntity) {
@@ -211,9 +211,10 @@ function useDraftText(key: string) {
   return useSyncExternalStore(subscribeToDrafts, () => readDraft(key)?.text ?? '', () => '')
 }
 
-export function ChatView({ visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
+export function ChatView({ onOpenNote, sourceMessageId, onSourceHandled, searchTarget, onSearchHandled, visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
   const [chat, setChat] = useState<ChatEntity | null>(null)
   const [messages, setMessages] = useState<ChatMessageEntity[]>([])
+  const replyNotes = useReplyNotes(chat, onOpenNote, onToast)
   const answerGroups = useMemo(() => groupChatAnswers(messages).map(group => ({
     ...group,
     passages: group.role === 'assistant' && !chat?.character && !chat?.worldId ? answerPassageLinks(group.messages, bookId) : undefined,
@@ -223,6 +224,14 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
   const [models, setModels] = useState<ChatModel[]>([])
   const [modelStatus, setModelStatus] = useState('')
   const [promptOpen, setPromptOpen] = useState(false)
+  const settingsDialog = useRef<HTMLDialogElement>(null)
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('arc:chat-drawer-collapsed') === 'true' } catch { return false }
+  })
+  function collapse(next: boolean) {
+    setCollapsed(next)
+    try { localStorage.setItem('arc:chat-drawer-collapsed', String(next)) } catch { /* Keep the choice in this view. */ }
+  }
   const [compositionDraft, setCompositionDraft] = useState<PromptComposition>({ systemPrompt: '', predefinedMessages: [] })
   const [previewCharacter, setPreviewCharacter] = useState<CharacterFrame>()
   const [promptPreviewError, setPromptPreviewError] = useState('')
@@ -249,6 +258,8 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
   const [elapsed, setElapsed] = useState(0)
   const [liveThoughtsOpen, setLiveThoughtsOpen] = useState(false)
   const [openThoughtMessageIds, setOpenThoughtMessageIds] = useState<Set<string>>(new Set())
+  const [find, setFind] = useState<{ query: string; target?: ChatSearchTarget }>()
+  const openedTarget = useRef<ChatSearchTarget | undefined>(undefined)
   const [followOutput, setFollowOutput] = useState(true)
   const [farFromLatest, setFarFromLatest] = useState(false)
   const [sttState, setSttState] = useState<SttState>(() => getSttState())
@@ -259,7 +270,6 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
     if (!input || chat?.id !== chatId || chat.bookId !== bookId) return
     const saved = readDraft(key)
     if (!saved) return
-    if (saved.height > 0) input.style.height = `${saved.height}px`
     input.setSelectionRange(saved.start, saved.end)
     input.scrollTop = saved.scrollTop
   }, [key, chat?.id, bookId, chatId])
@@ -269,6 +279,33 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
   const copyResetRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const followOutputRef = useRef(true)
   const lastScrollYRef = useRef(0)
+  function startFind(target?: ChatSearchTarget) {
+    followOutputRef.current = false
+    setFollowOutput(false)
+    setFind({ query: target?.query ?? '', target })
+  }
+
+  useLayoutEffect(() => {
+    if (!searchTarget || searchTarget === openedTarget.current || searchTarget.bookId !== bookId ||
+        searchTarget.chatId !== chatId || chat?.id !== chatId || chat?.bookId !== bookId) return
+    openedTarget.current = searchTarget
+    startFind(searchTarget)
+    onSearchHandled?.()
+  }, [bookId, chatId, chat?.id, chat?.bookId, searchTarget, onSearchHandled])
+  const openedSource = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!sourceMessageId) { openedSource.current = undefined; return }
+    if (openedSource.current === sourceMessageId || chat?.id !== chatId || chat.bookId !== bookId) return
+    openedSource.current = sourceMessageId
+    const source = Array.from(messagesRef.current?.querySelectorAll<HTMLElement>('.chat-answer-round') ?? [])
+      .find(row => row.dataset.messageId === sourceMessageId)
+    if (source) {
+      followOutputRef.current = false
+      setFollowOutput(false)
+      source.scrollIntoView({ block: 'start', inline: 'nearest' })
+    } else onToast('The original reply is no longer available.', 'warning')
+    onSourceHandled?.()
+  }, [bookId, chatId, chat?.id, chat?.bookId, sourceMessageId, onSourceHandled, onToast])
   const selectedBookIdRef = useRef(bookId)
   const selectedChatIdRef = useRef(chatId)
   selectedBookIdRef.current = bookId
@@ -311,6 +348,7 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
     summaryProposalOwnerRef.current?.controller.abort()
     summaryProposalOwnerRef.current = null
     setSummaryProposalId('')
+    setFind(undefined)
     setLiveThoughtsOpen(false)
     setOpenThoughtMessageIds(new Set())
     followOutputRef.current = true
@@ -405,16 +443,15 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
       const scrollY = window.scrollY
       const scrolledUp = scrollY < lastScrollYRef.current - 1
       const distanceFromBottom = root.scrollHeight - (scrollY + window.innerHeight)
-      const shouldFollow = !scrolledUp && distanceFromBottom <= 120
+      const shouldFollow = !find && !scrolledUp && distanceFromBottom <= 120
       lastScrollYRef.current = scrollY
       if (shouldFollow === followOutputRef.current) return
       followOutputRef.current = shouldFollow
       setFollowOutput(shouldFollow)
     }
     window.addEventListener('scroll', updateFollowState, { passive: true })
-    updateFollowState()
     return () => window.removeEventListener('scroll', updateFollowState)
-  }, [chatId])
+  }, [chatId, Boolean(find)])
 
   useEffect(() => {
     const updateJumpVisibility = () => {
@@ -433,10 +470,12 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
   }, [chatId, messages, streamedContent, streamedThoughts])
 
   useEffect(() => {
-    if (!followOutputRef.current) return
-    const frame = window.requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ block: 'end' }))
+    if (find || !followOutputRef.current) return
+    const frame = window.requestAnimationFrame(() => {
+      if (followOutputRef.current) bottomRef.current?.scrollIntoView({ block: 'end' })
+    })
     return () => window.cancelAnimationFrame(frame)
-  }, [messages.length, streamedContent, streamedThoughts, phase])
+  }, [messages.length, streamedContent, streamedThoughts, phase, Boolean(find)])
 
   useEffect(() => () => {
     summaryProposalOwnerRef.current?.controller.abort()
@@ -571,7 +610,7 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
   }
 
   async function dictateMessage(target?: ExpandableTextInputDictationTarget) {
-    if (!chat || generating || !isCurrentChat(chat)) return false
+    if (!chat || !isCurrentChat(chat)) return false
     const sourceChat = chat
     const input = target?.element ?? inputRef.current
     const base = target?.value ?? draft
@@ -645,8 +684,10 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
     setElapsed(0)
     setEditingId('')
     setLiveThoughtsOpen(false)
-    followOutputRef.current = true
-    setFollowOutput(true)
+    if (!find) {
+      followOutputRef.current = true
+      setFollowOutput(true)
+    }
   }
 
   function reserveGeneration(activeChat: ChatEntity) {
@@ -1397,6 +1438,7 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
   }
 
   function jumpToLatest() {
+    setFind(undefined)
     followOutputRef.current = true
     setFollowOutput(true)
     bottomRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
@@ -1415,7 +1457,7 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
   }
 
   function renderUserMessage(message: ChatMessageEntity) {
-    return <article className="message user" key={message.id}>
+    return <article className="message user" key={message.id} data-message-id={message.id}>
       {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} onSaveAndRegenerate={() => { void saveEdit(message, true) }} /> : <>
         <div className="bubble chat-markdown-bubble"><MarkdownMessage onArticleLink={onOpenArticle} content={message.content} /></div>
         <div className="message-tools"><IconButton className="chat-icon-action" variant="ghost" aria-label={copiedMessageId === message.id ? 'Copied message' : 'Copy message'} title={copiedMessageId === message.id ? 'Copied' : 'Copy'} onClick={() => { void copyMessage(message) }}>{copiedMessageId === message.id ? <Check /> : <Copy />}</IconButton><IconButton className="chat-icon-action" variant="ghost" aria-label="Edit message" disabled={generating || Boolean(summaryProposalId)} title={summaryProposalId ? 'Stop summary generation before changing history' : generating ? 'Stop the current response before editing history' : 'Edit'} onClick={() => beginEdit(message)}><Pencil /></IconButton><IconButton className="chat-icon-action" variant="ghost" aria-label="Delete message and following messages" disabled={generating || Boolean(summaryProposalId)} title={summaryProposalId ? 'Stop summary generation before changing history' : generating ? 'Stop the current response before deleting history' : 'Delete'} onClick={() => { void deleteFrom(message) }}><Trash2 /></IconButton></div>
@@ -1442,7 +1484,7 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
       <div className="chat-message-stack">
         {answerMessages.map((message, index) => {
           const executions = messageToolExecutions(message)
-          return <section className="chat-answer-round" key={message.id}>
+          return <section className="chat-answer-round" key={message.id} data-message-id={message.id}>
             <header className="chat-round-heading"><strong>Round {message.roundNumber ?? index + 1}</strong><span>{executions.length ? `${executions.length} tool ${executions.length === 1 ? 'call' : 'calls'}` : message.content ? 'Response' : 'Reasoning'}</span></header>
             {editingId === message.id ? <InlineMessageEdit value={editingValue} onChange={setEditingValue} onCancel={() => setEditingId('')} onSave={() => { void saveEdit(message, false) }} /> : <>
               {message.thoughts && <Disclosure className="chat-thoughts" title="Thoughts" open={openThoughtMessageIds.has(message.id)} onToggle={(event) => setPersistedThoughtsOpen(message.id, event.currentTarget.open)}>{message.thoughts}</Disclosure>}
@@ -1469,6 +1511,7 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
           {last.continuation && !last.continuedAt && messages.at(-1)?.id === last.id && !waitingForApproval && <Button className="chat-continue" disabled={generating} onClick={() => { void continueResponse(last) }}>Continue</Button>}
           <div className="message-tools chat-answer-tools">
             <IconButton className="chat-icon-action" variant="ghost" aria-label={copiedMessageId === last.id ? 'Copied answer' : 'Copy answer'} title={copiedMessageId === last.id ? 'Copied' : 'Copy'} disabled={!prose} onClick={() => { void copyMessage({ ...last, content: prose }) }}>{copiedMessageId === last.id ? <Check /> : <Copy />}</IconButton>
+            {replyNotes.button(answerMessages, Boolean(prose))}
             {answerMessages.length === 1 && <IconButton className="chat-icon-action" variant="ghost" aria-label="Edit answer" title="Edit" disabled={generating || Boolean(summaryProposalId)} onClick={() => beginEdit(last)}><Pencil /></IconButton>}
             <IconButton className="chat-icon-action" variant="ghost" aria-label="Fork from answer" title="Fork" onClick={() => { void fork(last) }}><GitFork /></IconButton>
             <IconButton className="chat-icon-action" variant="ghost" aria-label="Read answer aloud" title="Read aloud" disabled={!prose} onClick={() => { void readAloud({ ...last, content: prose }) }}><Volume2 /></IconButton>
@@ -1500,14 +1543,17 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
   if (!chat || !isCurrentChat(chat)) return <section className="conversation chat-empty"><span className="chat-loading" /> <p>Loading chat…</p></section>
 
   return <>
+    {replyNotes.confirmation}
     <section className="conversation functional-chat">
       <header><small>{chat.character ? 'Character chat' : chat.worldId ? 'World chat' : 'Book chat'}</small><h1>{chat.title}</h1></header>
       <CharacterPosition chat={chat} disabled={generating} onOpen={onChatChange} />
       <div className="messages" ref={messagesRef}>
         {!messages.length && !generating && <div className="chat-first-message"><Feather aria-hidden="true" /><strong>Start this conversation</strong><p>The model, prompt, and context are saved independently for this chat.</p></div>}
-        {answerGroups.map(group => group.role === 'user' ? renderUserMessage(group.messages[0]) : renderAssistantAnswer(group.messages, group.passages))}
+        <FindQuery.Provider value={find?.query.trim() ?? ''}>
+          {answerGroups.map(group => group.role === 'user' ? renderUserMessage(group.messages[0]) : renderAssistantAnswer(group.messages, group.passages))}
+        </FindQuery.Provider>
         {generating && <article className={`message assistant streaming ${generationContinuesAnswer ? 'continuing-answer' : ''}`}><div className="chat-message-stack chat-live-generation">
-          <header className="chat-round-heading"><strong>Round {roundProgress.round || 1}</strong><span>{generationPhaseLabel(phase)} · {formatElapsed(elapsed)}</span></header>
+          <header className="chat-round-heading"><strong>Round {roundProgress.round || 1}</strong><span>{generationPhaseLabel(phase ?? 'sending')} · {formatGenerationTime(elapsed)}</span></header>
           {streamedThoughts && <Disclosure className="chat-thoughts" title="Thoughts" open={liveThoughtsOpen} onToggle={(event) => setLiveThoughtsOpen(event.currentTarget.open)}>{streamedThoughts}</Disclosure>}
           {streamedContent && <div className="chat-assistant-body">{chat.character ? <CharacterMessage content={streamedContent} participants={chat.character.participants} render={text => <MarkdownMessage onArticleLink={onOpenArticle} content={text} />} /> : <MarkdownMessage onArticleLink={onOpenArticle} passages={generationContinuesAnswer ? answerGroups.at(-1)?.passages : undefined} onOpenPassage={onOpenPassage} content={streamedContent} />}</div>}
         </div></article>}
@@ -1515,10 +1561,15 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
       </div>
     </section>
 
-    {!followOutput && farFromLatest && <Button className="chat-follow-output" variant="secondary" onClick={jumpToLatest}>↓ New content</Button>}
+    {find && <ChatFindBar container={messagesRef} messages={messages} editingId={editingId} query={find.query}
+      target={find.target} onQuery={query => setFind({ query, target: find.target })} onClose={() => setFind(undefined)} />}
+    {!followOutput && (farFromLatest || find) && <Button className="chat-follow-output" variant="secondary" onClick={jumpToLatest}>↓ New content</Button>}
 
-    <Composer className="chat-message-composer" strip={<details className="chat-config-strip">
-        <summary><span>Generation settings</span><small>Thinking: {chat.thinking ? THINKING_EFFORT_OPTIONS.find(option => option.value === normalizeThinkingEffort(chat.thinkingEffort))?.label : 'Provider default'} · model · context</small><ChevronDown aria-hidden="true" /></summary>
+    <dialog ref={settingsDialog} className="chat-settings-sheet" aria-label="Chat settings"
+      onKeyDown={event => event.stopPropagation()}
+      onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
+      <section className="functional-chat-composer">
+        <header><h2>Chat settings</h2><IconButton aria-label="Close chat settings" onClick={() => settingsDialog.current?.close()}><X /></IconButton></header>
         <div className="chat-config-row">
           <ChatModelPicker value={chat.model} models={sortedModels} onChange={(modelId) => { void changeModel(modelId) }} />
           <div className="chat-thinking-settings">
@@ -1529,11 +1580,15 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
           <ChatImageReferences chat={chat} disabled={generating} onChange={updated => applyIfCurrentChat(chat, () => setChat(updated))} />
           <Select className="chat-round-limit" label="Max model rounds per response" value={normalizeChatRoundLimit(chat.maxModelRounds)} onChange={event => { const captured = chat; void updateChat(captured.id, { maxModelRounds: Number(event.target.value) }).then(updated => applyIfCurrentChat(captured, () => setChat(updated))).catch(error => onToast(error.message)) }} description="One model request is one round, even with several tool calls.">{Array.from({ length: 32 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</Select>
           <Input className="chat-context-limit" label="Context cap" value={limitDraft} onChange={(event) => setLimitDraft(event.target.value)} onBlur={() => { void saveEffectiveContextLimit() }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} placeholder="Model max" inputMode="text" aria-label="Chat effective context cap" error={contextLimitInputError(limitDraft) || undefined} description={contextLimitInputError(limitDraft) ? undefined : 'Empty uses the model maximum. 32k / 1m supported.'} />
-          <Button className="chat-system-prompt-button" variant="secondary" leadingIcon={<Bot aria-hidden="true" />} onClick={() => { setCompositionDraft(clonePromptComposition(chat.promptComposition)); setPromptOpen(true) }}>Request composition</Button>
+          <Button className="chat-system-prompt-button" variant="secondary" leadingIcon={<Bot aria-hidden="true" />} onClick={() => { if (settingsDialog.current?.open) settingsDialog.current.close(); setCompositionDraft(clonePromptComposition(chat.promptComposition)); setPromptOpen(true) }}>Request composition</Button>
           {modelStatus && <small className="chat-model-status">{modelStatus}</small>}
         </div>
-      </details>}>
-        <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
+      </section>
+    </dialog>
+
+    <ChatDrawer value={draft} collapsed={collapsed} onCollapse={collapse}
+      onSettings={() => settingsDialog.current?.showModal()} inputRef={inputRef}
+      input={<ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
           onSelect={event => rememberDraftPosition(key, event.currentTarget)}
           onBlur={event => rememberDraftPosition(key, event.currentTarget)}
           onScroll={event => rememberDraftPosition(key, event.currentTarget)}
@@ -1542,9 +1597,9 @@ export function ChatView({ visible = true, bookId, chatId, bookPromptValues, cur
             event.preventDefault()
             void send()
           }
-        }} placeholder="Ask about the book…" aria-label="Chat message" dialogTitle="Write chat message" onDictate={dictateMessage} dictationStatus={sttState.target === 'chat' ? sttState.status : 'idle'} dictationError={sttState.target === 'chat' ? sttState.error : undefined} dictationDisabled={generating} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />
-        <ChatGenerateButton sttState={sttState} generating={generating} thinking={chat.thinking} onGenerate={() => { void send() }} onStop={stop} onMicro={() => { void dictateMessage() }} onThinking={setThinking} />
-    </Composer>
+        }} placeholder="Ask about the book…" aria-label="Chat message" dialogTitle="Write chat message" onDictate={dictateMessage} dictationStatus={sttState.target === 'chat' ? sttState.status : 'idle'} dictationError={sttState.target === 'chat' ? sttState.error : undefined} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />}>
+      <ChatGenerateButton onFind={() => startFind()} sttState={sttState} phase={phase} elapsed={elapsed} onLatest={jumpToLatest} thinking={chat.thinking} onGenerate={() => { void send() }} onStop={stop} onMicro={() => { void dictateMessage() }} onThinking={setThinking} />
+    </ChatDrawer>
 
     {promptOpen && <div className="chat-prompt-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target) setPromptOpen(false) }}>
       <section className="chat-prompt-dialog" role="dialog" aria-modal="true" aria-labelledby="chat-prompt-title">
@@ -1603,14 +1658,17 @@ function ChatPredefinedMessages({ messages, previewValues, onChange }: { message
 }
 
 export function MarkdownMessage({ content, onArticleLink, passages, onOpenPassage }: { content: string; onArticleLink?: (articleId: string) => void; passages?: Map<string, PassageCitation>; onOpenPassage?: (citation: PassageCitation) => void }) {
-  return <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={url => url.startsWith('arc-passage:') || articleLinkTarget(url) ? url : defaultUrlTransform(url)} components={{ table: MarkdownTable, a: ({ href, children }) => {
+  const query = useContext(FindQuery)
+  const plugins = useMemo(() => query ? [highlightMatches(query)] : [], [query])
+  // Keep the saved message DOM (including link highlights) stable while other turns stream.
+  return useMemo(() => <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} urlTransform={url => url.startsWith('arc-passage:') || articleLinkTarget(url) ? url : defaultUrlTransform(url)} components={{ table: MarkdownTable, a: ({ href, children }) => {
     if (href?.startsWith('arc-passage:')) {
       const citation = passages?.get(href)
       return citation ? <button type="button" className="cm-live-link" title={citation.quote} disabled={!onOpenPassage} onClick={() => onOpenPassage?.(citation)}>{children}</button> : <span>{children}</span>
     }
     const id = articleLinkTarget(href ?? '')
     return id ? <button type="button" className="cm-live-link" disabled={!onArticleLink} onClick={() => onArticleLink?.(id)}>{children}</button> : <a href={href} rel="noopener noreferrer">{children}</a>
-  } }}>{content}</ReactMarkdown></div>
+  } }}>{content}</ReactMarkdown></div>, [content, plugins, onArticleLink, passages, onOpenPassage])
 }
 
 function ChatModelPicker({ value, models, onChange }: { value: string; models: ChatModel[]; onChange: (modelId: string) => void }) {
@@ -1740,30 +1798,40 @@ function InlineMessageEdit({ value, onChange, onCancel, onSave, onSaveAndRegener
   return <div className="inline-edit chat-inline-edit"><ExpandableTextInput value={value} onChange={onChange} autoFocus aria-label="Edit chat message" dialogTitle="Edit chat message" /><div><Button size="small" variant="ghost" onClick={onCancel}>Cancel</Button><Button size="small" onClick={onSave}>Save</Button>{onSaveAndRegenerate && <Button size="small" variant="primary" onClick={onSaveAndRegenerate}>Save & regenerate</Button>}</div></div>
 }
 
-function ChatGenerateButton({ sttState, generating, thinking, onGenerate, onStop, onMicro, onThinking }: {
+function ChatGenerateButton({ onFind, sttState, phase, elapsed, onLatest, thinking, onGenerate, onStop, onMicro, onThinking }: {
+  onFind: () => void
   sttState: SttState
-  generating: boolean
+  phase: GenerationPhase | null
+  elapsed: number
+  onLatest: () => void
   thinking: boolean
   onGenerate: () => void
   onStop: () => void
   onMicro: () => void
   onThinking: (value: boolean) => void
 }) {
-  if (generating) return <div className="chat-generation-running"><button className="play generating" type="button" onClick={onStop} aria-label="Stop chat generation"><Square aria-hidden="true" fill="currentColor" /></button></div>
-
-  if (sttState.presentation !== 'expanded' && sttState.target === 'chat' && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)) {
-    const recording = sttState.status === 'recording' || sttState.status === 'recording-live'
-    return <div className="chat-dictation-controls" role="status" aria-live="polite">
-      <span><Mic aria-hidden="true" />{recording ? 'Listening…' : sttState.status === 'requesting-permission' ? 'Connecting…' : 'Transcribing…'}</span>
-      {recording && <IconButton type="button" onClick={stopSttSession} aria-label="Finish message dictation"><Square aria-hidden="true" /></IconButton>}
-      <IconButton type="button" onClick={cancelSttSession} aria-label="Cancel message dictation"><X aria-hidden="true" /></IconButton>
-    </div>
-  }
-
-  return <GenerationActions label="Send" onGenerate={onGenerate} actions={[
-    { id: 'dictate', label: 'Dictate message', icon: <Mic aria-hidden="true" />, onSelect: onMicro },
-    { id: 'thinking', label: 'Thinking', icon: <Bot aria-hidden="true" />, onSelect: () => onThinking(!thinking), pressed: thinking },
-  ]} />
+  const dictating = sttState.presentation !== 'expanded' && sttState.target === 'chat'
+    && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
+  const recording = sttState.status === 'recording' || sttState.status === 'recording-live'
+  const stop = phase ? <IconButton className="generation-stop-circle" onClick={onStop} aria-label="Stop chat generation">
+    <Square aria-hidden="true" fill="currentColor" />
+  </IconButton> : undefined
+  return <div className="generate-control-shell collapsed-generate-control">
+    {phase && <GenerationActivityStrip phase={phase} elapsedSeconds={elapsed} placement="floating"
+      action="Jump to latest reply" onOpenDetails={onLatest} />}
+    {dictating ? <>
+      <span className="chat-dictation-status" role="status">{recording ? 'Listening…' : sttState.status === 'requesting-permission' ? 'Connecting…' : 'Transcribing…'}</span>
+      {recording && <IconButton className="collapsed-dictation-button recording" onClick={stopSttSession} aria-label="Finish message dictation"><Square aria-hidden="true" /></IconButton>}
+      <IconButton className="collapsed-dictation-button" onClick={cancelSttSession} aria-label="Cancel message dictation"><X aria-hidden="true" /></IconButton>
+      {stop}
+    </> : <>
+      <IconButton className="collapsed-dictation-button" aria-label="Dictate message" onClick={onMicro}><Mic aria-hidden="true" /></IconButton>
+      <GenerationActions label="Send" onGenerate={onGenerate} primaryAction={stop} actions={[
+        { id: 'find', label: 'Find in chat', icon: <Search aria-hidden="true" />, onSelect: onFind, movesFocus: true },
+        { id: 'thinking', label: 'Thinking', icon: <Bot aria-hidden="true" />, onSelect: () => onThinking(!thinking), pressed: thinking },
+      ]} />
+    </>}
+  </div>
 }
 
 function ChatSidebarRow({ chat, selected, onOpen, onRename, onDelete }: { chat: ChatEntity; selected: boolean; onOpen: () => void; onRename: () => void; onDelete: () => void }) {
@@ -1777,10 +1845,23 @@ function ChatSidebarRow({ chat, selected, onOpen, onRename, onDelete }: { chat: 
   return <ResourceListRow selected={selected} icon={<MessageCircle />} title={<><ChatStatus bookId={chat.bookId} chatId={chat.id} />{chat.title}</>} meta={<>{preview} · {formatChatEdited(chat.updatedAt)}</>} onOpen={onOpen} actions={<ActionMenu title={chat.title} open={menuOpen} onToggle={() => setMenuOpen(value => !value)} onClose={() => setMenuOpen(false)} actions={actions} />} />
 }
 
-export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, onBeforeCreate, currentSceneId, caret }: { ownerKind?: 'world' | 'book'; bookId: string; activeChatId: string; onOpen: (chatId: string, contextSourceTitle?: string) => void; onBeforeCreate?: () => Promise<boolean>; currentSceneId?: string; caret?: number }) {
+export type ChatSidebarSearch = { bookId: string; query: string; tab: 'chats' | 'messages' }
+
+export function ChatSidebar({ initialSearch, onSearchChange, onOpenMessage, ownerKind = 'book', bookId, activeChatId, onOpen, onBeforeCreate, currentSceneId, caret }: {
+  initialSearch?: ChatSidebarSearch
+  onSearchChange?: (search: ChatSidebarSearch) => void
+  onOpenMessage?: (target: ChatSearchTarget) => void
+  ownerKind?: 'world' | 'book'; bookId: string; activeChatId: string; onOpen: (chatId: string, contextSourceTitle?: string) => void; onBeforeCreate?: () => Promise<boolean>; currentSceneId?: string; caret?: number }) {
   const [characterSetup, setCharacterSetup] = useState(false)
   const [items, setItems] = useState<ChatEntity[]>([])
-  const [query, setQuery] = useState('')
+  const [search, setSearch] = useState(initialSearch)
+  const { query, tab } = search?.bookId === bookId ? search : { query: '', tab: 'chats' as const }
+  function changeSearch(query: string, tab: ChatSidebarSearch['tab']) {
+    const next = { bookId, query, tab: query.trim() ? tab : 'chats' as const }
+    setSearch(next)
+    onSearchChange?.(next)
+    setPage(1)
+  }
   const [page, setPage] = useState(1)
   const bookIdRef = useRef(bookId)
   const activeChatIdRef = useRef(activeChatId)
@@ -1819,7 +1900,7 @@ export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, 
   }, [bookId])
 
   const normalized = query.trim().toLowerCase()
-  const matching = items.filter((chat) => chat.bookId === bookId && (!normalized || `${chat.title} ${chat.lastMessagePreview ?? ''}`.toLowerCase().includes(normalized)))
+  const matching = items.filter((chat) => chat.bookId === bookId && (!normalized || chat.title.toLowerCase().includes(normalized)))
   const pagination = paginateChatList(matching, page)
   const visible = pagination.items
 
@@ -1867,9 +1948,19 @@ export function ChatSidebar({ ownerKind = 'book', bookId, activeChatId, onOpen, 
   return <section className="chat-sidebar"><PanelHeader eyebrow="Conversations" title="Chats" actions={<><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => { void add() }}>New</Button>{ownerKind === 'book' && <Button size="small" variant="secondary" leadingIcon={<MessageCircle />} aria-label="New character chat" onClick={() => setCharacterSetup(true)}>Character</Button>}</>} />
     {ownerKind === 'world' && <p>Character chats at a Story position are available only in Books. World Chat does not use Book scenes.</p>}
     {characterSetup && <CharacterChatSetup bookId={bookId} currentSceneId={currentSceneId} caret={caret} onClose={() => setCharacterSetup(false)} onOpen={onOpen} />}
-    <SearchField className="chat-sidebar-search" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1) }} placeholder="Search chats" aria-label="Search chats" />
+    <SearchField className="chat-sidebar-search" value={query} onChange={event => changeSearch(event.target.value, tab)} placeholder="Search chats" aria-label="Search chats" />
+    {normalized && <SegmentedControl fullWidth className="chat-search-tabs" label="Search results" value={tab}
+      options={[{ value: 'chats', label: 'Chats' }, { value: 'messages', label: 'Messages' }]}
+      onChange={next => changeSearch(query, next)} />}
+    {normalized && tab === 'messages' ? <ChatSearchResults bookId={bookId} query={query.trim()} chats={items}
+      onOpen={target => {
+        if (target.bookId !== bookIdRef.current) return
+        if (onOpenMessage) onOpenMessage(target)
+        else onOpen(target.chatId)
+      }} /> : <>
     <div className="chat-sidebar-list">{visible.map((chat) => <ChatSidebarRow key={chat.id} chat={chat} selected={activeChatId === chat.id} onOpen={() => { if (chat.bookId === bookIdRef.current) onOpen(chat.id) }} onRename={() => { void rename(chat) }} onDelete={() => { void remove(chat) }} />)}{!visible.length && <p className="content-empty">{query ? 'No matching chats.' : 'No chats yet.'}</p>}</div>
     {pagination.totalPages > 1 && <nav className="chat-sidebar-pagination" aria-label="Chat list pages"><IconButton className="chat-icon-action" variant="ghost" disabled={pagination.page === 1} aria-label="Previous chat page" onClick={() => setPage(current => Math.max(1, current - 1))}><ChevronLeft /></IconButton><span>Page {pagination.page} of {pagination.totalPages}<small>{pagination.from}–{pagination.to} of {pagination.totalItems} chats</small></span><IconButton className="chat-icon-action" variant="ghost" disabled={pagination.page === pagination.totalPages} aria-label="Next chat page" onClick={() => setPage(current => Math.min(pagination.totalPages, current + 1))}><ChevronRight /></IconButton></nav>}
+    </>}
   </section>
 }
 

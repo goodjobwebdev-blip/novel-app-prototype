@@ -1,8 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { EditorSelectionInfo } from './MarkdownEditor'
+import type { EditorSelectionInfo, EditorSelectionSnapshot } from './MarkdownEditor'
+import { validDescription } from '../placeholders/placeholders'
 import { quickTools, selectionWordCount, type QuickTool } from '../writing/quick-tools'
 
-export default function SelectionTools({ selection, open }: { selection: EditorSelectionInfo; open: (tool: QuickTool) => void }) {
+export default function SelectionTools({ selection, open, onConvertPlaceholder }: {
+  selection: EditorSelectionInfo
+  open: (tool: QuickTool) => void
+  onConvertPlaceholder?: (snapshot: EditorSelectionSnapshot) => void
+}) {
   const element = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
   const [position, setPosition] = useState({ left: selection.rect.left, top: selection.rect.bottom + 10, maxHeight: 240 })
@@ -28,6 +33,8 @@ export default function SelectionTools({ selection, open }: { selection: EditorS
   const words = selectionWordCount(selection.snapshot.text)
   return <div ref={element} className={`selection-tools ${expanded ? 'expanded' : ''}`} role="toolbar" aria-label="Selection tools" style={position} onPointerDown={(event) => { if (event.pointerType === 'mouse') event.preventDefault() }} onKeyDown={event => { if (event.key === 'Escape') { setExpanded(false); element.current?.querySelector('button')?.focus() } }}>
     <button type="button" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? 'Close tools' : 'Rewrite…'}</button>
+    {expanded && !selection.protected && onConvertPlaceholder && validDescription(selection.snapshot.text) &&
+      <button type="button" onClick={() => onConvertPlaceholder(selection.snapshot)}>Convert to placeholder</button>}
     {expanded && (selection.protected ? <span>Select prose outside image, comment and beat blocks.</span> : quickTools.filter((tool) => !tool.maxWords || (words > 0 && words <= tool.maxWords)).map((tool) => <button key={tool.id} type="button" onClick={() => open(tool)}>{tool.label}</button>))}
   </div>
 }

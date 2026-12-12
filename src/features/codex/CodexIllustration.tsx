@@ -13,7 +13,7 @@ import '../images/illustrations.css'
 export const IMAGE_CHANGED = 'arc-illustrations-changed'
 function notify(entryId: string) { window.dispatchEvent(new CustomEvent(IMAGE_CHANGED, { detail: { entryId } })) }
 
-function useIllustration(entryId: string, withUndo = false) {
+export function useIllustration(entryId: string, withUndo = false) {
   const [state, setState] = useState<{ entryId: string; image?: Illustration; undo?: IllustrationUndo; error?: string; loading: boolean }>({ entryId, loading: true })
   useEffect(() => {
     let alive = true
@@ -35,7 +35,7 @@ function useIllustration(entryId: string, withUndo = false) {
   return state.entryId === entryId ? state : { entryId, loading: true }
 }
 
-function useBlobUrl(blob?: Blob) {
+export function useBlobUrl(blob?: Blob) {
   const [value, setValue] = useState<{ blob: Blob; url: string }>()
   useEffect(() => {
     if (!blob) { setValue(undefined); return }
@@ -74,7 +74,7 @@ function CropEditor({ image, src, busy, error, onClose, onSave }: {
   </IllustrationModal>
 }
 
-function FullImage({ image, title, onClose }: { image: Illustration; title: string; onClose: () => void }) {
+export function FullImage({ image, title, onClose }: { image: Illustration; title: string; onClose: () => void }) {
   const src = useBlobUrl(image.image)
   const [view, setView] = useState<ImageView>({ ...centeredImageView })
   return <IllustrationModal title={title} onClose={onClose} fullScreen>

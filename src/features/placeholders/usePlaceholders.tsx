@@ -24,14 +24,13 @@ type Props = {
   flush: () => Promise<boolean>
   queue: KeyedAsyncQueue
   onSaved: (active: StructuralEntity, updated: StructuralEntity[]) => void
-  applyBatch: (snapshot: EditorSelectionSnapshot, batch: PlaceholderBatch) => boolean
 }
 
 type Target = { capture: QuickToolCapture; item?: PlaceholderOccurrence }
 const stale = 'The scene changed. Open the placeholder again.'
 
 export function usePlaceholders({
-  book, scene, promptValues, entities, entries, editor, disabled, report, session, flush, queue, onSaved, applyBatch,
+  book, scene, promptValues, entities, entries, editor, disabled, report, session, flush, queue, onSaved,
 }: Props) {
   const [target, setTarget] = useState<Target | null>(null)
   const [saving, setSaving] = useState(false)
@@ -104,7 +103,7 @@ export function usePlaceholders({
         const live = editor.current?.captureSelection()
         return live?.editorId === snapshot.editorId && live.revision === snapshot.revision
       }
-      await saveBatch(batch, 'apply', current, () => applyBatch(snapshot, batch))
+      await saveBatch(batch, 'apply', current, () => Boolean(editor.current?.applyPlaceholderBatch(snapshot, batch)))
       restoreFocus.current = editor.current
       return
     }

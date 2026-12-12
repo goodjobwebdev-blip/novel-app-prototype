@@ -2,8 +2,12 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
+import { createElement as h } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 
 const mainUrl = new URL('../src/app/main.tsx', import.meta.url)
 const main = readFileSync(mainUrl, 'utf8')
@@ -48,6 +52,65 @@ test('scene drawer uses the same compact buttons as the rest of the app in both 
   document.querySelector('.scene-arc').classList.add('is-collapsed')
   document.querySelector('.scene-arc-presets').remove()
   assert.deepEqual(size('.scene-arc-toggle'), reference)
+})
+
+test('Chat and Story share the compact drawer layout and controls at phone width', async t => {
+  const directory = mkdtempSync(new URL('../node_modules/.drawer-comparison-', import.meta.url))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const outfile = directory + '/drawers.mjs'
+  buildSync({
+    stdin: {
+      resolveDir: new URL('../src/', import.meta.url).pathname,
+      contents: `
+        export { default as Story, ChatDrawer as Chat } from './features/writing/ArcDrawer'
+        export { default as Field } from './shared/ui/ExpandableTextInput'
+        export { IconButton } from './shared/ui/Button'
+        export { default as Actions } from './shared/ui/GenerationActions'
+      `,
+    },
+    jsx: 'automatic', bundle: true, packages: 'external', format: 'esm', outfile, loader: { '.css': 'empty' },
+  })
+  const { Story, Chat, Field, Actions, IconButton } = await import(pathToFileURL(outfile))
+  const document = styledDocument(t)
+  const win = document.defaultView
+  Object.defineProperty(win, 'innerWidth', { configurable: true, value: 360 })
+  const value = 'A long line of instructions that should fit on a single row when collapsed.'
+  function render(Drawer, collapsed) {
+    const label = Drawer === Story ? 'Generate' : 'Send'
+    return renderToStaticMarkup(h('main', { className: 'workspace-screen', style: { width: win.innerWidth } },
+      h(Drawer, {
+        collapsed, value, focused: false, busy: false, inputRef: { current: null },
+        input: h(Field, { value, onChange() {} }),
+      }, h('div', { className: 'generate-control-shell collapsed-generate-control' },
+        h(IconButton, { className: 'collapsed-dictation-button', 'aria-label': 'Dictate' }),
+        h(Actions, { label, actions: [], onGenerate() {} })))))
+  }
+  const properties = ['display', 'gridTemplateColumns', 'alignItems', 'gap', 'padding', 'width', 'height',
+    'minHeight', 'maxHeight', 'borderRadius', 'borderWidth', 'borderColor', 'backgroundColor', 'opacity', 'boxShadow']
+  const iconSize = win.getComputedStyle(document.documentElement).getPropertyValue('--icon-button-size').trim()
+  assert.equal(iconSize, '30px')
+  for (const collapsed of [false, true]) {
+    document.body.innerHTML = render(Story, collapsed) + render(Chat, collapsed)
+    const story = document.querySelector('.scene-arc:not(.chat-message-composer)')
+    const chat = document.querySelector('.chat-message-composer.scene-arc')
+    assert.ok(story && chat)
+    for (const selector of ['.scene-arc-grid', '.scene-arc-tools', '.scene-arc-toggle',
+      '.generate-control-shell', '.collapsed-dictation-button', '.generation-actions', '.generation-more',
+      '.generation-primary', ...(collapsed ? ['.scene-arc-preview'] : ['textarea', '.scene-arc-settings'])]) {
+      const expected = win.getComputedStyle(story.querySelector(selector === '.scene-arc-settings' ? '.scene-arc-presets' : selector))
+      const actual = win.getComputedStyle(chat.querySelector(selector))
+      assert.deepEqual(properties.map(name => actual[name]), properties.map(name => expected[name]), selector)
+      if (selector === '.generation-primary') assert.deepEqual([actual.width, actual.height], ['40px', '40px'])
+      if (chat.querySelector(selector).classList.contains('arc-icon-button')) {
+        for (const size of [actual.width, actual.height]) assert.equal(size.replace('var(--icon-button-size)', iconSize), '30px', selector)
+      }
+    }
+    assert.equal(chat.querySelector('.arc-prompt-field').hidden, collapsed)
+    if (collapsed) assert.equal(win.getComputedStyle(chat.querySelector('.scene-arc-preview')).textOverflow, 'ellipsis')
+    chat.querySelector('.generation-primary').outerHTML = '<button class="arc-button arc-icon-button generation-stop-circle"></button>'
+    const stop = win.getComputedStyle(chat.querySelector('.generation-stop-circle'))
+    assert.deepEqual([stop.width, stop.height, stop.minWidth], ['40px', '40px', '40px'])
+  }
 })
 
 test('scene Generate and Stop stay 40px square without shrinking the Codex controls', t => {

@@ -134,3 +134,28 @@ test('author-chat cutoff intercepts Codex reads, searches, summaries and baselin
   const edit = await executeCodexCutoffRead(f.book.id, call('propose_document_edit', { entity_id: f.entry.id }), entries)
   assert.equal(JSON.parse(edit).ok, false)
 })
+
+test('reference views share a cutoff and never substitute a different body or unversioned summary', async () => {
+  const { readReference } = await import('../src/features/editor/reference-preview.ts')
+  const f = await fixture()
+  const summary = await p.getOrCreateSummary(f.entry)
+  await p.saveSummaryContent(summary.id, 'FUTURE_SECRET', Number.MAX_SAFE_INTEGER)
+  const at = i => readReference(f.book, f.scenes[i].id, f.entry.id)
+  assert.doesNotMatch((await at(0)).summary, /FUTURE_SECRET|Private secret/)
+  const preview = await at(2)
+  assert.equal(preview.content, 'Traveler has arrived.')
+  assert.equal(preview.summary, preview.content)
+  const state = await service.resolveEntryAt(f.entry.id, { bookId: f.book.id, sceneId: f.scenes[2].id })
+  await (await p.database()).table('entities').update(f.entry.id, { timelineSummaries: [
+    { ...state, sourceText: state.content, content: '**Traveling**' },
+  ] })
+  assert.equal((await at(2)).summary, '**Traveling**')
+  await service.saveCodexCheckpoints(f.book.id, f.entry.id, f.entry.checkpoints, f.entry.checkpoints.map(point => ({ ...point, content: '' })))
+  assert.equal((await at(2)).content, '')
+  assert.doesNotMatch((await at(2)).summary, /Baseline|Traveling|FUTURE_SECRET/)
+  const note = await p.createNote(f.book.id, 'Facts')
+  await p.saveDocumentContent(note.id, '# Heading\n\n**Details**')
+  assert.equal((await readReference(f.book, f.scenes[0].id, note.id)).content, '# Heading\n\n**Details**')
+  const other = await p.createBook(initialAiSettings, 'Another book')
+  await assert.rejects(readReference(other.book, null, note.id), /no longer available/)
+})

@@ -51,6 +51,20 @@ async function click(control) {
   await act(async () => control.click())
 }
 
+async function openWorkspaceChat(t, book, conversation) {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  t.after(async () => { try { await act(async () => root.unmount()) } finally { host.remove() } })
+  await act(async () => root.render(React.createElement(Workspace)))
+  const button = (label, selector = 'button') => [...host.querySelectorAll(selector)].find(row => row.textContent === label)
+  await click(await waitFor(() => [...host.querySelectorAll('.library-book')].find(row => row.textContent.includes(book.title)), 'Library loads the book'))
+  await click(await waitFor(() => host.querySelector('[aria-label="Open book workspace"]'), 'Book opens'))
+  await click(button('chat', '.book-panel nav button'))
+  await click(await waitFor(() => [...host.querySelectorAll('.chat-sidebar-list .arc-resource-row__open')].find(row => row.textContent.includes(conversation.title)), 'Chat list loads'))
+  return { host, button }
+}
+
 test('saved Chat citations keep ambiguous sources in Chat and open a relocated quote in the real scene editor', async t => {
   await p.ensurePrototypeSeed('demo')
   const { book, chapter } = await p.createBook(initialAiSettings, 'Citation navigation')
@@ -67,16 +81,7 @@ test('saved Chat citations keep ambiguous sources in Chat and open a relocated q
       result: JSON.stringify({ ok: true, results: [result('Echo.', 1), result('Find the light.', 2)] }) }],
   })
 
-  const host = document.createElement('div')
-  document.body.append(host)
-  const root = createRoot(host)
-  t.after(async () => { try { await act(async () => root.unmount()) } finally { host.remove() } })
-  await act(async () => root.render(React.createElement(Workspace)))
-  const button = (label, selector = 'button') => [...host.querySelectorAll(selector)].find(row => row.textContent === label)
-  await click(await waitFor(() => [...host.querySelectorAll('.library-book')].find(row => row.textContent.includes(book.title)), 'Library loads the citation book'))
-  await click(await waitFor(() => host.querySelector('[aria-label="Open book workspace"]'), 'Book opens'))
-  await click(button('chat', '.book-panel nav button'))
-  await click(await waitFor(() => [...host.querySelectorAll('.chat-sidebar-list .arc-resource-row__open')].find(row => row.textContent.includes('Source lookup')), 'Chat list loads'))
+  const { host, button } = await openWorkspaceChat(t, book, conversation)
   await click(await waitFor(() => button('Check echo'), 'Saved ambiguous passage renders as a citation'))
   await waitFor(() => /more than once|ambiguous/.test(document.querySelector('.arc-toast')?.textContent ?? ''), 'Ambiguous passage explains why it cannot open')
   assert.ok(host.querySelector('.chat-active'), 'Ambiguous source stays in Chat')
@@ -107,4 +112,52 @@ test('saved Chat citations keep ambiguous sources in Chat and open a relocated q
   assert.equal(view.state.selection.main.from, expectedText.lastIndexOf('Find the light.'))
   assert.equal(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to), 'Find the light.')
   assert.equal((await p.getEntity(target.id)).content, prose)
+})
+
+test('the toast opens an editable Note whose source link returns to the exact reply and survives source deletion', async t => {
+  await p.ensurePrototypeSeed('demo')
+  const { book } = await p.createBook(initialAiSettings, 'Travel journal')
+  const conversation = await chat.createChat(book.id, 'Travel questions')
+  const original = '## The bridge\n\nDawn at the river.'
+  await chat.createChatMessage(conversation, 'user', 'What happens first?')
+  const reply = await chat.createChatMessage(conversation, 'assistant', original)
+  await chat.createChatMessage(conversation, 'user', 'What comes next?')
+  await chat.createChatMessage(conversation, 'assistant', 'A ferry arrives.')
+  const { host, button } = await openWorkspaceChat(t, book, conversation)
+  const save = await waitFor(() => host.querySelector('button[aria-label="Save to Notes"]'), 'First reply has a Notebook button')
+  const composer = () => host.querySelector('textarea[aria-label="Chat message"]')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(composer(), 'Unsent question')
+    composer().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click(save)
+  const open = await waitFor(() => document.querySelector('.arc-toast__action'), 'Saved to Notes offers Open')
+  assert.equal(open.textContent, 'Open')
+  assert.equal(composer().value, 'Unsent question')
+  await click(open)
+  const source = () => host.querySelector('.note-source-link')
+  await waitFor(source, 'The Note has an original conversation link')
+  assert.equal(source().textContent.trim(), 'Open original conversation')
+  const noteView = () => EditorView.findFromDOM(host.querySelector('.story-editor .cm-editor'))
+  const view = noteView()
+  assert.equal(view.state.doc.toString(), original)
+  const addition = ' A revised note.'
+  await act(async () => view.dispatch({ changes: { from: original.length, insert: addition } }))
+  const scrolls = []
+  t.mock.method(dom.window.HTMLElement.prototype, 'scrollIntoView', function () { scrolls.push(this.dataset.messageId ?? 'other') })
+  await click(source())
+  await waitFor(() => scrolls.includes(reply.id), 'The link returns to the saved response')
+  await act(async () => new Promise(resolve => requestAnimationFrame(resolve)))
+  assert.equal(scrolls.at(-1), reply.id, 'Follow output cannot jump to the later response')
+  assert.ok(!host.querySelector('input[aria-label="Find in chat"]'))
+  assert.equal(composer().value, 'Unsent question')
+  assert.equal((await p.getEntity(reply.id)).content, original)
+  await click(host.querySelector('[aria-label="Open book workspace"]'))
+  await click(button('notes', '.book-panel nav button'))
+  await click(await waitFor(() => host.querySelector('.notes-panel .arc-resource-row__open'), 'The saved Note appears in the book'))
+  await waitFor(source, 'The reopened Note still links to the response')
+  await act(async () => chat.deleteChat(conversation.id))
+  await waitFor(() => !source(), 'Deleting the source chat removes the obsolete link')
+  assert.equal(noteView().state.doc.toString(), original + addition)
+  assert.ok(noteView().contentDOM.isContentEditable || noteView().contentDOM.getAttribute('contenteditable') === 'true')
 })

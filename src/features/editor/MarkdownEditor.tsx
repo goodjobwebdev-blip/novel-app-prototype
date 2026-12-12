@@ -11,10 +11,15 @@ import { defaultKeymap, history, historyKeymap, invertedEffects, isolateHistory,
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { markdownTablePreview } from './MarkdownTablePreview'
 import { dialogueHighlight } from './DialogueHighlight'
+import { validReplacement, type PlaceholderOccurrence } from '../placeholders/placeholders'
+import { placeholderPreview } from '../placeholders/placeholder-preview'
+import {
+  applyPlaceholderBatch, placeholderDispatch, placeholderHistory, type PlaceholderBatch, type ReplayPlaceholderBatch,
+} from '../placeholders/placeholder-history'
 import { autocompleteDecorationField, autocompletePositionBlocked, sameAutocompleteSnapshot, setAutocompleteDecoration } from './autocomplete-decoration'
 import { markdownTableRanges } from './markdown-tables'
 import { syntaxTree } from '@codemirror/language'
-import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type Text } from '@codemirror/state'
+import { Annotation, Compartment, EditorState, Facet, Prec, StateEffect, StateField, Transaction, type Text } from '@codemirror/state'
 import { findTriggerRanges, type CodexMentionTerm } from '../codex/codex-trigger-service'
 import { normalizeTranscriptForInsertion } from '../speech/stt-service'
 import {
@@ -59,6 +64,9 @@ type MarkdownEditorProps = {
   readOnly?: boolean
   mentionTerms?: CodexMentionTerm[]
   onMentionClick?: (mention: CodexMentionClick) => void
+  onPlaceholder?: (item: PlaceholderOccurrence) => void
+  onPlaceholderReplay?: ReplayPlaceholderBatch
+  onPlaceholderError?: (message: string) => void
   onArticleLink?: (articleId: string) => void
   onHistoryChange?: (state: { canUndo: boolean; canRedo: boolean }) => void
 }
@@ -74,6 +82,7 @@ export type MarkdownEditorHandle = {
   revealPassage: (from: number, to: number, quote: string) => boolean
   captureSelection: (from?: number, to?: number) => EditorSelectionSnapshot | null
   replaceRange: (snapshot: EditorSelectionSnapshot, insert: string, allowProtected?: boolean, origin?: 'writer' | 'ai') => boolean
+  applyPlaceholderBatch: (snapshot: EditorSelectionSnapshot, batch: PlaceholderBatch) => boolean
   captureGenerationContext: () => GenerationContext | null
   beginGeneration: (mode?: 'generate' | 'regenerate', placement?: 'append' | 'replace') => GenerationContext | null
   appendGenerationChunk: (text: string) => boolean
@@ -170,6 +179,8 @@ class GenerationCaretWidget extends WidgetType {
 
 type MentionFieldValue = { terms: CodexMentionTerm[]; decorations: DecorationSet }
 const setMentionTerms = StateEffect.define<CodexMentionTerm[]>()
+// Reuse the scene's parsed ranges when checking for overlapping Codex triggers.
+const placeholderRanges = Facet.define<DecorationSet>()
 
 function intersects(from: number, to: number, blocked: Array<{ from: number; to: number }>) {
   return blocked.some((range) => range.from < to && range.to > from)
@@ -177,6 +188,7 @@ function intersects(from: number, to: number, blocked: Array<{ from: number; to:
 
 function mentionBlockedRanges(state: EditorState) {
   const blocked: Array<{ from: number; to: number }> = protectedRanges(state.doc.toString())
+  state.facet(placeholderRanges)[0]?.between(0, state.doc.length, (from, to) => { blocked.push({ from, to }) })
   syntaxTree(state).iterate({
     enter(node) {
       if (/Code|URL|LinkMark/i.test(node.name)) blocked.push({ from: node.from, to: node.to })
@@ -517,7 +529,8 @@ function runHistoryCommand(view: EditorView | null, command: (target: EditorView
 }
 
 const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(function MarkdownEditor(
-  { value, onChange, historyKey, resumeSceneId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onTypingActivity, typewriterPosition, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept },
+  { value, onChange, historyKey, resumeSceneId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onTypingActivity, typewriterPosition, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept,
+    onPlaceholder, onPlaceholderReplay, onPlaceholderError },
   ref,
 ) {
   const hostRef = useRef<HTMLDivElement | null>(null)
@@ -549,6 +562,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
   const onHistoryChangeRef = useRef(onHistoryChange)
   const mentionTermsRef = useRef(mentionTerms)
   const onMentionClickRef = useRef(onMentionClick)
+  const placeholders = useRef({ bookId, resumeSceneId, onPlaceholder, onPlaceholderReplay, onPlaceholderError })
+  placeholders.current = { bookId, resumeSceneId, onPlaceholder, onPlaceholderReplay, onPlaceholderError }
   const onArticleLinkRef = useRef(onArticleLink)
   onArticleLinkRef.current = onArticleLink
   const activeGenerationRef = useRef<ActiveGeneration | null>(null)
@@ -633,6 +648,14 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       && snapshot.to === snapshot.from && snapshot.text === '')
   }
 
+  function replacementView(snapshot: EditorSelectionSnapshot) {
+    const view = viewRef.current
+    if (!view || view.state.readOnly || activeGenerationRef.current || activeDictationRef.current
+      || editorIdRef.current !== snapshot.editorId || documentRevisionRef.current !== snapshot.revision
+      || view.state.doc.toString() !== snapshot.document) return null
+    return view
+  }
+
   function reportSelection(view: EditorView) {
     view.requestMeasure({ key: onSelectionChangeRef, read: () => {
       const range = view.state.selection.main
@@ -706,12 +729,20 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       return { editorId: editorIdRef.current, revision: documentRevisionRef.current, document: view.state.doc.toString(), from: start, to: end, text: view.state.sliceDoc(start, end) }
     },
     replaceRange: (snapshot, insert, allowProtected = false, origin = 'writer') => {
-      const view = viewRef.current
-      if (!view || view.state.readOnly || activeGenerationRef.current || activeDictationRef.current || editorIdRef.current !== snapshot.editorId || documentRevisionRef.current !== snapshot.revision || view.state.doc.toString() !== snapshot.document) return false
+      const view = replacementView(snapshot)
+      if (!view) return false
       if (!allowProtected && (rangeTouchesProtected(snapshot.document, snapshot.from, snapshot.to) || protectedRanges(insert).length)) return false
       view.dispatch({ changes: { from: snapshot.from, to: snapshot.to, insert }, selection: { anchor: snapshot.from + insert.length }, annotations: [Transaction.userEvent.of(origin === 'ai' ? 'input.replace.ai' : 'input.replace'), isolateHistory.of('full')] })
       view.focus()
       return true
+    },
+    applyPlaceholderBatch: (snapshot, batch) => {
+      const view = replacementView(snapshot)
+      const owner = placeholders.current
+      if (!view || !owner.resumeSceneId || !owner.onPlaceholderReplay || owner.resumeSceneId !== batch.sceneId
+        || owner.bookId !== batch.plan.bookId || rangeTouchesProtected(snapshot.document, snapshot.from, snapshot.to)
+        || !validReplacement(batch.plan.replacement)) return false
+      return applyPlaceholderBatch(view, batch)
     },
     captureGenerationContext: () => {
       const view = viewRef.current
@@ -851,6 +882,9 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     pendingLocalDocumentsRef.current = []
 
     const position = resumeSceneId ? scenePosition(bookId, resumeSceneId) : undefined
+    const markers = resumeSceneId ? placeholderPreview(item => {
+      if (!activeGenerationRef.current && !activeDictationRef.current) placeholders.current.onPlaceholder?.(item)
+    }) : undefined
     const initialState = createEditorStateWithHistory({
       doc: value,
       extensions: [
@@ -862,7 +896,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
         EditorState.readOnly.of(readOnly),
         editableCompartmentRef.current.of(EditorView.editable.of(!readOnly)),
         history(),
-        resumeSceneId ? rememberGeneratedEdit : [],
+        markers ? [rememberGeneratedEdit, placeholderHistory, markers, placeholderRanges.from(markers)] : [],
         // Keymaps install their own DOM handler and consume Enter before lower
         // precedence handlers. A focused preview link must navigate, not edit.
         Prec.highest(EditorView.domEventHandlers({
@@ -884,7 +918,13 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
         EditorView.domEventHandlers({
           // Navigate before CodeMirror moves the cursor onto the linked line and
           // removes its preview decoration. Physical clicks are handled here.
-          mousedown: event => event.button === 0 && openPreviewLink(event),
+          pointerdown: (event, view) => {
+            // Let the browser pan on a drag, but don't relocate the writing caret on a tap.
+            return event.button === 0 && view.state.selection.main.empty && !!onMentionClickRef.current &&
+              event.target instanceof Element && !!event.target.closest('.cm-codex-mention')
+          },
+          mousedown: (event, view) => event.button === 0 && (openPreviewLink(event) ||
+            (view.state.selection.main.empty && !!onMentionClickRef.current && event.target instanceof Element && !!event.target.closest('.cm-codex-mention'))),
           compositionstart: () => {
             cancelCompositionInput()
             composingRef.current = true
@@ -923,7 +963,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
             if (!element || !term || !onMentionClickRef.current) return false
             const bounds = element.getBoundingClientRect()
             onMentionClickRef.current({ term, rect: { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom, width: bounds.width, height: bounds.height } })
-            return false
+            return true
           },
         }),
         EditorView.lineWrapping,
@@ -984,7 +1024,17 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     editorIdRef.current = crypto.randomUUID()
     const selection = position?.selectionForLength(initialState.doc.length)
     const state = selection ? initialState.update({ selection, annotations: Transaction.addToHistory.of(false) }).state : initialState
-    const view = new EditorView({ state, parent: hostRef.current })
+    const dispatchTransactions = resumeSceneId ? placeholderDispatch(
+      async (batch, direction, current, applyActive) => {
+        const replay = placeholders.current.onPlaceholderReplay
+        if (!replay || batch.sceneId !== resumeSceneId || batch.plan.bookId !== bookId) {
+          throw new Error('Open the original scene to restore this book-wide replacement.')
+        }
+        await replay(batch, direction, () => current() && !activeGenerationRef.current && !activeDictationRef.current, applyActive)
+      },
+      message => placeholders.current.onPlaceholderError?.(message),
+    ) : undefined
+    const view = new EditorView({ state, parent: hostRef.current, dispatchTransactions })
     viewRef.current = view
     const removeBlankSpaceFocus = installBlankSpaceFocus(view, hostRef.current)
     // CodeMirror skips keymaps during IME. Escape must still cancel pending

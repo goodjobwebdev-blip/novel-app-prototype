@@ -30,8 +30,14 @@ export function applyPlaceholderBatch(view: EditorView, batch: PlaceholderBatch)
     .filter(item => item.description === plan.description)
     .map(({ from, to }) => ({ from, to, insert: plan.replacement })))
   if (changes.empty || changes.apply(state.doc).toString() !== normalized(scene.after)) return false
+  // The active editor emits LF on change, including for imported CRLF scenes.
+  // Sibling scenes keep their exact stored line endings throughout replay.
+  const replay = scene.before.includes('\r') ? {
+    ...batch, plan: { ...plan, changes: plan.changes.map(change => change === scene
+      ? { ...scene, before: source, after: normalized(scene.after) } : change) },
+  } : batch
   view.dispatch({
-    changes, effects: batchEffect.of(batch),
+    changes, effects: batchEffect.of(replay),
     annotations: [Transaction.userEvent.of(origin === 'ai' ? 'input.replace.ai' : 'input.replace'), isolateHistory.of('full')],
   })
   return true

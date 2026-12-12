@@ -1,3 +1,4 @@
+import GenerationActivityStrip, { formatGenerationTime, generationPhaseLabel } from '../shared/ui/GenerationActivityStrip'
 import { entityAvailableInWorkspace, worldPromptValues, type WorkspaceOwner } from './workspace-owner'
 import AuthorGoalsTasks from '../features/author-planning/AuthorGoalsTasks'
 import BookPlan from '../features/book-plan/BookPlan'
@@ -6,7 +7,9 @@ import CodexEntryTitle from '../features/codex/CodexEntryTitle'
 import CodexTriggerSuggestions from '../features/codex/CodexTriggerSuggestions'
 import { CharacterChatSetup, RoleplayParticipant } from '../features/chat/CharacterChatControls'
 import CodexDashboard from '../features/codex/CodexDashboard'
-import { resolveEntryAt } from '../features/codex/codex-timeline-service'
+import { ReferencePanel, type ReferencePreview } from '../features/editor/ReferencePanel'
+import { readReference } from '../features/editor/reference-preview'
+import '../features/editor/reference-layout.css'
 import CodexTimeline from '../features/codex/CodexTimeline'
 import { ImagePlus } from 'lucide-react'
 import CodexTemplates from '../features/codex/CodexTemplates'
@@ -18,6 +21,10 @@ import NoteRoleControls from '../features/editor/NoteRoleControls'
 import { useMediaWorkspaceDraft } from '../features/images/useMediaWorkspaceDraft'
 import SynonymsDialog from '../features/writing/SynonymsDialog'
 import SelectionTools from '../features/editor/SelectionTools'
+import PlaceholderOutline from '../features/placeholders/PlaceholderOutline'
+import { placeholderPassage } from '../features/placeholders/placeholder-book'
+import type { PlaceholderOccurrence } from '../features/placeholders/placeholders'
+import { usePlaceholders } from '../features/placeholders/usePlaceholders'
 import QuickRewriteDialog from '../features/writing/QuickRewriteDialog'
 import type { QuickTool, QuickToolCapture } from '../features/writing/quick-tools'
 import type { EditorSelectionInfo } from '../features/editor/MarkdownEditor'
@@ -30,6 +37,7 @@ import { loadLastBookLocation, rememberLastBookLocation, type LastBookLocation }
 import ContinueWriting from './ContinueWriting'
 import { orderedBookChapters } from '../data/outline-order'
 import { getChat } from '../features/chat/chat-service'
+import { NoteSourceLink, type ReplySource } from '../features/chat/ReplyNotes'
 import { loadBookImageSettings } from '../features/images/book-image-settings'
 import { createImageWorkspaceState } from '../features/images/ImageWorkspace'
 import { sceneBeats, prepareAutomaticBeat, beatPassage, bindBeatPassage, passageMarkers, passageMarker } from '../features/writing/scene-beats'
@@ -37,7 +45,6 @@ import { generateSceneBeat } from '../features/writing/scene-beat-generation'
 import ProseRewriteDialog from '../features/writing/ProseRewriteDialog'
 import type { EditorSelectionSnapshot } from '../features/editor/MarkdownEditor'
 import type { LocatedBlock } from '../features/editor/document-projection.ts'
-import { proseText } from '../features/editor/document-projection.ts'
 import EditorBlocks, { type BlockEditRequest } from '../features/editor/EditorBlocks'
 import SceneWritingSettings from '../features/writing/SceneWritingSettings'
 import MoveSceneDialog from '../features/writing/MoveSceneDialog'
@@ -53,9 +60,7 @@ import Button, { IconButton } from '../shared/ui/Button'
 import Toast, { type ToastVariant } from '../shared/ui/Toast'
 import { useImageQuery } from '../features/images/image-hooks'
 import { listImageJobs } from '../features/images/image-store'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
@@ -63,6 +68,7 @@ import {
   ArchiveRestore,
   Bot,
   BookOpenText,
+  Brackets,
   Check,
   ChevronDown,
   ChevronRight,
@@ -101,7 +107,7 @@ import {
 } from 'lucide-react'
 import AiSettingsScreen, { type SettingsPanelHandle } from './App'
 import '../features/settings/settings-sidebar.css'
-import CodexIllustration, { CodexThumbnail } from '../features/codex/CodexIllustration'
+import CodexIllustration from '../features/codex/CodexIllustration'
 import BookStorage, { BookBackupImport } from '../data/BookStorage'
 import CloudBookImport from '../features/sync/CloudBookImport'
 import { resolvePendingWorldBookReferences } from '../data/world-archive'
@@ -199,12 +205,13 @@ import {
   type StructuralEntityType,
   type SummaryEntity,
 } from '../data/persistence'
-import { buildSummarySource, getSummaryStateMap, summaryStateForSource, summaryStatesForEntities, type SummaryState } from '../features/writing/summary-service'
+import { buildSummarySource, getSummaryStateMap, summaryStatesForEntities, type SummaryState } from '../features/writing/summary-service'
 import { buildCodexMentionIndex, type CodexMentionEntry, type CodexMentionTerm } from '../features/codex/codex-trigger-service'
 import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleEntity, type AutotitleRequest, type AutotitleTargetType } from '../features/writing/autotitle-service'
 import { dismissTtsState, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
 import { cancelSttSession, dismissSttState, getSttState, normalizeTranscriptForInsertion, startSttSession, stopSttSession, subscribeSttState, type SttState } from '../features/speech/stt-service'
-import { ChatSidebar, ChatView } from '../features/chat/ChatFeature'
+import { ChatSidebar, ChatView, type ChatSidebarSearch } from '../features/chat/ChatFeature'
+import type { ChatSearchTarget } from '../features/chat/ChatSearchResults'
 import { ChatResponseToast, ChatWorkspaceButton } from '../features/chat/ChatActivity'
 import type { PassageCitation } from '../features/chat/chat-passages'
 import { locateCitedPassage, type EditorPassage } from '../features/chat/passage-location'
@@ -225,8 +232,7 @@ type SaveState = 'loading' | 'saving' | 'saved' | 'error'
 type GenerationPhase = 'sending' | 'thinking' | 'writing' | 'stopping'
 type ToastMessage = { id: number; message: string; variant: ToastVariant; title: string; chatId?: string }
 type AutotitleUiState = { targetId: string; targetType: AutotitleTargetType; targetTitle: string; status: 'loading' | 'ready' | 'error'; suggestion?: string; error?: string; request?: AutotitleRequest }
-type LoreMentionPreview = { entryId: string; title: string; category: string; content: string; source: 'summary' | 'excerpt' }
-type LoreMentionPopupState = { id: number; term: CodexMentionTerm; anchor: CodexMentionClick['rect']; selectedId?: string; loading?: boolean; preview?: LoreMentionPreview; error?: string }
+type LoreMentionPopupState = { id: number; term: CodexMentionTerm; anchor: CodexMentionClick['rect'] }
 type ActiveSummaryGenerationOwner = SummaryGenerationOwner & { controller: AbortController }
 type GenerationRequestSnapshot = {
   provider: AiSettings['provider']
@@ -301,6 +307,8 @@ export default function Workspace() {
   const [rightTab, setRightTab] = useState<RightTab>('outline')
   const [chatPanel, setChatPanel] = useState<ChatPanel>('list')
   const [activeChatId, setActiveChatId] = useState('')
+  const [chatSearch, setChatSearch] = useState<ChatSidebarSearch>()
+  const [chatTarget, setChatTarget] = useState<ChatSearchTarget | ReplySource>()
   const activeChatIdRef = useRef(activeChatId)
   activeChatIdRef.current = activeChatId
   const [storyMarkdown, setStoryMarkdown] = useState(initialStoryMarkdown)
@@ -347,6 +355,11 @@ export default function Workspace() {
   const startingDictation = useRef(false)
   const [editorHistory, setEditorHistory] = useState({ canUndo: false, canRedo: false })
   const [autotitle, setAutotitle] = useState<AutotitleUiState | null>(null)
+  const [reference, setReference] = useState<ReferencePreview | null>(null)
+  const [pinned, setPinned] = useState(false)
+  const referenceRequest = useRef(0)
+  const manuscript = useRef<HTMLElement>(null)
+  const transferScroll = useRef<number | null>(null)
   const [loreMention, setLoreMention] = useState<LoreMentionPopupState | null>(null)
   const { books: bookList, setBooks: setBookList, series: seriesList, setSeries: setSeriesList, state: libraryState, error: libraryError, slow: librarySlow, retry: retryLibrary } = useBookLibrary(initialStoryMarkdown)
   const { data: imageJobs } = useImageQuery(listImageJobs, [], [])
@@ -435,11 +448,26 @@ export default function Workspace() {
   const followTyping = !dictating && !generationActive && (typewriter.mode === 'always' || focus.active)
   const saveWarning = saveState === 'error' || syncStatus.state === 'conflict' || syncStatus.state === 'error'
   const autocompleteWriting = resolveSceneWriting(currentBook ? toBookPromptValues(currentBook, seriesList) : {}, sceneWritingValues(activeDocument))
+  const editorBusy = generationActive || generationPreflight || Boolean(quickTool || beatRewrite || blockEditRequest || characterSetupEntry) || dictating
+  const placeholders = usePlaceholders({
+    book: currentBook?.type === 'book' ? currentBook : null,
+    scene: manuscriptId && activeDocument?.type === 'scene' ? activeDocument : null,
+    promptValues: book => toBookPromptValues(book, seriesList),
+    editor: editorRef, entities: outlineEntities, entries: codexEntries, disabled: editorBusy, report: showToast,
+    session: uiSettings.showSessionWordCount !== false ? writingSession : null,
+    flush: () => flushDocument('manual', true, true), queue: documentSaveQueueRef.current,
+    onSaved: (active, updated) => {
+      documentBaselineRef.current = active
+      setActiveDocument(active)
+      const byId = new Map(updated.map(item => [item.id, item]))
+      setOutlineEntities(items => items.map(item => byId.get(item.id) ?? item))
+    },
+  })
   const autocomplete = useSceneAutocomplete({
     bookId: currentBook?.id,
     sceneId: activeDocument?.type === 'scene' ? activeDocument.id : undefined,
     enabled: screen === 'editor' && !uiKitOpen && activeDocument?.type === 'scene',
-    busy: generationActive || generationPreflight || Boolean(quickTool || beatRewrite || blockEditRequest || characterSetupEntry) || dictating,
+    busy: editorBusy || placeholders.busy,
     writing: { pov: autocompleteWriting.pov.value, tense: autocompleteWriting.tense.value, style: autocompleteWriting.style.value, language: autocompleteWriting.language.value },
     editor: editorRef,
     onError: () => showToast('Autocomplete did not complete. Continue writing to try again.', 'error', 'Autocomplete'),
@@ -549,8 +577,22 @@ export default function Workspace() {
     setEditorHistory({ canUndo: false, canRedo: false })
     setCodexTriggerDraft(activeDocument?.type === 'codexEntry' ? (activeDocument.autoIncludeTriggers ?? []).join('\n') : '')
     setCodexTriggerError('')
-    setLoreMention(null)
   }, [activeDocument?.id])
+
+  useLayoutEffect(() => {
+    referenceRequest.current++
+    setLoreMention(null)
+    setReference(null)
+    setPinned(false)
+    transferScroll.current = null
+  }, [currentBook?.id, activeDocument?.id, screen])
+
+  useLayoutEffect(() => {
+    if (transferScroll.current === null || !manuscript.current) return
+    const target = pinned ? manuscript.current : document.scrollingElement ?? document.documentElement
+    target.scrollTop = transferScroll.current
+    transferScroll.current = null
+  }, [pinned])
 
   useEffect(() => {
     let live = true, revision = 0
@@ -971,7 +1013,8 @@ export default function Workspace() {
     } else destination()
   }
 
-  async function loadDocument(documentId: string, closePanel = true, citation?: PassageCitation) {
+  async function loadDocument(documentId: string, closePanel = true, citation?: PassageCitation,
+    placeholder?: { scene: StructuralEntity; item: PlaceholderOccurrence }) {
     const expectedBookId = currentBookIdRef.current
     if (!expectedBookId) {
       showToast('Open a book before opening a document.')
@@ -981,11 +1024,24 @@ export default function Workspace() {
       showToast('That passage belongs to a different workspace.', 'warning', 'Passage unavailable', activeChatId)
       return
     }
+    if (placeholder && (placeholder.scene.bookId !== expectedBookId || placeholder.scene.id !== documentId)) return
     const intent = documentLoadIntentRef.current.begin()
     const isCurrent = () => documentLoadIntentRef.current.isCurrent(intent) && bookScopeMatches(expectedBookId, currentBookIdRef.current)
       && (!citation || (screenRef.current === 'chat' && activeChatIdRef.current === activeChatId))
     if (!await saveSidebarContext() || !isCurrent()) return
     if (!citation && documentId === activeDocumentIdRef.current && entityAvailableInWorkspace(activeDocument ?? undefined, currentBookRef.current ?? undefined)) {
+      if (placeholder) {
+        const passage = placeholderPassage(storyRef.current, placeholder.item)
+        if (!passage || placeholder.scene.content !== storyRef.current) {
+          showToast('This placeholder moved. Choose it again in Outline.')
+          return
+        }
+        if (screenRef.current !== 'editor') pendingPassage.current = { ...passage, bookId: expectedBookId, sceneId: documentId }
+        else if (!editorRef.current?.revealPassage(passage.from, passage.to, passage.quote)) {
+          showToast('Could not select the placeholder in this scene.')
+          return
+        }
+      }
       setScreen('editor')
       if (closePanel) setRightOpen(false)
       return
@@ -1007,7 +1063,7 @@ export default function Workspace() {
 
     const document = await getEntity<ArcEntity>(documentId)
     if (!isCurrent()) return
-    if (citation && (document?.type !== 'scene' || document.bookId !== expectedBookId || document.hiddenInBook)) {
+    if ((citation || placeholder) && (document?.type !== 'scene' || document.bookId !== expectedBookId || document.hiddenInBook)) {
       showToast('The cited scene is no longer available in this book.', 'warning', 'Passage unavailable', activeChatId)
       return
     }
@@ -1021,7 +1077,11 @@ export default function Workspace() {
       return
     }
     const content = typeof editableDocument.content === 'string' ? editableDocument.content : ''
-    const passage = citation ? locateCitedPassage(content, citation) : undefined
+    const passage = citation ? locateCitedPassage(content, citation) : placeholder ? placeholderPassage(content, placeholder.item) : undefined
+    if (placeholder && (!passage || placeholder.scene.content !== content)) {
+      showToast('This placeholder moved. Refresh the Outline and choose it again.')
+      return
+    }
     if (passage === 'missing' || passage === 'ambiguous') {
       showToast(passage === 'ambiguous' ? 'The quotation now appears more than once in this scene.' : 'The quotation is no longer present in this scene.', 'warning', 'Passage changed', activeChatId)
       return
@@ -1030,7 +1090,7 @@ export default function Workspace() {
     if (editableDocument.type === 'scene') {
       await rememberLastOpenedScene(expectedBookId, editableDocument.id)
       if (!isCurrent()) return
-      if (citation) {
+      if (citation || placeholder) {
         // Another tab can replace or delete the scene during the navigation preference write.
         const latest = await getEntity<StructuralEntity>(documentId)
         if (!isCurrent()) return
@@ -1049,6 +1109,10 @@ export default function Workspace() {
     }
     if (!canLeaveEditor()) return
     if (editableDocument.type === 'codexEntry') setCurrentArticleId(editableDocument.id)
+    // Opening from the toast can supersede the background refresh of the Notes list.
+    if (editableDocument.type === 'note' && editableDocument.sourceChat) {
+      setNotes(items => items.some(item => item.id === editableDocument.id) ? items : [editableDocument, ...items])
+    }
     activeDocumentIdRef.current = editableDocument.id
     documentBaselineRef.current = editableDocument
     articleIssueRef.current = null; setArticleIssue(null)
@@ -1918,7 +1982,7 @@ export default function Workspace() {
     else open()
   }
 
-  async function openChat(chatId: string, contextSourceTitle?: string, settingsChecked = false) {
+  async function openChat(chatId: string, contextSourceTitle?: string, settingsChecked = false, target?: ChatSearchTarget | ReplySource) {
     const ownerId = currentBookIdRef.current
     const isCurrent = () => ownerId === currentBookIdRef.current && screenRef.current === screen
     const chat = await getChat(chatId)
@@ -1935,6 +1999,7 @@ export default function Workspace() {
       () => {
         if (!isCurrent()) return
         setActiveChatId(chatId)
+        setChatTarget(target)
         setChatPanel('list')
         setScreen('chat')
         setRightOpen(false)
@@ -2018,48 +2083,41 @@ export default function Workspace() {
     }
   }
 
-  function compactLoreExcerpt(markdown: string, title: string, limit = 700) {
-    const text = markdown.trim()
-    if (text.length <= limit) return text || '_No description provided._'
-    const cut = text.slice(0, limit)
-    const boundary = Math.max(cut.lastIndexOf('\n\n'), cut.lastIndexOf(' '))
-    return `${cut.slice(0, boundary > limit * .55 ? boundary : limit).trim()}…`
+  function pinReference(next: boolean) {
+    if (next === pinned) return
+    const source = pinned ? manuscript.current : document.scrollingElement ?? document.documentElement
+    transferScroll.current = source?.scrollTop ?? 0
+    setPinned(next)
   }
 
-  async function loadLoreMentionPreview(popupId: number, selected: CodexMentionEntry) {
-    const entry = codexEntries.find((candidate) => candidate.id === selected.id)
-    if (!entry || isCodexEntryArchived(entry) || !currentBook) {
-      setLoreMention((current) => current?.id === popupId ? { ...current, loading: false, error: 'This Codex entry is no longer available.' } : current)
-      return
-    }
-    setLoreMention((current) => current?.id === popupId ? { ...current, selectedId: entry.id, loading: true, preview: undefined, error: undefined } : current)
+  function closeReference() {
+    referenceRequest.current++
+    pinReference(false)
+    setReference(null)
+    setLoreMention(null)
+  }
+
+  async function previewReference({ id }: { id: string }) {
+    if (!currentBook || screen !== 'editor') return
+    setRightOpen(false)
+    setLoreMention(null)
+    const request = ++referenceRequest.current
     try {
-      const entities = await listEntitiesByBook(currentBook.id)
-      const summary = entities.find((entity): entity is SummaryEntity => entity.type === 'summary' && entity.sourceEntityId === entry.id)
-      const state = activeSceneId ? await resolveEntryAt(entry.id, { bookId: currentBook.id, sceneId: activeSceneId }) : undefined
-      const currentSummary = state ? state.summary ?? '' : summaryStateForSource(entry, entities) === 'current' && summary?.content.trim() ? summary.content.trim() : ''
-      const preview: LoreMentionPreview = {
-        entryId: entry.id,
-        title: entry.title,
-        category: entry.category,
-        content: compactLoreExcerpt(currentSummary || state?.content || proseText(entry.content), entry.title),
-        source: currentSummary ? 'summary' : 'excerpt',
-      }
-      setLoreMention((current) => current?.id === popupId ? { ...current, selectedId: entry.id, loading: false, preview } : current)
-    } catch {
-      setLoreMention((current) => current?.id === popupId ? { ...current, loading: false, error: 'Lore preview could not be loaded.' } : current)
+      const preview = await readReference(currentBook, activeSceneId, id)
+      if (request === referenceRequest.current) setReference(preview)
+    } catch (error) {
+      if (request === referenceRequest.current) showToast(error instanceof Error ? error.message : 'Reference could not be loaded.')
     }
   }
 
   function openLoreMention(mention: CodexMentionClick) {
-    const popup: LoreMentionPopupState = { id: Date.now(), term: mention.term, anchor: mention.rect }
-    setLoreMention(popup)
-    if (mention.term.entries.length === 1) void loadLoreMentionPreview(popup.id, mention.term.entries[0])
-  }
-
-  async function openLoreMentionEntry(entryId: string) {
-    setLoreMention(null)
-    await loadDocument(entryId)
+    if (mention.term.entries.length === 1) {
+      void previewReference(mention.term.entries[0])
+      return
+    }
+    const id = ++referenceRequest.current
+    if (!pinned) setReference(null)
+    setLoreMention({ id, term: mention.term, anchor: mention.rect })
   }
 
   async function speechSettings() {
@@ -2723,6 +2781,7 @@ export default function Workspace() {
     autocompleteReady={Boolean(autocomplete.suggestion)} onAcceptAutocomplete={autocomplete.accept} onCancelAutocomplete={autocomplete.cancel}
     drawerCollapsed={drawerCollapsed} onToggleDrawer={sceneArc ? undefined : () => setDrawerCollapsed(value => !value)}
     onInsertImage={activeDocument ? () => setImageInsertRequest(activeDocument.id) : undefined}
+    onInsertPlaceholder={manuscriptId && !editorBusy && !placeholders.busy ? () => placeholders.open() : undefined}
     isGenerating={generationActive} phase={generationPhase} elapsedSeconds={generationElapsedSeconds} sttState={sttState}
     canUndo={editorHistory.canUndo} canRedo={editorHistory.canRedo} onOpenDetails={() => setGenerationDetailsOpen(true)}
     onGenerate={generate} onStop={stopGeneration} onMicro={() => { void dictateEditor() }}
@@ -2879,14 +2938,19 @@ export default function Workspace() {
       </section>}
 
       {generationDetailsOpen && generationDetails && <GenerationDetailsDialog details={generationDetails} elapsedSeconds={generationElapsedSeconds} onClose={() => setGenerationDetailsOpen(false)} />}
-      {loreMention && <LoreMentionPopover state={loreMention} onClose={() => setLoreMention(null)} onSelect={(entry) => { void loadLoreMentionPreview(loreMention.id, entry) }} onOpen={(entryId) => { void openLoreMentionEntry(entryId) }} />}
+      {loreMention && <LoreMentionPopover state={loreMention} onClose={() => setLoreMention(null)} onSelect={previewReference} />}
       {autotitleOverlay}
-      {screen === 'editor' && currentBook && activeDocument && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && !generationActive && !quickTool && !beatRewrite && selectedProse?.documentId === activeDocument.id && <SelectionTools selection={selectedProse.selection} open={(tool) => setQuickTool({ tool, capture: { bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), document: { ...activeDocument }, snapshot: selectedProse.selection.snapshot } })} />}
+      {screen === 'editor' && currentBook && activeDocument && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && !generationActive && !quickTool && !beatRewrite && !placeholders.busy && selectedProse?.documentId === activeDocument.id && <SelectionTools
+        onConvertPlaceholder={manuscriptId && !editorBusy ? placeholders.convert : undefined} selection={selectedProse.selection} open={(tool) => setQuickTool({ tool, capture: { bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), document: { ...activeDocument }, snapshot: selectedProse.selection.snapshot } })} />}
+      {placeholders.sheet}
       {quickTool?.tool.kind === 'synonyms' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <SynonymsDialog key={`${quickTool.capture.document.id}-${quickTool.capture.snapshot.revision}`} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
       {quickTool?.tool.kind === 'rewrite' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <QuickRewriteDialog key={`${quickTool.tool.id}-${quickTool.capture.snapshot.revision}`} tool={quickTool.tool} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
       {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title="Regenerate scene beat" original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => Boolean(editorRef.current?.replaceRange(beatRewrite.snapshot, `\n\n${text.trim()}\n\n`, false, 'ai'))} close={() => setBeatRewrite(null)} />}
 
-      {screen === 'editor' ? <article data-typewriter={typewriterSpace} className={`story-editor ${isReferenceDocument ? 'story-editor--reference' : ''}`}>
+      {screen === 'editor' ? <div className={pinned ? 'writing-surfaces is-pinned' : 'writing-surfaces'}>
+        {reference && <ReferencePanel reference={reference} pinned={pinned} onPinnedChange={pinReference} onClose={closeReference}
+          onOpen={() => { closeReference(); void loadDocument(reference.entryId) }} />}
+        <article ref={manuscript} data-typewriter={typewriterSpace} className={`story-editor ${isReferenceDocument ? 'story-editor--reference' : ''}`}>
         {pageLabel && <small className="page-number">{pageLabel}</small>}<p className="document-path">{documentPath || 'No document selected'}</p>
         {activeDocument?.type === 'scene' && currentBook && <><CodexEntryTitle key={`title-${activeDocument.id}`} kind="scene" headingClassName="scene-title" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /><SceneWritingSettings key={activeDocument.id} scene={activeDocument} book={toBookPromptValues(currentBook, seriesList)} disabled={generationActive} onSave={async (patch, before) => {
           const id = activeDocument.id
@@ -2903,6 +2967,8 @@ export default function Workspace() {
         {activeDocument?.type === 'codexEntry' && !isWorldWorkspace && <RoleplayParticipant entry={activeDocument} bookId={currentBook?.id} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onStart={() => { void beforeWorldCodexChange().then(() => setCharacterSetupEntry(activeDocument.id)).catch(error => showToast(error.message)) }} />}
         {activeDocument?.type === 'codexEntry' && currentBook?.type === 'book' && <CodexTimeline key={`timeline-${activeDocument.id}`} bookId={currentBook.id} entry={activeDocument} currentSceneId={activeSceneId || undefined} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onViewChange={nonBaseline => setTimelineView({ entryId: activeDocument.id, nonBaseline })} />}
         {activeDocument?.type === 'codexEntry' && <p className="codex-owner-notice">{activeDocument.worldId ? 'World entry · Changes are saved directly to World and shared with all linked Books.' : 'Book-only entry · Changes affect only this Book.'}{activeDocument.codexStatus === 'draft' ? ' Draft · Not automatically included in AI context.' : ''}</p>}
+        {activeDocument?.type === 'note' && activeDocument.sourceChat && <NoteSourceLink key={activeDocument.id} note={activeDocument}
+          onOpen={source => { void openChat(source.chatId, undefined, false, source) }} />}
         {activeDocument?.type === 'note' && <NoteRoleControls key={`note-roles-${activeDocument.id}`} note={activeDocument} onChange={updated => { setActiveDocument(current => current?.id === updated.id ? { ...current, useAsChatSkill: updated.useAsChatSkill, useAsCodexTemplate: updated.useAsCodexTemplate, compatibleLoreTypeIds: updated.compatibleLoreTypeIds } : current); void reloadBookContent(updated.bookId) }} />}
         {activeDocument?.type === 'codexEntry' && <section className={`document-metadata codex-document-metadata ${activeCodexArchived ? 'archived' : ''}`} aria-label="Codex metadata"><LoreTypeSelect label="Category" ownerId={activeDocument.bookId} disabled={activeCodexArchived} value={activeDocument.typeId ?? activeDocument.category} onChange={id => { void changeCodexCategory(id) }} />{!activeCodexArchived && <Checkbox className="codex-summary-preference" label="Prefer summary for AI context" description={codexSummaryPolicyText(activeDocument, summaryStates[activeDocument.id] ?? 'missing')} disabled={generationActive} checked={activeDocument.preferSummaryForContext === true} onChange={(event) => { void changeCodexSummaryPreference(event.target.checked) }} />}{!activeCodexArchived && <div className="codex-trigger-editor"><label htmlFor="codex-trigger-input"><span>Auto include when text contains</span><ExpandableTextInput id="codex-trigger-input" disabled={generationActive} value={codexTriggerDraft} onChange={value => { setCodexTriggerDraft(value); setCodexTriggerError('') }} onBlur={() => { void saveCodexTriggers() }} aria-invalid={Boolean(triggerValidationMessage)} aria-describedby={triggerValidationMessage ? 'codex-trigger-validation' : 'codex-trigger-help'} aria-label="Automatic Codex triggers" dialogTitle="Edit automatic Codex triggers" placeholder="One name or phrase per line" /></label><CodexTriggerSuggestions title={activeDocument.title} value={codexTriggerDraft} disabled={generationActive} onAdd={trigger => { const next = [codexTriggerDraft.trimEnd(), trigger].filter(Boolean).join('\n'); setCodexTriggerDraft(next); setCodexTriggerError(''); void saveCodexTriggers(next) }} /><small id="codex-trigger-help">One name, alias, phrase, or #tag per line. Leave empty to disable text matching.</small>{triggerValidationMessage && <span id="codex-trigger-validation" className="codex-trigger-error" role="alert">{triggerValidationMessage}</span>}</div>}{activeCodexArchived && <p className="archived-document-note"><Archive aria-hidden="true" /><span><strong>Archived lore</strong><small>Readable here, but excluded from AI context, Chat discovery, and normal Codex search until restored.</small></span></p>}</section>}
         {activeDocument?.type === 'codexEntry' && !activeCodexArchived && <CodexTemplates key={`templates-${activeDocument.id}`} bookId={currentBook?.id ?? ''} targetId={activeDocument.id} typeId={activeDocument.typeId ?? activeDocument.category} body={storyMarkdown} editor={editorRef} disabled={generationActive} />}
@@ -2911,7 +2977,9 @@ export default function Workspace() {
         {activeDocument?.type === 'summary' && summaryContextIndicator && <div className="summary-context-indicator">{summaryContextIndicator}</div>}
         {activeDocument?.type === 'codexEntry' && !(timelineView?.entryId === activeDocument.id && timelineView.nonBaseline) && <header className="codex-content-heading"><h2>Article content</h2></header>}
         {activeDocument && currentBook && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && <EditorBlocks key={`blocks-${activeDocument.id}`} bookId={activeDocument.bookId} editor={editorRef} disabled={generationActive} onEditRequestHandled={() => setBlockEditRequest(null)} insertImage={imageInsertRequest === activeDocument.id} onInsertHandled={() => setImageInsertRequest(null)} editRequest={blockEditRequest?.documentId === activeDocument.id && blockEditRequest.snapshot.document === storyMarkdown ? blockEditRequest : null} />}
-        <div {...focus.manuscriptProps} hidden={timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline}>{activeDocument ? <MarkdownEditor typewriterPosition={followTyping ? typewriterSpace : undefined} onTypingActivity={focus.onTypingActivity} key={`${activeDocument.id}-${editorRevision}`} ref={editorRef} resumeSceneId={activeDocument.type === 'scene' ? activeDocument.id : undefined} historyKey={`${currentBook?.id}:${activeDocument.id}`} onArticleLink={id => { void openArticle(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
+        <div {...focus.manuscriptProps} hidden={timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline}>{activeDocument ? <MarkdownEditor typewriterPosition={followTyping ? typewriterSpace : undefined} onTypingActivity={focus.onTypingActivity} key={`${activeDocument.id}-${editorRevision}`} ref={editorRef}
+                onPlaceholder={manuscriptId ? placeholders.open : undefined} onPlaceholderReplay={placeholders.replay} onPlaceholderError={showToast}
+                resumeSceneId={activeDocument.type === 'scene' ? activeDocument.id : undefined} historyKey={`${currentBook?.id}:${activeDocument.id}`} onArticleLink={id => { void openArticle(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
                   setSelectedProse(selection ? { documentId: activeDocument.id, selection } : null)
                   if (leftOpen) {
                     const context = editorRef.current?.captureGenerationContext()
@@ -2919,7 +2987,12 @@ export default function Workspace() {
                   }
                 }} bookId={activeDocument.bookId} showBeats={showBeats} highlightDialogue={activeDocument.type === 'scene' && highlightDialogue} onBeatAction={actOnBeat} onEditBlock={(item) => { const snapshot = editorRef.current?.captureSelection(item.from, item.to); if (snapshot) setBlockEditRequest({ documentId: activeDocument.id, item, snapshot }) }} value={storyMarkdown} onChange={handleStoryChange} onHistoryChange={setEditorHistory} ariaLabel={`${activeDocument.title} Markdown editor`} readOnly={activeCodexArchived || activeSummarySourceArchived || (articleIssue?.documentId === activeDocument.id && articleIssue.kind === 'access')} mentionTerms={activeDocument.type === 'scene' ? codexMentionIndex : []} onMentionClick={activeDocument.type === 'scene' ? openLoreMention : undefined} /> : <div className="empty-editor"><FileText aria-hidden="true" /><strong>No document selected</strong><p>{isWorldWorkspace ? 'Create a Codex article to start building this World. Books are optional.' : 'Choose a Scene, Note, Codex entry, or Summary from the book workspace.'}</p>{isWorldWorkspace && <Button onClick={() => { void addCodexEntry() }}>Create first article</Button>}<button type="button" onClick={() => setRightOpen(true)}>{isWorldWorkspace ? 'Open World Workspace' : 'Open Book Workspace'}</button></div>}</div>
         {characterSetupEntry && currentBook && <CharacterChatSetup bookId={currentBook.id} initialEntryId={characterSetupEntry} currentSceneId={activeSceneId || undefined} onClose={() => setCharacterSetupEntry(null)} onOpen={openChat} />}
-      </article> : currentBook ? <ChatView visible={!leftOpen && !rightOpen} key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenPassage={isWorldWorkspace ? undefined : openPassage} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
+      </article></div> : currentBook ? <ChatView
+        onOpenNote={id => { void loadDocument(id) }}
+        sourceMessageId={chatTarget && !('query' in chatTarget) && chatTarget.chatId === activeChatId ? chatTarget.messageId : undefined}
+        onSourceHandled={() => setChatTarget(undefined)}
+        searchTarget={chatTarget && 'query' in chatTarget ? chatTarget : undefined} onSearchHandled={() => setChatTarget(undefined)}
+        visible={!leftOpen && !rightOpen} key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenPassage={isWorldWorkspace ? undefined : openPassage} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
 
 
       {screen === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions"><GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: () => setImageInsertRequest(activeDocument.id) }]} /></div>}
@@ -2959,20 +3032,22 @@ export default function Workspace() {
         <nav>{([['book', Settings2], ['outline', BookOpenText], ['notes', NotebookPen], ['codex', WandSparkles], ['chat', MessageCircle]] as const).map(([tab, Icon]) => <button type="button" className={rightTab === tab ? 'active' : ''} onClick={() => { setRightTab(tab); if (tab === 'chat') setChatPanel(screen === 'chat' ? 'settings' : 'list') }} key={tab}><Icon aria-hidden="true" /><span>{isWorldWorkspace ? tab === 'book' ? 'World' : tab === 'outline' ? 'Books' : tab[0].toUpperCase() + tab.slice(1) : tab}</span></button>)}</nav>
         <div className="panel-content">{isWorldWorkspace && currentBook?.type === 'world' && (rightTab === 'book' || rightTab === 'outline') ? <WorldWorkspacePanel world={currentBook} tab={rightTab === 'book' ? 'world' : 'books'} beforeChange={beforeWorldCodexChange} onOpenBook={id => { void openBook(id) }} onRefresh={refreshWorldCodexWorkspace} onHome={() => { void goHome() }} /> :
           rightTab === 'book' ? <BookSettings outline={outlineEntities} planning={<AuthorGoalsTasks key={`planning-${currentBook?.id}`} bookId={currentBook?.id ?? ''} liveScene={activeDocument?.type === 'scene' ? { id: activeDocument.id, content: storyMarkdown } : undefined} onOpen={id => { void getEntity<EditableEntity>(id).then(entity => { if (!entity) return; if (entity.type === 'chapter') void openSummary(entity as unknown as StructuralEntity); else void loadDocument(id) }) }} />} onBeforeExport={prepareBookExport} onImported={importedBook} book={currentBook?.type === 'book' ? currentBook : null} books={bookList} series={seriesList} onSave={saveBookMetadata} onWorldChange={changeBookWorld} onOpenWorld={worldId => { void openWorldBuilding(worldId) }} onCreateSeries={addSeries} onRenameSeries={renameSeries} onDelete={removeCurrentBookFromSettings} /> :
-          rightTab === 'outline' ? <Outline onPlan={screen === 'editor' ? () => { void openBookPlan() } : undefined} book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId) => { void addOutlineEntity(type, parentId) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onPlaceScene={placeOutlineScene} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
-          rightTab === 'notes' ? <Notes notes={notes} activeId={activeDocument?.type === 'note' ? activeDocument.id : null} onCreate={() => { void addNote() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readNote(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> :
-          rightTab === 'codex' ? <CodexDashboard ownerKind={isWorldWorkspace ? 'world' : 'book'} key={currentBook?.id} management={<LoreTypesManager key={currentBook?.id} bookId={currentBook?.id ?? ''} />} dependencies={codexDependencies} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} bookId={currentBook?.id ?? ''} entries={codexEntries} activeId={activeDocument?.type === 'codexEntry' ? activeDocument.id : null} summaryStates={summaryStates} onCreate={() => { void addCodexEntry() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onArchive={(entity) => { void archiveCodex(entity) }} onRestore={(entity) => { void restoreCodex(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> : <ChatSidebar ownerKind={isWorldWorkspace ? 'world' : 'book'} currentSceneId={activeSceneId || undefined} bookId={currentBook?.id ?? ''} activeChatId={screen === 'chat' ? activeChatId : ''} onBeforeCreate={saveSidebarContext} onOpen={openChat} />}</div>
+          rightTab === 'outline' ? <Outline onPlaceholder={(scene, item) => {
+            void loadDocument(scene.id, true, undefined, { scene, item }).catch(() => showToast('Could not open this placeholder.'))
+          }} onPlan={screen === 'editor' ? () => { void openBookPlan() } : undefined} book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId) => { void addOutlineEntity(type, parentId) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onPlaceScene={placeOutlineScene} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
+          rightTab === 'notes' ? <Notes onPreview={screen === 'editor' ? previewReference : undefined} notes={notes} activeId={activeDocument?.type === 'note' ? activeDocument.id : null} onCreate={() => { void addNote() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readNote(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> :
+          rightTab === 'codex' ? <CodexDashboard onPreview={screen === 'editor' ? previewReference : undefined} ownerKind={isWorldWorkspace ? 'world' : 'book'} key={currentBook?.id} management={<LoreTypesManager key={currentBook?.id} bookId={currentBook?.id ?? ''} />} dependencies={codexDependencies} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} bookId={currentBook?.id ?? ''} entries={codexEntries} activeId={activeDocument?.type === 'codexEntry' ? activeDocument.id : null} summaryStates={summaryStates} onCreate={() => { void addCodexEntry() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onArchive={(entity) => { void archiveCodex(entity) }} onRestore={(entity) => { void restoreCodex(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> : <ChatSidebar initialSearch={chatSearch} onSearchChange={setChatSearch}
+            onOpenMessage={target => { void openChat(target.chatId, undefined, false, target) }} ownerKind={isWorldWorkspace ? 'world' : 'book'} currentSceneId={activeSceneId || undefined} bookId={currentBook?.id ?? ''} activeChatId={screen === 'chat' ? activeChatId : ''} onBeforeCreate={saveSidebarContext} onOpen={openChat} />}</div>
       </aside>}
     </main>}
     </>
   )
 }
 
-function LoreMentionPopover({ state, onClose, onSelect, onOpen }: {
+function LoreMentionPopover({ state, onClose, onSelect }: {
   state: LoreMentionPopupState
   onClose: () => void
   onSelect: (entry: CodexMentionEntry) => void
-  onOpen: (entryId: string) => void
 }) {
   const panelRef = useRef<HTMLElement | null>(null)
   useEffect(() => {
@@ -2997,16 +3072,12 @@ function LoreMentionPopover({ state, onClose, onSelect, onOpen }: {
   const left = Math.max(12, Math.min(state.anchor.left, viewportWidth - width - 12))
   const preferBelow = state.anchor.bottom + 300 < viewportHeight
   const top = preferBelow ? state.anchor.bottom + 8 : Math.max(12, state.anchor.top - 292)
-  const selected = state.term.entries.find((entry) => entry.id === state.selectedId)
-
   const titleId = `codex-mention-title-${state.id}`
   return createPortal(<section ref={panelRef} className="codex-mention-popover" role="dialog" aria-labelledby={titleId} style={{ left, top, width, maxHeight: Math.max(180, viewportHeight - top - 12) }}>
-    <header><div><small>Codex mention</small><strong id={titleId}>{state.preview?.title ?? selected?.title ?? (state.term.entries.length === 1 ? state.term.entries[0].title : state.term.text)}</strong></div><IconButton className="codex-mention-close" type="button" onClick={onClose} aria-label="Close lore preview" title="Close"><X aria-hidden="true" /></IconButton></header>
-    {state.term.entries.length > 1 && <div className="codex-mention-choices"><p>{selected ? 'Other matching entries' : 'Multiple Codex entries use this name. Choose one:'}</p>{state.term.entries.map((entry) => <button key={entry.id} className={entry.id === state.selectedId ? 'selected' : ''} type="button" onClick={() => onSelect(entry)}><span><strong>{entry.title}</strong><small>{entry.category}</small></span>{entry.id === state.selectedId && <Check aria-hidden="true" />}</button>)}</div>}
-    {state.loading && <p className="codex-mention-loading">Loading lore…</p>}
-    {state.error && <p className="codex-mention-error" role="alert">{state.error}</p>}
-    {state.preview && <div className="codex-mention-preview"><div className="codex-mention-preview-heading"><CodexThumbnail entryId={state.preview.entryId} title={state.preview.title} /><span><small>Preview</small><em>{state.preview.category} · {state.preview.source === 'summary' ? 'Current summary' : 'Entry excerpt'}</em></span></div><div className="codex-mention-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]}>{state.preview.content}</ReactMarkdown></div><button className="codex-mention-open" type="button" onClick={() => onOpen(state.preview!.entryId)}>Open Codex entry <ChevronRight aria-hidden="true" /></button></div>}
-    {!state.loading && !state.preview && !state.error && state.term.entries.length === 1 && <button className="codex-mention-choice-single" type="button" onClick={() => onSelect(state.term.entries[0])}>Load lore preview</button>}
+    <header><div><small>Codex mention</small><strong id={titleId}>{state.term.text}</strong></div><IconButton className="codex-mention-close" type="button" onClick={onClose} aria-label="Close lore preview" title="Close"><X aria-hidden="true" /></IconButton></header>
+    <div className="codex-mention-choices"><p>Multiple Codex entries use this name. Choose one:</p>
+      {state.term.entries.map(entry => <button key={entry.id} type="button" onClick={() => onSelect(entry)}><span><strong>{entry.title}</strong><small>{entry.category}</small></span></button>)}
+    </div>
   </section>, document.body)
 }
 
@@ -3091,39 +3162,11 @@ function formatPlaybackTime(seconds: number) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
-function formatGenerationTime(seconds: number) {
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`
-}
-
-function generationPhaseLabel(phase: GenerationPhase) {
-  if (phase === 'sending') return 'Sending'
-  if (phase === 'thinking') return 'Thinking'
-  if (phase === 'stopping') return 'Stopping'
-  return 'Writing'
-}
-
-function GenerationActivityStrip({ phase, elapsedSeconds, placement, onOpenDetails }: {
-  phase: GenerationPhase
-  elapsedSeconds: number
-  placement: 'drawer' | 'floating'
-  onOpenDetails: () => void
-}) {
-  const label = generationPhaseLabel(phase)
-  return <button className={`generation-activity-strip ${placement} generation-phase-${phase}`} type="button" onClick={onOpenDetails} aria-label={`${label}, ${formatGenerationTime(elapsedSeconds)} elapsed. Open generation details.`} title="Open generation details">
-    <i aria-hidden="true" />
-    <span className="generation-phase" role="status" aria-live="polite">{label}</span>
-    <span className="generation-separator" aria-hidden="true">·</span>
-    <span className="generation-time" aria-hidden="true">{formatGenerationTime(elapsedSeconds)}</span>
-  </button>
-}
-
 function inlineDictationActive(sttState: SttState) {
   return sttState.presentation !== 'expanded' && (sttState.target === 'editor' || sttState.target === 'instruction') && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
 }
 
-function GenerateControl({ focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, sceneArc, hasDetails, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
+function GenerateControl({ onInsertPlaceholder, focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, sceneArc, hasDetails, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
   focusMode?: FocusModeSettings
   autocompleteReady?: boolean
   onAcceptAutocomplete?: () => boolean
@@ -3133,6 +3176,7 @@ function GenerateControl({ focusMode, autocompleteReady = false, onAcceptAutocom
   drawerCollapsed?: boolean
   onToggleDrawer?: () => void
   onInsertImage?: () => void
+  onInsertPlaceholder?: () => void
   isGenerating: boolean
   phase: GenerationPhase | null
   elapsedSeconds: number
@@ -3156,6 +3200,7 @@ function GenerateControl({ focusMode, autocompleteReady = false, onAcceptAutocom
   const sttRecording = sttActive && ['recording', 'recording-live'].includes(sttState.status)
   const sttPermissionPending = sttActive && sttState.status === 'requesting-permission'
   const generationActions = [
+    ...(onInsertPlaceholder ? [{ id: 'placeholder', label: 'Insert placeholder', icon: <Brackets aria-hidden="true" />, movesFocus: true, onSelect: onInsertPlaceholder }] : []),
     ...(sceneArc && hasDetails ? [{ id: 'details', label: 'Generation details', icon: <FileText aria-hidden="true" />, onSelect: onOpenDetails }] : []),
     ...(onInsertImage ? [{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: onInsertImage }] : []),
     ...(onToggleDrawer ? [{ id: 'drawer', label: drawerCollapsed ? 'Show instruction drawer' : 'Hide instruction drawer', icon: <ChevronDown aria-hidden="true" />, onSelect: onToggleDrawer }] : []),
@@ -3573,6 +3618,7 @@ function BookSettings({ book, books, series, outline, planning, onSave, onWorldC
 }
 
 type OutlineProps = {
+  onPlaceholder: (scene: StructuralEntity, item: PlaceholderOccurrence) => void
   onPlan?: () => void
   book: BookEntity | null
   entities: StructuralEntity[]
@@ -3643,7 +3689,7 @@ function CodexDependenciesMetadata({ source, entries, edges, readOnly, onAdd, on
   </section>
 }
 
-function Outline({ onPlan, book, entities, activeSceneId, summaryStates, expandedIds, onToggle, onOpenScene, onOpenSummary, onCreate, onAutotitle, onRead, onRename, onMove, onPlaceScene, onDelete }: OutlineProps) {
+function Outline({ onPlaceholder, onPlan, book, entities, activeSceneId, summaryStates, expandedIds, onToggle, onOpenScene, onOpenSummary, onCreate, onAutotitle, onRead, onRename, onMove, onPlaceScene, onDelete }: OutlineProps) {
   const [movingSceneId, setMovingSceneId] = useState<string | null>(null)
   const movingScene = movingSceneId && entities.find(item => item.id === movingSceneId && item.type === 'scene' && item.bookId === book?.id)
   if (!book) return <section className="outline-empty"><BookOpenText aria-hidden="true" /><p>Create or open a book to see its outline.</p></section>
@@ -3675,6 +3721,7 @@ function Outline({ onPlan, book, entities, activeSceneId, summaryStates, expande
   return <section className="outline">
     {movingScene && <MoveSceneDialog scene={movingScene} entities={entities} onMove={onPlaceScene} onClose={() => setMovingSceneId(null)} />}
     <PanelHeader eyebrow="Manuscript" title="Outline" actions={<>{onPlan && <Button size="small" leadingIcon={<ListTree />} onClick={onPlan}>Plan</Button>}<Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('act', book.id)}>Act</Button><Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={() => onCreate('chapter', book.id)}>Chapter</Button></>} />
+    <PlaceholderOutline key={book.id} bookId={book.id} entities={entities} onNavigate={onPlaceholder} />
     <ul className="outline-tree" role="tree">
       {acts.map((act, actIndex) => {
         const chapters = children(act.id, 'chapter')
@@ -3745,8 +3792,9 @@ function OutlineActionsMenu({ entity, first, last, onCreate, onAutotitle, onRead
   return <ActionMenu title={entity.title} open={open} onToggle={() => setOpen(value => !value)} onClose={() => setOpen(false)} actions={actions} />
 }
 
-function NoteActionsMenu({ note, onAutotitle, onRead, onRename, onDelete }: {
+function NoteActionsMenu({ note, onPreview, onAutotitle, onRead, onRename, onDelete }: {
   note: NoteEntity
+  onPreview?: (note: NoteEntity) => void
   onAutotitle: (entity: NoteEntity) => void
   onRead: (entity: NoteEntity) => void
   onRename: (entity: NoteEntity) => void
@@ -3754,6 +3802,7 @@ function NoteActionsMenu({ note, onAutotitle, onRead, onRename, onDelete }: {
 }) {
   const [open, setOpen] = useState(false)
   const actions: ActionMenuItem[] = [
+    ...(onPreview ? [{ label: 'Preview', icon: <BookOpenText />, onSelect: () => onPreview(note) }] : []),
     { label: 'Autotitle', icon: <WandSparkles />, onSelect: () => onAutotitle(note) },
     { label: 'Read aloud', icon: <Volume2 />, onSelect: () => onRead(note) },
     { label: 'Rename', icon: <Pencil />, onSelect: () => onRename(note) },
@@ -3762,11 +3811,12 @@ function NoteActionsMenu({ note, onAutotitle, onRead, onRename, onDelete }: {
   return <ActionMenu title={note.title} open={open} onToggle={() => setOpen(value => !value)} onClose={() => setOpen(false)} actions={actions} />
 }
 
-function Notes({ notes, activeId, onCreate, onOpen, onAutotitle, onRead, onRename, onDelete }: {
+function Notes({ notes, activeId, onCreate, onOpen, onPreview, onAutotitle, onRead, onRename, onDelete }: {
   notes: NoteEntity[]
   activeId: string | null
   onCreate: () => void
   onOpen: (id: string) => void
+  onPreview?: (note: NoteEntity) => void
   onAutotitle: (entity: NoteEntity) => void
   onRead: (entity: NoteEntity) => void
   onRename: (entity: NoteEntity) => void
@@ -3775,7 +3825,7 @@ function Notes({ notes, activeId, onCreate, onOpen, onAutotitle, onRead, onRenam
   const [query, setQuery] = useState('')
   const normalizedQuery = query.trim().toLowerCase()
   const visible = notes.filter((note) => !normalizedQuery || `${note.title} ${note.content}`.toLowerCase().includes(normalizedQuery))
-  return <section className="notes-panel"><PanelHeader eyebrow="Reference" title="Notes" actions={<Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={onCreate}>New</Button>} /><Input className="notes-search" type="search" leadingIcon={<Search aria-hidden="true" />} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search notes" aria-label="Search notes" />{visible.length ? visible.map((note) => <ResourceListRow key={note.id} selected={activeId === note.id} title={note.title} meta={formatEdited(note.updatedAt)} onOpen={() => onOpen(note.id)} actions={<NoteActionsMenu note={note} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onDelete={onDelete} />} />) : <p className="content-empty">{query ? 'No matching notes.' : 'No notes yet.'}</p>}</section>
+  return <section className="notes-panel"><PanelHeader eyebrow="Reference" title="Notes" actions={<Button size="small" variant="secondary" leadingIcon={<Plus />} onClick={onCreate}>New</Button>} /><Input className="notes-search" type="search" leadingIcon={<Search aria-hidden="true" />} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search notes" aria-label="Search notes" />{visible.length ? visible.map((note) => <ResourceListRow key={note.id} selected={activeId === note.id} title={note.title} meta={formatEdited(note.updatedAt)} onOpen={() => onOpen(note.id)} actions={<NoteActionsMenu note={note} onPreview={onPreview} onAutotitle={onAutotitle} onRead={onRead} onRename={onRename} onDelete={onDelete} />} />) : <p className="content-empty">{query ? 'No matching notes.' : 'No notes yet.'}</p>}</section>
 }
 
 
