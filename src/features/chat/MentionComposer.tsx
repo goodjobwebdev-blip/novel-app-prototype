@@ -37,7 +37,7 @@ export function MentionComposer({ chat, currentSceneId, value, mentions, inputRe
   const [preview, setPreview] = useState<ChatMention>()
   const editable = !children.props.readOnly && !children.props.disabled
   const range = editable && caret !== null ? mentionQuery(value, caret) : undefined
-  const open = !!range && !mentions.some(item => item.from === range.from)
+  const open = !!range && !mentions.some(item => item.from <= range.from && range.from < item.to)
   const query = range?.query.trim().toLocaleLowerCase()
   const matches = useMemo(() => query
     ? sources?.filter(item => (item.title + ' ' + item.subtitle).toLocaleLowerCase().includes(query))
@@ -45,9 +45,9 @@ export function MentionComposer({ chat, currentSceneId, value, mentions, inputRe
   const active = matches?.[index]
 
   useEffect(() => {
+    setSources(undefined)
     if (!open) return
     let live = true
-    setSources(undefined)
     void listMentionSources(chat, currentSceneId).then(items => {
       if (live) setSources(items)
     }).catch(() => { if (live) setSources(null) })
@@ -93,8 +93,11 @@ export function MentionComposer({ chat, currentSceneId, value, mentions, inputRe
       'aria-controls': open ? listId : undefined,
       'aria-activedescendant': open && active ? listId + '-' + index : undefined,
       onInputCapture: event => track(event.currentTarget),
-      onSelectCapture: event => { if (caret !== null) track(event.currentTarget) },
-      onBlurCapture: () => setCaret(null),
+      onSelectCapture: event => {
+        const field = event.currentTarget
+        if (caret !== null && (field.selectionStart !== caret || field.selectionEnd !== caret)) track(field)
+      },
+      onBlurCapture: () => { composing.current = false; setCaret(null) },
       onCompositionStartCapture: () => { composing.current = true; setCaret(null) },
       onCompositionEndCapture: event => { composing.current = false; track(event.currentTarget) },
       onKeyDownCapture: event => {
@@ -141,9 +144,9 @@ function MentionMirror({ value, mentions, inputRef, onPreview }: Draft & { onPre
     const field = inputRef.current
     const node = mirror.current
     if (!field || !node) return
-    function syncScroll() {
-      node!.scrollTop = field!.scrollTop
-      node!.scrollLeft = field!.scrollLeft
+    const syncScroll = () => {
+      node.scrollTop = field.scrollTop
+      node.scrollLeft = field.scrollLeft
     }
     const resize = () => {
       const style = window.getComputedStyle(field)
@@ -165,12 +168,12 @@ function MentionMirror({ value, mentions, inputRef, onPreview }: Draft & { onPre
       field.removeEventListener('scroll', syncScroll)
       observer?.disconnect()
     }
-  }, [inputRef, value])
+  }, [inputRef])
 
   return <div ref={mirror} className="chat-mention-mirror">
     {mentions.map((item, index) => <span key={item.from}>
       <span aria-hidden="true">{value.slice(mentions[index - 1]?.to ?? 0, item.from)}</span>
-      <span className="chat-mention-inline" role="button" tabIndex={0} aria-label={'Preview ' + item.label}
+      <span className="chat-mention-inline" role="button" tabIndex={0} aria-haspopup="dialog" aria-label={'Preview ' + item.label}
         onClick={() => onPreview(item)} onKeyDown={event => {
           if (event.key !== 'Enter' && event.key !== ' ') return
           event.preventDefault()
@@ -209,7 +212,7 @@ export function MentionPreview({ chat, currentSceneId, mention, onClose, onRemov
         <div><h2>{source?.title ?? mention.label}</h2>{source && <small>{source.subtitle} · {estimate(source)}</small>}</div>
         <IconButton aria-label="Close reference preview" onClick={onClose}><X /></IconButton>
       </header>
-      <div className="chat-mention-content">
+      <div className="chat-mention-content chat-markdown">
         {source ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: MarkdownTable }}>{source.content}</ReactMarkdown>
           : <p role="status">{source === null ? 'This reference is unavailable.' : 'Loading reference…'}</p>}
       </div>

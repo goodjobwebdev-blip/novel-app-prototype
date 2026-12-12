@@ -48,9 +48,11 @@
 }
 
 .chat-mention-suggestions {
-  position: absolute;
-  inset-inline: 0;
-  bottom: calc(100% + 6px);
+  position: fixed;
+  inset-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right));
+  max-width: 760px;
+  margin-inline: auto;
+  bottom: calc(var(--arc-keyboard, 0px) + min(var(--composer-height, 160px) + 6px, var(--arc-viewport, 100dvh) - 6rem));
   z-index: 1;
   max-height: min(18rem, max(5rem, var(--arc-viewport, 100dvh) - var(--composer-height, 160px) - 24px));
   overflow-y: auto;
@@ -107,7 +109,7 @@ dialog.chat-mention-preview {
   overflow-wrap: anywhere;
 }
 .chat-mention-preview header { display: flex; justify-content: space-between; gap: var(--space-2); align-items: start; }
-.chat-mention-preview h2 { font-size: 18px; margin: 0 0 4px; }
+.chat-mention-preview h2 { font-size: 18px; max-height: 3lh; overflow: auto; margin: 0 0 4px; }
 .chat-mention-content { overflow: auto; overscroll-behavior: contain; line-height: 1.55; }
 .chat-mention-content img { max-width: 100%; }
 .chat-mention-preview > section > button { flex-shrink: 0; align-self: end; }
