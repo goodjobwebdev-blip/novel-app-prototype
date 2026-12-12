@@ -217,10 +217,49 @@ function profileForNewChat(profile: GenerationContextProfile) {
 }
 
 export async function listChats(bookId: string): Promise<ChatEntity[]> {
-  const entities = await listEntitiesByBook(bookId)
-  return entities
-    .filter((entity): entity is ChatEntity => entity.type === 'chat')
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+  const db = await database()
+  const table = db.table('entities')
+  return db.transaction('r', table, async () => {
+    // Older Book chats may lack a parentId. Intersect index keys before
+    // reading values so a sidebar refresh never loads the manuscript or turns.
+    const [owner, localIds, chatIds]: [BookEntity | WorldEntity | undefined, string[], string[]] = await Promise.all([
+      table.get(bookId),
+      table.where('bookId').equals(bookId).primaryKeys(),
+      table.where('type').equals('chat').primaryKeys(),
+    ])
+    if (owner?.type !== 'book' && owner?.type !== 'world') return []
+    const conversations = new Set(chatIds)
+    const rows: ArcEntity[] = await table.bulkGet(localIds.filter(id => conversations.has(id)))
+    return rows.filter((row): row is ChatEntity => row?.type === 'chat' && entityAvailableInOwner(row, owner))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  })
+}
+
+export type ChatSearchMessage = Pick<ChatMessageEntity, 'id' | 'parentId' | 'role' | 'content' | 'createdAt'>
+
+export async function listChatSearchMessages(bookId: string, chats: readonly ChatEntity[]): Promise<ChatSearchMessage[]> {
+  const requested = chats.filter(chat => chat.bookId === bookId && chat.type === 'chat').map(chat => chat.id)
+  if (!requested.length) return []
+  const db = await database()
+  const table = db.table('entities')
+  return db.transaction('r', table, async () => {
+    // The sidebar may still hold a deleted chat. Check ownership and scan only
+    // the surviving parents within one snapshot, retaining just searchable text.
+    const owner = await table.get(bookId) as BookEntity | WorldEntity | undefined
+    if (owner?.type !== 'book' && owner?.type !== 'world') return []
+    const parents: ArcEntity[] = await table.bulkGet(requested)
+    const ids = parents.filter(row => row?.type === 'chat' && entityAvailableInOwner(row, owner)).map(row => row.id)
+    if (!ids.length) return []
+    const messages: ChatSearchMessage[] = []
+    await table.where('parentId').anyOf(ids).each((row: ChatMessageEntity) => {
+      if (row.type !== 'chatMessage' || !entityAvailableInOwner(row, owner) || row.parkedUnder ||
+          (row.role !== 'user' && row.role !== 'assistant') || !row.content) return
+      const { id, parentId, role, content, createdAt } = row
+      messages.push({ id, parentId, role, content, createdAt })
+    })
+    // The prior bookId index visited equal timestamps in primary-key order.
+    return messages.sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  })
 }
 
 export async function getChat(chatId: string): Promise<ChatEntity | undefined> {
