@@ -14,6 +14,8 @@ import { ReferencePanel, type ReferencePreview } from '../features/editor/Refere
 import { readReference } from '../features/editor/reference-preview'
 import '../features/editor/reference-layout.css'
 import CodexTimeline from '../features/codex/CodexTimeline'
+import CharacterVoiceProfile from '../features/character-voice/CharacterVoiceProfile'
+import CharacterVoiceSheet from '../features/character-voice/CharacterVoiceSheet'
 import { ImagePlus } from 'lucide-react'
 import CodexTemplates from '../features/codex/CodexTemplates'
 import { LoreTypeSelect, LoreTypesManager } from '../features/codex/LoreTypesControls'
@@ -466,6 +468,9 @@ export default function Workspace() {
   const saveWarning = saveState === 'error' || syncStatus.state === 'conflict' || syncStatus.state === 'error'
   const autocompleteWriting = resolveSceneWriting(currentBook ? toBookPromptValues(currentBook, seriesList) : {}, sceneWritingValues(activeDocument))
   const editorBusy = generationActive || generationPreflight || Boolean(quickTool || beatRewrite || blockEditRequest || characterSetupEntry) || dictating
+  useEffect(() => {
+    if (quickTool?.tool.kind === 'voice' && (!manuscriptId || generationActive || generationPreflight || dictating)) setQuickTool(null)
+  }, [quickTool, manuscriptId, generationActive, generationPreflight, dictating])
   const speechBusy = dictating || Boolean(sttState.canRetry)
   const memo = useVoiceMemo({
     bookId: currentBook?.type === 'book' && (screen === 'editor' || screen === 'chat') ? currentBook.id : undefined,
@@ -3177,10 +3182,16 @@ export default function Workspace() {
       {loreMention && <LoreMentionPopover state={loreMention} onClose={() => setLoreMention(null)} onSelect={previewReference} />}
       {autotitleOverlay}
       {screen === 'editor' && currentBook && activeDocument && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && !generationActive && !quickTool && !beatRewrite && !placeholders.busy && !discussion && selectedProse?.documentId === activeDocument.id && <SelectionTools
+        allowVoice={Boolean(manuscriptId && !editorBusy)}
         onAsk={manuscriptId && !editorBusy ? askChat : undefined} onConvertPlaceholder={manuscriptId && !editorBusy ? placeholders.convert : undefined} selection={selectedProse.selection} open={(tool) => setQuickTool({ tool, capture: { alternateDraft: drafts.alternate, bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), document: { ...activeDocument }, snapshot: selectedProse.selection.snapshot } })} />}
       {placeholders.sheet}
       {discussion && manuscriptId === discussion.sceneId && currentBook?.id === discussion.bookId && <DiscussionPicker bookId={discussion.bookId}
         onChoose={id => openChat(id, undefined, false, discussion)} onClose={() => setDiscussion(undefined)} />}
+      {quickTool?.tool.kind === 'voice' && manuscriptId === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId &&
+        <CharacterVoiceSheet capture={quickTool.capture} editor={editorRef} source={storyMarkdown}
+          isCurrent={() => activeDocumentIdRef.current === manuscriptId && currentBookIdRef.current === quickTool.capture.bookId &&
+            !generationPreflightRef.current && !generationAbortRef.current && !dictating}
+          close={() => setQuickTool(null)} />}
       {quickTool?.tool.kind === 'synonyms' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <SynonymsDialog key={`${quickTool.capture.document.id}-${quickTool.capture.snapshot.revision}`} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
       {quickTool?.tool.kind === 'rewrite' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <QuickRewriteDialog key={`${quickTool.tool.id}-${quickTool.capture.snapshot.revision}`} tool={quickTool.tool} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
       {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title="Regenerate scene beat" original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ alternateDraft: drafts.alternate, bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => Boolean(editorRef.current?.replaceRange(beatRewrite.snapshot, `\n\n${text.trim()}\n\n`, false, 'ai'))} close={() => setBeatRewrite(null)} />}
@@ -3205,6 +3216,9 @@ export default function Workspace() {
         {activeDocument?.type === 'codexEntry' && !isWorldWorkspace && <RoleplayParticipant entry={activeDocument} bookId={currentBook?.id} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onStart={() => { void beforeWorldCodexChange().then(() => setCharacterSetupEntry(activeDocument.id)).catch(error => showToast(error.message)) }} />}
         {activeDocument?.type === 'codexEntry' && currentBook?.type === 'book' && <CodexTimeline onShowTimeline={characterTimeline.open} timelineDisabled={characterTimeline.disabled} key={`timeline-${activeDocument.id}`} bookId={currentBook.id} entry={activeDocument} currentSceneId={activeSceneId || undefined} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onViewChange={nonBaseline => setTimelineView({ entryId: activeDocument.id, nonBaseline })} />}
         {activeDocument?.type === 'codexEntry' && <p className="codex-owner-notice">{activeDocument.worldId ? 'World entry · Changes are saved directly to World and shared with all linked Books.' : 'Book-only entry · Changes affect only this Book.'}{activeDocument.codexStatus === 'draft' ? ' Draft · Not automatically included in AI context.' : ''}</p>}
+        {activeDocument?.type === 'codexEntry' && currentBook && <CharacterVoiceProfile key={`voice-${currentBook.id}-${activeDocument.id}`} ownerId={currentBook.id}
+          entry={activeDocument} hidden={Boolean(timelineView?.entryId === activeDocument.id && timelineView?.nonBaseline)}
+          disabled={generationActive || articleIssue?.documentId === activeDocument.id} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} />}
         {activeDocument?.type === 'note' && activeDocument.sourceChat && <NoteSourceLink key={activeDocument.id} note={activeDocument}
           onOpen={source => { void openChat(source.chatId, undefined, false, source) }} />}
         {activeDocument?.type === 'note' && <NoteRoleControls key={`note-roles-${activeDocument.id}`} note={activeDocument} onChange={updated => { setActiveDocument(current => current?.id === updated.id ? { ...current, useAsChatSkill: updated.useAsChatSkill, useAsCodexTemplate: updated.useAsCodexTemplate, compatibleLoreTypeIds: updated.compatibleLoreTypeIds } : current); void reloadBookContent(updated.bookId) }} />}
