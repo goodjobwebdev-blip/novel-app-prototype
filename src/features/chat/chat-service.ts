@@ -1,3 +1,5 @@
+import { forgetConversation } from './chat-activity'
+import { clearChatRecovery } from './chat-recovery'
 import { clearDraft, draftKey } from './chat-drafts'
 import { normalizeThinkingEffort, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import type { CharacterBoundary, CharacterChatConfig } from './character-chat'
@@ -378,6 +380,8 @@ export async function deleteChat(chatId: string) {
   const chat = await getChat(chatId)
   if (!chat) return
   await deleteEntityTree(chatId)
+  forgetConversation(chat.bookId, chatId)
+  clearChatRecovery(chat.bookId, chatId)
   clearDraft(draftKey(chat.bookId, chatId))
   notifyChatChange(chat.bookId)
 }

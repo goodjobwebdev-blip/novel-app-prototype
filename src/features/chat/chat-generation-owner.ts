@@ -61,18 +61,3 @@ export function abortChatGeneration(owners: ChatGenerationOwners, bookId: string
   owner.controller.abort()
   return true
 }
-
-export function abortChatGenerationsOutsideSelection(owners: ChatGenerationOwners, bookId: string, chatId: string) {
-  for (const owner of owners.values()) {
-    if (owner.bookId === bookId && owner.chatId === chatId) continue
-    setChatGenerationPhase(owners, owner, 'stopping')
-    owner.controller.abort()
-  }
-}
-
-export function abortAllChatGenerations(owners: ChatGenerationOwners) {
-  for (const owner of owners.values()) {
-    setChatGenerationPhase(owners, owner, 'stopping')
-    owner.controller.abort()
-  }
-}
