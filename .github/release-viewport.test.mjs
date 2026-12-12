@@ -39,8 +39,11 @@ test('character views fit narrow through desktop layouts with both theme tones',
   t.after(() => { server.closeAllConnections(); server.close() })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const browser = await puppeteer.launch({browser:'firefox',executablePath:'/usr/bin/firefox',
-    headless:true, timeout:9000, defaultViewport:null})
+  const pending = setTimeout(() => stage('waiting for Firefox'), 3500)
+  t.after(() => clearTimeout(pending))
+  const browser = await puppeteer.launch({ browser:'firefox', executablePath:'/usr/bin/firefox',
+    dumpio:true, headless:true, timeout:9000, defaultViewport:null })
+  clearTimeout(pending)
   t.after(() => browser.close())
   await stage('page')
   const [page] = await browser.pages()
