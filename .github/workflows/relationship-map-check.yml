@@ -14,5 +14,7 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
+      - name: Fetch the standalone Chrome rendering shell for the temporary preview
+        run: npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path node_modules/browser
       - run: npm test -- tests/relationship-map*.test.mjs tests/codex-dependencies.test.mjs tests/codex-dependency-cascade.test.mjs tests/codex-dashboard-ui.test.mjs tests/world-codex-ui.test.mjs
       - run: npm run build

@@ -48,7 +48,9 @@ function usePortraits(entries: CodexEntryEntity[]) {
       }
       if (!current || request !== version) return
       cache.current = next
-      setImages(next)
+      // A blank portrait batch can update the negative cache without redrawing the graph.
+      const hasImage = [...next.values()].some(Boolean)
+      setImages(previous => !hasImage && !previous.size ? previous : hasImage ? next : new Map())
     }
     const refresh = (event?: Event) => { void load((event as CustomEvent | undefined)?.detail?.entryId).catch(() => {}) }
     refresh()
