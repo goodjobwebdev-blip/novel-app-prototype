@@ -17,35 +17,52 @@ test('a Book message and preview commit without scanning the library or notifyin
   await setBookWorld(other.id, world.id)
   const conversation = await createChat(owner.id)
   const unrelated = await createChat(other.id)
-  await db.table('entities').bulkAdd(Array.from({ length: 128 }, (_, order) => ({
+  const table = db.table('entities')
+  const history = Array.from({ length: 128 }, (_, order) => ({
     ...prepareChatMessage(unrelated, 'user', 'Unrelated history'), order,
-  })))
+  }))
+  // Retire the bounded fixture in one request before the recursive Book teardown.
+  try {
+    await table.bulkAdd(history)
+  } catch (error) {
+    t.diagnostic('Failed seeding unrelated history')
+    throw error
+  }
 
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
   const listeners = new AbortController()
   globalThis.window = Object.assign(new EventTarget(), { localStorage })
-  t.after(() => {
+  try {
+    const changed = []
+    window.addEventListener('arc-entity-changed', event => changed.push(event.detail.bookId), { signal: listeners.signal })
+    window.addEventListener('arc-worlds-changed', () => changed.push('worlds'), { signal: listeners.signal })
+
+    // The validation middleware reads below Dexie's public table hooks.
+    let scans = 0
+    const original = IDBObjectStore.prototype.getAll
+    const spy = t.mock.method(IDBObjectStore.prototype, 'getAll', function (...args) {
+      if (this.name === 'entities') scans++
+      return original.apply(this, args)
+    })
+    let message
+    try {
+      message = await createChatMessage(conversation, 'user', 'One local question')
+    } catch (error) {
+      t.diagnostic('Failed appending the message and preview')
+      throw error
+    } finally {
+      spy.mock.restore()
+    }
+    assert.equal(scans, 0)
+    assert.deepEqual(changed, [owner.id])
+    assert.equal((await p.getEntity(conversation.id)).lastMessagePreview, message.content)
+    assert.equal((await p.getEntity(message.id)).parentId, conversation.id)
+  } finally {
     listeners.abort()
     if (previous) Object.defineProperty(globalThis, 'window', previous)
     else delete globalThis.window
-  })
-  const changed = []
-  window.addEventListener('arc-entity-changed', event => changed.push(event.detail.bookId), { signal: listeners.signal })
-  window.addEventListener('arc-worlds-changed', () => changed.push('worlds'), { signal: listeners.signal })
-
-  // The validation middleware reads below Dexie's public table hooks.
-  let scans = 0
-  const original = IDBObjectStore.prototype.getAll
-  const spy = t.mock.method(IDBObjectStore.prototype, 'getAll', function (...args) {
-    if (this.name === 'entities') scans++
-    return original.apply(this, args)
-  })
-  const message = await createChatMessage(conversation, 'user', 'One local question')
-  spy.mock.restore()
-  assert.equal(scans, 0)
-  assert.deepEqual(changed, [owner.id])
-  assert.equal((await p.getEntity(conversation.id)).lastMessagePreview, message.content)
-  assert.equal((await p.getEntity(message.id)).parentId, conversation.id)
+    await table.bulkDelete(history.map(row => row.id))
+  }
 })
 
 test('single Chat writes still reject owner changes, foreign parents and missing conversations', async t => {
