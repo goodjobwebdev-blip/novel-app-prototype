@@ -1,6 +1,6 @@
 import { initialAiSettings, loadAiSettings, normalizeAiSettings, normalizeAutocompleteSettings, autocompleteDelayInputError, type AiSettings, type SpeechSettings } from '../../shared/ai/ai-settings'
 import { clonePromptComposition, legacyPromptMirror, type PromptComposition, type PromptCompositionScope } from '../../shared/ai/prompt-composition'
-import { builtInThemes, fontOptions, loadUiSettings, type UiSettings } from './ui-settings'
+import { builtInThemes, fontOptions, loadUiSettings, readFocusMode, type UiSettings } from './ui-settings'
 import { loadImageSettings, validateImageSettings } from '../images/image-settings'
 import { modelTasks, type ImageSettings } from '../images/image-generation-types'
 import { loadUserPromptPresets } from './prompt-presets'
@@ -68,7 +68,16 @@ function sanitizeUi(ui: UiSettings): UiSettings {
   }
   if (!themeIds.has(ui.activeThemeId)) throw new Error('The selected UI theme is unavailable.')
   for (const flag of ['highlightDialogue', 'sceneBeats', 'saveArcAsBeat'] as const) if (ui[flag] !== undefined && typeof ui[flag] !== 'boolean') throw new Error('Invalid UI profile option.')
-  return { highlightDialogue: ui.highlightDialogue === true, sceneBeats: ui.sceneBeats !== false, saveArcAsBeat: ui.saveArcAsBeat ?? (ui.sceneBeats !== false), editor: typography(ui.editor), inputs: typography(ui.inputs), activeThemeId: ui.activeThemeId, customThemes: ui.customThemes.map(theme => ({ id: theme.id, name: theme.name, palette: Object.fromEntries(colors.map(key => [key, theme.palette[key]])) as typeof theme.palette })) }
+  const focusMode = readFocusMode(ui.focusMode)
+  if (!focusMode) throw new Error('Invalid focus mode settings.')
+  return {
+    focusMode,
+    highlightDialogue: ui.highlightDialogue === true,
+    sceneBeats: ui.sceneBeats !== false,
+    saveArcAsBeat: ui.saveArcAsBeat ?? (ui.sceneBeats !== false),
+    editor: typography(ui.editor), inputs: typography(ui.inputs), activeThemeId: ui.activeThemeId,
+    customThemes: ui.customThemes.map(theme => ({ id: theme.id, name: theme.name, palette: Object.fromEntries(colors.map(key => [key, theme.palette[key]])) as typeof theme.palette })),
+  }
 }
 
 export function sanitizeSettingsProfile(profile: SettingsProfile): SettingsProfile {

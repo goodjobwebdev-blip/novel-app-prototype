@@ -21,7 +21,8 @@ import SelectionTools from '../features/editor/SelectionTools'
 import QuickRewriteDialog from '../features/writing/QuickRewriteDialog'
 import type { QuickTool, QuickToolCapture } from '../features/writing/quick-tools'
 import type { EditorSelectionInfo } from '../features/editor/MarkdownEditor'
-import { getActiveUiSettings, setActiveUiSettings, UI_SETTINGS_EVENT } from '../features/settings/ui-settings'
+import { getActiveUiSettings, setActiveUiSettings, UI_SETTINGS_EVENT, type FocusModeSettings } from '../features/settings/ui-settings'
+import { useManuscriptFocus } from '../features/editor/useManuscriptFocus'
 import { SETTINGS_PROFILES_EVENT, defaultBookProfileSelections, resolveProfileSettings, resolveProfileUiSettings } from '../features/settings/settings-profiles'
 import { loadLastBookLocation, rememberLastBookLocation, type LastBookLocation } from './last-book'
 import ContinueWriting from './ContinueWriting'
@@ -66,6 +67,7 @@ import {
   Feather,
   FileQuestion,
   FileText,
+  Focus,
   GitFork,
   ListTree,
   MessageCircle,
@@ -321,13 +323,17 @@ export default function Workspace() {
   const [blockEditRequest, setBlockEditRequest] = useState<BlockEditRequest | null>(null)
   const [selectedProse, setSelectedProse] = useState<{ documentId: string; selection: EditorSelectionInfo } | null>(null)
   const [quickTool, setQuickTool] = useState<{ tool: QuickTool; capture: QuickToolCapture } | null>(null)
-  const [showBeats, setShowBeats] = useState(() => getActiveUiSettings().sceneBeats !== false)
-  const [highlightDialogue, setHighlightDialogue] = useState(() => getActiveUiSettings().highlightDialogue === true)
+  const [uiSettings, setUiSettings] = useState(getActiveUiSettings)
+  const { focusMode, highlightDialogue, sceneBeats: showBeats } = uiSettings
   const [characterSetupEntry, setCharacterSetupEntry] = useState<string | null>(null)
   const [timelineView, setTimelineView] = useState<{ entryId: string; nonBaseline: boolean }>()
   const [imageInsertRequest, setImageInsertRequest] = useState<string | null>(null)
   const [beatRewrite, setBeatRewrite] = useState<{ documentId: string; snapshot: EditorSelectionSnapshot; instruction: string } | null>(null)
-  useEffect(() => { const sync = () => { const settings = getActiveUiSettings(); setShowBeats(settings.sceneBeats !== false); setHighlightDialogue(settings.highlightDialogue === true) }; window.addEventListener(UI_SETTINGS_EVENT, sync); return () => window.removeEventListener(UI_SETTINGS_EVENT, sync) }, [])
+  useEffect(() => {
+    const sync = () => setUiSettings(getActiveUiSettings())
+    window.addEventListener(UI_SETTINGS_EVENT, sync)
+    return () => window.removeEventListener(UI_SETTINGS_EVENT, sync)
+  }, [])
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const toastOutsideChat = Boolean(toast?.chatId && (screen !== 'chat' || toast.chatId !== activeChatId))
   useEffect(() => {
@@ -414,13 +420,16 @@ export default function Workspace() {
   screenRef.current = screen
   const codexMentionIndex = useMemo(() => buildCodexMentionIndex(codexEntries), [codexEntries])
   const lastBook = bookList.find(book => book.id === lastBookLocation?.bookId)
+  const dictating = ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
+  const manuscriptId = screen === 'editor' && !uiKitOpen && activeDocument?.type === 'scene' ? activeDocument.id : undefined
+  const focus = useManuscriptFocus(dictating ? undefined : manuscriptId, focusMode)
+  const saveWarning = saveState === 'error' || syncStatus.state === 'conflict' || syncStatus.state === 'error'
   const autocompleteWriting = resolveSceneWriting(currentBook ? toBookPromptValues(currentBook, seriesList) : {}, sceneWritingValues(activeDocument))
   const autocomplete = useSceneAutocomplete({
     bookId: currentBook?.id,
     sceneId: activeDocument?.type === 'scene' ? activeDocument.id : undefined,
     enabled: screen === 'editor' && !uiKitOpen && activeDocument?.type === 'scene',
-    busy: generationActive || generationPreflight || Boolean(quickTool || beatRewrite || blockEditRequest || characterSetupEntry)
-      || ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status),
+    busy: generationActive || generationPreflight || Boolean(quickTool || beatRewrite || blockEditRequest || characterSetupEntry) || dictating,
     writing: { pov: autocompleteWriting.pov.value, tense: autocompleteWriting.tense.value, style: autocompleteWriting.style.value, language: autocompleteWriting.language.value },
     editor: editorRef,
     onError: () => showToast('Autocomplete did not complete. Continue writing to try again.', 'error', 'Autocomplete'),
@@ -2782,13 +2791,18 @@ export default function Workspace() {
         }}
         onSavePlan={savePlan} onMoveScene={placeOutlineScene} />}
     {screen === 'plan' && workspaceToast}
-    {screen !== 'plan' && <main ref={workspaceRef} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${screen === 'chat' ? 'chat-active' : ''}`}>
+    {screen !== 'plan' && <main ref={workspaceRef} data-focus-mode={focus.active || undefined} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${screen === 'chat' ? 'chat-active' : ''}`}>
       <header className="floating-controls">
-        <div className="floating-control-group"><IconButton type="button" onClick={() => openSettings(screen)} aria-label={isWorldWorkspace ? 'Open current World settings' : 'Open current book settings'} title={isWorldWorkspace ? 'World settings' : 'Book settings'}><PanelLeftOpen aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages(screen) }} aria-label="Open images and gallery" title="Images and gallery"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton>
+        <div className="floating-control-group" inert={focus.active}><IconButton type="button" onClick={() => openSettings(screen)} aria-label={isWorldWorkspace ? 'Open current World settings' : 'Open current book settings'} title={isWorldWorkspace ? 'World settings' : 'Book settings'}><PanelLeftOpen aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages(screen) }} aria-label="Open images and gallery" title="Images and gallery"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton>
           {screen === 'editor' && currentBook?.type === 'book' && <IconButton aria-label="Open book plan" title="Book plan" onClick={() => { void openBookPlan() }}><ListTree /></IconButton>}
+          {focus.enter && <IconButton aria-label="Enter focus mode" onPointerDown={event => event.preventDefault()} onClick={() => {
+            editorRef.current?.focus()
+            focus.enter?.()
+          }}><Focus /></IconButton>}
         </div>
-        <span className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`} title={syncStatus.message || (saveState === 'error' ? 'Local save failed; your current editor text remains in memory.' : undefined)}><i /> {saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? 'Save failed' : 'Saved'}{syncStatus.label ? ` · ${syncStatus.label}` : ''}</span>
-        <IconButton type="button" onClick={() => setRightOpen(true)} aria-label={isWorldWorkspace ? 'Open World workspace' : 'Open book workspace'} title={isWorldWorkspace ? 'World workspace' : 'Book workspace'}><PanelRightOpen aria-hidden="true" /></IconButton>
+        <span inert={focus.active && !focusMode.keepSaveIndicator && !saveWarning} role={saveWarning ? 'alert' : undefined} className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`} title={syncStatus.message || (saveState === 'error' ? 'Local save failed; your current editor text remains in memory.' : undefined)}><i /> {saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? 'Save failed' : 'Saved'}{syncStatus.label ? ` · ${syncStatus.label}` : ''}</span>
+        <IconButton inert={focus.active} type="button" onClick={() => setRightOpen(true)} aria-label={isWorldWorkspace ? 'Open World workspace' : 'Open book workspace'} title={isWorldWorkspace ? 'World workspace' : 'Book workspace'}><PanelRightOpen aria-hidden="true" /></IconButton>
+        {manuscriptId && focusMode.keepWordCount && <SessionWordCount key={manuscriptId} markdown={storyMarkdown} visible={focus.active} />}
       </header>
 
       {workspaceToast}
@@ -2847,7 +2861,7 @@ export default function Workspace() {
         {activeDocument?.type === 'summary' && summaryContextIndicator && <div className="summary-context-indicator">{summaryContextIndicator}</div>}
         {activeDocument?.type === 'codexEntry' && !(timelineView?.entryId === activeDocument.id && timelineView.nonBaseline) && <header className="codex-content-heading"><h2>Article content</h2></header>}
         {activeDocument && currentBook && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && <EditorBlocks key={`blocks-${activeDocument.id}`} bookId={activeDocument.bookId} editor={editorRef} disabled={generationActive} onEditRequestHandled={() => setBlockEditRequest(null)} insertImage={imageInsertRequest === activeDocument.id} onInsertHandled={() => setImageInsertRequest(null)} editRequest={blockEditRequest?.documentId === activeDocument.id && blockEditRequest.snapshot.document === storyMarkdown ? blockEditRequest : null} />}
-        <div hidden={timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline}>{activeDocument ? <MarkdownEditor key={`${activeDocument.id}-${editorRevision}`} ref={editorRef} resumeSceneId={activeDocument.type === 'scene' ? activeDocument.id : undefined} historyKey={`${currentBook?.id}:${activeDocument.id}`} onArticleLink={id => { void openArticle(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
+        <div {...focus.manuscriptProps} hidden={timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline}>{activeDocument ? <MarkdownEditor onTypingActivity={focus.onTypingActivity} key={`${activeDocument.id}-${editorRevision}`} ref={editorRef} resumeSceneId={activeDocument.type === 'scene' ? activeDocument.id : undefined} historyKey={`${currentBook?.id}:${activeDocument.id}`} onArticleLink={id => { void openArticle(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
                   setSelectedProse(selection ? { documentId: activeDocument.id, selection } : null)
                   if (leftOpen) {
                     const context = editorRef.current?.captureGenerationContext()
@@ -2861,13 +2875,18 @@ export default function Workspace() {
       {screen === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions"><GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: () => setImageInsertRequest(activeDocument.id) }]} /></div>}
       {screen === 'editor' && activeDocument?.type === 'summary' && !activeSummarySourceArchived && <div className="summary-generate-wrap"><button className="summary-generate" type="button" onClick={generationActive ? stopGeneration : generate}>{generationActive ? <Square aria-hidden="true" fill="currentColor" /> : <RefreshCw aria-hidden="true" />} {generationActive ? 'Stop' : openSummaryState === 'missing' ? 'Summarize' : 'Re-summarize'}</button></div>}
       {screen === 'editor' && !(timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline) && (activeDocument?.type === 'scene' || (activeDocument?.type === 'codexEntry' && !activeCodexArchived)) && <Composer key={activeDocument.id} className={`workspace-composer ${drawerCollapsed ? 'is-collapsed' : ''}`} strip={drawerCollapsed ? null :
-        <div className="workspace-composer-header"><details className="chat-config-strip">
+        <div className="workspace-composer-header" inert={focus.active}><details className="chat-config-strip">
           <summary><span role="status">{generationActive && generationPhase ? `${generationPhaseLabel(generationPhase)} · ${generationElapsedSeconds}s` : generationDetails ? `${generationDetails.status === 'complete' ? 'Complete' : generationDetails.status === 'cancelled' ? 'Stopped' : 'Failed'} · ${generationElapsedSeconds}s` : 'Ready to generate'}{autocomplete.requesting && <span className="autocomplete-request-status"> / Auto completing…</span>}</span><small>Thoughts and status</small><ChevronDown aria-hidden="true" /></summary>
           <div className="composer-status-body">
             {generationDetails ? <><p>{generationDetails.provider} · {generationDetails.requestedModel} · {generationDetails.targetTitle}</p>{generationDetails.thoughts ? <pre>{generationDetails.thoughts}</pre> : <p>No thoughts provided by this model.</p>}<button type="button" onClick={() => setGenerationDetailsOpen(true)}>Request details</button></> : <p>Start a generation to see its status and any thoughts provided by the model.</p>}
           </div>
         </details></div>
-      }><div className="arc-prompt-field" hidden={drawerCollapsed}><ExpandableTextInput ref={promptRef} value={activeDocument.type === 'codexEntry' ? lorePrompt : arcPrompt} onChange={activeDocument.type === 'codexEntry' ? setLorePrompt : setArcPrompt} readOnly={sttState.target === 'instruction' && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)} aria-label="generation prompt" dialogTitle="Edit generation prompt" onDictate={dictateInstruction} dictationStatus={sttState.target === 'instruction' ? sttState.status : 'idle'} dictationError={sttState.target === 'instruction' ? sttState.error : undefined} dictationDisabled={generationActive} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} /></div><GenerateControl autocompleteReady={Boolean(autocomplete.suggestion)} onAcceptAutocomplete={autocomplete.accept} onCancelAutocomplete={autocomplete.cancel} inDrawer={!drawerCollapsed} drawerCollapsed={drawerCollapsed} onToggleDrawer={() => setDrawerCollapsed(value => !value)} onInsertImage={() => setImageInsertRequest(activeDocument.id)} isGenerating={generationActive} phase={generationPhase} elapsedSeconds={generationElapsedSeconds} sttState={sttState} canUndo={editorHistory.canUndo} canRedo={editorHistory.canRedo} onOpenDetails={() => setGenerationDetailsOpen(true)} onGenerate={generate} onStop={stopGeneration} onMicro={() => { void dictateEditor() }} onMicro2={() => { void dictateInstruction() }} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} onRegenerate={regenerate} onReadAloud={() => { void readCurrentDocument() }} readAloudDisabled={activeDocument?.type === 'scene' && !lastGeneratedPassage.trim()} readAloudTitle={activeDocument?.type === 'scene' ? 'Read latest generated passage' : 'Read full Codex entry'} /></Composer>}
+      }>
+        <div className="arc-prompt-field" hidden={drawerCollapsed} inert={focus.active}>
+          <ExpandableTextInput ref={promptRef} value={activeDocument.type === 'codexEntry' ? lorePrompt : arcPrompt} onChange={activeDocument.type === 'codexEntry' ? setLorePrompt : setArcPrompt} readOnly={sttState.target === 'instruction' && dictating} aria-label="generation prompt" dialogTitle="Edit generation prompt" onDictate={dictateInstruction} dictationStatus={sttState.target === 'instruction' ? sttState.status : 'idle'} dictationError={sttState.target === 'instruction' ? sttState.error : undefined} dictationDisabled={generationActive} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />
+        </div>
+        <GenerateControl focusMode={focus.active ? focusMode : undefined} autocompleteReady={Boolean(autocomplete.suggestion)} onAcceptAutocomplete={autocomplete.accept} onCancelAutocomplete={autocomplete.cancel} inDrawer={!drawerCollapsed} drawerCollapsed={drawerCollapsed} onToggleDrawer={() => setDrawerCollapsed(value => !value)} onInsertImage={() => setImageInsertRequest(activeDocument.id)} isGenerating={generationActive} phase={generationPhase} elapsedSeconds={generationElapsedSeconds} sttState={sttState} canUndo={editorHistory.canUndo} canRedo={editorHistory.canRedo} onOpenDetails={() => setGenerationDetailsOpen(true)} onGenerate={generate} onStop={stopGeneration} onMicro={() => { void dictateEditor() }} onMicro2={() => { void dictateInstruction() }} onUndo={() => editorRef.current?.undo()} onRedo={() => editorRef.current?.redo()} onRegenerate={regenerate} onReadAloud={() => { void readCurrentDocument() }} readAloudDisabled={activeDocument?.type === 'scene' && !lastGeneratedPassage.trim()} readAloudTitle={activeDocument?.type === 'scene' ? 'Read latest generated passage' : 'Read full Codex entry'} />
+      </Composer>}
 
       {leftOpen && <aside className="settings-sidebar" aria-label="Workspace settings">
         <AiSettingsScreen embedded panelRef={settingsPanelRef} initialTab={settingsInitialTab}
@@ -3045,7 +3064,8 @@ function GenerationActivityStrip({ phase, elapsedSeconds, placement, onOpenDetai
   </button>
 }
 
-function GenerateControl({ autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, inDrawer = false, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
+function GenerateControl({ focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, inDrawer = false, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
+  focusMode?: FocusModeSettings
   autocompleteReady?: boolean
   onAcceptAutocomplete?: () => boolean
   onCancelAutocomplete?: () => void
@@ -3094,13 +3114,13 @@ function GenerateControl({ autocompleteReady = false, onAcceptAutocomplete, onCa
     return () => window.clearInterval(timer)
   }, [sttActive, sttRecording, sttState.startedAt])
 
-  if (drawerCollapsed && isGenerating && phase) return <div className="generate-control-shell generation-running collapsed-generate-control">
+  if (drawerCollapsed && isGenerating && phase && !focusMode) return <div className="generate-control-shell generation-running collapsed-generate-control">
     <GenerationActivityStrip phase={phase} elapsedSeconds={elapsedSeconds} placement="floating" onOpenDetails={onOpenDetails} />
     <IconButton className="collapsed-dictation-button" type="button" disabled aria-label="Dictation unavailable during generation"><Mic aria-hidden="true" /></IconButton>
     <IconButton className="generation-stop-circle" type="button" onClick={onStop} aria-label="Stop generation"><Square aria-hidden="true" fill="currentColor" /></IconButton>
   </div>
 
-  if (inDrawer && isGenerating && phase) return <div className="generate-control-shell drawer-generation-stop"><IconButton className="generation-stop-circle" type="button" onClick={onStop} aria-label="Stop generation"><Square aria-hidden="true" fill="currentColor" /></IconButton></div>
+  if (inDrawer && isGenerating && phase && !focusMode) return <div className="generate-control-shell drawer-generation-stop"><IconButton className="generation-stop-circle" type="button" onClick={onStop} aria-label="Stop generation"><Square aria-hidden="true" fill="currentColor" /></IconButton></div>
 
   if (isGenerating && phase) return <div className="generate-control-shell generation-running">
     <GenerationActivityStrip phase={phase} elapsedSeconds={elapsedSeconds} placement="floating" onOpenDetails={onOpenDetails} />
@@ -3129,17 +3149,18 @@ function GenerateControl({ autocompleteReady = false, onAcceptAutocomplete, onCa
   }
 
 
-  const autocompleteAction = <div className="autocomplete-action" role="status" aria-live="polite">
+  const autocompleteAction = <div className="autocomplete-action" inert={Boolean(focusMode)} role="status" aria-live="polite">
     {autocompleteReady && <button className="autocomplete-accept" type="button" aria-label="Accept continuation" title="Accept continuation · Tab" aria-keyshortcuts="Tab" onPointerDown={event => event.preventDefault()} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); onCancelAutocomplete?.() } }} onBlur={event => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest('.cm-content, .autocomplete-accept'))) onCancelAutocomplete?.() }} onClick={() => onAcceptAutocomplete?.()}><Check aria-hidden="true" /></button>}
   </div>
 
-  if (drawerCollapsed) return <div className="generate-control-shell collapsed-generate-control">
+  const hideGenerate = Boolean(focusMode && !focusMode.keepGenerate)
+  if (drawerCollapsed) return <div className="generate-control-shell collapsed-generate-control" inert={hideGenerate}>
     {autocompleteAction}
-    <IconButton className="collapsed-dictation-button" type="button" onClick={onMicro} aria-label="Dictate into editor" title="Dictate into editor"><Mic aria-hidden="true" /></IconButton>
-    <GenerationActions label="Generate" onGenerate={onGenerate} actions={generationActions} />
+    <IconButton className="collapsed-dictation-button" inert={Boolean(focusMode)} type="button" onClick={onMicro} aria-label="Dictate into editor" title="Dictate into editor"><Mic aria-hidden="true" /></IconButton>
+    <GenerationActions label="Generate" primaryOnly={Boolean(focusMode)} onGenerate={onGenerate} actions={generationActions} />
   </div>
 
-  return <div className="generate-control-shell">{autocompleteAction}<GenerationActions label="Generate" onGenerate={onGenerate} actions={generationActions} /></div>
+  return <div className="generate-control-shell" inert={hideGenerate}>{autocompleteAction}<GenerationActions label="Generate" primaryOnly={Boolean(focusMode)} onGenerate={onGenerate} actions={generationActions} /></div>
 }
 
 function AutotitlePanel({ state, onAccept, onRegenerate, onStop, onCancel }: { state: AutotitleUiState; onAccept: () => void; onRegenerate: () => void; onStop: () => void; onCancel: () => void }) {
@@ -3256,8 +3277,18 @@ function countWords(markdown: string) {
   return text.match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length ?? 0
 }
 
+function SessionWordCount({ markdown, visible }: { markdown: string; visible: boolean }) {
+  // The scene key resets the baseline. Saves and repeated focus sessions keep it.
+  const [openingWords] = useState(() => countWords(markdown))
+  const change = useMemo(() => visible ? countWords(markdown) - openingWords : 0, [visible, markdown, openingWords])
+  if (!visible) return null
+  return <output className="focus-word-count" aria-label="Session word count" aria-live="off">
+    {change > 0 ? '+' : ''}{formatWordCount(change)}
+  </output>
+}
+
 function formatWordCount(count: number) {
-  return `${count.toLocaleString()} ${count === 1 ? 'word' : 'words'}`
+  return `${count.toLocaleString()} ${Math.abs(count) === 1 ? 'word' : 'words'}`
 }
 
 function seriesForBook(book: BookEntity | null, series: SeriesEntity[]) {

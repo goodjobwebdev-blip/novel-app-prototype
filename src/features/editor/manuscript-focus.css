@@ -1,0 +1,47 @@
+/* Keep the composer's measured height, the editor and the scene header in place. */
+@media (max-width: 759px) and (prefers-reduced-motion: no-preference) {
+  .workspace-screen > .floating-controls > *,
+  .workspace-screen .workspace-composer :is(.workspace-composer-header, .arc-prompt-field, .generate-control-shell, .generation-more, .collapsed-dictation-button, .autocomplete-action),
+  .workspace-screen .story-editor :is(.document-path, .codex-entry-title, .scene-writing-settings, .editor-block button),
+  .workspace-screen > .stt-status {
+    transition: opacity 200ms ease, visibility 200ms;
+  }
+}
+
+.workspace-screen[data-focus-mode] :is(.floating-controls > [inert], .workspace-composer [inert]),
+.workspace-screen[data-focus-mode] .story-editor > :is(.document-path, .codex-entry-title, .scene-writing-settings):not(:has([role="alert"])),
+.workspace-screen[data-focus-mode] .editor-block button,
+.workspace-screen[data-focus-mode] > .stt-status:not([role="alert"]) {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Taps and scrolls over the transparent drawer belong to the manuscript. */
+.workspace-screen[data-focus-mode] .workspace-composer,
+.workspace-screen[data-focus-mode] .workspace-composer :is(.generate-control-shell, .generation-actions) {
+  pointer-events: none;
+}
+.workspace-screen[data-focus-mode] .generate-control-shell:not([inert]) :is(.generation-primary, .generation-activity-strip, .generation-stop-circle) {
+  pointer-events: auto;
+}
+
+.floating-controls .focus-word-count {
+  position: absolute;
+  left: 0;
+  padding: 3px 6px;
+  border-radius: var(--radius);
+  color: var(--soft);
+  background: color-mix(in srgb, var(--canvas) 88%, transparent);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.workspace-screen[data-focus-mode] .floating-controls > .save-state {
+  margin: 0;
+  padding: 3px 6px;
+  border-radius: var(--radius);
+  background: var(--canvas);
+}
+.workspace-screen[data-focus-mode] .floating-controls > .save-state[role="alert"] {
+  color: var(--danger);
+}

@@ -766,6 +766,32 @@ test('UI to AI navigation is guarded and never renders a UI kind in the Models p
   await mounted.close()
 })
 
+test('focus mode is a UI profile draft with automatic-only delay and independent visibility choices', async t => {
+  const custom = profiles.createSettingsProfile('ui', 'Mobile drafting')
+  const { host } = await mount(t, App, { initialProfileId: custom.id })
+  await click(button(host, 'Editor'))
+  const mode = field(host, 'Focus mode'), delay = field(host, 'Activation delay')
+  assert.equal(mode.value, 'automatic')
+  assert.equal(delay.value, '2')
+  assert.deepEqual(Array.from(delay.options, option => option.value), ['1', '2', '3', '5'])
+  for (const label of ['Session word count', 'Save indicator', 'Generate button']) assert.equal(field(host, label).checked, false)
+  await change(delay, '5')
+  await change(mode, 'off')
+  assert.equal(delay.disabled, true)
+  await change(mode, 'manual')
+  assert.equal(delay.disabled, true)
+  await click(field(host, 'Session word count'))
+  await click(field(host, 'Generate button'))
+  assert.equal(profile(custom.id).ui.focusMode.mode, 'automatic')
+  await click(button(host, 'Save profile'))
+  assert.deepEqual(profile(custom.id).ui.focusMode, {
+    mode: 'manual', delaySeconds: 5, keepWordCount: true, keepSaveIndicator: false, keepGenerate: true,
+  })
+  await change(field(host, 'Focus mode'), 'automatic')
+  assert.equal(field(host, 'Activation delay').disabled, false)
+  assert.equal(field(host, 'Activation delay').value, '5')
+})
+
 test('controlled UI profile Save failures retain flags and speed, without touching legacy UI storage', async (t) => {
   const custom = profiles.createSettingsProfile('ui', 'UI failed save')
   const originalUi = profile(custom.id).ui

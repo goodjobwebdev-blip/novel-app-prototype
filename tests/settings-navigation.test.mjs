@@ -25,6 +25,7 @@ const React = await import('react')
 const { act } = React
 const { createRoot } = await import('react-dom/client')
 const { EditorView } = await import('@codemirror/view')
+const { Transaction } = await import('@codemirror/state')
 const { undo } = await import('@codemirror/commands')
 const directory = mkdtempSync(new URL('../node_modules/.settings-navigation-test-', import.meta.url))
 after(() => rmSync(directory, { recursive: true, force: true }))
@@ -468,10 +469,143 @@ test('Chat stays mounted with its unsent composer draft when Settings opens and 
   assert.equal(composer.value, 'Unsent sidebar draft')
 })
 
-test('the existing mobile settings controls remain intact and background focus is restored', async t => {
+function mobileViewport(t) {
   const originalWidth = window.innerWidth
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
   t.after(() => Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth }))
+}
+
+async function openMobileManuscript(t, options = {}) {
+  mobileViewport(t)
+  const focusMode = { ...bookUi.focusMode, ...options }
+  profiles.saveSettingsProfile({ ...profile(selections.ui), ui: { ...bookUi, focusMode } })
+  await mountWorkspace(t)
+  await openBook()
+  await assertUi(bookUi)
+  await act(async () => view().focus())
+  return view()
+}
+const focused = () => Boolean(document.querySelector('.workspace-screen[data-focus-mode]'))
+async function editAt(time, insert = ' word', userEvent = 'input.type') {
+  const editor = view(), from = editor.state.doc.length
+  await act(async () => editor.dispatch({
+    changes: { from, insert }, selection: { anchor: from + insert.length },
+    userEvent, annotations: Transaction.time.of(time),
+  }))
+}
+
+test('mobile automatic focus needs sustained typing and a fresh run after a tap', async t => {
+  const editor = await openMobileManuscript(t)
+  const instruction = '  Keep the whole draft.\n\nEven this last line.  '
+  const prompt = document.querySelector('textarea[aria-label="generation prompt"]')
+  await change(prompt, instruction)
+  await act(async () => editor.focus())
+  await editAt(0)
+  await editAt(500)
+  await editAt(1000, ' pasted', 'input.paste')
+  await editAt(1500, ' streamed', 'input.type.generate')
+  await editAt(2000, ' dictated', 'input.type.dictation')
+  await editAt(2500)
+  assert.equal(focused(), false)
+  for (const time of [4000, 4500, 5000, 5500]) await editAt(time)
+  assert.equal(focused(), false, 'A pause breaks the typing run')
+  await editAt(6000, ' end', 'input.type.compose')
+  assert.equal(focused(), true)
+  assert.equal(document.querySelector('.floating-control-group').hasAttribute('inert'), true)
+  assert.equal(document.querySelector('.floating-controls .save-state').hasAttribute('inert'), true)
+  assert.equal(Boolean(ariaButton('Generate').closest('[inert]')), true)
+  assert.equal(Boolean(prompt.closest('[inert]')), true)
+  await act(async () => window.dispatchEvent(new window.Event('scroll')))
+  assert.equal(focused(), true)
+  await act(async () => editor.contentDOM.click())
+  assert.equal(focused(), false)
+  assert.ok(view() === editor && document.activeElement === editor.contentDOM, 'The same manuscript keeps keyboard focus')
+  assert.ok(prompt === document.querySelector('textarea[aria-label="generation prompt"]'), 'The drawer input stays mounted')
+  assert.equal(prompt.value, instruction)
+  assert.equal(Boolean(prompt.closest('[inert]')), false)
+  for (const time of [6100, 6600, 7100, 7600]) await editAt(time)
+  assert.equal(focused(), false)
+  await editAt(8100)
+  assert.equal(focused(), true)
+  t.mock.method(editor, 'coordsAtPos', () => new DOMRect(30, 180, 10, 18))
+  await act(async () => editor.dispatch({ selection: { anchor: 0, head: 3 } }))
+  await settle(() => document.querySelector('.selection-tools'))
+  assert.equal(focused(), true, 'Selection tools can open over the focused manuscript')
+})
+
+test('manual focus keeps chosen controls and a stable scene word baseline across taps and generation', async t => {
+  const editor = await openMobileManuscript(t, { mode: 'manual', keepWordCount: true, keepGenerate: true })
+  for (const time of [0, 500, 1000, 1500, 2000]) await editAt(time)
+  assert.equal(focused(), false)
+  await click(ariaButton('Enter focus mode'))
+  assert.equal(focused(), true)
+  assert.equal(document.querySelector('.focus-word-count').textContent, '+5 words')
+  assert.equal(Boolean(ariaButton('Generate').closest('[inert]')), false)
+  assert.equal(Boolean(ariaButton('Open Generate actions').closest('[inert]')), true)
+  assert.equal(document.querySelector('.floating-controls .save-state').hasAttribute('inert'), true)
+  await act(async () => editor.contentDOM.click())
+  await editAt(2500, ' one <!-- private comment -->')
+  await click(ariaButton('Enter focus mode'))
+  assert.equal(document.querySelector('.focus-word-count').textContent, '+6 words')
+  await editAt(3000, ' [DELAY_MS:5000]')
+  await click(ariaButton('Generate'))
+  await settle(() => ariaButton('Stop generation'))
+  assert.ok(document.querySelector('.generation-running .generation-activity-strip'))
+  assert.equal(Boolean(ariaButton('Stop generation').closest('[inert]')), false)
+  assert.equal(Boolean(document.querySelector('.generate-control-shell .lucide-mic')), false)
+  await click(ariaButton('Stop generation'))
+  await settle(() => !ariaButton('Stop generation'))
+  assert.equal(focused(), true)
+})
+
+test('a short delay keeps save status independently and resizing to desktop restores controls', async t => {
+  await openMobileManuscript(t, { delaySeconds: 1, keepSaveIndicator: true })
+  for (const time of [0, 500, 1000]) await editAt(time)
+  assert.equal(focused(), true)
+  assert.equal(document.querySelector('.floating-controls .save-state').hasAttribute('inert'), false)
+  assert.equal(Boolean(ariaButton('Generate').closest('[inert]')), true)
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 })
+  await act(async () => window.dispatchEvent(new window.Event('resize')))
+  for (const time of [1500, 2000, 2500]) await editAt(time)
+  assert.equal(focused(), false)
+})
+
+test('Off leaves mobile controls visible and has no manual entry point', async t => {
+  await openMobileManuscript(t, { mode: 'off' })
+  for (const time of [0, 500, 1000, 1500, 2000]) await editAt(time)
+  assert.equal(focused(), false)
+  assert.equal(Boolean(ariaButton('Enter focus mode')), false)
+})
+
+test('focus never conceals a sync conflict or local save failure', async t => {
+  const sync = await moduleAt('features/sync/sync-persistence')
+  const bookId = fixture.book.id
+  await openMobileManuscript(t, { mode: 'manual' })
+  await click(ariaButton('Enter focus mode'))
+  const status = () => document.querySelector('.floating-controls .save-state')
+  assert.equal(status().hasAttribute('inert'), true)
+  t.after(() => sync.disconnectBookSync(bookId))
+  await act(async () => sync.saveSyncConnection(
+    { bookId, endpoint: 'https://sync.invalid', remoteBookId: bookId, createdAt: 1, updatedAt: 1 },
+    { bookId, status: 'conflict', remoteETag: '', localContentHash: '', updatedAt: 1 },
+  ))
+  await settle(() => status().textContent.includes('Sync conflict'))
+  assert.equal(status().hasAttribute('inert'), false)
+  await act(async () => sync.disconnectBookSync(bookId))
+  await settle(() => status().hasAttribute('inert'))
+  const put = IDBObjectStore.prototype.put
+  t.mock.method(IDBObjectStore.prototype, 'put', function (entity, ...args) {
+    if (this.name === 'entities' && entity.id === fixture.scene.id) throw new DOMException('Disk full', 'QuotaExceededError')
+    return put.call(this, entity, ...args)
+  })
+  await editAt(0)
+  await settle(() => status().textContent.includes('Save failed'))
+  assert.equal(status().hasAttribute('inert'), false)
+  assert.equal(focused(), true)
+})
+
+test('the existing mobile settings controls remain intact and background focus is restored', async t => {
+  mobileViewport(t)
   await mountWorkspace(t)
   await openBook()
   const opener = ariaButton('Open current book settings')

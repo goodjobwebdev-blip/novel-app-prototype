@@ -7,12 +7,14 @@ import {
   applyUiSettings,
   builtInThemes,
   createCustomTheme,
+  focusDelays,
   fontOptions,
   fontStack,
   loadUiSettings,
   resolveTheme,
   saveUiSettings,
   type CustomUiTheme,
+  type FocusModeSettings,
   type ThemePalette,
   type UiSettings,
   type UiTypography,
@@ -21,6 +23,7 @@ import {
 import Button, { IconButton } from '../../shared/ui/Button'
 import Checkbox from '../../shared/ui/Checkbox'
 import Input from '../../shared/ui/Input'
+import Select from '../../shared/ui/Select'
 import ThemeChoice from '../../shared/ui/ThemeChoice'
 import Toast from '../../shared/ui/Toast'
 import { contrastWarnings } from './appearance-utils'
@@ -146,6 +149,32 @@ function ThemeEditor({ theme, onChange, onApply, onCancel }: { theme: CustomUiTh
   </section>
 }
 
+function FocusModeFields({ value, onChange }: { value: FocusModeSettings; onChange: (value: FocusModeSettings) => void }) {
+  const update = (patch: Partial<FocusModeSettings>) => onChange({ ...value, ...patch })
+  return <section className="ui-focus-settings">
+    <h3>Writing on a phone</h3>
+    <div className="ui-focus-options">
+      <Select label="Focus mode" value={value.mode} onChange={event => update({ mode: event.target.value as FocusModeSettings['mode'] })}>
+        <option value="off">Off</option>
+        <option value="manual">Manual</option>
+        <option value="automatic">Automatic</option>
+      </Select>
+      <Select label="Activation delay" value={value.delaySeconds} disabled={value.mode !== 'automatic'} onChange={event => update({ delaySeconds: Number(event.target.value) as FocusModeSettings['delaySeconds'] })}>
+        {focusDelays.map(delay => <option key={delay} value={delay}>{delay} {delay === 1 ? 'second' : 'seconds'}</option>)}
+      </Select>
+    </div>
+    <p>{value.mode === 'off' ? 'Scene controls stay visible.' : <>
+      {value.mode === 'manual' ? 'Use the focus button in the top bar to hide scene controls.' : 'Scene controls fade while you type.'} Tap the manuscript to bring them back.
+    </>}</p>
+    <fieldset>
+      <legend>Keep visible</legend>
+      <Checkbox label="Session word count" description="Net change since you opened the scene." checked={value.keepWordCount} onChange={event => update({ keepWordCount: event.target.checked })} />
+      <Checkbox label="Save indicator" description="Save errors and sync conflicts always appear." checked={value.keepSaveIndicator} onChange={event => update({ keepSaveIndicator: event.target.checked })} />
+      <Checkbox label="Generate button" checked={value.keepGenerate} onChange={event => update({ keepGenerate: event.target.checked })} />
+    </fieldset>
+  </section>
+}
+
 const appearanceSections = [['theme', 'Theme'], ['typography', 'Typography'], ['editor', 'Editor']] as const
 
 export function UiSettingsPanel({ value, onChange }: { value?: UiSettings; onChange?: (settings: UiSettings) => void } = {}) {
@@ -238,7 +267,9 @@ export function UiSettingsPanel({ value, onChange }: { value?: UiSettings; onCha
     <section hidden={section !== 'editor'} role="tabpanel" id="appearance-panel-editor" aria-labelledby="appearance-tab-editor" className="settings-card ui-editor-settings"><h2>Editor</h2>
       <Checkbox label="Highlight dialogue" description="Use the theme’s accent color for text inside quotation marks in story scenes." checked={settings.highlightDialogue === true} onChange={event => commit(current => ({ ...current, highlightDialogue: event.target.checked }))} />
       <div className="ui-dialogue-preview" style={controlled ? { color: activeTheme.palette.text, background: activeTheme.palette.editor } : undefined} aria-label="Dialogue styling preview">She paused. “<span style={controlled && settings.highlightDialogue ? { color: activeTheme.palette.accent } : undefined} className={settings.highlightDialogue ? 'cm-dialogue' : undefined}>Tell me what happened.</span>” The room fell silent.</div>
-      <div className="ui-editor-toggles" role="group" aria-label="Scene beat settings"><Checkbox label="Show scene beats" checked={settings.sceneBeats !== false} onChange={(event) => commit((current) => ({ ...current, sceneBeats: event.target.checked }))} /><Checkbox label="Save ARC as a beat" description="Affects content: stores generation instructions as scene beats, not just their appearance." checked={settings.saveArcAsBeat !== false} onChange={(event) => commit((current) => ({ ...current, saveArcAsBeat: event.target.checked }))} /></div><p>Save nonempty drawer instructions above their generated prose. Visibility is independent; hiding beats keeps them in the book. Write private comments directly as <code>{'<!-- Your comment -->'}</code>; comments stay out of AI context and read aloud.</p></section>
+      <div className="ui-editor-toggles" role="group" aria-label="Scene beat settings"><Checkbox label="Show scene beats" checked={settings.sceneBeats !== false} onChange={(event) => commit((current) => ({ ...current, sceneBeats: event.target.checked }))} /><Checkbox label="Save ARC as a beat" description="Affects content: stores generation instructions as scene beats, not just their appearance." checked={settings.saveArcAsBeat !== false} onChange={(event) => commit((current) => ({ ...current, saveArcAsBeat: event.target.checked }))} /></div><p>Save nonempty drawer instructions above their generated prose. Visibility is independent; hiding beats keeps them in the book. Write private comments directly as <code>{'<!-- Your comment -->'}</code>; comments stay out of AI context and read aloud.</p>
+      <FocusModeFields value={settings.focusMode} onChange={focusMode => commit(current => ({ ...current, focusMode }))} />
+    </section>
     <div hidden={section !== 'typography'} role="tabpanel" id="appearance-panel-typography" aria-labelledby="appearance-tab-typography">
     <TypographySection onReset={() => commit(current => ({ ...current, editor: { ...defaultUiSettings.editor } }))} number="01" title="Main editor" description="Typography for Scenes, Notes, Codex entries, and summaries." value={settings.editor} onChange={(editor) => commit((current) => ({ ...current, editor }))} />
     <TypographySection onReset={() => commit(current => ({ ...current, inputs: { ...defaultUiSettings.inputs } }))} number="02" title="Expandable inputs" description="Typography for scalable drawer and chat/context text inputs." value={settings.inputs} onChange={(inputs) => commit((current) => ({ ...current, inputs }))} />
