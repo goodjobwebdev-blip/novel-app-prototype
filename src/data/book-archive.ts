@@ -181,6 +181,16 @@ function archiveChatPassages(entities: ArcEntity[], sourceBookId: string, ids: M
 type StoredGalleryImage = Omit<GalleryImage, 'image' | 'thumbnail'> & { imageSize: number; imageType: string; thumbnailSize: number; thumbnailType: string }
 type StoredImage = Omit<Illustration, 'image' | 'thumbnail'> & { imageSize: number; imageType: string; thumbnailSize: number; thumbnailType: string }
 
+// Older EditorBlocks copied both Codex identifiers along with the pixels.
+// These rows are independent even if the original illustration was deleted.
+function independentEditorImage<T extends Pick<GalleryImage, 'id' | 'entryId' | 'illustrationId'>>(row: T): T {
+  if (!row.id.startsWith('editor-image-') || typeof row.entryId !== 'string' || typeof row.illustrationId !== 'string') return row
+  const copy = { ...row }
+  delete copy.entryId
+  delete copy.illustrationId
+  return copy
+}
+
 // Explicit connection schema plus credential aliases from historical adapters. Strip whole
 // connection objects, not just secrets: endpoint/account/fingerprint data is local-only too.
 const CONNECTION_FIELDS = new Set(['apikey', 'openaiapikey', 'baseurl', 'providerprofiles', 'keys', 'connections', 'connection', 'connectionid', 'connectionids', 'connectionconfig', 'endpoint', 'endpoints', 'account', 'accountid', 'accountname', 'accountfingerprint', 'connectionfingerprint', 'localconnectionfingerprint', 'credentialfingerprint', 'credentials', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'authorization', 'password', 'secret', 'token', 'owner', 'heartbeat', 'providerjobid'])
@@ -261,7 +271,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     snapshots: data.snapshots.map(row => remap(row)),
     dependencies: data.dependencies.map(row => ({ ...remap(row), bookId })),
     illustrations: data.illustrations.map(row => ({ ...remap(row), bookId })),
-    galleryImages: data.galleryImages?.map(row => ({ ...remap(row), bookId, kept: true })),
+    galleryImages: data.galleryImages?.map(row => ({ ...remap(independentEditorImage(row)), bookId, kept: true })),
     imageJobs: data.imageJobs?.map(row => remap(row)),
   }
 }
@@ -323,6 +333,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   valid(!book.parentId && !book.bookId && !book.worldId)
   valid(entities.every(entity => !entity.worldId))
   for (const entity of entities) {
+    if (entity.content !== undefined) valid(typeof entity.content === 'string')
     if (entity.plotThreads !== undefined) valid(entity.type === 'book' && isThreadCatalog(entity.plotThreads))
     if (entity.plotThreadLinks !== undefined) valid(entity.type === 'scene' && isThreadLinks(entity.plotThreadLinks))
     if (entity.type === 'series') { valid(!entity.parentId && !entity.bookId); continue }
@@ -377,7 +388,8 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   const galleryImages: GalleryImage[] = []
   const storedGallery = manifest.galleryImages ?? []
   valid(Array.isArray(storedGallery) && storedGallery.length <= 20000 && unique(storedGallery))
-  for (const record of storedGallery as StoredGalleryImage[]) {
+  for (const stored of storedGallery as StoredGalleryImage[]) {
+    const record = independentEditorImage(stored)
     valid(record.entryId === undefined && record.illustrationId === undefined)
     valid(record.provider === undefined || ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(record.provider))
     valid([record.model, record.modelAlias, record.bookTitle, record.requestedSize, record.revisedPrompt].every((value) => value === undefined || typeof value === 'string'))
@@ -397,10 +409,14 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     const { imageSize: _i, imageType: _it, thumbnailSize: _t, thumbnailType: _tt, ...details } = record
     galleryImages.push({ ...details, image, thumbnail })
   }
+  const assetIds = new Set(galleryImages.map(asset => asset.id))
+  for (const id of referencedBookAssets(entities, manifest.snapshots)) {
+    if (!assetIds.has(id)) throw new Error('This book backup references unavailable media. Nothing was imported.')
+  }
   const imageJobs: ImageJob[] = manifest.imageJobs ?? []
   valid(Array.isArray(imageJobs) && imageJobs.length <= 100000 && unique(imageJobs))
   for (const job of imageJobs) {
-    valid(job.bookId === book.id && job.status === 'completed' && job.decision === 'kept' && galleryImages.some((a) => a.id === job.assetId))
+    valid(job.bookId === book.id && job.status === 'completed' && job.decision === 'kept' && typeof job.assetId === 'string' && assetIds.has(job.assetId))
     valid(typeof job.prompt === 'string' && typeof job.modelAlias === 'string' && typeof job.model === 'string' && ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(job.provider) && typeof job.size?.value === 'string' && Number.isFinite(job.size.width) && Number.isFinite(job.size.height) && Number.isFinite(job.createdAt))
     if (job.messageId) valid(byId.get(job.messageId)?.type === 'chatMessage' && byId.get(job.messageId)?.parentId === job.chatId)
     valid(job.task === undefined || ['text-to-image', 'image-to-image', 'text-to-video', 'image-to-video'].includes(job.task))
