@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ChatMessageEntity } from '../chat/chat-service'
-import { readSentAttachments, referenceCount, type SentAttachments } from './chat-attachments'
+import { readSentAttachments, type SentAttachments } from './chat-attachments'
 import type { ChatImageAttach } from './chat-image-types'
 import SentChatImages from './SentChatImages'
 
@@ -16,8 +16,5 @@ export default function MessageAttachments({ message, onAttach }: { message: Cha
     return () => { disposed = true }
   }, [id, bookId, parentId])
   if (!selection) return error ? <small>{error}</small> : null
-  return <>
-    {referenceCount(selection.references) > 0 && <small>Book references ({referenceCount(selection.references)})</small>}
-    <SentChatImages sources={selection.sources} bookId={bookId} createdAt={message.createdAt} onAttach={onAttach} />
-  </>
+  return <SentChatImages sources={selection.sources} bookId={bookId} createdAt={message.createdAt} onAttach={onAttach} />
 }

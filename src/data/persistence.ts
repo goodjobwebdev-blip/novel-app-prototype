@@ -1240,8 +1240,8 @@ export async function saveOutlinePlan(bookId: string, id: string, changes: Outli
   })
 }
 
-export async function createNote(bookId: string, title = 'Untitled Note'): Promise<NoteEntity> {
-  return insertNote(bookId, title, '')
+export async function createNote(bookId: string, title = 'Untitled Note', content = ''): Promise<NoteEntity> {
+  return insertNote(bookId, title, content)
 }
 
 export async function createReplyNote(bookId: string, chatId: string, messageId: string, title: string, content: string): Promise<NoteEntity> {

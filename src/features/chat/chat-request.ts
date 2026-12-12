@@ -1,3 +1,5 @@
+import type { ChatMention } from './chat-mentions'
+import type { MentionSource } from './mention-sources'
 import type { DiscussionPassage } from './discussion-passage'
 import type { CharacterBoundary } from './character-chat'
 import { loreTypesForTools, type LoreType } from '../codex/lore-types'
@@ -48,6 +50,7 @@ Work only with the current World's canonical Codex articles and World Notes. Lin
 export type ChatRequestHistoryItem = {
   discussion?: DiscussionPassage
   hasChatAttachments?: boolean
+  mentions?: ChatMention[]
   id?: string
   characterBoundary?: CharacterBoundary
   role: 'user' | 'assistant'
@@ -130,6 +133,7 @@ export function assembleChatGenerationRequest(input: {
   book: BookPromptValues
   context: PreparedContextValues
   history: ChatRequestHistoryItem[]
+  mentionSources?: MentionSource[]
   loreTypes?: LoreType[]
   skills?: CapturedChatSkill[]
   tools?: ChatToolDefinition[]
@@ -205,9 +209,9 @@ export function assembleChatGenerationRequest(input: {
     structuredParts: [normalizeStructuredTools(loreTypesForTools(input.tools ?? CHAT_TOOL_DEFINITIONS, input.loreTypes) as unknown as Array<Record<string, unknown>>)],
     dynamicSourceDedupe: dedupe.decisions,
   })
-  if (!input.restrictedInstructions || !input.context.requiredCharacterSources?.length) return assembled
+  if (!input.mentionSources?.length && (!input.restrictedInstructions || !input.context.requiredCharacterSources?.length)) return assembled
   const represented = new Set(assembled.parts.filter(part => !part.omitted).flatMap(part => part.dynamicVariables?.flatMap(variable => variable.sources.map(item => item.sourceId)) ?? []))
-  const required = new Map(input.context.requiredCharacterSources.map(item => [item.sourceId, item]))
+  const required = new Map((input.restrictedInstructions ? input.context.requiredCharacterSources ?? [] : []).map(item => [item.sourceId, item]))
   // Older or customized prompts may omit context variables. Keep participant knowledge
   // and explicitly pinned references present without duplicating sources already rendered.
   const missing = [...required.values()].filter(item => !represented.has(item.sourceId)).map(item => normalizeAppManagedPart({
@@ -215,6 +219,23 @@ export function assembleChatGenerationRequest(input: {
     name: `Character reference: ${item.title || item.sourceId}`, content: item.content,
     dynamicVariables: [{ variable: 'context.character_references', sources: [item] }],
   }))
+  // Only deduplicate against sources actually rendered by this prompt, including
+  // skills and character references. A custom prompt can omit context variables.
+  for (const id of required.keys()) represented.add(id)
+  for (const part of assembled.parts) {
+    if (!part.omitted && part.sourceId && part.id.startsWith('chat-skill-')) represented.add(part.sourceId)
+  }
+  if (latestUserIndex >= 0) for (const source of input.mentionSources ?? []) {
+    const sourceId = source.sourceId ?? source.entityId
+    if (represented.has(sourceId)) continue
+    represented.add(sourceId)
+    missing.push(normalizeAppManagedPart({
+      id: 'chat-mention-' + sourceId, sourceId, role: 'user', sourceKind: 'app-managed',
+      ownership: 'current-turn', name: '@' + source.title,
+      content: 'Reference for this question: @' + source.title + '\n\n' + source.content,
+      dynamicVariables: [{ variable: 'context.mentions', sources: [{ sourceId, title: source.title, type: source.kind, content: source.content }] }],
+    }))
+  }
   if (!missing.length) return assembled
   const firstHistory = assembled.parts.findIndex(part => part.sourceKind === 'history' || part.sourceKind === 'current-turn')
   const index = firstHistory < 0 ? assembled.parts.length : firstHistory

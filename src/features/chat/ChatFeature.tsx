@@ -1,3 +1,6 @@
+import { mentionMarkdown, trimMentions, validMentions, type ChatMention } from './chat-mentions'
+import { resolveMentionSources, type MentionSource } from './mention-sources'
+import { MentionComposer, MentionPreview } from './MentionComposer'
 import type { DiscussionPassage } from './discussion-passage'
 import { PassageQuote } from './DiscussionPicker'
 import ChatFindBar from './ChatFindBar'
@@ -21,9 +24,8 @@ import { ChatImageReferences, CharacterChatSetup, CharacterPosition } from './Ch
 import CharacterMessage from './CharacterMessage'
 import ImageJobs from '../images/ImageResults'
 import { ChatAttachmentPicker, ChatAttachmentStrip } from '../images/ChatAttachmentPicker'
-import ChatBookReferences, { validateBookReferences } from '../images/ChatBookReferences'
 import MessageAttachments from '../images/MessageAttachments'
-import { attachBookSources, attachmentProposal, emptyReferences, prepareAttachments, readSentAttachments, referenceCount, type SentAttachments } from '../images/chat-attachments'
+import { attachmentProposal, prepareAttachments, readSentAttachments, type SentAttachments } from '../images/chat-attachments'
 import { useChatAttachments } from '../images/useChatAttachments'
 import { prepareChatVision } from '../images/chat-vision'
 import { sourceFromGallery } from '../images/generation-source'
@@ -234,10 +236,12 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const draftRevision = useSyncExternalStore(subscribeToDrafts, () => readDraft(key)?.revision, () => undefined)
   const draftData = useMemo(() => readDraft(key), [key, draftRevision])
   const draft = draftData?.text ?? ''
+  const mentions = useMemo(() => validMentions(draft, draftData?.mentions), [draftData])
+  const [previewMention, setPreviewMention] = useState<ChatMention>()
+  const expandedDraft = useRef<{ key: string; text: string; mentions: ChatMention[] } | null>(null)
   const passage = draftData?.discussion?.bookId === bookId && !chat?.worldId && !chat?.character ? draftData.discussion : undefined
   const attachments = useChatAttachments(bookId, chatId)
-  const [bookPicker, setBookPicker] = useState('')
-  const references = attachments.draft?.references ?? emptyReferences
+  const [mentionRequest, setMentionRequest] = useState(0)
   const attachFromChat: ChatImageAttach = async (asset, mode) => {
     if (!chat || !isCurrentChat(chat)) return
     const source = await sourceFromGallery(asset)
@@ -291,7 +295,10 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const [farFromLatest, setFarFromLatest] = useState(false)
   const [sttState, setSttState] = useState<SttState>(() => getSttState())
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
-  const setDraft = (text: string) => writeDraft(key, text, inputRef.current)
+  const setDraft = (text: string) => {
+    const initial = expandedDraft.current
+    writeDraft(key, text, inputRef.current, initial?.key === key && initial.text === text ? initial.mentions : undefined)
+  }
   useLayoutEffect(() => {
     const input = inputRef.current
     if (!input || chat?.id !== chatId || chat.bookId !== bookId) return
@@ -375,6 +382,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     summaryProposalOwnerRef.current?.controller.abort()
     summaryProposalOwnerRef.current = null
     setSummaryProposalId('')
+    setPreviewMention(undefined)
+    expandedDraft.current = null
     setFind(undefined)
     setLiveThoughtsOpen(false)
     setOpenThoughtMessageIds(new Set())
@@ -382,7 +391,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     setFollowOutput(true)
     setEditingId('')
     setChat(null)
-    setBookPicker('')
     setMessages([])
     setLastNormalizedRequest(null)
     setLastFinalizedRequest(null)
@@ -686,6 +694,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
   type PreparedAssistantGeneration = {
     vision?: string[]
+    mentionSources: MentionSource[]
     settings: Awaited<ReturnType<typeof getChatBookAiSettings>>
     mediaSettings: ImageSettings
     context: Awaited<ReturnType<typeof buildContextValues>>
@@ -743,6 +752,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       composition: activeChat.promptComposition,
       book: bookPromptValues,
       context: prepared.context,
+      mentionSources: prepared.mentionSources,
       mediaSettings: prepared.mediaSettings,
       skills: prepared.skills,
       loreTypes: prepared.loreTypes,
@@ -765,15 +775,10 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     assertGenerationOwnerCurrent(owner, activeChat)
     const persistedChat = onBeforeGeneration ? await getChat(activeChat.id) : undefined
     assertGenerationOwnerCurrent(owner, activeChat)
-    let contextChat = persistedChat ? { ...activeChat, contextProfile: persistedChat.contextProfile } : activeChat
+    const contextChat = persistedChat ? { ...activeChat, contextProfile: persistedChat.contextProfile } : activeChat
     const turn = history.at(-1)
     if (!selection && turn?.role === 'user' && turn.id && turn.hasChatAttachments) {
       selection = await readSentAttachments(activeChat.bookId, activeChat.id, turn.id)
-    }
-    if (selection && referenceCount(selection.references)) {
-      if (activeChat.character) throw new Error('Book references are unavailable in character chats.')
-      await validateBookReferences(activeChat.bookId, contextChat.contextProfile, storyPosition?.sceneId ?? currentSceneId, selection.references)
-      contextChat = { ...contextChat, contextProfile: attachBookSources(contextChat.contextProfile, selection.references) }
     }
     let settings: Awaited<ReturnType<typeof getChatBookAiSettings>>
     let mediaSettings: ImageSettings
@@ -815,17 +820,13 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     }
     assertGenerationOwnerCurrent(owner, activeChat)
 
+    const ids = !requestSnapshot && turn?.role === 'user'
+      ? validMentions(turn.content, turn.mentions).map(mention => mention.entityId) : []
+    const mentionSources = ids.length ? await resolveMentionSources(contextChat, ids, currentSceneId, character, context) : []
     const vision = selection?.mode === 'discuss' ? await prepareChatVision(settings, activeChat.model, selection.sources) : undefined
-    const prepared = { settings, mediaSettings, context, skills, loreTypes, character, vision }
+    assertGenerationOwnerCurrent(owner, activeChat)
+    const prepared = { settings, mediaSettings, context, skills, loreTypes, character, mentionSources, vision }
     const normalizedRequest = requestSnapshot ?? buildNormalizedRequest(activeChat, history, prepared)
-    if (selection && referenceCount(selection.references)) {
-      const included = new Set(normalizedRequest.parts.filter(part => !part.omitted).flatMap(part => [
-        part.sourceId, ...(part.dynamicVariables?.flatMap(variable => variable.sources.map(source => source.sourceId)) ?? []),
-      ]))
-      if (Object.values(selection.references).flat().some(id => !included.has(id))) {
-        throw new Error('Some book references have no available text or are omitted by the Chat prompt. Check the selection and request composition.')
-      }
-    }
     const finalizedRequest = finalizeChatProviderRequest(normalizedRequest)
     const diagnosticText = vision ? finalizeChatProviderRequest(normalizedRequest, vision).diagnosticText : finalizedRequest.diagnosticText
     const diagnostics = generationContextDiagnostics(activeChat.model, activeChat.modelContextLength, activeChat.effectiveContextLimit, diagnosticText)
@@ -1223,6 +1224,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     const submitted = textOverride === undefined ? draftData : undefined
     const discussion = submitted && passage
     const mediaDraft = textOverride === undefined ? attachments.draft : undefined
+    const attached = submitted && trimMentions(submitted.text, submitted.mentions)
     let persisted = false
 
     try {
@@ -1230,12 +1232,12 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         preflight: async () => {
           const durableHistory = await listChatMessages(sourceChat.bookId, sourceChat.id)
           assertGenerationOwnerCurrent(owner, sourceChat)
-          const previewHistory: ChatRequestHistoryItem[] = [...durableHistory, { role: 'user', content: text, discussion }]
+          const previewHistory: ChatRequestHistoryItem[] = [...durableHistory, { role: 'user', content: text, discussion, mentions: attached }]
           if (textOverride === undefined && !mediaDraft) throw new Error(attachments.error || 'Wait for attachments to load before sending.')
           const selection = mediaDraft && prepareAttachments(mediaDraft, explicitlyRequestsImage(text))
           const media = mediaDraft && selection ? { draft: mediaDraft, selection } : undefined
           if (selection?.mode === 'reference' || selection?.mode === 'modify') {
-            if (discussion) throw new Error('Use Discuss to send a passage with images, or remove the passage before generating an image.')
+            if (discussion || attached?.length) throw new Error('Use Discuss to send book references with images, or remove the references before generating an image.')
             if (sourceChat.worldId) throw new Error('Image generation requires a book chat.')
             const proposal = attachmentProposal(text, selection, await loadBookImageSettings(sourceChat.bookId))
             return { durableHistory, media, proposal }
@@ -1251,7 +1253,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             throw new DOMException('Book changed during send.', 'AbortError')
           }
           const userMessage = await createChatMessage(sourceChat, 'user', text, {
-            discussion, ...(proposal ? { imageGenerations: [proposal] } : {}),
+            discussion, mentions: attached, ...(proposal ? { imageGenerations: [proposal] } : {}),
           }, media)
           persisted = true
           if (submitted?.text === draft) clearDraft(key, submitted.revision)
@@ -1533,7 +1535,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         <div className="bubble chat-markdown-bubble">
           {message.discussion?.bookId === bookId && <PassageQuote passage={message.discussion} onOpen={onOpenDiscussion} />}
           {message.hasChatAttachments && <MessageAttachments message={message} onAttach={attachFromChat} />}
-          <MarkdownMessage onArticleLink={onOpenArticle} content={message.content} />
+          <MarkdownMessage onArticleLink={onOpenArticle} content={message.content} mentions={message.mentions} onMention={setPreviewMention} />
           {message.imageGenerations?.map(proposal => <ImageProposalCard key={proposal.id} message={message} proposal={proposal} onAttach={attachFromChat} />)}
         </div>
         <div className="message-tools"><IconButton className="chat-icon-action" variant="ghost" aria-label={copiedMessageId === message.id ? 'Copied message' : 'Copy message'} title={copiedMessageId === message.id ? 'Copied' : 'Copy'} onClick={() => { void copyMessage(message) }}>{copiedMessageId === message.id ? <Check /> : <Copy />}</IconButton><IconButton className="chat-icon-action" variant="ghost" aria-label="Edit message" disabled={generating || Boolean(summaryProposalId)} title={summaryProposalId ? 'Stop summary generation before changing history' : generating ? 'Stop the current response before editing history' : 'Edit'} onClick={() => beginEdit(message)}><Pencil /></IconButton><IconButton className="chat-icon-action" variant="ghost" aria-label="Delete message and following messages" disabled={generating || Boolean(summaryProposalId)} title={summaryProposalId ? 'Stop summary generation before changing history' : generating ? 'Stop the current response before deleting history' : 'Delete'} onClick={() => { void deleteFrom(message) }}><Trash2 /></IconButton></div>
@@ -1620,6 +1622,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
   return <>
     {replyNotes.confirmation}
+    {previewMention && <MentionPreview chat={chat} currentSceneId={currentSceneId} mention={previewMention} onClose={() => setPreviewMention(undefined)} />}
     <section className="conversation functional-chat">
       <header><small>{chat.character ? 'Character chat' : chat.worldId ? 'World chat' : 'Book chat'}</small><h1>{chat.title}</h1></header>
       <CharacterPosition chat={chat} disabled={generating} onOpen={onChatChange} />
@@ -1662,18 +1665,18 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       </section>
     </dialog>
 
-    {bookPicker === key && !chat.character && <ChatBookReferences bookId={bookId} profile={chat.contextProfile}
-      currentSceneId={currentSceneId} value={references} onChange={references => attachments.change({ references })} onClose={() => setBookPicker('')} />}
     <ChatDrawer value={draft} collapsed={collapsed} onCollapse={collapse}
       onSettings={() => settingsDialog.current?.showModal()} inputRef={inputRef}
       attachments={<ChatAttachmentPicker key={key} bookId={bookId} items={attachments.items} disabled={!attachments.draft || generating}
-        onAdd={attachments.add} onBookReferences={chat.character ? undefined : () => setBookPicker(key)} />}
+        onAdd={attachments.add} onBookReferences={() => setMentionRequest(n => n + 1)} />}
       input={<>
         {passage && <PassageQuote passage={passage} onRemove={() => setDraftPassage(key)} />}
         {attachments.error && <small role="alert">{attachments.error}</small>}
-        {referenceCount(references) > 0 && <Button disabled={generating} onClick={() => setBookPicker(key)}>Book references ({referenceCount(references)})</Button>}
-        <ChatAttachmentStrip key={key} items={attachments.items} disabled={generating} onChange={items => attachments.change({ items })} />
+        <ChatAttachmentStrip key={'images:' + key} items={attachments.items} disabled={generating} onChange={items => attachments.change({ items })} />
+        <MentionComposer key={key} pickerRequest={mentionRequest} chat={chat} currentSceneId={currentSceneId} value={draft} mentions={mentions} inputRef={inputRef}
+          onChange={(text, next, caret) => writeDraft(key, text, inputRef.current, next, caret)}>
         <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
+          onOpenChange={open => { expandedDraft.current = open ? { key, text: draft, mentions } : null }}
           onSelect={event => rememberDraftPosition(key, event.currentTarget)}
           onBlur={event => rememberDraftPosition(key, event.currentTarget)}
           onScroll={event => rememberDraftPosition(key, event.currentTarget)}
@@ -1682,7 +1685,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             event.preventDefault()
             void send()
           }
-        }} placeholder="Ask about the book…" aria-label="Chat message" dialogTitle="Write chat message" onDictate={dictateMessage} dictationStatus={sttState.target === 'chat' ? sttState.status : 'idle'} dictationError={sttState.target === 'chat' ? sttState.error : undefined} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} /></>}>
+        }} placeholder="Ask about the book…" aria-label="Chat message" dialogTitle="Write chat message" onDictate={dictateMessage} dictationStatus={sttState.target === 'chat' ? sttState.status : 'idle'} dictationError={sttState.target === 'chat' ? sttState.error : undefined} onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />
+        </MentionComposer></>}>
       <ChatGenerateButton onFind={() => startFind()} sttState={sttState} phase={phase} elapsed={elapsed} onLatest={jumpToLatest} thinking={chat.thinking} onGenerate={() => { void send() }} onStop={stop} onMicro={() => { void dictateMessage() }} onThinking={setThinking} />
     </ChatDrawer>
 
@@ -1742,18 +1746,23 @@ function ChatPredefinedMessages({ messages, previewValues, onChange }: { message
   </section>
 }
 
-export function MarkdownMessage({ content, onArticleLink, passages, onOpenPassage }: { content: string; onArticleLink?: (articleId: string) => void; passages?: Map<string, PassageCitation>; onOpenPassage?: (citation: PassageCitation) => void }) {
+export function MarkdownMessage({ content, mentions, onMention, onArticleLink, passages, onOpenPassage }: { content: string; mentions?: ChatMention[]; onMention?: (mention: ChatMention) => void; onArticleLink?: (articleId: string) => void; passages?: Map<string, PassageCitation>; onOpenPassage?: (citation: PassageCitation) => void }) {
+  const selected = useMemo(() => validMentions(content, mentions), [content, mentions])
   const query = useContext(FindQuery)
   const plugins = useMemo(() => query ? [highlightMatches(query)] : [], [query])
   // Keep the saved message DOM (including link highlights) stable while other turns stream.
-  return useMemo(() => <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} urlTransform={url => url.startsWith('arc-passage:') || articleLinkTarget(url) ? url : defaultUrlTransform(url)} components={{ table: MarkdownTable, a: ({ href, children }) => {
+  return useMemo(() => <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} urlTransform={url => (selected.length && url.startsWith('arc-mention:')) || url.startsWith('arc-passage:') || articleLinkTarget(url) ? url : defaultUrlTransform(url)} components={{ table: MarkdownTable, a: ({ href, children }) => {
+    if (href?.startsWith('arc-mention:')) {
+      const mention = selected[Number(href.slice('arc-mention:'.length))]
+      return mention && onMention ? <button type="button" className="chat-mention-link" onClick={() => onMention(mention)}>{children}</button> : <span>{children}</span>
+    }
     if (href?.startsWith('arc-passage:')) {
       const citation = passages?.get(href)
       return citation ? <button type="button" className="cm-live-link" title={citation.quote} disabled={!onOpenPassage} onClick={() => onOpenPassage?.(citation)}>{children}</button> : <span>{children}</span>
     }
     const id = articleLinkTarget(href ?? '')
     return id ? <button type="button" className="cm-live-link" disabled={!onArticleLink} onClick={() => onArticleLink?.(id)}>{children}</button> : <a href={href} rel="noopener noreferrer">{children}</a>
-  } }}>{content}</ReactMarkdown></div>, [content, plugins, onArticleLink, passages, onOpenPassage])
+  } }}>{mentionMarkdown(content, selected)}</ReactMarkdown></div>, [content, selected, onMention, plugins, onArticleLink, passages, onOpenPassage])
 }
 
 function ChatModelPicker({ value, models, onChange }: { value: string; models: ChatModel[]; onChange: (modelId: string) => void }) {

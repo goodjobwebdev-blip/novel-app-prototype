@@ -16,7 +16,7 @@ type PickerProps = {
   items: ChatAttachment[]
   disabled?: boolean
   onAdd: (sources: GenerationSource[]) => Promise<void>
-  onBookReferences?: () => void
+  onBookReferences: () => void
 }
 
 const imageTypes = 'image/png,image/jpeg,image/webp'
@@ -69,9 +69,8 @@ export function ChatAttachmentPicker({ bookId, items, disabled, onAdd, onBookRef
         <Button leadingIcon={<Upload />} disabled={busy} onClick={() => upload.current?.click()}>Upload</Button>
         <Button leadingIcon={<Camera />} disabled={busy} onClick={() => camera.current?.click()}>Camera</Button>
         <Button leadingIcon={<Image />} disabled={busy} onClick={() => { setError(''); setSheet('gallery') }}>Gallery</Button>
-        <Button leadingIcon={<AtSign />} disabled={busy || !onBookReferences} onClick={() => { close(); onBookReferences?.() }}>Book references</Button>
+        <Button leadingIcon={<AtSign />} disabled={busy} onClick={() => { close(); onBookReferences() }}>Book references</Button>
       </div>
-      {!onBookReferences && <p className="illustration-help">Character chats use the character’s saved knowledge boundary.</p>}
       <p className="illustration-help">Tap a thumbnail to discuss, reference or modify the image.</p>
       {busy && <p role="status">Attaching images…</p>}
       {error && <p className="illustration-error" role="alert">{error}</p>}

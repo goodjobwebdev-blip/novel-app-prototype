@@ -1,23 +1,13 @@
-import { database, type GenerationContextProfile } from '../../data/persistence'
+import { database } from '../../data/persistence'
 import type { ChatImageMode } from './chat-image-types'
 import type { ChatImageProposal, GenerationSource, ImageSettings } from './image-generation-types'
 import { resolveImageSpec } from './image-settings'
 
 export type ChatAttachment = { source: GenerationSource; mode: ChatImageMode; pinned: boolean; standby?: boolean }
-export type BookReferences = Pick<GenerationContextProfile, 'structuralIds' | 'noteIds' | 'codexEntryIds'>
 export type AttachmentDraft = {
-  bookId: string; chatId: string; revision: string; items: ChatAttachment[]; references: BookReferences
+  bookId: string; chatId: string; revision: string; items: ChatAttachment[]
 }
-export type SentAttachments = { mode?: ChatImageMode; sources: GenerationSource[]; references: BookReferences }
-
-export const emptyReferences: BookReferences = { structuralIds: [], noteIds: [], codexEntryIds: [] }
-export function referenceCount(refs: BookReferences) {
-  return refs.structuralIds.length + refs.noteIds.length + refs.codexEntryIds.length
-}
-export function attachBookSources(profile: GenerationContextProfile, refs: BookReferences): GenerationContextProfile {
-  const merge = (key: keyof BookReferences) => [...new Set([...profile[key], ...refs[key]])]
-  return { ...profile, structuralIds: merge('structuralIds'), noteIds: merge('noteIds'), codexEntryIds: merge('codexEntryIds') }
-}
+export type SentAttachments = { mode: ChatImageMode; sources: GenerationSource[] }
 
 // Drafts and original pixels are device-local. Keep them out of text history,
 // localStorage, recovery journals and provider diagnostic records.
@@ -29,7 +19,7 @@ export async function readAttachmentDraft(bookId: string, chatId: string): Promi
 
 export function attachmentDraftForChat(row: AttachmentDraft | undefined, bookId: string, chatId: string): AttachmentDraft {
   return row?.bookId === bookId && row.chatId === chatId ? row
-    : { bookId, chatId, revision: '', items: [], references: emptyReferences }
+    : { bookId, chatId, revision: '', items: [] }
 }
 
 export async function saveAttachmentDraft(draft: AttachmentDraft): Promise<AttachmentDraft> {
@@ -47,20 +37,18 @@ export async function saveAttachmentDraft(draft: AttachmentDraft): Promise<Attac
 }
 
 export function prepareAttachments(draft: AttachmentDraft, imageRequested: boolean): SentAttachments | undefined {
-  const { items, references } = draft
+  const { items } = draft
   const active = items.filter(item => !item.standby)
   const discuss = active.filter(item => item.mode === 'discuss')
   if (discuss.length && discuss.length !== active.length) throw new Error('Discuss images in a separate message from Reference or Modify.')
   // Pinned references are reusable for image requests, never silently included
   // in an unrelated text or vision request.
   const selected = discuss.length ? discuss : active.length || imageRequested ? items : []
-  if (!selected.length && !referenceCount(references)) return
+  if (!selected.length) return
   const targets = selected.filter(item => item.mode === 'modify')
   if (targets.length > 1) throw new Error('Choose one image to modify. Set other images to Reference.')
-  const mode = targets.length ? 'modify' : selected[0]?.mode
-  if (mode && mode !== 'discuss' && referenceCount(references)) throw new Error('Use book references in a Chat message. Remove them before generating an image.')
   const ordered = [...targets, ...selected.filter(item => item.mode !== 'modify')]
-  return { mode, sources: ordered.map(item => item.source), references }
+  return { mode: ordered[0].mode, sources: ordered.map(item => item.source) }
 }
 
 export function attachmentProposal(text: string, selection: SentAttachments, settings: ImageSettings): ChatImageProposal {
@@ -83,7 +71,7 @@ export async function commitAttachments(draft: AttachmentDraft, messageId: strin
   if (row?.revision !== draft.revision || row.bookId !== draft.bookId) throw new Error('The attachments changed. Check them before sending again.')
   await meta.add({ key: attachmentKey(messageId), bookId: draft.bookId, chatId: draft.chatId, selection })
   const items = draft.items.filter(item => item.pinned).map(item => ({ ...item, standby: true }))
-  if (items.length) await meta.put({ ...row, revision: crypto.randomUUID(), items, references: emptyReferences })
+  if (items.length) await meta.put({ ...row, revision: crypto.randomUUID(), items })
   else await meta.delete(key)
 }
 

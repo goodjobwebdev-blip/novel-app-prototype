@@ -1,3 +1,4 @@
+import { moveMentions, validMentions, type ChatMention } from './chat-mentions'
 import type { DiscussionPassage } from './discussion-passage'
 import { commitAttachments, copySentAttachments, type AttachmentDraft, type SentAttachments } from '../images/chat-attachments'
 import { forgetConversation } from './chat-activity'
@@ -140,6 +141,7 @@ export type ChatDocumentEditProposal = ProposalDraft & {
 export type ChatMessageEntity = ArcEntity & {
   type: 'chatMessage'
   discussion?: DiscussionPassage
+  mentions?: ChatMention[]
   bookId: string
   parentId: string
   order: number
@@ -419,7 +421,7 @@ function withPreview(current: ChatEntity, content: string, autoTitle?: string): 
   }
 }
 
-export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: Pick<ChatMessageEntity, 'discussion' | 'thoughts' | 'status' | 'generationError' | 'responseId' | 'toolActivity' | 'toolExecutions' | 'roundNumber' | 'continuation' | 'continuedAt' | 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms' | 'characterBoundary'> = {},
+export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: Pick<ChatMessageEntity, 'mentions' | 'discussion' | 'thoughts' | 'status' | 'generationError' | 'responseId' | 'toolActivity' | 'toolExecutions' | 'roundNumber' | 'continuation' | 'continuedAt' | 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms' | 'characterBoundary'> = {},
   attachments?: { draft: AttachmentDraft; selection: SentAttachments },
 ): Promise<ChatMessageEntity> {
   const now = Date.now()
@@ -432,6 +434,7 @@ export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntit
     order: 0,
     role,
     content,
+    ...(role === 'user' && extra.mentions?.length ? { mentions: validMentions(content, extra.mentions) } : {}),
     ...(role === 'user' && extra.discussion && !chat.worldId && !chat.character && extra.discussion.bookId === chat.bookId
       ? { discussion: structuredClone(extra.discussion) } : {}),
     ...(attachments ? { hasChatAttachments: true } : {}),
@@ -478,7 +481,9 @@ export async function updateChatMessage(messageId: string, patch: Partial<Pick<C
   const snapshot = structuredClone(patch)
   const next = await updateEntityAtomically<ChatMessageEntity>(messageId, current => {
     if (current.type !== 'chatMessage') throw new Error('Message is no longer available.')
-    return { ...current, ...snapshot, updatedAt: Date.now() }
+    const updated = { ...current, ...snapshot, updatedAt: Date.now() }
+    if (current.mentions && snapshot.content !== undefined) updated.mentions = moveMentions(current.content, snapshot.content, current.mentions)
+    return updated
   })
   await touchFromMessages(next.bookId, next.parentId)
   return next

@@ -35,7 +35,7 @@ export function useChatAttachments(bookId: string, chatId: string) {
 
   const draft = loaded?.bookId === bookId && loaded.chatId === chatId ? loaded : undefined
   const items = draft?.items ?? []
-  async function change(patch: Partial<Pick<AttachmentDraft, 'items' | 'references'>>) {
+  async function change(patch: Pick<AttachmentDraft, 'items'>) {
     if (!draft) throw new Error('Wait for the attachments to load.')
     const current = session.current
     const next = await saveAttachmentDraft({ ...draft, ...patch })
