@@ -10,18 +10,16 @@
   position: sticky;
   z-index: 2;
   top: 0;
-  padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+  height: var(--shell-header-height);
+  padding: var(--shell-header-top) var(--shell-header-inset) 9px;
   border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--deep);
 }
 .plan-header > div, .plan-body { width: min(100%, 760px); margin-inline: auto; }
-.plan-header > div { display: flex; align-items: center; gap: var(--space-2); }
+.plan-header > div { height: 100%; display: flex; align-items: center; gap: var(--space-2); }
 .plan-heading { flex: 1; min-width: 0; }
 .plan-heading h1 { margin: 0; font: 500 22px/1.1 var(--serif); }
-.plan-heading span {
-  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  margin-top: 3px; color: var(--soft); font-size: 12px;
-}
+
 .plan-body { padding: var(--space-2) clamp(16px, 4vw, 28px) max(64px, env(safe-area-inset-bottom)); }
 .plan-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .plan-toolbar > label { flex: 1; max-width: 340px; }

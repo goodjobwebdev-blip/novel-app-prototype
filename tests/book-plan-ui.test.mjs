@@ -50,6 +50,18 @@ async function fieldValue(element, value) {
   })
 }
 
+test('header shows only Plan and preserves back and add chapter actions', async t => {
+  let returned = false
+  await mount(t, { onBack: () => { returned = true } })
+  const header = document.querySelector('.plan-header')
+  assert.equal(header.querySelector('h1').textContent, 'Plan')
+  assert.equal(header.textContent.includes(book.title), false)
+  await click('Add chapter')
+  assert.ok(document.querySelector('textarea'), 'Chapter form opens')
+  await click('Back to workspace')
+  assert.equal(returned, true)
+})
+
 test('character filtering keeps chapter gaps and labels on individual scenes, also in chapter focus', async t => {
   await mount(t)
   await click('Filters')
