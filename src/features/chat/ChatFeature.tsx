@@ -1,3 +1,5 @@
+import { ReplyVersions } from './ReplyVersions'
+import { commitRegeneration, listReplyVersions, switchReplyVersion, type ReplyVersion } from './chat-versions'
 import { Fragment } from 'react'
 import { MemoryDivider, MemorySettings, MemorySuggestion } from './ChatMemory'
 import { summarizeEarlier, useChatMemory } from './useChatMemory'
@@ -115,6 +117,7 @@ import {
   claimChatContinuation,
   type ChatContinuation,
   createChatMessage,
+  prepareChatMessage,
   deleteChat,
   deleteMessageAndFollowing,
   fetchAvailableChatModels,
@@ -232,6 +235,19 @@ function useDraftText(key: string) {
 export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSourceHandled, searchTarget, onSearchHandled, visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
   const [chat, setChat] = useState<ChatEntity | null>(null)
   const [messages, setMessages] = useState<ChatMessageEntity[]>([])
+  const [versions, setVersions] = useState<ReplyVersion[]>([])
+  const switchingVersion = useRef(false)
+  const [switching, setSwitching] = useState(false)
+  useEffect(() => {
+    if (!chat || !messages.some(item => item.versionSetId)) {
+      setVersions([])
+      return
+    }
+    let live = true
+    void listReplyVersions(chat).then(items => { if (live) setVersions(items) })
+      .catch(() => { if (live) setVersions([]) })
+    return () => { live = false }
+  }, [chat?.id, messages])
   const replyNotes = useReplyNotes(chat, onOpenNote, onToast)
   const answerGroups = useMemo(() => groupChatAnswers(messages).map(group => ({
     ...group,
@@ -411,8 +427,14 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     // Buffer those updates until we have the full history, including edited rounds.
     let loading = true
     const pending = new Map<string, ChatMessageEntity>()
-    const unsubscribe = onSavedTurn(message => {
+    let selectedBranch: { chat: ChatEntity; messages: ChatMessageEntity[] } | undefined
+    const unsubscribe = onSavedTurn((message, branch) => {
       if (message.parentId !== chatId || message.bookId !== bookId) return
+      if (branch) {
+        if (loading) { selectedBranch = branch; pending.clear() }
+        else { setChat(branch.chat); setMessages(branch.messages) }
+        return
+      }
       if (loading) pending.set(message.id, message)
       else setMessages(current => current.some(item => item.id === message.id)
         ? current.map(item => item.id === message.id ? message : item) : [...current, message])
@@ -432,10 +454,10 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           getChatBookAiSettings(loadedChat.bookId),
         ])
         if (cancelled || !isCurrentChat(loadedChat)) return
-        setChat(loadedChat)
+        setChat(selectedBranch?.chat ?? loadedChat)
         setCompositionDraft(clonePromptComposition(loadedChat.promptComposition))
         setLimitDraft(loadedChat.effectiveContextLimit)
-        const history = new Map(loadedMessages.map(item => [item.id, item]))
+        const history = new Map((selectedBranch?.messages ?? loadedMessages).map(item => [item.id, item]))
         pending.forEach((item, id) => history.set(id, item))
         pending.clear()
         loading = false
@@ -701,6 +723,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   }
 
   type PreparedAssistantGeneration = {
+    regenerating?: boolean
     chatMemory?: ChatMemory
     vision?: string[]
     mentionSources: MentionSource[]
@@ -738,6 +761,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   }
 
   function reserveGeneration(activeChat: ChatEntity) {
+    if (switchingVersion.current) return null
     const owner = createChatGenerationOwner(activeChat.bookId, activeChat.id)
     if (!registerChatGeneration(generationOwners, owner)) return null
     beginGenerationUi(owner)
@@ -768,7 +792,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       loreTypes: prepared.loreTypes,
       history,
       restrictedInstructions: prepared.character?.instructions,
-      tools: availableChatTools(Boolean(activeChat.character), history, activeChat.worldId ? 'world' : 'book'),
+      tools: availableChatTools(Boolean(activeChat.character), history, activeChat.worldId ? 'world' : 'book')
+        .filter(tool => !prepared.regenerating || tool.function.name !== 'generate_requested_image'),
     })
   }
 
@@ -808,6 +833,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     requestSnapshot?: NormalizedAssembledRequest,
     storyPosition?: ChatContinuation['storyPosition'],
     originalMessages?: ChatMessageEntity[],
+    regenerating = false,
     selection?: SentAttachments,
   ): Promise<PreparedAssistantGeneration> {
     assertGenerationOwnerCurrent(owner, activeChat)
@@ -865,7 +891,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     const mentionSources = ids.length ? await resolveMentionSources(contextChat, ids, currentSceneId, character, context) : []
     const vision = selection?.mode === 'discuss' ? await prepareChatVision(settings, activeChat.model, selection.sources) : undefined
     assertGenerationOwnerCurrent(owner, activeChat)
-    const prepared = { settings, mediaSettings, context, skills, loreTypes, character, mentionSources, vision, chatMemory: activeChat.chatMemory }
+    const prepared = { settings, mediaSettings, context, skills, loreTypes, character, mentionSources, vision, chatMemory: activeChat.chatMemory, regenerating }
     const normalizedRequest = requestSnapshot ?? buildNormalizedRequest(activeChat, history, prepared)
     const finalizedRequest = finalizeChatProviderRequest(normalizedRequest)
     const diagnosticText = vision ? finalizeChatProviderRequest(normalizedRequest, vision).diagnosticText : finalizedRequest.diagnosticText
@@ -908,6 +934,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     reservedOwner?: ChatGenerationOwner,
     preparedInputs?: PreparedAssistantGeneration,
     continuation?: ChatContinuation,
+    regeneration?: { expected: ChatMessageEntity[]; firstId: string },
   ) {
     const candidateOwner = reservedOwner ?? reserveGeneration(activeChat)
     if (!candidateOwner) {
@@ -920,6 +947,20 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     const maxRounds = normalizeChatRoundLimit(activeChat.maxModelRounds)
     updateReply(owner, { progress: { round: 0, limit: maxRounds } })
     const requestHistory = continuation ? history.filter(message => continuation.baseHistoryIds.includes(message.id)) : history
+    // Regeneration is provisional. Neither streamed text nor earlier tool rounds
+    // enter storage or start a recovery record before the whole answer succeeds.
+    const staged: ChatMessageEntity[] = []
+    function stageRound(...args: Parameters<typeof prepareChatMessage>) {
+      const row = prepareChatMessage(...args)
+      staged.push(row)
+      return row
+    }
+    async function saveRoundState(id: string, patch: Parameters<typeof updateChatMessage>[1]) {
+      if (!regeneration) return updateChatMessage(id, patch)
+      const row = staged.find(item => item.id === id)
+      if (!row) throw new Error('The pending reply is no longer available.')
+      return Object.assign(row, patch)
+    }
     let lastRoundMessage: ChatMessageEntity | null = null
     let recovery: ReturnType<typeof startRecovery> | undefined
     let awaitingApproval = false
@@ -956,7 +997,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       const hasWorkspaceProposal = Boolean(extras.brainstorms?.length || extras.imageGenerations?.length || extras.documentEdits?.length || extras.codexCreations?.length || extras.outlineActions?.length || extras.entityActions?.length)
       await ensureSourceHistoryStillCurrent()
       if (!roundContent && !roundThoughts && !hasWorkspaceProposal && !toolExecutions.length && !toolActivity.length && status === 'complete') return null
-      lastRoundMessage = await createChatMessage(activeChat, 'assistant', roundContent, {
+      const saveRound = regeneration ? stageRound : createChatMessage
+      lastRoundMessage = await saveRound(activeChat, 'assistant', roundContent, {
         thoughts: roundThoughts || undefined,
         status, generationError: status === 'failed' ? generationError : undefined, responseId, roundNumber, toolActivity, toolExecutions, characterBoundary: capturedBoundary,
         imageGenerations: extras.imageGenerations,
@@ -992,7 +1034,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
     function commitVisibleRound(saved: ChatMessageEntity | null, hadThoughts: boolean) {
       if (saved) {
-        publishTurn(owner, saved)
+        if (!regeneration) publishTurn(owner, saved)
         if (hadThoughts && liveThoughtsOpen && generationOwnsCurrentUi(owner)) {
           setOpenThoughtMessageIds(current => new Set(current).add(saved.id))
         }
@@ -1023,7 +1065,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     }
 
     try {
-      const prepared = preparedInputs ?? await prepareAssistantGeneration(activeChat, requestHistory, owner, continuation?.baseRequest, continuation?.storyPosition)
+      const prepared = preparedInputs ?? await prepareAssistantGeneration(activeChat, requestHistory, owner, continuation?.baseRequest, continuation?.storyPosition, undefined, Boolean(regeneration))
       const storyPosition = activeChat.character || activeChat.worldId ? undefined : {
         sceneId: prepared.context.currentSceneId,
         loreOrderFingerprint: prepared.context.temporalOrderFingerprint,
@@ -1077,7 +1119,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         activeRoundPersisted = false
         activeRoundStartedAt = Date.now()
         recovery?.finish()
-        recovery = startRecovery(activeChat, history, responseId, roundNumber)
+        if (!regeneration) recovery = startRecovery(activeChat, history, responseId, roundNumber)
         const result = await streamChatCompletion({
           apiKey: settings.apiKey.trim(),
           baseUrl: settings.baseUrl,
@@ -1185,8 +1227,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           if (saved && hasInteractiveToolResult(saved)) {
             if (hasPendingApproval(saved)) {
               awaitingApproval = true
-              const persisted = await listChatMessages(sourceBookId, activeChat.id)
-              saved = await updateChatMessage(saved.id, {
+              const persisted = regeneration ? [...history, ...staged] : await listChatMessages(sourceBookId, activeChat.id)
+              saved = await saveRoundState(saved.id, {
                 status: 'waiting',
                 continuation: {
                   baseHistoryIds: requestHistory.map(message => message.id),
@@ -1220,9 +1262,13 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         break
       }
       if (!completed && !controller.signal.aborted && lastRoundMessage) {
-        const persisted = await listChatMessages(sourceBookId, activeChat.id)
-        const saved = await updateChatMessage((lastRoundMessage as ChatMessageEntity).id, { status: 'limited', continuation: { baseHistoryIds: requestHistory.map(message => message.id), historySignature: chatHistorySignature(persisted), baseRequest: structuredClone(baseRequest), storyPosition, runtimeParts: structuredClone(runtimeParts), maxRounds, reason: 'round-limit', responseId } })
-        publishTurn(owner, saved)
+        const persisted = regeneration ? [...history, ...staged] : await listChatMessages(sourceBookId, activeChat.id)
+        const saved = await saveRoundState((lastRoundMessage as ChatMessageEntity).id, { status: 'limited', continuation: { baseHistoryIds: requestHistory.map(message => message.id), historySignature: chatHistorySignature(persisted), baseRequest: structuredClone(baseRequest), storyPosition, runtimeParts: structuredClone(runtimeParts), maxRounds, reason: 'round-limit', responseId } })
+        if (!regeneration) publishTurn(owner, saved)
+      }
+      if (regeneration && !controller.signal.aborted) {
+        const branch = await commitRegeneration(activeChat, regeneration.expected, regeneration.firstId, staged)
+        publishTurn(owner, branch.messages.at(-1)!, branch)
       }
     } catch (error) {
       const aborted = controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')
@@ -1235,7 +1281,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       }
     } finally {
       const stopped = controller.signal.aborted
-      if (!historyInvalidated && (stopped || unexpectedFailure)) {
+      if (!regeneration && !historyInvalidated && (stopped || unexpectedFailure)) {
         try {
           await persistInterruptedRound(stopped ? 'stopped' : 'failed')
         } catch {
@@ -1301,7 +1347,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             const proposal = attachmentProposal(text, selection, await loadBookImageSettings(sourceChat.bookId))
             return { durableHistory, media, proposal }
           }
-          const prepared = await prepareAssistantGeneration(sourceChat, previewHistory, owner, undefined, undefined, durableHistory, selection)
+          const prepared = await prepareAssistantGeneration(sourceChat, previewHistory, owner, undefined, undefined, durableHistory, false, selection)
           return { durableHistory, prepared, media }
         },
         persist: async ({ durableHistory, media, proposal }) => {
@@ -1357,7 +1403,10 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   async function deleteFrom(message: ChatMessageEntity) {
     if (summaryProposalOwnerRef.current) { onToast('Stop summary generation before changing Chat history.'); return }
     if (generating) { onToast('Stop the current response before deleting Chat history.'); return }
-    if (!chat || !isCurrentChat(chat) || !window.confirm('Delete this message and everything after it in this chat?')) return
+    const warning = messages.some(item => item.order >= message.order && item.versionSetId)
+      ? 'Delete this message and everything after it, including all versions of those answers and their discussions?'
+      : 'Delete this message and everything after it in this chat?'
+    if (!chat || !isCurrentChat(chat) || !window.confirm(warning)) return
     const sourceChat = chat
     try {
       await deleteMessageAndFollowing(sourceChat.bookId, sourceChat.id, message.order)
@@ -1397,16 +1446,47 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     }
   }
 
+  async function chooseVersion(firstId: string, targetId: string) {
+    if (!chat || !isCurrentChat(chat) || switchingVersion.current || generating || summaryProposalOwnerRef.current) return
+    switchingVersion.current = true
+    setSwitching(true)
+    try {
+      const branch = await switchReplyVersion(chat, firstId, targetId)
+      if (!isCurrentChat(chat)) return
+      // Keep the chosen answer in view when restoring a long continuation.
+      followOutputRef.current = false
+      setFollowOutput(false)
+      setEditingId('')
+      setPreviewMention(undefined)
+      setLastNormalizedRequest(null)
+      setLastFinalizedRequest(null)
+      setLastCacheUsage(null)
+      setChat(branch.chat)
+      setMessages(branch.messages)
+      requestAnimationFrame(() => {
+        if (!isCurrentChat(chat)) return
+        const rows = messagesRef.current?.querySelectorAll<HTMLElement>('[data-message-id]')
+        const answer = Array.from(rows ?? []).find(row => row.dataset.messageId === targetId)
+        answer?.scrollIntoView?.({ block: 'nearest' })
+      })
+    } catch (error) {
+      if (isCurrentChat(chat)) onToast(error instanceof Error ? error.message : 'Could not switch reply versions.')
+    } finally {
+      switchingVersion.current = false
+      if (mounted.current) setSwitching(false)
+    }
+  }
+
   async function regenerate(message: ChatMessageEntity) {
     if (summaryProposalOwnerRef.current) { onToast('Stop summary generation before changing Chat history.'); return }
     if (!chat || !isCurrentChat(chat) || message.role !== 'assistant' || generating) return
     const sourceChat = chat
     try {
-      await deleteMessageAndFollowing(sourceChat.bookId, sourceChat.id, message.order)
-      const history = (await listChatMessages(sourceChat.bookId, sourceChat.id)).filter((item) => item.order < message.order)
-      if (!isCurrentChat(sourceChat)) return
-      setMessages(history)
-      await runAssistantGeneration(sourceChat, history)
+      const expected = await listChatMessages(sourceChat.bookId, sourceChat.id)
+      const index = expected.findIndex(item => item.id === message.id)
+      if (index < 0 || !isCurrentChat(sourceChat)) return
+      await runAssistantGeneration(sourceChat, expected.slice(0, index), undefined, undefined, undefined,
+        { expected, firstId: message.id })
     } catch (error) {
       onToast(error instanceof Error ? error.message : 'Could not regenerate the message.')
     }
@@ -1656,6 +1736,10 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             <IconButton className="chat-icon-action" variant="ghost" aria-label="Delete answer and following messages" title="Delete" disabled={generating || Boolean(summaryProposalId)} onClick={() => { void deleteFrom(first) }}><Trash2 /></IconButton>
           </div>
         </>}
+        {first.versionSetId && <ReplyVersions activeId={first.id}
+          versions={versions.filter(item => item.setId === first.versionSetId)}
+          disabled={switching || generating || Boolean(summaryProposalId)}
+          onSelect={targetId => { void chooseVersion(first.id, targetId) }} />}
       </div>
     </article>
   }

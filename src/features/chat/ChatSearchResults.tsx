@@ -44,7 +44,7 @@ export default function ChatSearchResults({ bookId, chats, query, onOpen }: Prop
     void listEntitiesByBook(bookId, 'chatMessage').then(rows => {
       if (cancelled) return
       const messages = rows
-        .filter((row): row is ChatMessageEntity => row.bookId === bookId && row.type === 'chatMessage'
+        .filter((row): row is ChatMessageEntity => row.bookId === bookId && row.type === 'chatMessage' && !row.parkedUnder
           && (row.role === 'user' || row.role === 'assistant') && Boolean(row.parentId) && Boolean(row.content))
         .map(({ id, parentId, role, content, createdAt }) => ({ id, parentId, role, content, createdAt }))
         .sort((a, b) => b.createdAt - a.createdAt)

@@ -143,6 +143,11 @@ export type ChatDocumentEditProposal = ProposalDraft & {
 }
 export type ChatMessageEntity = ArcEntity & {
   type: 'chatMessage'
+  /** Only branch heads share a set. Every inactive row names its parked head. */
+  versionSetId?: string
+  parkedUnder?: string
+  parkedMemory?: ChatMemory
+  generationModel?: string
   discussion?: DiscussionPassage
   mentions?: ChatMention[]
   bookId: string
@@ -183,7 +188,7 @@ function makeId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
 }
 
-function notifyChatChange(bookId: string) {
+export function notifyChatChange(bookId: string) {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('arc-chat-changed', { detail: { bookId } }))
 }
 
@@ -418,7 +423,7 @@ export async function deleteChat(chatId: string) {
 export async function listChatMessages(bookId: string, chatId: string): Promise<ChatMessageEntity[]> {
   const entities = await listEntitiesByBook(bookId)
   return entities
-    .filter((entity): entity is ChatMessageEntity => entity.type === 'chatMessage' && entity.parentId === chatId)
+    .filter((entity): entity is ChatMessageEntity => entity.type === 'chatMessage' && entity.parentId === chatId && !entity.parkedUnder)
     .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
 }
 
@@ -444,9 +449,9 @@ function withPreview(current: ChatEntity, content: string, autoTitle?: string): 
   }
 }
 
-export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: Pick<ChatMessageEntity, 'mentions' | 'discussion' | 'thoughts' | 'status' | 'generationError' | 'responseId' | 'toolActivity' | 'toolExecutions' | 'roundNumber' | 'continuation' | 'continuedAt' | 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms' | 'characterBoundary'> = {},
-  attachments?: { draft: AttachmentDraft; selection: SentAttachments },
-): Promise<ChatMessageEntity> {
+type MessageExtras = Pick<ChatMessageEntity, 'mentions' | 'discussion' | 'thoughts' | 'status' | 'generationError' | 'responseId' | 'toolActivity' | 'toolExecutions' | 'roundNumber' | 'continuation' | 'continuedAt' | 'documentEdits' | 'codexCreations' | 'outlineActions' | 'entityActions' | 'imageGenerations' | 'brainstorms' | 'characterBoundary'>
+
+export function prepareChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: MessageExtras = {}): ChatMessageEntity {
   const now = Date.now()
   const message: ChatMessageEntity = {
     id: makeId('chat-message'),
@@ -457,10 +462,10 @@ export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntit
     order: 0,
     role,
     content,
+    ...(role === 'assistant' ? { generationModel: chat.model } : {}),
     ...(role === 'user' && extra.mentions?.length ? { mentions: validMentions(content, extra.mentions) } : {}),
     ...(role === 'user' && extra.discussion && !chat.worldId && !chat.character && extra.discussion.bookId === chat.bookId
       ? { discussion: structuredClone(extra.discussion) } : {}),
-    ...(attachments ? { hasChatAttachments: true } : {}),
     thoughts: extra.thoughts,
     status: extra.status ?? 'complete',
     generationError: extra.generationError,
@@ -480,6 +485,13 @@ export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntit
     createdAt: now,
     updatedAt: now,
   }
+  return message
+}
+
+export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntity['role'], content: string, extra: MessageExtras = {},
+  attachments?: { draft: AttachmentDraft; selection: SentAttachments },
+): Promise<ChatMessageEntity> {
+  const message = prepareChatMessage(chat, role, content, extra)
   const db = await database()
   // The composer can acknowledge the submission only once the turn and preview
   // have both committed. A failed metadata update must roll back the insert.
@@ -491,6 +503,7 @@ export async function createChatMessage(chat: ChatEntity, role: ChatMessageEntit
     if (attachments) {
       if (role !== 'user' || attachments.draft.bookId !== chat.bookId || attachments.draft.chatId !== chat.id) throw new Error('These attachments belong to another conversation.')
       await commitAttachments(attachments.draft, message.id, attachments.selection)
+      message.hasChatAttachments = true
     }
     await db.table('entities').add(message)
     const title = role === 'user' && chat.title === 'New chat' ? content.trim().replace(/\s+/g, ' ').slice(0, 54) : undefined
@@ -596,8 +609,32 @@ export async function claimChatMessageProposal(messageId: string, field: ChatPro
 }
 
 export async function deleteMessageAndFollowing(bookId: string, chatId: string, order: number) {
-  const messages = await listChatMessages(bookId, chatId)
-  for (const message of messages.filter((item) => item.order >= order)) await deleteEntityTree(message.id)
+  const rows = (await listEntitiesByBook(bookId, 'chatMessage'))
+    .filter((row): row is ChatMessageEntity => row.parentId === chatId && row.type === 'chatMessage')
+  // Only the active suffix is targeted. Walk sibling versions and their parked
+  // descendants when their branching point itself is being removed.
+  const related = new Map<string, ChatMessageEntity[]>()
+  for (const row of rows) {
+    for (const key of [row.versionSetId, row.parkedUnder]) {
+      if (!key) continue
+      const children = related.get(key) ?? []
+      children.push(row)
+      related.set(key, children)
+    }
+  }
+  const pending = rows.filter(row => !row.parkedUnder && row.order >= order)
+  const removed = new Set<string>()
+  while (pending.length) {
+    const row = pending.pop()!
+    if (removed.has(row.id)) continue
+    removed.add(row.id)
+    for (const key of [row.id, row.versionSetId]) {
+      if (!key) continue
+      for (const child of related.get(key) ?? []) pending.push(child)
+      related.delete(key)
+    }
+  }
+  for (const id of removed) await deleteEntityTree(id)
   await touchFromMessages(bookId, chatId)
 }
 
@@ -622,6 +659,7 @@ export async function forkChat(source: ChatEntity, throughOrder: number): Promis
       ...message,
       id: messageId,
       parentId: fork.id,
+      versionSetId: undefined, parkedUnder: undefined, parkedMemory: undefined,
       continuation: undefined, continuedAt: undefined,
       directImageClaim: message.directImageClaim ? { ...message.directImageClaim, messageId } : undefined,
       directImageRequest: message.directImageRequest ? { ...message.directImageRequest, messageId } : undefined,

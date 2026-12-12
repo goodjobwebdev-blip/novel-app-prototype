@@ -2,7 +2,7 @@ import {
   abortChatGeneration, chatGenerationKey, ownsChatGeneration, releaseChatGeneration,
   type ChatGenerationOwner, type ChatGenerationOwners, type ChatGenerationPhase,
 } from './chat-generation-owner'
-import type { ChatMessageEntity } from './chat-service'
+import type { ChatEntity, ChatMessageEntity } from './chat-service'
 
 type Status = 'generating' | 'unread' | 'approval' | 'failed'
 type Outcome = 'ready' | 'approval' | 'failed' | 'stopped'
@@ -21,7 +21,9 @@ const live = new Map<string, LiveReply>()
 const readers = new Set<string>()
 const listeners = new Set<() => void>()
 const ready = new Set<(event: ResponseReady) => void>()
-const turns = new Set<(message: ChatMessageEntity) => void>()
+type SelectedBranch = { chat: ChatEntity; messages: ChatMessageEntity[] }
+type TurnListener = (message: ChatMessageEntity, branch?: SelectedBranch) => void
+const turns = new Set<TurnListener>()
 const states = new Map<string, Map<string, Status>>()
 
 function notify() {
@@ -38,13 +40,13 @@ export function onResponseReady(listener: (event: ResponseReady) => void) {
   return () => { ready.delete(listener) }
 }
 
-export function onSavedTurn(listener: (message: ChatMessageEntity) => void) {
+export function onSavedTurn(listener: TurnListener) {
   turns.add(listener)
   return () => { turns.delete(listener) }
 }
 
-export function publishTurn(owner: ChatGenerationOwner, message: ChatMessageEntity) {
-  if (ownsChatGeneration(generationOwners, owner)) turns.forEach(listener => listener(message))
+export function publishTurn(owner: ChatGenerationOwner, message: ChatMessageEntity, branch?: SelectedBranch) {
+  if (ownsChatGeneration(generationOwners, owner)) turns.forEach(listener => listener(message, branch))
 }
 
 function statuses(bookId: string) {

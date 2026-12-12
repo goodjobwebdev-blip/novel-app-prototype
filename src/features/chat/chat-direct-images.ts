@@ -43,13 +43,13 @@ export async function queueRequestedImage(input: { chat: ChatEntity; userMessage
     const chat = await db.table('entities').get(input.chat.id) as ChatEntity | undefined, book = await db.table('entities').get(input.chat.bookId)
     const user = await db.table('entities').get(input.userMessageId) as ChatMessageEntity | undefined
     const messages = await db.table('entities').where('parentId').equals(input.chat.id).toArray() as ArcEntity[]
-    const latestUser = messages.filter(message => message.type === 'chatMessage' && message.role === 'user').sort((a, b) => Number(b.order) - Number(a.order))[0]
+    const latestUser = messages.filter(message => message.type === 'chatMessage' && !message.parkedUnder && message.role === 'user').sort((a, b) => Number(b.order) - Number(a.order))[0]
     if (!chat || book?.type !== 'book' || chat.bookId !== input.chat.bookId || user?.role !== 'user' || user.parentId !== chat.id || user.bookId !== chat.bookId || latestUser?.id !== user.id || user.content !== input.userText || !explicitlyRequestsImage(user.content)) throw new Error('The originating user request changed or is unavailable.')
     if (JSON.stringify(chat.character) !== JSON.stringify(input.chat.character) || JSON.stringify(chat.directImageReferenceIds ?? []) !== JSON.stringify(input.chat.directImageReferenceIds ?? [])) throw new Error('The chat’s boundary or image references changed. Send a new request.')
     if (user.directImageClaim) return { ...user.directImageClaim, reused: true }
     const now = Date.now(), messageId = imageId('chat-image-message'), jobId = imageId('image-job')
     const claim = { jobId, messageId, callId: input.callId }
-    const message: ChatMessageEntity = { id: messageId, type: 'chatMessage', bookId: chat.bookId, parentId: chat.id, order: Math.max(-1, ...messages.map(message => Number(message.order ?? -1))) + 1, role: 'assistant', content: '', status: 'complete', responseId: input.responseId, roundNumber: input.roundNumber, toolActivity: ['generate_requested_image'], directImageRequest: claim, characterBoundary: input.boundary, createdAt: now, updatedAt: now }
+    const message: ChatMessageEntity = { id: messageId, type: 'chatMessage', bookId: chat.bookId, parentId: chat.id, order: Math.max(-1, ...messages.map(message => Number(message.order ?? -1))) + 1, role: 'assistant', generationModel: input.chat.model, content: '', status: 'complete', responseId: input.responseId, roundNumber: input.roundNumber, toolActivity: ['generate_requested_image'], directImageRequest: claim, characterBoundary: input.boundary, createdAt: now, updatedAt: now }
     const job: ImageJob = { ...spec, localConnectionFingerprint, id: jobId, bookId: chat.bookId, bookTitle: book.title, chatId: chat.id, messageId, directUserMessageId: user.id, submissionId: `direct-${user.id}`, status: 'queued', createdAt: now }
     input.signal?.throwIfAborted()
     await db.table('entities').add(message)
