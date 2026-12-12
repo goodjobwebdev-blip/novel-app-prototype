@@ -335,6 +335,42 @@ test('a chat reopened during regeneration receives the newly committed branch', 
   assert.equal(api.calls.length, 1)
 })
 
+test('reply switching protects inline edits and cannot send a draft to the incoming branch', async t => {
+  const f = await fixture(1)
+  const { commitRegeneration } = await moduleAt('features/chat/chat-versions')
+  const prompt = await chatService.createChatMessage(f.chat, 'user', 'Where?')
+  const original = await chatService.createChatMessage(f.chat, 'assistant', 'By the river.')
+  const alternate = chatService.prepareChatMessage(f.chat, 'assistant', 'At the mill.')
+  await commitRegeneration(f.chat, [prompt, original], original.id, [alternate])
+  const warnings = []
+  api.configure('complete')
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(React.cloneElement(view(f), { onToast: text => warnings.push(text) })))
+  await settle(() => Boolean(button('Previous version')))
+  await typeDraft('An unsent follow-up')
+  await click('Edit answer')
+  const edit = () => document.querySelector('textarea[aria-label="Edit chat message"]')
+  await typeValue(edit(), 'An unfinished edit')
+  assert.ok(button('Previous version').disabled && button('Browse reply versions').disabled)
+  await click('Send')
+  assert.equal(edit()?.value, 'An unfinished edit')
+  assert.match(warnings.at(-1), /message edit/)
+  const cancel = [...document.querySelectorAll('.chat-inline-edit button')].find(item => item.textContent.trim() === 'Cancel')
+  assert.ok(cancel)
+  await act(async () => cancel.click())
+  await settle(() => !edit() && !button('Previous version').disabled)
+  await act(async () => {
+    button('Previous version').click()
+    button('Send').click()
+  })
+  await settle(() => document.querySelector('.chat-assistant-body')?.textContent === original.content)
+  assert.match(warnings.at(-1), /reply version/)
+  assert.equal(composer().value, 'An unsent follow-up')
+  assert.equal(api.calls.length, 0)
+  assert.deepEqual((await chatService.listChatMessages(f.book.id, f.chat.id)).map(row => row.id), [prompt.id, original.id])
+})
+
 test('reply versions preserve later turns and restore citations without sending another request', async t => {
   const f = await fixture(4)
   const [scene] = await p.listEntitiesByBook(f.book.id, 'scene')
@@ -861,6 +897,17 @@ test('the chat drawer shares the Story toolbar and opens quick actions, fullscre
   const page = document.querySelector('main')
   assert.equal(page.style.getPropertyValue('--arc-keyboard'), `${window.innerHeight - visualViewport.height}px`)
   await typeDraft('Before the storm')
+  // While dictation is pending, hardware Enter can still reach a read-only
+  // textarea. Exercise the keyboard path without starting a microphone.
+  const field = composer()
+  const enter = new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  field.readOnly = true
+  try {
+    await act(async () => { field.dispatchEvent(enter) })
+    assert.equal(enter.defaultPrevented, false, 'read-only input did not invoke the Send handler')
+    assert.equal(api.calls.length, 0)
+    assert.equal((await chatService.listChatMessages(f.book.id, f.chat.id)).length, 0)
+  } finally { field.readOnly = false }
   await click('Dictate message')
   await settle(() => toasts.some(text => /Speech settings/.test(text)))
   assert.equal(composer().value, 'Before the storm', 'unconfigured dictation keeps the draft intact')

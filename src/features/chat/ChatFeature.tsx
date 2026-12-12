@@ -1354,6 +1354,15 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
 
   async function send(textOverride?: string) {
     if (!chat || generating || !isCurrentChat(chat)) return false
+    // A swipe can start a database swap before React renders the busy state.
+    if (switchingVersion.current || switching) {
+      onToast('Wait for the reply version to open before sending.', 'warning')
+      return false
+    }
+    if (editingId) {
+      onToast('Save or cancel the message edit before sending.', 'warning')
+      return false
+    }
     const sourceChat = chat
     const text = (textOverride ?? draft).trim()
     if (!text) return false
@@ -1455,6 +1464,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   }
 
   function beginEdit(message: ChatMessageEntity) {
+    if (switchingVersion.current || switching) { onToast('Wait for the reply version to open before editing.', 'warning'); return }
+    if (editingId) { onToast('Save or cancel the current message edit first.', 'warning'); return }
     if (summaryProposalOwnerRef.current) { onToast('Stop summary generation before changing Chat history.'); return }
     if (generating) { onToast('Stop the current response before editing Chat history.'); return }
     setEditingId(message.id)
@@ -1495,7 +1506,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   }
 
   async function chooseVersion(firstId: string, targetId: string) {
-    if (!chat || !isCurrentChat(chat) || switchingVersion.current || generating || summaryProposalOwnerRef.current) return
+    if (!chat || !isCurrentChat(chat) || switchingVersion.current || editingId ||
+        generating || liveReply(chat.bookId, chat.id) || summaryProposalOwnerRef.current) return
     switchingVersion.current = true
     setSwitching(true)
     try {
@@ -1787,7 +1799,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         </>}
         {first.versionSetId && <ReplyVersions activeId={first.id}
           versions={versions.filter(item => item.setId === first.versionSetId)}
-          disabled={switching || generating || Boolean(summaryProposalId)}
+          disabled={switching || generating || Boolean(editingId || summaryProposalId)}
           onSelect={targetId => { void chooseVersion(first.id, targetId) }} />}
       </div>
     </article>
@@ -1883,7 +1895,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           onBlur={event => rememberDraftPosition(key, event.currentTarget)}
           onScroll={event => rememberDraftPosition(key, event.currentTarget)}
           readOnly={sttState.target === 'chat' && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)} onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !generating) {
+          if (event.key === 'Enter' && !event.currentTarget.readOnly && !event.shiftKey && !event.nativeEvent.isComposing && !generating) {
             event.preventDefault()
             void send()
           }
