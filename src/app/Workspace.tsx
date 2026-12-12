@@ -2026,20 +2026,33 @@ export default function Workspace() {
     }
   }
 
+  function applyArchiveChange(updated: CodexEntryEntity, revision: number) {
+    if (activeDocumentIdRef.current !== updated.id || currentBookIdRef.current !== currentBook?.id) return
+    setActiveDocument(updated)
+    // An archive operation can outlast the dashboard. The writer may have
+    // resumed editing before IndexedDB finished updating the article status.
+    if (articleIssueRef.current?.documentId === updated.id ||
+        (editorContentRevisionRef.current !== revision && storyRef.current !== updated.content)) {
+      changedSinceSnapshotRef.current = true
+      reportArticleIssue(updated.id, 'conflict')
+      return
+    }
+    documentBaselineRef.current = updated
+    storyRef.current = updated.content
+    setStoryMarkdown(updated.content)
+    changedSinceSnapshotRef.current = false
+    setEditorRevision(value => value + 1)
+  }
+
   async function archiveCodex(entity: CodexEntryEntity) {
     if (!currentBook || isCodexEntryArchived(entity)) return
     if (entity.worldId && !window.confirm(`Archive “${entity.title}” in World and every linked Book? It will be excluded from AI context until restored.`)) return
     try {
+      if (activeDocumentIdRef.current === entity.id && (generationAbortRef.current || generationPreflightRef.current)) throw new Error('Stop generation before archiving the entry.')
       if (activeDocumentIdRef.current === entity.id && changedSinceSnapshotRef.current && !await flushDocument('navigation', true)) throw new Error('Save the entry before archiving it.')
+      const revision = editorContentRevisionRef.current
       const updated = await archiveCodexEntry(entity.id)
-      if (activeDocumentIdRef.current === entity.id) {
-        documentBaselineRef.current = updated
-        setActiveDocument(updated)
-        storyRef.current = updated.content
-        setStoryMarkdown(updated.content)
-        changedSinceSnapshotRef.current = false
-        setEditorRevision((revision) => revision + 1)
-      }
+      applyArchiveChange(updated, revision)
       await reloadBookContent(currentBook.id)
       showToast(`Archived “${entity.title}”.`)
     } catch (error) {
@@ -2050,15 +2063,10 @@ export default function Workspace() {
   async function restoreCodex(entity: CodexEntryEntity) {
     if (!currentBook || !isCodexEntryArchived(entity)) return
     try {
+      if (articleIssueRef.current?.documentId === entity.id) throw new Error('Resolve the article save issue before restoring the entry.')
+      const revision = editorContentRevisionRef.current
       const updated = await restoreCodexEntry(entity.id)
-      if (activeDocumentIdRef.current === entity.id) {
-        documentBaselineRef.current = updated
-        setActiveDocument(updated)
-        storyRef.current = updated.content
-        setStoryMarkdown(updated.content)
-        changedSinceSnapshotRef.current = false
-        setEditorRevision((revision) => revision + 1)
-      }
+      applyArchiveChange(updated, revision)
       await reloadBookContent(currentBook.id)
       showToast(`Restored “${entity.title}”.`)
     } catch (error) {
