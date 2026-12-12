@@ -268,3 +268,49 @@ test('switching back to an earlier reply restores the later Discuss turn with it
   assert.deepEqual(saved.sources.map(source => source.id), ['Coast'])
   assert.equal(Buffer.from(await saved.sources[0].data.arrayBuffer()).toString('base64'), png)
 })
+
+test('regeneration after reopening uses the sent image, mention and passage and leaves the newer draft alone', async t => {
+  const f = await fixture(t, [attachment('Coast')])
+  const { draftKey, writeDraft, readDraft, setDraftPassage, clearDraft } = await moduleAt('features/chat/chat-drafts')
+  const key = draftKey(f.book.id, f.chat.id)
+  t.after(() => clearDraft(key))
+  const [scene] = await persistence.listEntitiesByBook(f.book.id, 'scene')
+  async function draft(title, quote) {
+    const note = await persistence.createNote(f.book.id, title)
+    await persistence.saveDocumentContent(note.id, title + ' context')
+    const label = '@' + title
+    await act(async () => {
+      writeDraft(key, label + ' compare', null, [{ entityId: note.id, from: 0, to: label.length, label }])
+      setDraftPassage(key, { bookId: f.book.id, sceneId: scene.id, sceneTitle: 'Coast', chapterTitle: 'Shore',
+        from: 0, to: quote.length, text: quote, wordCount: 2, scrollTop: 0 })
+    })
+  }
+  await draft('Morning', 'Original quote')
+  await f.reopen()
+  assert.equal(composer().value, '@Morning compare')
+  assert.ok(document.querySelector('.chat-mention-inline'))
+  await click('Send')
+  await waitFor(() => calls.length === 1 && button('Send') && !button('Remove Coast'), 'Original sent')
+  const newer = attachment('Coast')
+  newer.source.id = 'later'
+  newer.source.data = new Blob(['later'], { type: 'image/png' })
+  await act(async () => { await saveAttachmentDraft({ ...await f.draft(), items: [newer] }) })
+  await draft('Evening', 'Newer quote')
+  await f.reopen()
+  const pending = readDraft(key)
+  await click('Regenerate answer')
+  await waitFor(() => calls.length === 2 && button('Browse reply versions') && button('Send'), 'Original regenerated')
+  for (const request of calls) {
+    const data = JSON.stringify(request)
+    assert.equal(data.split('Morning context').length - 1, 1)
+    assert.equal(data.split('Original quote').length - 1, 1)
+    assert.doesNotMatch(data, /Evening|Newer quote/)
+    const parts = request.at(-1).content
+    assert.deepEqual(parts.filter(item => item.type === 'image_url').map(item => item.image_url.url), ['data:image/png;base64,' + png])
+  }
+  assert.equal(readDraft(key).revision, pending.revision)
+  assert.equal(readDraft(key).discussion.text, 'Newer quote')
+  assert.equal(readDraft(key).mentions[0].label, '@Evening')
+  assert.equal((await f.draft()).items[0].source.id, 'later')
+  assert.equal(composer().value, '@Evening compare')
+})

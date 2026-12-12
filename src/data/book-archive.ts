@@ -27,6 +27,31 @@ function portableBookData(data: BookArchiveData): BookArchiveData {
   return { ...data, entities: data.entities.filter(entity => !navigationIds.has(entity.id)), snapshots: data.snapshots.filter(row => !navigationIds.has(row.entityId)) }
 }
 
+// Backup, the locked sync snapshot, and import must visit the same blocks.
+// Alternate prose lives in the scene row, outside the main manuscript text.
+function* archiveBlocks(entities: ArcEntity[], snapshots: BookArchiveData['snapshots']) {
+  for (const entity of entities) {
+    yield* documentBlocks(entity.content ?? '')
+    if (Array.isArray(entity.checkpoints)) {
+      for (const point of entity.checkpoints) yield* documentBlocks(point.content ?? '')
+    }
+    if (entity.type !== 'scene') continue
+    const drafts = entity.sceneDrafts as { alternatives?: unknown } | undefined
+    if (Array.isArray(drafts?.alternatives)) {
+      for (const draft of drafts.alternatives) {
+        if (typeof draft?.content === 'string') yield* documentBlocks(draft.content)
+      }
+    }
+  }
+  for (const snapshot of snapshots) yield* documentBlocks(snapshot.content)
+}
+
+export function referencedBookAssets(entities: ArcEntity[], snapshots: BookArchiveData['snapshots']) {
+  const ids = new Set<string>()
+  for (const { block } of archiveBlocks(entities, snapshots)) if (block.assetId) ids.add(block.assetId)
+  return ids
+}
+
 function remapDocumentContent(content: string, ids: Map<string, string>): string {
   return remapArticleLinks(remapDocumentBlocks(content, ids), ids)
 }
@@ -340,8 +365,12 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
   for (const asset of data.galleryImages ?? []) ids.set(asset.id, `generated-${newId()}`)
   for (const job of data.imageJobs ?? []) ids.set(job.id, `image-job-${newId()}`)
   for (const image of data.illustrations) ids.set(image.id, `image-${newId()}`)
-  for (const entity of data.entities) if (Array.isArray(entity.checkpoints)) for (const point of entity.checkpoints) { if (!ids.has(point.id)) ids.set(point.id, `checkpoint-${newId()}`); for (const item of documentBlocks(point.content ?? '')) if (!ids.has(item.block.id)) ids.set(item.block.id, `block-${newId()}`) }
-  for (const row of [...data.entities, ...data.snapshots]) for (const item of documentBlocks(row.content ?? '')) if (!ids.has(item.block.id)) ids.set(item.block.id, `block-${newId()}`)
+  for (const entity of data.entities) if (Array.isArray(entity.checkpoints)) {
+    for (const point of entity.checkpoints) if (!ids.has(point.id)) ids.set(point.id, `checkpoint-${newId()}`)
+  }
+  for (const { block } of archiveBlocks(data.entities, data.snapshots)) {
+    if (!ids.has(block.id)) ids.set(block.id, `block-${newId()}`)
+  }
   const copyExecution = archivePassageExecutions(data.entities, sourceBook.id, ids)
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This backup contains excessively nested data.')

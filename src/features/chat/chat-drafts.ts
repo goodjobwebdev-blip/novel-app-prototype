@@ -50,8 +50,21 @@ function store(key: string, value?: Draft) {
   listeners.forEach(notify => notify())
 }
 
+// Attaching or replacing a quote creates a fresh UUID. Text edits retain that
+// UUID alongside their own revision, so an in-flight send can acknowledge the
+// quote independently. Existing drafts with a single UUID are already valid.
+function passageRevision(revision: string) {
+  return revision.split(':', 1)[0]
+}
+
 export function clearDraft(key: string, submittedRevision?: string) {
-  if (submittedRevision !== undefined && readDraft(key)?.revision !== submittedRevision) return
+  const current = readDraft(key)
+  if (submittedRevision !== undefined && current?.revision !== submittedRevision) {
+    // Typing the next question preserves its text. Retire only the exact quote
+    // consumed by this send, even when the same passage was attached again.
+    if (current?.discussion && passageRevision(current.revision) === passageRevision(submittedRevision)) setDraftPassage(key)
+    return
+  }
   store(key)
 }
 
@@ -72,7 +85,8 @@ export function writeDraft(key: string, text: string, input: HTMLTextAreaElement
   const position = caret ?? (field && field.selectionStart === field.selectionEnd ? field.selectionStart : undefined)
   const mentions = selected ? validMentions(text, selected) : moveMentions(prior?.text ?? '', text, prior?.mentions, position)
   store(key, {
-    text, discussion, mentions: mentions.length ? mentions : undefined, revision: crypto.randomUUID(),
+    text, discussion, mentions: mentions.length ? mentions : undefined,
+    revision: discussion ? passageRevision(prior.revision) + ':' + crypto.randomUUID() : crypto.randomUUID(),
     start: caret ?? field?.selectionStart ?? text.length, end: caret ?? field?.selectionEnd ?? text.length,
     scrollTop: field?.scrollTop ?? 0,
   })

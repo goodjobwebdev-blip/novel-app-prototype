@@ -4,6 +4,7 @@ import type { ChatMessageEntity } from '../chat/chat-service'
 import type { ChatImageProposal } from './image-generation-types'
 import { useImageQuery, useImageSettings } from './image-hooks'
 import ImageGenerationControls, { type ImageDraft } from './ImageGenerationControls'
+import AreaEditButton from './AreaEditor'
 import IllustrationModal from './IllustrationModal'
 import ImageJobs from './ImageResults'
 import type { ChatImageAttach } from './chat-image-types'
@@ -57,6 +58,9 @@ export default function ImageProposalCard({ message, proposal, onResolved, onAtt
     <small>{value.draft?.alias ?? value.modelAlias}</small>
     <p className="image-prompt-preview">{value.draft ? selectedMediaPrompt(value.draft) : value.prompt}</p>
     {['proposed', 'accepted'].includes(value.status) && <button type="button" disabled={busy} onClick={open}>Open generation tool</button>}
+    {message.role === 'user' && draft.task === 'image-to-image' && draft.sources?.[0] && value.status !== 'rejected' &&
+      <AreaEditButton bookId={message.bookId} source={draft.sources[0]} initialAlias={draft.alias} disabled={busy}
+        initialPrompt={draft.prompt === value.prompt ? message.content : draft.prompt} />}
     {(error || readError) && <p role="alert">{error || readError}</p>}
     {!expanded && <ImageJobs proposalId={proposal.id} messageId={message.id} onAttach={onAttach} />}
     {expanded && <IllustrationModal title="Generation tool" onClose={close} footer={<div className="image-actions">
