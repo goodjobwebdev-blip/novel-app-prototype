@@ -4,7 +4,7 @@ import test from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { build } from 'esbuild'
+import { build, stop } from 'esbuild'
 import assert from 'node:assert/strict'
 
 // Branch-only visual check in the same cgroup. Render the issue's bounded example.
@@ -39,8 +39,10 @@ test('phone relationship-map rendering in Chrome', async t => {
       setInterval(mark, 100)
     ` }, jsx: 'automatic', bundle: true, minify: true, format: 'iife', outfile: dir + '/fixture.js',
   })
+  // Release the bundler worker tree before starting the renderer.
+  await stop()
   writeFileSync(dir+'/index.html', '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="fixture.css"><div id="root"></div><script src="fixture.js"></script>')
-  const output = execFileSync('google-chrome', ['--headless', '--disable-gpu','--disable-background-networking',
+  const output = execFileSync('google-chrome', ['--headless', '--disable-gpu', '--disable-software-rasterizer', '--disable-extensions', '--no-first-run', '--disable-component-update', '--disable-background-networking',
     '--window-size=390,844', '--user-data-dir=' + dir + '/profile','--virtual-time-budget=3000', '--dump-dom', '--screenshot=' + dir + '/map.png',
     pathToFileURL(dir+'/index.html').href], { encoding:'utf8', timeout:15000, maxBuffer:256*1024 })
   const image = readFileSync(dir+'/map.png')
