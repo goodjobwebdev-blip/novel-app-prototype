@@ -217,3 +217,30 @@ test('ordinary recorded dictation still finishes normally and never retains fail
   assert.deepEqual(h.saved, ['Dictated'])
   assert.equal(h.cancelled, 1)
 })
+
+test('recorded editor dictation never uploads audio after losing the original editor', async t => {
+  const h = harness(t, () => Response.json({ text: 'Wrong target' }))
+  const editor = { ...h.target, kind: 'editor' }
+  const offline = { ...settings, streamTranscription: false }
+  const gate = Promise.withResolvers()
+  h.permission = gate.promise
+  const pending = startSttSession(offline, editor)
+  try {
+    await settle()
+    assert.equal(h.requests, 1)
+    h.valid = false
+  } finally { gate.resolve(); await pending }
+  assert.equal(h.stopped, 1)
+  assert.equal(getSttState().status, 'cancelled')
+
+  h.valid = true
+  await startSttSession(offline, editor)
+  assert.equal(getSttState().status, 'recording')
+  h.valid = false
+  stopSttSession()
+  await settle()
+  assert.equal(h.stopped, 2)
+  assert.equal(h.calls.length, 0)
+  assert.equal(h.saved.length, 0)
+  assert.equal(getSttState().status, 'cancelled')
+})
