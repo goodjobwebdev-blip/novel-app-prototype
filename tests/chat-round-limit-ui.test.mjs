@@ -525,6 +525,50 @@ test('the context warning waits for opt-in before automatically compressing at s
   assert.match(request, /Continue the story/)
 })
 
+test('expanded edits keep the surviving same-name mention and restore removed references only on Cancel', async t => {
+  const f = await fixture(1)
+  const { draftKey, readDraft, writeDraft, clearDraft } = await moduleAt('features/chat/chat-drafts')
+  const key = draftKey(f.book.id, f.chat.id)
+  const word = '@Mara '
+  const pair = [0, word.length].map((from, i) => ({ from, to: from + 5, label: '@Mara', entityId: ['first', 'second'][i] }))
+  const ids = () => readDraft(key)?.mentions?.map(item => item.entityId) ?? []
+  writeDraft(key, word + word, null, pair)
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { try { await act(async () => root.unmount()) } finally { clearDraft(key) } })
+  await act(async () => root.render(view(f)))
+  await settle(() => Boolean(composer()))
+  const input = async (value, caret) => {
+    const field = document.querySelector('textarea[aria-label="Expanded Chat message"]')
+    assert.ok(field)
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value)
+      field.setSelectionRange(caret, caret)
+      field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+  }
+  for (const [caret, survivor] of [[0, 'second'], [word.length, 'first']]) {
+    await click('Expand Chat message')
+    await input(word, caret)
+    assert.deepEqual(ids(), [survivor])
+    await click('Close expanded editor')
+    assert.deepEqual(ids(), ['first', 'second'])
+  }
+  for (const cancel of [true, false]) {
+    await click('Expand Chat message')
+    await input('', 0)
+    await input(word + word, word.length * 2)
+    assert.deepEqual(ids(), [])
+    if (cancel) await click('Close expanded editor')
+    else {
+      const apply = [...document.querySelectorAll('.expandable-text-dialog button')].find(item => item.textContent.trim() === 'Apply')
+      assert.ok(apply)
+      await act(async () => apply.click())
+    }
+    assert.deepEqual(ids(), cancel ? ['first', 'second'] : [])
+    assert.equal(composer().value, word + word)
+  }
+})
+
 test('inline mentions survive switching chats and attach only the missing references for one request', async t => {
   const f = await fixture(1)
   const other = { book: f.book, chat: await chatService.createChat(f.book.id, 'Other discussion') }
