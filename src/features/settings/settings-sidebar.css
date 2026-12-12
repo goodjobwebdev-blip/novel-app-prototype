@@ -153,18 +153,6 @@
   /* Reuse feature-local narrow layouts by drawer width, not workspace width.
      Containment and all inner overrides are desktop-only to preserve mobile. */
   @container settings-sidebar (max-width: 759px) {
-    .settings-sidebar .ui-appearance-tools {
-      position: relative;
-    }
-
-    .settings-sidebar .ui-appearance-tools nav {
-      flex-basis: 100%;
-    }
-
-    .settings-sidebar .ui-settings-panel .ui-safe-reset {
-      width: 100%;
-    }
-
     .settings-sidebar .ui-range-grid {
       grid-template-columns: 1fr;
       gap: 14px;

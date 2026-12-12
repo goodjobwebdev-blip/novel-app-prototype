@@ -1,13 +1,12 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { loadAiSettings, normalizeAutocompleteSettings, autocompleteDelayInputError, type AiSettings, type AiProvider } from '../../shared/ai/ai-settings'
 import { loadImageSettings } from '../images/image-settings'
 import { saveConnections } from './connections-save'
 import type { ImageSettings } from '../images/image-generation-types'
 import ImageSettingsPanel from '../images/ImageSettingsPanel'
-import { UiSettingsPanel } from './UiSettingsPortal'
+import { UiSettingsPanel, type AppearanceSection } from './UiSettingsPortal'
 import { defaultUiSettings } from './ui-settings'
 import { switchProviderProfile } from './provider-profiles'
-import { TextRevealPreview } from '../../shared/ui/TextRevealPreview'
 import Input from '../../shared/ui/Input'
 import Select from '../../shared/ui/Select'
 import Button from '../../shared/ui/Button'
@@ -23,7 +22,6 @@ import { listSettingsProfileUsage } from '../../data/persistence'
 import { contextLimitInputError } from '../../shared/context/context-service'
 import { promptTemplateDiagnostics } from '../../shared/ai/prompt-template'
 import type { PromptCompositionScope } from '../../shared/ai/prompt-composition'
-import SegmentedControl from '../../shared/ui/SegmentedControl'
 import { clearFakeProviderTrace, getFakeProviderTrace, subscribeFakeProviderTrace } from '../../shared/ai/fake-provider'
 import Disclosure from '../../shared/ui/Disclosure'
 import './settings-profiles.css'
@@ -114,6 +112,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
   const [library, setLibrary] = useState(loadSettingsProfiles)
   const initial = library.profiles.find(profile => profile.id === initialProfileId)
   const [kind, setKind] = useState<ProfileKind>(section === 'appearance' ? 'ui' : initial?.kind ?? 'text')
+  const [appearanceSection, setAppearanceSection] = useState<AppearanceSection>('theme')
   const [aiSection, setAiSection] = useState<'connection' | 'models' | 'prompts'>(initial && promptKinds.includes(initial.kind as typeof promptKinds[number]) ? 'prompts' : 'models')
   const [draft, setDraft] = useState<SettingsProfile | undefined>(section === 'appearance' ? initial?.kind === 'ui' ? initial : library.profiles.find(profile => profile.id === library.defaults.ui) : initial ?? library.profiles.find(profile => profile.id === library.defaults.text))
   const [baseline, setBaseline] = useState(() => JSON.stringify(draft))
@@ -196,6 +195,12 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
     else perform(destination)
   }
   useImperativeHandle(ref, () => ({ requestLeave }))
+  useLayoutEffect(() => {
+    // The UI profile can be opened from the last row of a scrolled book sidebar.
+    if (section !== 'appearance' || kind !== 'ui') return
+    const scroller = headerRef.current?.closest('.settings-sidebar') ?? document.scrollingElement
+    if (scroller) scroller.scrollTop = 0
+  }, [section, kind])
   useEffect(() => {
     managementRef.current?.querySelector('input')?.focus()
   }, [management])
@@ -292,6 +297,10 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
       notifySaved()
     }) })
   }
+  const revealSpeed = draft?.settings.generationWordDelayMs
+  const revealSpeedError = draft?.kind === 'ui' && (!revealSpeed || !/^\d+$/.test(revealSpeed) || Number(revealSpeed) < 1 || Number(revealSpeed) > 2000)
+    ? 'Reveal speed must be between 1 and 2000 milliseconds per word.'
+    : undefined
   async function save(): Promise<boolean> {
     if (busyRef.current) return false
     if (dirty && draft && !usageReady) { setError('Check linked books before saving this profile.'); return false }
@@ -315,8 +324,14 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
           const delayError = autocompleteDelayInputError(draft.settings.autocomplete.delayMs)
           if (delayError) throw new Error(delayError)
         }
-        if (draft.kind === 'ui' && draft.ui?.customThemes.some(theme => !theme.name.trim())) throw new Error('Give every custom theme a name before saving the UI profile.')
-        if (draft.kind === 'ui' && (!/^\d+$/.test(draft.settings.generationWordDelayMs) || Number(draft.settings.generationWordDelayMs) < 1 || Number(draft.settings.generationWordDelayMs) > 2000)) throw new Error('Reveal speed must be between 1 and 2000 milliseconds per word.')
+        if (draft.kind === 'ui' && draft.ui?.customThemes.some(theme => !theme.name.trim())) {
+          setAppearanceSection('theme')
+          throw new Error('Give every custom theme a name before saving the UI profile.')
+        }
+        if (revealSpeedError) {
+          setAppearanceSection('editor')
+          throw new Error(revealSpeedError)
+        }
         const scope: PromptCompositionScope | undefined = draft.kind === 'story' ? 'story' : draft.kind === 'codex' ? 'lore' : draft.kind === 'summary' ? 'summarize' : draft.kind === 'chat' || draft.kind === 'character' ? 'assistant' : undefined
         if (scope) {
           const composition = draft.settings.promptCompositions[scope]
@@ -393,6 +408,35 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
   const isProfileSection = section === 'appearance' ? draft?.kind === 'ui' : section === 'ai' && aiSection !== 'connection' && kind !== 'ui'
   const effective = draft ? profileCatalogSettings(draft.settings, connection) : null
   const profileTypeControl = section === 'ai' && aiSection !== 'connection' ? <Select className="settings-profile-type" label={aiSection === 'models' ? 'Model profile type' : 'Prompt preset type'} value={kind} disabled={busy} onChange={event => chooseKind(event.target.value as ProfileKind)}>{(aiSection === 'models' ? modelKinds : promptKinds).map(value => <option key={value} value={value}>{profileLabels[value]}</option>)}</Select> : null
+  const profileHeader = isProfileSection && draft && <div ref={headerRef} className="settings-card profile-library-controls">
+    <div className="profile-header-main">
+      {profileTypeControl}
+      <Select className="profile-selection" label={activeKind === 'ui' ? 'UI profile' : 'Profile / preset'} value={draft.id} disabled={busy} onChange={event => { const id = event.target.value; requestLeave(() => selectProfile(id)) }}>{library.profiles.filter(profile => profile.kind === activeKind).map(profile => <option key={profile.id} value={profile.id}>{profile.name}{library.defaults[activeKind] === profile.id ? ' · Default' : ''}</option>)}</Select>
+      <Button variant="primary" disabled={busy} onClick={() => create(true)}>Duplicate</Button>
+      <ActionMenu title="profile" open={actionsOpen && !pending && !busy} onToggle={() => { if (!busyRef.current) setActionsOpen(open => !open) }} onClose={closeActions} actions={[
+        { label: 'Rename', disabled: busy, onSelect: () => setManagement('rename') },
+        { label: 'Create new profile', disabled: busy, onSelect: () => setManagement('create') },
+        { label: 'Set as default', disabled: busy || library.defaults[draft.kind] === draft.id, onSelect: () => makeDefault(draft) },
+        { label: 'Delete', danger: true, disabled: busy || !usageReady || usage.length > 0 || library.defaults[draft.kind] === draft.id, onSelect: remove },
+      ]} />
+    </div>
+    <div className="profile-header-meta">
+      <span className="profile-scope-badge">Shared profile</span>
+      {library.defaults[draft.kind] === draft.id && <span className="profile-default-badge">Default</span>}
+      {usageError ? <p role="alert">{usageError}<Button size="small" onClick={() => setUsageVersion(version => version + 1)}>Retry linked books</Button></p> : !usageReady ? <span role="status">Checking linked books…</span> : <details className="profile-usage"><summary>Used in {usage.length} book{usage.length === 1 ? '' : 's'}</summary>{usage.length ? <ul>{usage.map(book => <li key={book.id}>{book.title}</li>)}</ul> : <p className="profile-help">No books currently use this profile.</p>}</details>}
+      <details className="profile-about"><summary>About shared profiles</summary>
+        {bookOriginTitle && <p className="profile-origin-note">Opened from “{bookOriginTitle}”. You are editing a shared global profile, not a book-only override.</p>}
+        <p className="profile-help">This is a shared global profile. {usageReady ? usage.length > 0 ? sharedProfileEffects(draft.kind, usage.length) : 'No books currently use this profile.' : 'Linked books are being checked.'}</p>
+        <p className="profile-help">Defaults apply to new books and outside a book. Changing a default does not reassign existing books. Used profiles and current defaults cannot be deleted. Duplicate copies the saved configuration. {independentProfileHelp(draft.kind)}</p>
+      </details>
+    </div>
+    {usageReady && <p className="profile-linked-warning" hidden={!dirty || usage.length === 0} role="note">This is a shared global profile. {usage.length > 0 ? sharedProfileEffects(draft.kind, usage.length) : 'No books currently use this profile.'}</p>}
+    {copyNotice && <p className="profile-copy-notice" role="status">{copyNotice}</p>}
+    {management && <div ref={managementRef} className="profile-management-fields">
+      {management === 'rename' ? <><Input label="Profile name" description="Renaming stays in this draft until you Save profile." value={draft.name} maxLength={100} disabled={busy} onChange={event => changeDraft({ ...draft, name: event.target.value })} /><Button disabled={busy} onClick={closeManagement}>Done</Button></> : <><Input label="New profile name" value={newName} maxLength={100} disabled={busy} onChange={event => setNewName(event.target.value)} /><Button disabled={busy || !newName.trim()} onClick={() => create()}>Create</Button><Button disabled={busy} onClick={closeManagement}>Cancel</Button></>}
+    </div>}
+  </div>
+
   return <div className="settings-profiles-panel">
     {pending && <section ref={dialogRef} className="profile-leave-dialog settings-save-recovery" role="alertdialog" aria-modal="true" aria-label="Unsaved settings" tabIndex={-1}>
       <div><strong>Unsaved settings</strong><span>Save your changes or explicitly discard them before leaving this editor.</span></div>
@@ -425,38 +469,20 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
       <div className="profile-actions"><Button variant="primary" disabled={busy || !connectionDirty} onClick={() => { void save() }}>Save connections</Button><Button disabled={busy || !connectionDirty} onClick={discard}>Discard</Button></div>
     </section>}
     {isProfileSection && draft && effective && <section className="profile-editor" role={section === 'ai' ? 'tabpanel' : undefined} id={section === 'ai' ? `ai-panel-${aiSection}` : undefined} aria-labelledby={section === 'ai' ? `ai-tab-${aiSection}` : undefined} aria-label={`${profileLabels[activeKind]} editor`}>
-      <div ref={headerRef} className="settings-card profile-library-controls">
-        <div className="profile-header-main">
-          {profileTypeControl}
-          <Select className="profile-selection" label={activeKind === 'ui' ? 'UI profile' : 'Profile / preset'} value={draft.id} disabled={busy} onChange={event => { const id = event.target.value; requestLeave(() => selectProfile(id)) }}>{library.profiles.filter(profile => profile.kind === activeKind).map(profile => <option key={profile.id} value={profile.id}>{profile.name}{library.defaults[activeKind] === profile.id ? ' · Default' : ''}</option>)}</Select>
-          <Button variant="primary" disabled={busy} onClick={() => create(true)}>Duplicate</Button>
-          <ActionMenu title="profile" open={actionsOpen && !pending && !busy} onToggle={() => { if (!busyRef.current) setActionsOpen(open => !open) }} onClose={closeActions} actions={[
-            { label: 'Rename', disabled: busy, onSelect: () => setManagement('rename') },
-            { label: 'Create new profile', disabled: busy, onSelect: () => setManagement('create') },
-            { label: 'Set as default', disabled: busy || library.defaults[draft.kind] === draft.id, onSelect: () => makeDefault(draft) },
-            { label: 'Delete', danger: true, disabled: busy || !usageReady || usage.length > 0 || library.defaults[draft.kind] === draft.id, onSelect: remove },
-          ]} />
-        </div>
-        <div className="profile-header-meta">
-          <span className="profile-scope-badge">Shared profile</span>
-          {library.defaults[draft.kind] === draft.id && <span className="profile-default-badge">Default</span>}
-          {usageError ? <p role="alert">{usageError}<Button size="small" onClick={() => setUsageVersion(version => version + 1)}>Retry linked books</Button></p> : !usageReady ? <span role="status">Checking linked books…</span> : <details className="profile-usage"><summary>Used in {usage.length} book{usage.length === 1 ? '' : 's'}</summary>{usage.length ? <ul>{usage.map(book => <li key={book.id}>{book.title}</li>)}</ul> : <p className="profile-help">No books currently use this profile.</p>}</details>}
-          <details className="profile-about"><summary>About shared profiles</summary>
-            {bookOriginTitle && <p className="profile-origin-note">Opened from “{bookOriginTitle}”. You are editing a shared global profile, not a book-only override.</p>}
-            <p className="profile-help">This is a shared global profile. {usageReady ? usage.length > 0 ? sharedProfileEffects(draft.kind, usage.length) : 'No books currently use this profile.' : 'Linked books are being checked.'}</p>
-            <p className="profile-help">Defaults apply to new books and outside a book. Changing a default does not reassign existing books. Used profiles and current defaults cannot be deleted. Duplicate copies the saved configuration. {independentProfileHelp(draft.kind)}</p>
-          </details>
-        </div>
-        {usageReady && <p className="profile-linked-warning" hidden={!dirty || usage.length === 0} role="note">This is a shared global profile. {usage.length > 0 ? sharedProfileEffects(draft.kind, usage.length) : 'No books currently use this profile.'}</p>}
-        {copyNotice && <p className="profile-copy-notice" role="status">{copyNotice}</p>}
-        {management && <div ref={managementRef} className="profile-management-fields">
-          {management === 'rename' ? <><Input label="Profile name" description="Renaming stays in this draft until you Save profile." value={draft.name} maxLength={100} disabled={busy} onChange={event => changeDraft({ ...draft, name: event.target.value })} /><Button disabled={busy} onClick={closeManagement}>Done</Button></> : <><Input label="New profile name" value={newName} maxLength={100} disabled={busy} onChange={event => setNewName(event.target.value)} /><Button disabled={busy || !newName.trim()} onClick={() => create()}>Create</Button><Button disabled={busy} onClick={closeManagement}>Cancel</Button></>}
-        </div>}
-
-      </div>
+      {draft.kind !== 'ui' && profileHeader}
       <fieldset key={`${draft.id}-${editorEpoch}`} className="profile-draft-fields" disabled={busy}>
-        {draft.kind === 'ui' ? <><UiSettingsPanel value={draft.ui ?? defaultUiSettings} onChange={ui => changeDraft({ ...draft, ui })} />
-          <section className="settings-card"><h2>Text reveal speed</h2><SegmentedControl label="Text reveal speed" value={draft.settings.generationWordDelayMs} onChange={delay => changeDraft({ ...draft, settings: { ...draft.settings, generationWordDelayMs: delay } })} options={[{ value: '120', label: 'Slow' }, { value: '40', label: 'Normal' }, { value: '10', label: 'Fast' }]} /><Input label="Custom reveal speed" description="Milliseconds per word, 1–2000. This belongs to the UI profile, not the text model." type="number" min="1" max="2000" value={draft.settings.generationWordDelayMs} onChange={event => changeDraft({ ...draft, settings: { ...draft.settings, generationWordDelayMs: event.target.value } })} /><TextRevealPreview delay={Number(draft.settings.generationWordDelayMs)} /></section></>
+        {draft.kind === 'ui' ? <UiSettingsPanel
+          value={draft.ui ?? defaultUiSettings}
+          onChange={ui => changeDraft({ ...draft, ui })}
+          profile={{
+            header: profileHeader,
+            section: appearanceSection,
+            onSectionChange: setAppearanceSection,
+            revealSpeed: draft.settings.generationWordDelayMs,
+            revealSpeedError,
+            onRevealSpeedChange: generationWordDelayMs => changeDraft({ ...draft, settings: { ...draft.settings, generationWordDelayMs } }),
+          }}
+        />
           : draft.kind === 'image' || draft.kind === 'video' ? <ImageSettingsPanel ai={connection} value={{ ...(draft.media ?? { favorites: [], defaultAlias: '', defaultAliases: {} }), keys: imageKeys }} hideCredentials mediaKind={draft.kind} onChange={value => { const { keys: _keys, ...media } = value; changeDraft({ ...draft, media }) }} />
           : renderEditor({ kind: draft.kind, settings: effective, library, onChange: settings => changeDraft({ ...draft, settings: withoutProfileCredentials(settings) }), textProviderControl: draft.kind === 'text' ? <Select label="Active text provider" description="Global setting for all text profiles and roles, including existing chats. Configure API keys and endpoints in Connections. Save to apply; role model IDs are not changed." value={connection.provider} disabled={busy} onChange={event => selectActiveTextProvider(event.target.value as AiProvider)}>{Object.entries(providers).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</Select> : undefined })}
       </fieldset>
