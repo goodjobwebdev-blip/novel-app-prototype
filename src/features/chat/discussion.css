@@ -1,0 +1,124 @@
+.selection-tools.has-ask {
+  width: 204px;
+  flex-direction: row;
+}
+.selection-tools.has-ask button { flex: 1 1 0; text-align: center; padding-inline: 4px; }
+.selection-tools.has-ask button + button { color: var(--accent-bright); }
+
+dialog.discussion-picker {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+}
+.discussion-picker::backdrop { background: rgb(0 0 0 / 48%); }
+.discussion-picker[open] {
+  display: grid;
+  place-items: end center;
+  grid-template-rows: minmax(0, 1fr);
+}
+.discussion-picker > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  width: min(100%, 540px);
+  min-width: 0;
+  max-height: 92%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--overlay-radius) var(--overlay-radius) 0 0;
+  padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+.discussion-picker header { display: flex; align-items: center; gap: var(--control-gap); }
+.discussion-picker h2 { margin: 0 auto 0 0; font-size: 18px; }
+.discussion-picker h3 { margin: 4px 0 0; font-size: 12px; color: var(--soft); }
+.discussion-picker input { width: 100%; font-size: 16px; }
+.discussion-picker p { margin: 4px 0; font-size: 14px; color: var(--soft); }
+.discussion-picker [role="alert"] { color: var(--danger); }
+.discussion-picker ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 44dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.discussion-picker li + li { border-top: 1px solid var(--line); }
+.discussion-conversation {
+  display: flex;
+  gap: var(--space-3);
+  width: 100%;
+  align-items: center;
+  min-height: 48px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--ink);
+  padding: var(--space-2);
+  cursor: pointer;
+}
+.discussion-conversation svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.discussion-conversation span { display: grid; min-width: 0; gap: 3px; }
+.discussion-conversation small { font-size: 12px; color: var(--soft); }
+.discussion-conversation:is(:hover, :focus-visible), .passage-quote__toggle:is(:hover, :focus-visible) {
+  background: var(--surface-2);
+  border-radius: var(--radius);
+}
+.discussion-conversation :is(strong, small), .passage-quote__toggle :is(strong, span) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.passage-quote {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  margin-bottom: var(--space-2);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 2px;
+}
+.passage-quote__toggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px var(--space-2);
+  min-height: 44px;
+  border: none;
+  text-align: left;
+  background: transparent;
+  color: var(--ink);
+  padding: 4px var(--space-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.passage-quote__toggle svg { width: 15px; height: 15px; color: var(--accent-bright); }
+.passage-quote__toggle small { font-size: 11px; color: var(--soft); }
+.passage-quote__toggle span { grid-column: 2 / -1; color: var(--soft); font: 14px/1.3 var(--serif); }
+.passage-quote blockquote {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  max-height: min(18rem, 45dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 16px/1.5 var(--serif);
+}
+.arc-prompt-field .passage-quote blockquote { max-height: min(12rem, var(--arc-viewport, 100dvh) * .28); }
+.passage-quote .passage-quote__open { grid-column: 1 / -1; justify-self: start; color: var(--accent-bright); }

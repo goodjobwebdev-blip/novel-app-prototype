@@ -189,6 +189,22 @@ test('late responses cannot save into another book or reactivate a cancelled mem
   }
 })
 
+test('a save rolled back on book change does not show the old failure or retry in the new book', async t => {
+  const h = harness(t, () => Response.json({ text: 'Previous book' }))
+  const save = Promise.withResolvers()
+  h.target.onFinal = () => save.promise
+  await startSttSession(settings, h.target)
+  stopSttSession()
+  try {
+    await settle()
+    assert.equal(getSttState().status, 'finalizing')
+    h.valid = false
+  } finally { save.reject(new Error('Book changed')); await settle() }
+  assert.equal(getSttState().status, 'cancelled')
+  assert.ok(!getSttState().canRetry)
+  assert.equal(getSttState().error, undefined)
+})
+
 test('ordinary recorded dictation still finishes normally and never retains failed audio for retry', async t => {
   const h = harness(t, attempt => attempt === 1 ? Response.json({ text: 'Dictated' }) : Response.json({ text: '' }))
   for (const expected of ['completed', 'failed']) {

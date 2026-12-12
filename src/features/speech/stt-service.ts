@@ -334,8 +334,13 @@ async function finalize(session: ActiveSession, transcript: string) {
 function failSession(session: ActiveSession, error: unknown) {
   if (!sessionIsCurrent(session)) return
   if (session.target.kind !== 'memo' && error instanceof DOMException && error.name === 'AbortError') return
+  if (session.target.kind === 'memo' && !session.target.isValid()) {
+    cleanupSession(session)
+    sessionState(session, 'cancelled')
+    return
+  }
   const message = error instanceof Error ? error.message : 'Speech transcription failed.'
-  if (session.memo && session.target.isValid()) {
+  if (session.memo) {
     sessionState(session, 'failed', { error: message, canRetry: true })
     return
   }

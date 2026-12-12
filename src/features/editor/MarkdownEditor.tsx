@@ -1,6 +1,7 @@
 import type { EditOrigin } from './writing-session'
 import { createEditorStateWithHistory } from './editor-history-bridge'
 import { scenePosition } from './scene-position'
+import { locateDiscussionPassage, type DiscussionPassage } from '../chat/discussion-passage'
 import { installTypewriterScroll } from './typewriter-scroll'
 import type { TypewriterSettings } from '../settings/ui-settings'
 import { installBlankSpaceFocus } from './editor-blank-space-focus'
@@ -80,6 +81,7 @@ export type MarkdownEditorHandle = {
   acceptAutocompleteSuggestion: (snapshot: EditorSelectionSnapshot, text: string) => boolean
   placeCursor: (position: number) => boolean
   revealPassage: (from: number, to: number, quote: string) => boolean
+  revealDiscussion: (passage: DiscussionPassage) => boolean
   captureSelection: (from?: number, to?: number) => EditorSelectionSnapshot | null
   replaceRange: (snapshot: EditorSelectionSnapshot, insert: string, allowProtected?: boolean, origin?: 'writer' | 'ai') => boolean
   applyPlaceholderBatch: (snapshot: EditorSelectionSnapshot, batch: PlaceholderBatch) => boolean
@@ -237,6 +239,17 @@ const mentionField = StateField.define<MentionFieldValue>({
       : { terms, decorations: value.decorations.map(transaction.changes) }
   },
   provide: field => EditorView.decorations.from(field, value => value.decorations),
+})
+
+// Highlight disjoint prose without selecting the private blocks between spans.
+const showDiscussion = StateEffect.define<DecorationSet>()
+const discussionHighlights = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(previous, transaction) {
+    for (const effect of transaction.effects) if (effect.is(showDiscussion)) return effect.value
+    return transaction.docChanged || transaction.selection ? Decoration.none : previous
+  },
+  provide: field => EditorView.decorations.from(field),
 })
 
 type GenerationHighlight = { from: number; to: number; active: boolean } | null
@@ -720,6 +733,24 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       view.focus()
       return true
     },
+    revealDiscussion: passage => {
+      const view = viewRef.current
+      if (!view || activeGenerationRef.current || activeDictationRef.current) return false
+      const ranges = locateDiscussionPassage(view.state.doc.toString(), passage)
+      const anchor = ranges[0]?.from ?? Math.min(view.state.doc.length, Math.max(0, Number.isSafeInteger(passage.from) ? passage.from : 0))
+      const mark = Decoration.mark({ class: 'cm-discussion-passage' })
+      view.dispatch({
+        // Override any remembered selection, including stale offsets in a changed scene.
+        selection: { anchor, head: ranges.length === 1 ? ranges[0].to : anchor },
+        effects: showDiscussion.of(Decoration.set(ranges.map(({ from, to }) => mark.range(from, to)))),
+        annotations: Transaction.addToHistory.of(false),
+      })
+      if (ranges.length > 0) view.focus()
+      const doc = view.dom.ownerDocument
+      const page = doc.scrollingElement ?? doc.documentElement
+      if (Number.isFinite(passage.scrollTop)) page.scrollTop = Math.max(0, passage.scrollTop)
+      return ranges.length > 0
+    },
     captureSelection: (from, to) => {
       const view = viewRef.current
       if (!view) return null
@@ -913,6 +944,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
         keymap.of([{ key: 'Shift-F10', run: (view) => { if (view.state.selection.main.empty) return false; reportSelection(view); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.selection-tools button')?.focus()); return true } }, ...formattingKeymap(), ...defaultKeymap, ...historyKeymap]),
         livePreview,
         generationHighlightField,
+        discussionHighlights,
         autocompleteDecorationField,
         mentionField,
         EditorView.domEventHandlers({
@@ -1016,6 +1048,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
           '.cm-content': { caretColor: 'var(--accent-bright)', minWidth: '0' },
           '.cm-cursor': { borderLeftColor: 'var(--accent-bright)' },
           '.cm-selectionBackground, ::selection': { backgroundColor: 'rgba(198,168,107,.18)' },
+          '.cm-discussion-passage': { backgroundColor: 'color-mix(in srgb, var(--accent) 25%, transparent)' },
           '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,.018)' },
         }),
       ],
