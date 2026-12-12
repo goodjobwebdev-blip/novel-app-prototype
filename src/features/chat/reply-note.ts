@@ -31,7 +31,8 @@ export function replyNoteTitle(markdown: string, chatTitle: string, timestamp: n
   // The editor grammar recognizes both heading styles and skips headings in code examples.
   markdownLanguage.parser.parse(markdown).iterate({ enter(node) {
     if (heading) return false
-    const isHeading = node.type.is('Heading')
+    // Built-in headings have level-specific node names in the editor grammar.
+    const isHeading = /^(?:ATX|Setext)Heading[1-6]$/.test(node.name)
     if (!isHeading && (sentence || (node.name !== 'Paragraph' && node.name !== 'Task'))) return
     let from = node.from, text = ''
     node.node.cursor().iterate(child => {
