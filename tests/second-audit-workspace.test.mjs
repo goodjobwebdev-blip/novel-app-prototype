@@ -401,3 +401,19 @@ test('a stale summary cannot overwrite a newer manual edit on page hide', async 
   assert.equal((await remote.get(summary.id)).content, 'Remote summary.')
   assert.equal(editor().value, 'Local summary.')
 })
+
+test('a lifecycle save offers recovery for a deleted scene without waiting for window focus', async t => {
+  const { scene } = await mount(t)
+  const remote = await otherTabEntities(t)
+  const local = 'The only local version of the ending.'
+  await edit(local)
+  await remote.delete(scene.id)
+  await pageHide()
+  await settle(() => button('Recover draft'))
+  assert.equal(editor().value, local)
+  assert.equal(editor().readOnly, true)
+  await click(button('Recover draft'))
+  assert.equal(document.querySelector('[aria-label="Unsaved scene draft"]')?.value, local)
+  await pageHide()
+  assert.equal(await remote.get(scene.id), undefined)
+})

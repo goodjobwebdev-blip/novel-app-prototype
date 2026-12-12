@@ -3,6 +3,7 @@ import type { AiSettings } from '../../shared/ai/ai-settings'
 import { ensureLoreTypesWithDb, resolveLoreType, storedLoreTypes, type LoreType } from '../codex/lore-types.ts'
 import { documentBlocks, remapDocumentBlocks } from '../editor/document-projection.ts'
 import { remapArticleLinks } from '../codex/codex-article-links.ts'
+import { isEventNotes } from '../character-timeline/event-note-data.ts'
 import type { GalleryImage } from '../images/image-generation-types'
 import type Dexie from 'dexie'
 
@@ -369,8 +370,15 @@ export async function copyWorldEntryToAllBooksAndRemove(worldId: string, entryId
       for (const edge of incoming.filter(edge => edge.bookId === book.id)) await db.table('codexDependencies').update(edge.id, { targetId: copied.id })
       // Explicit context selections follow the new local identity, including hidden books.
       const rows = await db.table('entities').where('bookId').equals(book.id).toArray() as ArcEntity[]
+      const checkpointIds = new Map(entry.checkpoints?.map((point, index) => [point.id, copied.checkpoints?.[index]?.id] as const))
       for (const row of rows) {
         const replacement = replaceEntryReferences(row, entryId, copied.id)
+        if (row.type === 'scene' && isEventNotes(replacement.characterEventNotes)) {
+          replacement.characterEventNotes = replacement.characterEventNotes.map(note => {
+            const checkpointId = note.entryId === copied.id && note.checkpointId && checkpointIds.get(note.checkpointId)
+            return checkpointId ? { ...note, checkpointId } : note
+          })
+        }
         if (JSON.stringify(replacement) !== JSON.stringify(row)) {
           // A planner attachment can follow the local copy without changing the scene prose revision.
           if (replacement.type !== 'scene' || replacement.content !== row.content) replacement.updatedAt = revision(row)
