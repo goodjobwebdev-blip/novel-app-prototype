@@ -133,7 +133,7 @@ async function contextForTarget(book: BookEntity, target: Exclude<AutotitleEntit
 }
 
 async function contextForWorld(world: WorldEntity) {
-  const entries = sorted(await listWorldEntries(world.id))
+  const entries = sorted((await listWorldEntries(world.id)).filter(entry => !isCodexEntryArchived(entry)))
   const lore = entries.map(entry => `## ${entry.category}: ${entry.title}\n\n${proseText(String(entry.content ?? '')).trim() || '_Codex entry is empty._'}`)
   return `# Current World title\n${world.title}\n\n# Authoritative World Codex\n${lore.join('\n\n') || '_No World Codex entries yet._'}`
 }
