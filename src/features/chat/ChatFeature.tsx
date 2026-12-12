@@ -1890,6 +1890,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         <MentionComposer key={key} pickerRequest={mentionRequest} chat={chat} currentSceneId={currentSceneId} value={draft} mentions={mentions} inputRef={inputRef}
           onChange={(text, next, caret) => writeDraft(key, text, inputRef.current, next, caret)}>
         <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft
+          onLiveDraftInput={(text, field) => writeDraft(key, text, field)}
           onOpenChange={open => { expandedDraft.current = open ? { key, text: draft, mentions } : null }}
           onSelect={event => rememberDraftPosition(key, event.currentTarget)}
           onBlur={event => rememberDraftPosition(key, event.currentTarget)}
