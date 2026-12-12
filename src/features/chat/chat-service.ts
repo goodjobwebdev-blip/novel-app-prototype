@@ -8,7 +8,7 @@ import { clearDraft, draftKey } from './chat-drafts'
 import { normalizeThinkingEffort, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import type { CharacterBoundary, CharacterChatConfig } from './character-chat'
 import { getEffectiveLoreTypes } from '../codex/lore-types-service'
-import { entityAvailableInBook } from '../worlds/world-service'
+import { entityAvailableInBook, entityAvailableInOwner } from '../worlds/world-service'
 import { resolveLoreType } from '../codex/lore-types'
 import { updateBrainstormDraft, type ChatBrainstorm } from './chat-brainstorm'
 import { normalizeChatRoundLimit, validateChatRoundLimit } from './chat-round-limit'
@@ -33,7 +33,6 @@ import {
   getEntity,
   isCodexEntryArchived,
   listEntitiesByBook,
-  putEntity,
   updateEntityAtomically,
   type ArcEntity,
   type BookEntity,
@@ -638,54 +637,77 @@ export async function deleteMessageAndFollowing(bookId: string, chatId: string, 
   await touchFromMessages(bookId, chatId)
 }
 
-export async function forkChat(source: ChatEntity, throughOrder: number): Promise<ChatEntity> {
-  const now = Date.now()
-  const fork: ChatEntity = {
-    ...source,
-    chatMemory: undefined, autoCompressHistory: false,
-    id: makeId('chat'),
-    title: `${source.title} — fork`,
-    promptComposition: clonePromptComposition(source.promptComposition),
-    contextProfile: copyProfile(source.contextProfile),
-    lastMessagePreview: '',
-    createdAt: now,
-    updatedAt: now,
-  }
-  await putEntity(fork)
-  const messages = (await listChatMessages(source.bookId, source.id)).filter((message) => message.order <= throughOrder)
-  for (const message of messages) {
-    const messageId = makeId('chat-message')
-    await putEntity({
-      ...message,
-      id: messageId,
-      parentId: fork.id,
-      versionSetId: undefined, parkedUnder: undefined, parkedMemory: undefined,
-      continuation: undefined, continuedAt: undefined,
-      directImageClaim: message.directImageClaim ? { ...message.directImageClaim, messageId } : undefined,
-      directImageRequest: message.directImageRequest ? { ...message.directImageRequest, messageId } : undefined,
-      imageGenerations: message.imageGenerations?.map((p) => ({ ...p, status: 'stale' })),
-      documentEdits: snapshotProposalListForFork(message.documentEdits),
-      codexCreations: snapshotProposalListForFork(message.codexCreations),
-      outlineActions: snapshotProposalListForFork(message.outlineActions),
-      entityActions: snapshotProposalListForFork(message.entityActions),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+export async function forkChat(selected: ChatEntity, throughOrder: number): Promise<ChatEntity> {
+  const db = await database()
+  const entities = db.table('entities')
+  // Capture the active branch and its device-local images under the same lock.
+  // An attachment write failure must roll back the entire fork.
+  const fork = await db.transaction('rw', entities, db.table('imageJobs'), db.table('galleryImages'), db.table('meta'), async () => {
+    const source = await entities.get(selected.id) as ChatEntity | undefined
+    const owner = await entities.get(selected.bookId) as BookEntity | WorldEntity | undefined
+    if (source?.type !== 'chat' || source.bookId !== selected.bookId || source.worldId !== selected.worldId ||
+        !owner || !['book', 'world'].includes(owner.type) || !entityAvailableInOwner(source, owner)) {
+      throw new Error('The original conversation is no longer available.')
+    }
+    const messages = (await listChatMessages(source.bookId, source.id)).filter(message => message.order <= throughOrder)
+    if (throughOrder >= 0 && messages.at(-1)?.order !== throughOrder) throw new Error('The selected reply is no longer on the active branch.')
+    const now = Date.now()
+    const copy = withPreview({
+      ...source,
+      chatMemory: undefined, autoCompressHistory: false,
+      id: makeId('chat'),
+      title: `${source.title} — fork`,
+      promptComposition: clonePromptComposition(source.promptComposition),
+      contextProfile: copyProfile(source.contextProfile),
+      createdAt: now,
+    }, messages.at(-1)?.content ?? '')
+    await entities.add(copy)
+    const messageIds = new Map(messages.map(row => [row.id, makeId('chat-message')]))
+    const jobIds = new Map<string, string>()
+    const jobs: ImageJob[] = await db.table('imageJobs').where('chatId').equals(source.id).toArray()
+    for (const job of jobs) {
+      // Only link kept originals. Never clone a queued request, retry or worker ticket.
+      const messageId = job.messageId && messageIds.get(job.messageId)
+      if (!messageId || job.bookId !== source.bookId || job.status !== 'completed' || job.decision !== 'kept' ||
+          job.hiddenInChat || !job.assetId) continue
+      const directUserMessageId = job.directUserMessageId && messageIds.get(job.directUserMessageId)
+      if (job.directUserMessageId && !directUserMessageId) continue
+      const asset = await db.table('galleryImages').get(job.assetId)
+      if (!asset?.kept || asset.bookId !== source.bookId) continue
+      const { providerJobId: _p, owner: _o, heartbeat: _h, submissionId: _s, localConnectionFingerprint: _f, ...attachment } = job
+      const id = makeId('image-job')
+      jobIds.set(job.id, id)
+      await db.table('imageJobs').add({ ...attachment, id, chatId: copy.id, messageId, directUserMessageId })
+    }
+
+    // Retain a spent claim even if its paid request was cleared or not copied.
+    // Empty links cannot authorize a retry or resolve to another conversation.
+    const remapClaim = (claim: ChatMessageEntity['directImageClaim']) => claim && ({
+      callId: claim.callId, messageId: messageIds.get(claim.messageId) ?? '', jobId: jobIds.get(claim.jobId) ?? '',
     })
-    // Share kept originals, but never copy an active paid request into the fork.
-    const db = await database()
-    await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('galleryImages'), db.table('meta'), async () => {
-      if (!await db.table('entities').get(messageId)) return
-      if (message.hasChatAttachments) await copySentAttachments(message.id, messageId, source.bookId, fork.id)
-      const jobs: ImageJob[] = await db.table('imageJobs').where('messageId').equals(message.id).toArray()
-      for (const job of jobs) {
-        if (job.status !== 'completed' || job.decision !== 'kept' || job.hiddenInChat || !job.assetId || !(await db.table('galleryImages').get(job.assetId))?.kept) continue
-        const { providerJobId: _p, owner: _o, heartbeat: _h, ...attachment } = job
-        await db.table('imageJobs').add({ ...attachment, id: makeId('image-job'), chatId: fork.id, messageId })
-      }
-    })
-  }
-  await touchFromMessages(fork.bookId, fork.id)
-  return (await getChat(fork.id)) ?? fork
+    for (const message of messages) {
+      const messageId = messageIds.get(message.id)!
+      await entities.add({
+        ...message,
+        id: messageId,
+        parentId: copy.id,
+        versionSetId: undefined, parkedUnder: undefined, parkedMemory: undefined,
+        continuation: undefined, continuedAt: undefined,
+        directImageClaim: remapClaim(message.directImageClaim),
+        directImageRequest: remapClaim(message.directImageRequest),
+        imageGenerations: message.imageGenerations?.map(p => ({ ...p, status: 'stale' })),
+        documentEdits: snapshotProposalListForFork(message.documentEdits),
+        codexCreations: snapshotProposalListForFork(message.codexCreations),
+        outlineActions: snapshotProposalListForFork(message.outlineActions),
+        entityActions: snapshotProposalListForFork(message.entityActions),
+        createdAt: now, updatedAt: now,
+      })
+      if (message.hasChatAttachments) await copySentAttachments(message.id, messageId, source.bookId, source.id, copy.id)
+    }
+    return copy
+  })
+  notifyChatChange(fork.bookId)
+  return fork
 }
 
 export async function fetchAvailableChatModels(settings: AiSettings): Promise<ChatModel[]> {
