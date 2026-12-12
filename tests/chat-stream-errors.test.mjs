@@ -148,6 +148,21 @@ test('diagnostics distinguish stream read failures from malformed provider data'
   }
 })
 
+test('malformed provider text is absent from both Chat diagnostics and the underlying error', async t => {
+  const abort = new AbortController()
+  t.after(() => abort.abort())
+  const response = mockStream(t, 'data: PRIVATE-SCENE\n\n')
+  t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+  await assert.rejects(streamChatCompletion({ ...request, diagnosticRound: 3 }, () => {}, abort.signal), error => {
+    assert.match(error.message, /Error source: stream parsing/)
+    assert.match(error.message, /Error type: "SyntaxError"/)
+    assert.doesNotMatch(error.message, /PRIVATE-SCENE/)
+    assert.doesNotMatch(error.cause.message, /PRIVATE-SCENE/)
+    return true
+  })
+  assert.equal(response.body.locked, false)
+})
+
 test('strict text-only callers still reject tool completions', async t => {
   mockStream(t, event({ tool_calls: [tool] }, 'tool_calls') + 'data: [DONE]\n\n')
   await assert.rejects(streamChatCompletion({ ...request, requireComplete: true }, () => {}, new AbortController().signal), /incomplete/)

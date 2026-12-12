@@ -1,7 +1,7 @@
 import { thinkingRequestParameters, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import type { AiProvider } from '../../shared/ai/ai-settings'
 import { streamFakeProvider } from '../../shared/ai/fake-provider'
-import { consumeCompletionStream, fetchCompletionResponse, readCompletionError } from '../../shared/ai/completion-stream'
+import { consumeCompletionStream, fetchCompletionResponse, parseCompletionEvent, readCompletionError, redactCompletionKey } from '../../shared/ai/completion-stream'
 
 export type ChatToolCall = {
   id: string
@@ -90,7 +90,7 @@ function errorMessage(status: number, payload: unknown, apiKey: string, fallback
         : typeof value.message === 'string'
           ? value.message
           : ''
-    if (message) return apiKey ? message.split(apiKey).join('[redacted]').slice(0, 320) : message.slice(0, 320)
+    if (message) return redactCompletionKey(message, apiKey).slice(0, 320)
   }
   return fallback
 }
@@ -183,7 +183,7 @@ export async function streamChatCompletion(
     const names = [...diagnostics.toolNames.values()].map(name => request.tools?.some(tool => tool.function.name === name) ? name : 'unknown tool')
     const message = error instanceof Error ? error.message : 'Chat generation stopped unexpectedly.'
     const field = (value: unknown) => typeof value === 'string'
-      ? JSON.stringify((request.apiKey ? value.split(request.apiKey).join('[redacted]') : value).slice(0, 120))
+      ? JSON.stringify(redactCompletionKey(value, request.apiKey).slice(0, 120))
       : typeof value === 'number' && Number.isFinite(value) ? String(value) : 'not provided'
     const detail = [
       `Round: ${request.diagnosticRound}; Stage: ${diagnostics.stage}; HTTP: ${diagnostics.status ?? 'none'}`,
@@ -306,7 +306,7 @@ async function streamChatCompletionRequest(
       done = true
       return true
     }
-    const payload = JSON.parse(data) as unknown
+    const payload = parseCompletionEvent(data)
     if (streamingError) providerError(payload)
     if ((request.requireComplete || request.validateChatResponse) && payload && typeof payload === 'object') {
       const value = payload as Record<string, unknown>

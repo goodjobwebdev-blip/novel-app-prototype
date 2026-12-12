@@ -1,3 +1,4 @@
+import { parseCompletionEvent, redactCompletionKey } from './completion-stream'
 import { thinkingRequestParameters, type ThinkingEffort } from './thinking-effort'
 import { bookTemplateValues, renderPromptTemplate, type BookPromptValues } from './prompt-template'
 import type { NormalizedProviderMessage } from './prompt-composition'
@@ -114,7 +115,7 @@ function providerError(status: number, payload: unknown, apiKey: string) {
           ? value.message
           : ''
     if (message) {
-      const safeMessage = apiKey ? message.split(apiKey).join('[redacted]') : message
+      const safeMessage = redactCompletionKey(message, apiKey)
       return `NanoGPT: ${safeMessage.slice(0, 240)}`
     }
   }
@@ -237,7 +238,7 @@ export async function streamNanoGPTCompletion(
     const data = trimmed.slice(5).trim()
     if (!data) return false
     if (data === '[DONE]') { done = true; return true }
-    const payload = JSON.parse(data) as unknown
+    const payload = parseCompletionEvent(data)
     if (request.requireComplete && payload && typeof payload === 'object') {
       const value = payload as Record<string, unknown>
       if (value.error != null || value.type === 'error' || value.object === 'error') throw new Error('The provider returned a streaming error.')
