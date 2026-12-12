@@ -14,15 +14,15 @@ export function reviewBatch(jobs: ImageJob[]): ReviewItem[] {
 
 export async function finishMediaReview(decisions: ReviewDecision[]) {
   const db = await database()
-  const jobs = db.table<ImageJob, string>('imageJobs')
-  const assets = db.table<GalleryImage, string>('galleryImages')
+  const jobs = db.table('imageJobs')
+  const assets = db.table('galleryImages')
   await db.transaction('rw', jobs, assets, async () => {
     for (const { jobId, assetId, action } of decisions) {
       if (action === 'later') continue
       // Another tab can clear, replace or save a result during the review.
-      const job = await jobs.get(jobId)
+      const job: ImageJob | undefined = await jobs.get(jobId)
       if (job?.status !== 'completed' || job.hiddenInQueue || job.decision || job.assetId !== assetId) continue
-      const asset = await assets.get(assetId)
+      const asset: GalleryImage | undefined = await assets.get(assetId)
       if (!asset || asset.kept) continue
       if (action === 'keep') {
         await assets.update(assetId, { kept: true })
