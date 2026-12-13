@@ -297,3 +297,33 @@ test('Character Chat cutoffs follow expanding and shrinking references without e
   await assert.rejects(captureCharacterFrame(await getChat(chatIn(copy.data, stale).id), []), /position/)
   await assert.rejects(captureCharacterFrame(loaded, await listChatMessages(copy.bookId, loaded.id)), /Restart/)
 })
+
+test('discussion offsets remap in the quoted draft independently of the main manuscript', async () => {
+  const { captureDiscussionPassage, locateDiscussionPassage } = await import('../src/features/chat/discussion-passage.ts')
+  const book = { id: 'owner', type: 'book', title: 'Source' }
+  const chapter = { id: 'chapter', type: 'chapter', title: 'Start', bookId: book.id, parentId: book.id }
+  const entry = { id: 'lore', bookId: book.id, parentId: book.id, type: 'codexEntry', title: 'Bird', category: 'Character', content: '' }
+  const text = 'A bird landed.'
+  const alternate = { id: 'other', name: 'Long route', content: articleLink(entry.id, 'Opening') + '\n' + text }
+  const scene = { id: 'scene', type: 'scene', title: 'Flight', content: text, bookId: book.id, parentId: chapter.id,
+    sceneDrafts: { main: { id: 'original', name: 'Original' }, alternatives: [alternate] } }
+  const chat = { id: 'chat', type: 'chat', title: 'Chat', bookId: book.id, parentId: book.id }
+  const messages = [scene, alternate].map((draft, index) => {
+    const origin = { bookId: book.id, sceneId: scene.id, draftId: index ? alternate.id : 'original',
+      chapterTitle: chapter.title, sceneTitle: scene.title, scrollTop: 0 }
+    const discussion = captureDiscussionPassage(origin, { document: draft.content, from: draft.content.indexOf(text), to: draft.content.length })
+    return { id: 'question' + index, type: 'chatMessage', bookId: book.id, parentId: chat.id, role: 'user', content: 'Why?', discussion }
+  })
+  const entities = [book, chapter, entry, scene, chat, ...messages].map(row => ({ ...row, createdAt: 1, updatedAt: 1 }))
+  const data = await decodeBookArchive(encodeBookArchive({ entities, snapshots: [], dependencies: [], illustrations: [] }))
+  const copy = copyBookArchive(data).data
+  const target = copy.entities.find(row => row.type === 'scene')
+  const draft = target.sceneDrafts.alternatives[0]
+  assert.notEqual(draft.content.indexOf(text), alternate.content.indexOf(text))
+  const quotes = copy.entities.filter(row => row.type === 'chatMessage').map(row => row.discussion)
+  for (const [id, source] of [['original', target.content], [draft.id, draft.content]]) {
+    const quote = quotes.find(row => row.draftId === id)
+    assert.equal(quote.sceneId, target.id)
+    assert.equal(locateDiscussionPassage(source, quote)[0]?.from, source.indexOf(text))
+  }
+})
