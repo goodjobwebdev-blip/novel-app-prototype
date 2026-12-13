@@ -285,7 +285,6 @@
 .character-position p { margin: 0; font-size: .85rem; color: var(--muted); }
 .roleplay-participant { min-width: 0; display: grid; justify-items: start; gap: 7px; }
 .roleplay-participant > .arc-choice { width: 100%; }
-.roleplay-participant > .arc-button { min-height: 44px; }
 .roleplay-participant > p { margin: 0; color: var(--danger); font-size: 11px; }
 .character-chat-setup { display: grid; gap: 1rem; }
 

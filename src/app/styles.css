@@ -340,7 +340,6 @@ button:focus-visible { outline:3px solid rgba(198,168,107,.3); outline-offset:2p
 .document-titlebar > div:first-child { min-width:0; }
 .document-titlebar h1 { overflow-wrap:anywhere; }
 .document-title-actions { min-width:0; display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:7px; }
-.document-title-actions .arc-button:not(.document-icon-action):not(.summary-status) { min-height:44px; }
 .document-titlebar small { color:var(--accent); font:9px ui-sans-serif,system-ui; letter-spacing:.12em; text-transform:uppercase; }
 .document-titlebar h1 { margin:4px 0 0; font:500 clamp(28px,7vw,42px)/1.08 var(--serif); }
 .document-titlebar button:not(.arc-button) { min-height:44px; padding:0 11px; border:1px solid var(--line); border-radius:var(--radius); background:rgba(255,255,255,.035); color:var(--soft); display:flex; align-items:center; gap:6px; font:11px ui-sans-serif,system-ui; cursor:pointer; }
