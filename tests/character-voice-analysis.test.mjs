@@ -196,3 +196,47 @@ test('Fake provider returns both outcomes for the example and surfaces failures 
   await assert.rejects(analyzeVoice(capture, targets, signal), /deliberate request failure/)
   assert.deepEqual(getFakeProviderTrace().map(item => [item.task, item.outcome]), [['character-voice', 'complete'], ['character-voice', 'failed']])
 })
+
+test('voice requests respect a shared character’s protected position in an earlier Book', async t => {
+  const { metadataValues } = await import('../src/features/chat/chat-management-schema.ts')
+  const worlds = await import('../src/features/worlds/world-service.ts')
+  const { book, capture, line, signal } = await fixture(t, '“Hello.”')
+  const early = await persistence.createBook(ai.initialAiSettings, 'First crossing')
+  const series = await persistence.createSeries(t.name)
+  const world = await worlds.createWorld('Harbor')
+  t.after(async () => {
+    for (const entry of await worlds.listWorldEntries(world.id)) await persistence.deleteEntityTree(entry.id)
+    await worlds.deleteWorld(world.id)
+    await persistence.deleteEntityTree(early.book.id)
+    await persistence.deleteEntityTree(book.id)
+    await persistence.deleteEntityTree(series.id)
+  })
+  for (const [member, seriesOrder] of [[early.book, '2'], [book, '10']]) {
+    await persistence.updateBookMetadata(member.id, { ...metadataValues(member), seriesId: series.id, seriesOrder })
+    await worlds.setBookWorld(member.id, world.id)
+  }
+  const shared = await persistence.createCodexEntry(world.id, 'Mara')
+  await persistence.saveDocumentContent(shared.id, 'Home')
+  const later = await persistence.createStructuralEntity('scene', early.book.id, early.chapter.id)
+  const point = (scene, content, speakingStyle) => ({
+    id: crypto.randomUUID(), label: content, anchorBookId: early.book.id, sceneId: scene.id, content, voiceProfile: { speakingStyle }, revision: 1,
+  })
+  await saveCodexCheckpoints(early.book.id, shared.id, [], [
+    point(early.scene, 'Aboard', 'Brisk'), point(later, 'SECRET profile', 'SECRET voice'),
+  ])
+  const settings = await persistence.getBookContextSettings(early.book.id)
+  settings.profiles.codex.loreAtCurrentScene = true
+  const requests = []
+  const run = async lastOpenedSceneId => {
+    await persistence.saveBookContextSettings(early.book.id, { ...settings, lastOpenedSceneId })
+    await analyzeVoice(capture, [line('Hello.', shared)], signal, undefined, provider(requests))
+    return requests.at(-1).speakers[0]
+  }
+  const visible = await run(early.scene.id)
+  assert.equal(visible.profile, 'Aboard')
+  assert.deepEqual(visible.voice, { speakingStyle: 'Brisk' })
+  const unplaced = await run('missing-scene')
+  assert.equal(unplaced.profile, 'Home')
+  assert.deepEqual(unplaced.voice, {})
+  assert.doesNotMatch(JSON.stringify(requests), /SECRET/)
+})

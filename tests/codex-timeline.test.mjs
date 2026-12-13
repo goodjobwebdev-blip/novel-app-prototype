@@ -242,3 +242,27 @@ test('World voice edits respect canonical ownership, hidden entries and independ
   await p.archiveCodexEntry(copy.id)
   await assert.rejects(saveVoiceProfile(book.id, copy, {}), /no longer available/)
 })
+
+test('one request indexes scene order once across all Codex entries and refreshes it on the next request', async t => {
+  const f = await fixture()
+  t.after(() => p.deleteEntityTree(f.book.id))
+  const world = await service.readTimelineWorld(f.book.id)
+  const cutoff = { bookId: f.book.id, sceneId: f.scenes[2].id }
+  const entries = Array.from({ length: 12 }, (_, i) => ({ ...f.entry, id: 'hero-' + i }))
+  const expected = timeline.timelineOrderSignature(world)
+  assert.equal(timeline.resolveCodexState(f.entry, cutoff, world).orderSignature, expected)
+  let reads = 0
+  const snapshot = { books: world.books, get outline() { reads++; return world.outline } }
+  function check(text) {
+    reads = 0
+    const result = timeline.resolveTimelineEntities(entries, cutoff, snapshot)
+    assert.equal(result.length, entries.length)
+    assert.ok(result.every(row => row.content === text && row.checkpoints === undefined))
+    assert.equal(reads, 1, 'Only one outline lookup is needed for this single-volume request')
+  }
+  check('Traveler has arrived.')
+  world.outline.find(row => row.id === f.scenes[3].id).order = (f.scenes[1].order + f.scenes[2].order) / 2
+  check('FUTURE_SECRET')
+  world.outline = world.outline.filter(row => row.id !== f.scenes[3].id)
+  check('Traveler has arrived.')
+})
