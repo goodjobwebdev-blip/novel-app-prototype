@@ -26,6 +26,7 @@ buildSync({
 const React = await import('react')
 const { act, createElement: h } = React
 const { createRoot } = await import('react-dom/client')
+const { flushSync } = await import('react-dom')
 const { MentionComposer, ExpandableTextInput, ChatDrawer, draftKey, readDraft, writeDraft, clearDraft, subscribeToDrafts } = await import(pathToFileURL(`${directory}/composer.mjs`))
 const chat = { id: 'chat', bookId: 'book', type: 'chat' }
 const key = draftKey(chat.bookId, chat.id)
@@ -48,6 +49,11 @@ test('each native keyboard input appears on its first event in the chat drawer',
   await act(async () => root.render(h(Harness)))
   const field = document.querySelector('textarea')
   await act(async () => field.focus())
+  // Browsers can flush updates between native capture and bubble listeners.
+  // JSDOM dispatch is synchronous, so explicitly exercise that checkpoint.
+  const checkpoint = () => flushSync(() => {})
+  field.addEventListener('input', checkpoint)
+  t.after(() => field.removeEventListener('input', checkpoint))
   for (const letter of 'hello') {
     const expected = field.value + letter
     await act(async () => {
