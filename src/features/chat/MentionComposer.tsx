@@ -100,14 +100,16 @@ export function MentionComposer({ chat, currentSceneId, value, mentions, inputRe
     apply(insertMention(value, mentions, range, source))
   }
 
-  // Capture events on the compact field only. Expanded editing and dictation
+  // Track events on the compact field only. Expanded editing and dictation
   // keep their own selection and keyboard handling.
   return <div className="chat-mention-composer">
     {cloneElement(children, {
       'aria-autocomplete': 'list',
       'aria-controls': open ? listId : undefined,
       'aria-activedescendant': open && active ? listId + '-' + index : undefined,
-      onInputCapture: event => track(event.currentTarget),
+      // Do not render from input capture: the browser can flush that render
+      // before React's bubbling onChange, restoring the old controlled value.
+      onInput: event => track(event.currentTarget),
       onSelectCapture: event => {
         const field = event.currentTarget
         if (caret !== null && (field.selectionStart !== caret || field.selectionEnd !== caret)) track(field)
