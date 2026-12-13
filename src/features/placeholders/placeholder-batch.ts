@@ -39,7 +39,8 @@ export async function commitPlaceholderPlan(
     const fresh = planPlaceholderReplacement(bookId, source, description, replacement)
     if (count !== fresh.count || changes.size !== fresh.changes.length || fresh.changes.some(change => {
       const approved = changes.get(change.sceneId)
-      return !approved || approved.before !== change.before || approved.after !== change.after
+      return !approved?.draftId || approved.createdAt !== change.createdAt || approved.draftId !== change.draftId ||
+        approved.promotedAt !== change.promotedAt || approved.before !== change.before || approved.after !== change.after
     })) throw conflict()
 
     const saved: StructuralEntity[] = []

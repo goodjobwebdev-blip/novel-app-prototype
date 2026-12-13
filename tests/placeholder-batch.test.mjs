@@ -8,6 +8,8 @@ const { p, db, book } = await persistenceTestEnvironment()
 const { planPlaceholderReplacement } = await import('../src/features/placeholders/placeholder-book.ts')
 const { commitPlaceholderPlan } = await import('../src/features/placeholders/placeholder-batch.ts')
 
+const { changeSceneDrafts, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
+
 const current = () => true
 const text = async id => (await p.getEntity(id)).content
 const marker = '[[tavern name]]'
@@ -102,4 +104,35 @@ test('losing editor ownership during a nested save rolls back the entire transac
   assert.equal(await text(first.id), first.content)
   assert.equal((await p.getEntity(first.id)).updatedAt, first.updatedAt)
   assert.equal(await text(second.id), second.content)
+})
+
+for (const direction of ['apply', 'undo', 'redo']) {
+  test(direction + ' rejects a concurrent promotion of identical prose in another scene', async t => {
+    const { first, second, plan } = await fixture(t)
+    if (direction !== 'apply') await commitPlaceholderPlan(plan, current)
+    if (direction === 'redo') await commitPlaceholderPlan(plan, current, 'undo')
+    const original = await p.getEntity(second.id)
+    const copied = await changeSceneDrafts(original, { type: 'create', name: 'Same text', fromId: 'original' })
+    const before = await text(first.id)
+    const id = sceneDrafts(copied)[1].id
+    await assert.rejects(withTransactionPaused(t, db,
+      () => commitPlaceholderPlan(plan, current, direction),
+      () => changeSceneDrafts(copied, { type: 'promote', id }),
+    ), /manuscript changed/i)
+    assert.equal(await text(first.id), before, 'The first scene was not partially edited')
+    const drafts = sceneDrafts(await p.getEntity(second.id))
+    assert.equal(drafts[0].id, id)
+    assert.deepEqual(drafts.map(draft => draft.content), [original.content, original.content])
+  })
+}
+
+test('creating a sibling draft keeps a plan valid, but switching away and back invalidates replay', async t => {
+  const { first, second, plan } = await fixture(t)
+  const copy = await changeSceneDrafts(second, { type: 'create', name: 'Other', fromId: 'original' })
+  const saved = await commitPlaceholderPlan(plan, current)
+  const promoted = await changeSceneDrafts(saved[1], { type: 'promote', id: sceneDrafts(copy)[1].id })
+  await changeSceneDrafts(promoted, { type: 'promote', id: 'original' })
+  await assert.rejects(commitPlaceholderPlan(plan, current, 'undo'), /manuscript changed/i)
+  assert.equal(await text(first.id), saved[0].content)
+  assert.equal(await text(second.id), saved[1].content)
 })
