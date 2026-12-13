@@ -38,7 +38,7 @@ const entries = [
   { id: 'c', category: 'Faction', title: 'The Company', worldId: 'w', bookId: 'w' },
   { id: 'p', category: 'Location', title: 'Port', worldId: 'w', bookId: 'w' },
 ]
-const edge = { id: 'edge', sourceId: 'j', targetId: 'm', relationLabel: 'Brother of', color: '#31709a', includeWithSource: true }
+const edge = { id: 'edge', bookId: 'book', sourceId: 'j', targetId: 'm', relationLabel: 'Brother of', color: '#31709a', includeWithSource: true }
 const field = name => document.querySelector(`[aria-label="${name}"]`)
 const save = () => document.querySelector('button[type="submit"]')
 const submit = () => act(async () => save().click())
@@ -72,7 +72,20 @@ test('the sheet excludes self and duplicates, allows the reverse direction, and 
   await change('Relationship color', '#579dbf')
   await submit()
   assert.equal(create.mock.callCount(), 1)
-  assert.deepEqual(create.mock.calls[0].arguments, ['book', 'm', 'j', 'Brother of', { includeWithSource: false, color: '#579dbf' }])
+  assert.deepEqual(create.mock.calls[0].arguments, ['book', 'm', 'j', 'Brother of', { includeWithSource: false, color: '#579dbf', expectedSourceOwnerId: 'book' }])
+})
+
+test('a refreshed World source cannot silently publish the private draft of a Book relationship', async t => {
+  const { render, create } = await mount(t)
+  await change('Relationship target', 'c')
+  await change('Relationship label', 'Private lead')
+  assert.ok(!save().disabled)
+  await render({ entries: entries.map(entry => entry.id === 'j' ? { ...entry, bookId: 'w', worldId: 'w' } : entry) })
+  assert.equal(field('Relationship label').value, 'Private lead')
+  assert.ok(save().disabled)
+  assert.match(document.querySelector('[role="alert"]').textContent, /changed owner/)
+  await submit()
+  assert.equal(create.mock.callCount(), 0)
 })
 
 test('World sources only offer same-World targets and warn that the edit is shared', async t => {
@@ -97,7 +110,7 @@ test('only changed style fields are patched, and a failed refresh retries withou
   await submit()
   assert.equal(refreshes, 2)
   assert.equal(update.mock.callCount(), 1)
-  assert.deepEqual(update.mock.calls[0].arguments, ['edge', { color: null }, 'book'])
+  assert.deepEqual(update.mock.calls[0].arguments, ['edge', { color: null }, { workspaceId: 'book', expected: edge, from: 'map' }])
 })
 
 test('a failed preflight preserves the draft and removing an edge never turns an edit into a create', async t => {

@@ -6,7 +6,7 @@ import { persistenceTestEnvironment, withTransactionPaused } from './persistence
 
 const { book, p, db } = await persistenceTestEnvironment()
 const { cascadeAutomaticCodexDependencies } = await import('../src/features/codex/codex-dependency-cascade.ts')
-const { createWorld, setBookWorld, setWorldEntryHidden } = await import('../src/features/worlds/world-service.ts')
+const { createWorld, setBookWorld, setWorldEntryHidden, moveEntryToWorld, copyWorldEntryToBook } = await import('../src/features/worlds/world-service.ts')
 const { copyBookArchive, encodeBookArchive, decodeBookArchive } = await import('../src/data/book-archive.ts')
 const { exportWorldArchiveBlob, importWorldArchiveBlob } = await import('../src/data/world-archive.ts')
 const { writeConnectedBookArchive } = await import('../src/features/sync/sync-persistence.ts')
@@ -105,6 +105,64 @@ test('shared edges retain World ownership and respect current Book visibility at
   const expectedLocalHash = await archiveContentHash(await exportWorldArchiveBlob(world.id))
   assert.equal((await importWorldArchiveBlob(backup, { expectedLocalHash })).kind, 'imported')
   assert.deepEqual(await p.listCodexDependencies(second.id), [edge])
+})
+
+test('a transfer to the World cannot redirect a pending Book relationship write to every linked Book', async t => {
+  const { book: first } = await book(t)
+  const { book: second } = await book(t)
+  const world = await createWorld('Two books')
+  await setBookWorld(first.id, world.id)
+  await setBookWorld(second.id, world.id)
+  const local = await p.createCodexEntry(first.id, 'Local')
+  const target = await p.createCodexEntry(world.id, 'Shared')
+  const other = await p.createCodexEntry(world.id, 'Other')
+  const expected = await p.createCodexDependency(first.id, local.id, target.id, 'Known link', visual)
+  const review = { workspaceId: first.id, expected, from: 'map' }
+  await assert.rejects(withTransactionPaused(t, db,
+    () => p.updateCodexDependency(expected.id, { relationLabel: 'Private draft' }, review),
+    () => moveEntryToWorld(first.id, local.id)), /relationship changed/)
+  await assert.rejects(p.createCodexDependency(first.id, local.id, other.id, 'Private lead',
+    { ...visual, expectedSourceOwnerId: first.id }), /changed owner/)
+  await assert.rejects(p.removeCodexDependency(expected.id, { ...review, from: 'article' }), /relationship changed/)
+  assert.deepEqual(await p.listCodexDependencies(second.id), [{ ...expected, bookId: world.id }])
+  const copy = await copyWorldEntryToBook(first.id, local.id)
+  const [copied] = await p.listOutgoingCodexDependencies(first.id, copy.id)
+  assert.equal(copied.bookId, first.id)
+  assert.equal(copied.targetId, target.id)
+  assert.equal(copied.relationLabel, expected.relationLabel)
+  assert.equal(copied.color, visual.color)
+  assert.equal(copied.includeWithSource, false)
+})
+
+test('map edits preserve simultaneous inclusion and color changes but reject competing changes to the same field', async t => {
+  const { book: { id } } = await book(t)
+  const source = await p.createCodexEntry(id, 'A')
+  const target = await p.createCodexEntry(id, 'B')
+  const expected = await p.createCodexDependency(id, source.id, target.id, 'Before', visual)
+  const review = { workspaceId: id, expected, from: 'map' }
+  await p.updateCodexDependency(expected.id, { color: '#abcdef', includeWithSource: true }, id)
+  const saved = await p.updateCodexDependency(expected.id, { relationLabel: 'New' }, review)
+  assert.equal(saved.includeWithSource, true)
+  assert.equal(saved.color, '#abcdef')
+  await assert.rejects(p.updateCodexDependency(expected.id, { relationLabel: 'Stale' }, review), /relationship changed/)
+  await assert.rejects(p.updateCodexDependency(expected.id, { color: null }, review), /relationship changed/)
+  assert.deepEqual(await p.listCodexDependencies(id), [saved])
+})
+
+test('only the source workspace can remove an orphaned relationship reviewed in the article', async t => {
+  const { book: { id } } = await book(t)
+  const { book: other } = await book(t)
+  const source = await p.createCodexEntry(id, 'A')
+  const target = await p.createCodexEntry(id, 'B')
+  const expected = await p.createCodexDependency(id, source.id, target.id, 'Dangling edge', visual)
+  const review = { workspaceId: id, expected, from: 'article' }
+  // Simulate a legacy orphan. Normal deletion also removes the matching edges.
+  await db.table('entities').delete(target.id)
+  await assert.rejects(p.removeCodexDependency(expected.id, { ...review, workspaceId: other.id }), /available/)
+  await assert.rejects(p.removeCodexDependency(expected.id, { ...review, expected: { ...expected, targetId: 'stale' } }), /changed/)
+  assert.equal((await db.table('codexDependencies').get(expected.id)).relationLabel, 'Dangling edge')
+  await p.removeCodexDependency(expected.id, review)
+  assert.equal(await db.table('codexDependencies').get(expected.id), undefined)
 })
 
 test('Book backup, duplicate and connected import retain visual and legacy relationships', async t => {

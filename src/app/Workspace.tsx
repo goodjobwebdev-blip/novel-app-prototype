@@ -2015,9 +2015,9 @@ export default function Workspace() {
   }
 
   async function addCodexDependency(sourceId: string, targetId: string) {
-    if (!currentBook || sourceId !== activeDocumentIdRef.current) return
+    if (!currentBook || sourceId !== activeDocumentIdRef.current || activeDocument?.type !== 'codexEntry' || activeDocument.id !== sourceId) return
     try {
-      const edge = await createCodexDependency(currentBook.id, sourceId, targetId)
+      const edge = await createCodexDependency(currentBook.id, sourceId, targetId, '', { expectedSourceOwnerId: activeDocument.bookId })
       setCodexDependencies((items) => [...items, edge].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)))
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not add the dependency.')
@@ -2025,8 +2025,10 @@ export default function Workspace() {
   }
 
   async function changeCodexDependency(edgeId: string, patch: { relationLabel?: string; includeWithSource?: boolean }) {
+    const expected = codexDependencies.find(edge => edge.id === edgeId)
+    if (!currentBook || !expected || expected.sourceId !== activeDocumentIdRef.current) return
     try {
-      const updated = await updateCodexDependency(edgeId, patch)
+      const updated = await updateCodexDependency(edgeId, patch, { workspaceId: currentBook.id, expected, from: 'article' })
       setCodexDependencies((items) => items.map((edge) => edge.id === updated.id ? updated : edge))
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not update the dependency.')
@@ -2034,8 +2036,10 @@ export default function Workspace() {
   }
 
   async function deleteCodexDependency(edgeId: string) {
+    const expected = codexDependencies.find(edge => edge.id === edgeId)
+    if (!currentBook || !expected || expected.sourceId !== activeDocumentIdRef.current) return
     try {
-      await removeCodexDependency(edgeId)
+      await removeCodexDependency(edgeId, { workspaceId: currentBook.id, expected, from: 'article' })
       setCodexDependencies((items) => items.filter((edge) => edge.id !== edgeId))
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not remove the dependency.')
