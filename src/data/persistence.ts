@@ -1718,14 +1718,10 @@ export async function deleteEntityTree(
     deletedIds = ids
     await deleteImageJobsWithDb(db, ids)
     await db.table('illustrations').where('entryId').anyOf(ids).delete()
-    const removedIds = new Set(ids)
     await db.table('entities').bulkDelete(ids)
-    const snapshots: DocumentSnapshot[] = await db.table('snapshots').toArray()
-    const snapshotIds = snapshots.filter((snapshot) => removedIds.has(snapshot.entityId)).map((snapshot) => snapshot.id)
-    if (snapshotIds.length) await db.table('snapshots').bulkDelete(snapshotIds)
-    const dependencies = await db.table('codexDependencies').toArray() as CodexDependencyEdge[]
-    const dependencyIds = dependencies.filter((edge) => removedIds.has(edge.sourceId) || removedIds.has(edge.targetId)).map((edge) => edge.id)
-    if (dependencyIds.length) await db.table('codexDependencies').bulkDelete(dependencyIds)
+    await db.table('snapshots').where('entityId').anyOf(ids).delete()
+    await db.table('codexDependencies').where('sourceId').anyOf(ids).delete()
+    await db.table('codexDependencies').where('targetId').anyOf(ids).delete()
     if (root?.type === 'book') {
       await db.table('syncLinks').delete(root.id)
       await db.table('syncState').delete(root.id)
@@ -1754,9 +1750,8 @@ export async function deleteEntity(id: string) {
       await db.table('syncState').delete(id)
       await db.table('meta').delete(preservedAiId(id))
     }
-    const dependencies = await db.table('codexDependencies').toArray() as CodexDependencyEdge[]
-    const dependencyIds = dependencies.filter((edge) => edge.sourceId === id || edge.targetId === id).map((edge) => edge.id)
-    if (dependencyIds.length) await db.table('codexDependencies').bulkDelete(dependencyIds)
+    await db.table('codexDependencies').where('sourceId').equals(id).delete()
+    await db.table('codexDependencies').where('targetId').equals(id).delete()
   })
   await deleteTtsCacheOwners([id]).catch(() => undefined)
 }
@@ -2150,7 +2145,15 @@ async function deleteImageJobsWithDb(db: any, ids: string[], messagesOnly = fals
   // Drafts belong to chats and sent originals belong to individual messages.
   await db.table('meta').bulkDelete(ids.map(id => 'chat-attachments:' + id))
   const removed = new Set(ids)
-  const jobs = messagesOnly ? await db.table('imageJobs').where('messageId').anyOf(ids).toArray() : await db.table('imageJobs').toArray()
+  const table = db.table('imageJobs')
+  // Jobs can match a removed Book, chat and message at once. Deduplicate
+  // primary keys before materializing prompts and source attachments.
+  const jobs = messagesOnly ? await table.where('messageId').anyOf(ids).toArray()
+    : await table.bulkGet([...new Set<string>([
+      ...await table.where('bookId').anyOf(ids).primaryKeys(),
+      ...await table.where('chatId').anyOf(ids).primaryKeys(),
+      ...await table.where('messageId').anyOf(ids).primaryKeys(),
+    ])])
   for (const job of jobs) if (removed.has(job.bookId) || removed.has(job.chatId) || removed.has(job.messageId)) {
     if (job.assetId) {
       const asset = await db.table('galleryImages').get(job.assetId)
