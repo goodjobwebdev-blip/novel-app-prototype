@@ -674,7 +674,7 @@ export async function updateCodexDependency(id: string, patch: DependencyPatch, 
     const now = Date.now()
     // Keep change detection for relationship edits while preserving the summary
     // baseline for styling. Legacy articles use updatedAt as their revision.
-    const sourceRevision = source.sourceRevision ?? source.updatedAt
+    const sourceRevision = typeof source.sourceRevision === 'number' ? source.sourceRevision : source.updatedAt
     await db.table('entities').update(source.id, {
       updatedAt: Math.max(now, source.updatedAt + 1),
       sourceRevision: labelChanged || inclusionChanged ? Math.max(now, sourceRevision + 1) : sourceRevision,

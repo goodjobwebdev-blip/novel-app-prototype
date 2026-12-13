@@ -9,18 +9,23 @@ const { buildContextValues } = await import('../src/shared/context/context-servi
 const { buildSummarySource } = await import('../src/features/writing/summary-service.ts')
 const { createWorld, setBookWorld } = await import('../src/features/worlds/world-service.ts')
 
-for (const legacy of [false, true]) {
-  test((legacy ? 'Legacy World' : 'Book') + ' Codex context keeps a fresh summary after a relationship color change', async t => {
+for (const variant of ['Book', 'Legacy World', 'Imported World']) {
+  test(variant + ' Codex context keeps a fresh summary after a relationship color change', async t => {
     const { book: workspace } = await book(t)
-    const owner = legacy ? await createWorld('Shared lore fixture') : workspace
-    if (legacy) await setBookWorld(workspace.id, owner.id)
+    const shared = variant !== 'Book'
+    const owner = shared ? await createWorld('Shared lore fixture') : workspace
+    if (shared) await setBookWorld(workspace.id, owner.id)
     const source = await p.createCodexEntry(owner.id, 'Traveler')
     const target = await p.createCodexEntry(owner.id, 'Harbor', 'Place')
     await p.saveDocumentContent(source.id, 'The long article body is available when the summary is stale.')
     const edge = await p.createCodexDependency(workspace.id, source.id, target.id, 'Visits', { includeWithSource: false })
-    await db.table('entities').update(source.id, { preferSummaryForContext: true, ...(legacy ? { sourceRevision: undefined } : {}) })
+    const importedRevision = variant === 'Imported World' ? 'legacy-timestamp' : undefined
+    await db.table('entities').update(source.id, {
+      preferSummaryForContext: true,
+      ...(shared ? { sourceRevision: importedRevision } : {}),
+    })
     const before = await p.getEntity(source.id)
-    if (legacy) assert.equal(before.sourceRevision, undefined)
+    if (shared) assert.equal(before.sourceRevision, importedRevision)
     const summary = await p.getOrCreateSummary(before)
     const input = await buildSummarySource(source.id, workspace.id)
     await p.saveSummaryContent(summary.id, 'The traveler visits the harbor.', input.sourceRevision)
