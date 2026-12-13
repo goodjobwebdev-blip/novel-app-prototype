@@ -18,7 +18,11 @@ registerHooks({ resolve(specifier, context, next) {
 const storage = new Map()
 globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) }
 const persistence = await import('../src/data/persistence.ts')
-after(async () => (await persistence.database()).close())
+const { ttsCacheDatabase } = await import('../src/features/speech/tts-cache.ts')
+after(async () => {
+  try { (await persistence.database()).close() }
+  finally { (await ttsCacheDatabase())?.close() }
+})
 const ai = await import('../src/shared/ai/ai-settings.ts')
 const profiles = await import('../src/features/settings/settings-profiles.ts')
 const { streamTextProviderCompletion } = await import('../src/shared/ai/text-provider.ts')
@@ -93,6 +97,130 @@ test('live scene uses only the chosen checkpoint, bounded earlier speech and pro
   await persistence.saveBookContextSettings(book.id, { ...settings, previousScenesForCodexTriggers: 0 })
   await run()
   assert.deepEqual(requests[1].lines[0].earlier, ['Here we go.'])
+})
+
+test('Timeline, Voice, Map and character chat respect hiding and reconnecting a shared character in just one book', async t => {
+  const { metadataValues } = await import('../src/features/chat/chat-management-schema.ts')
+  const { createCharacterChat, captureCharacterFrame } = await import('../src/features/chat/character-chat.ts')
+  const { readCharacterTimeline } = await import('../src/features/character-timeline/character-timeline.ts')
+  const { buildGraph } = await import('../src/features/relationship-map/graph.ts')
+  const worlds = await import('../src/features/worlds/world-service.ts')
+  const p = persistence
+  const source = '“Home.”'
+  const { book, capture, line, scene, signal, ada } = await fixture(t, source)
+  const next = await p.createBook(ai.initialAiSettings, 'Next voyage')
+  const series = await p.createSeries(t.name)
+  const world = await worlds.createWorld('Harbor')
+  t.after(async () => {
+    for (const entry of await worlds.listWorldEntries(world.id)) await p.deleteEntityTree(entry.id)
+    await worlds.deleteWorld(world.id)
+    await p.deleteEntityTree(next.book.id)
+    await p.deleteEntityTree(book.id)
+    await p.deleteEntityTree(series.id)
+  })
+  for (const [member, seriesOrder] of [[book, '1'], [next.book, '2']]) {
+    await p.updateBookMetadata(member.id, { ...metadataValues(member), seriesId: series.id, seriesOrder })
+    await worlds.setBookWorld(member.id, world.id)
+  }
+  await p.saveDocumentContent(ada.id, 'Local notebook')
+  capture.document = await p.saveDocumentContent(scene.id, source)
+  const captain = await p.createCodexEntry(world.id, 'Iris')
+  const mate = await p.createCodexEntry(world.id, 'Ian')
+  const edge = await p.createCodexDependency(book.id, captain.id, mate.id, 'Crew', { color: '#887766', includeWithSource: false })
+  const point = (scene, label) => ({ id: crypto.randomUUID(), label, sceneId: scene.id, anchorBookId: scene.bookId,
+    content: label, revision: 1, voiceProfile: { speakingStyle: label } })
+  await saveCodexCheckpoints(book.id, captain.id, [], [point(scene, 'Cadet'), point(next.scene, 'FUTURE captain')])
+  const chat = await createCharacterChat(book.id, [{entryId: captain.id, label:'Iris'}],
+    { bookId: book.id, sceneId: scene.id, position: source.length })
+  const timeline = () => readCharacterTimeline({ bookId: book.id, entryId: captain.id, currentSceneId: scene.id, asOf: true })
+  const graph = async id => buildGraph(await p.listEntitiesByBook(id, 'codexEntry'), await p.listCodexDependencies(id))
+  const requests = []
+  const check = () => analyzeVoice(capture, [line('Home.', captain)], signal, undefined, provider(requests))
+  async function available() {
+    const frame = await captureCharacterFrame(chat, [])
+    assert.match(frame.context.automaticCodexContext, /Cadet/)
+    const history = await timeline()
+    assert.equal(history.checkpoints, 1)
+    await check()
+    assert.equal(requests.at(-1).speakers[0].voice.speakingStyle, 'Cadet')
+    assert.doesNotMatch(JSON.stringify([frame, history, requests]), /FUTURE/)
+    assert.deepEqual((await graph(book.id)).edges.map(e => [e.id, e.color, e.includeWithSource]), [[edge.id, '#887766', false]])
+  }
+  async function unavailable() {
+    const sent = requests.length
+    await assert.rejects(timeline(), /available/)
+    await assert.rejects(captureCharacterFrame(chat, []), /unavailable/)
+    assert.ok(!(await listVoiceSpeakers(capture)).speakers.some(s => s.id === captain.id))
+    await assert.rejects(check(), /available/)
+    assert.equal(requests.length, sent)
+    assert.equal((await graph(book.id)).edges.length, 0)
+    assert.deepEqual(await p.listCodexDependencies(next.book.id), [edge])
+    assert.equal((await p.getEntity(ada.id)).content, 'Local notebook')
+    assert.equal((await p.listEntitiesByBook(next.book.id, 'codexEntry')).some(e => e.id === ada.id), false)
+  }
+  await available()
+  await worlds.setWorldEntryHidden(book.id, captain.id, true)
+  await unavailable()
+  await worlds.setWorldEntryHidden(book.id, captain.id, false)
+  await available()
+  await worlds.setBookWorld(book.id, '', { confirmed: true, expectedWorldId: world.id })
+  await unavailable()
+  await worlds.setBookWorld(book.id, world.id)
+  await available()
+  assert.equal((await p.getEntity(captain.id)).checkpoints.length, 2)
+})
+
+test('Timeline, Map and voice checks agree after moving a checkpoint and promoting an alternate', async t => {
+  const { saveVoiceProfile } = await import('../src/features/character-voice/voice-profile-service.ts')
+  const { buildGraph } = await import('../src/features/relationship-map/graph.ts')
+  const { readCharacterTimeline } = await import('../src/features/character-timeline/character-timeline.ts')
+  const { changeSceneDrafts, saveSceneDraft, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
+  const source = 'John said, “Here.”'
+  const { book, capture, line, signal, john, ada, chapter, prior, scene } = await fixture(t, source)
+  const later = await persistence.createStructuralEntity('scene', book.id, chapter.id)
+  await saveVoiceProfile(book.id, john, { speakingStyle: 'Quiet' })
+  await persistence.saveDocumentContent(ada.id, 'PRIVATE relation')
+  await persistence.saveDocumentContent(prior.id, 'John said, “Go.”')
+  await persistence.saveDocumentContent(later.id, 'John said, “Stay.”')
+  await persistence.updateCodexAutoIncludeTriggers(john.id, ['John'])
+  await persistence.saveOutlinePlan(book.id, scene.id, { planCharacterIds: [john.id] })
+  const edge = await persistence.createCodexDependency(book.id, john.id, ada.id, 'Friend', { includeWithSource: false })
+  await persistence.updateCodexDependency(edge.id, { relationLabel: 'Mentor', color: '#334455' }, book.id)
+  await saveCodexCheckpoints(book.id, john.id, [], [
+    { id: 'one', label: 'Leaving', anchorBookId: book.id, sceneId: prior.id, content: 'Novice', revision: 1 },
+    { id: 'two', label: 'Arrival', anchorBookId: book.id, sceneId: later.id, content: 'Captain',
+      voiceProfile: { speakingStyle: 'Direct' }, revision: 1 },
+  ])
+  const base = await persistence.saveDocumentContent(scene.id, 'OTHER version')
+  const draft = await changeSceneDrafts(base, { type: 'create', name: 'North' })
+  const id = sceneDrafts(draft).at(-1).id
+  capture.document = await saveSceneDraft(draft, id, source)
+  capture.alternateDraft = true
+  const timeline = () => readCharacterTimeline({ bookId: book.id, entryId: john.id, currentSceneId: scene.id, asOf: true })
+  const requests = []
+  const check = () => analyzeVoice(capture, [line('Here.')], signal, undefined, provider(requests))
+  assert.equal((await timeline()).checkpoints, 1)
+  await check()
+  assert.equal(requests[0].speakers[0].profile, 'Novice')
+  assert.equal(requests[0].speakers[0].voice.speakingStyle, 'Quiet')
+  assert.deepEqual(requests[0].lines[0].earlier, ['Go.'])
+  assert.doesNotMatch(JSON.stringify(requests), /Stay|Captain|Direct/)
+  await persistence.moveStructuralEntity(later.id, -1)
+  const moved = await timeline()
+  assert.equal(moved.checkpoints, 2)
+  assert.deepEqual(moved.events.filter(e => e.kind === 'appearance').map(e => e.sceneId), [prior.id, later.id, scene.id])
+  assert.match(moved.events.at(-1).preview, /OTHER/)
+  await check()
+  assert.equal(requests[1].speakers[0].profile, 'Captain')
+  assert.equal(requests[1].speakers[0].voice.speakingStyle, 'Direct')
+  assert.deepEqual(requests[1].lines[0].earlier, ['Go.', 'Stay.'])
+  assert.doesNotMatch(JSON.stringify(requests), /PRIVATE|OTHER/)
+  const promoted = await changeSceneDrafts(await persistence.getEntity(scene.id), { type: 'promote', id })
+  assert.equal(sceneDrafts(promoted).at(-1).content, 'OTHER version')
+  assert.equal((await timeline()).events.at(-1).preview, source)
+  const graph = buildGraph(await persistence.listEntitiesByBook(book.id, 'codexEntry'), await persistence.listCodexDependencies(book.id))
+  assert.deepEqual(graph.edges.map(e => [e.sourceId, e.targetId, e.relationLabel, e.color, e.includeWithSource]),
+    [[john.id, ada.id, 'Mentor', '#334455', false]])
 })
 
 test('one multi-speaker request maps repeated lines by id, correction and retry use only the selected speaker', async t => {
