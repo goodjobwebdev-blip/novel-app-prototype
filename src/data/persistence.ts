@@ -8,6 +8,7 @@ import type { VoiceProfile } from '../features/character-voice/voice-profile'
 import type { CodexCheckpoint, TimelineSummary } from '../features/codex/codex-timeline'
 import { ensureLoreTypesWithDb, resolveLoreType, type LoreType } from '../features/codex/lore-types.ts'
 import { buildSummarySource } from '../features/writing/summary-service.ts'
+import { compareOutlineSiblings } from './outline-order.ts'
 import { isPlannerCharacter } from '../features/book-plan/plan-character.ts'
 import { portableWorldBookSnapshot, referencedBookAssets } from './book-archive.ts'
 import { codexTriggerConflicts, entityAvailableInBook, entityAvailableInOwner } from '../features/worlds/world-service.ts'
@@ -1256,7 +1257,7 @@ async function insertStructuralEntity(
     if (!inBook || !validParent) throw new Error(`Cannot create ${type} under ${parent?.type ?? 'missing parent'} in this book.`)
 
     const children: ArcEntity[] = await entities.where('parentId').equals(parentId).toArray()
-    const siblings = children.filter((item): item is StructuralEntity => item.type === type).sort((a, b) => a.order - b.order)
+    const siblings = children.filter((item): item is StructuralEntity => item.type === type && item.bookId === bookId).sort(compareOutlineSiblings)
     const now = Date.now()
     let order = (siblings.at(-1)?.order ?? -1) + 1
     if (plan?.afterSceneId !== undefined) {
@@ -1636,17 +1637,21 @@ export async function moveStructuralEntity(id: string, direction: -1 | 1): Promi
     const entity = await db.table('entities').get(id) as StructuralEntity | undefined
     if (!entity?.parentId) throw new Error(`Cannot move missing entity ${id}`)
     const siblings: StructuralEntity[] = (await db.table('entities').where('parentId').equals(entity.parentId).toArray())
-      .filter((candidate: ArcEntity) => candidate.type === entity.type)
-      .sort((a: ArcEntity, b: ArcEntity) => (a.order ?? 0) - (b.order ?? 0))
+      .filter((candidate: ArcEntity) => candidate.type === entity.type && candidate.bookId === entity.bookId && !candidate.hiddenInBook)
+      .sort(compareOutlineSiblings)
     const index = siblings.findIndex((candidate) => candidate.id === id)
     const targetIndex = index + direction
     if (index < 0 || targetIndex < 0 || targetIndex >= siblings.length) return
-    const target = siblings[targetIndex]
+    // On older imports two siblings can share an order. Swapping their
+    // stored numbers alone would leave the visible order unchanged.
+    const positions = siblings.map(item => item.order)
+    const normalize = new Set(positions).size !== positions.length || positions.some(order => !Number.isFinite(order))
+    siblings.splice(index, 1)
+    siblings.splice(targetIndex, 0, entity)
     const now = Date.now()
-    await updateOutlinePositions(db, [
-      { item: entity, parentId: entity.parentId, order: target.order },
-      { item: target, parentId: entity.parentId, order: entity.order },
-    ], now)
+    await updateOutlinePositions(db, siblings.map((item, i) => ({
+      item, parentId: entity.parentId, order: normalize ? i : positions[i],
+    })), now)
     await touchAncestors(db, entity.parentId, now, true)
   })
 }
@@ -1666,14 +1671,14 @@ export async function placeStructuralEntity(id: string, targetParentId: string, 
 
     const sourceParentId = entity.parentId
     const sourceOrder = (await db.table('entities').where('parentId').equals(sourceParentId).toArray() as ArcEntity[])
-      .filter((candidate): candidate is StructuralEntity => candidate.type === entity.type)
-      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .filter((candidate): candidate is StructuralEntity => candidate.type === entity.type && candidate.bookId === entity.bookId)
+      .sort(compareOutlineSiblings)
     const sourceSiblings = sourceOrder.filter(candidate => candidate.id !== id)
     const targetSiblings = sourceParentId === targetParentId
       ? sourceSiblings
       : (await db.table('entities').where('parentId').equals(targetParentId).toArray() as ArcEntity[])
-          .filter((candidate): candidate is StructuralEntity => candidate.type === entity.type && candidate.id !== entity.id)
-          .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+          .filter((candidate): candidate is StructuralEntity => candidate.type === entity.type && candidate.bookId === entity.bookId && candidate.id !== entity.id)
+          .sort(compareOutlineSiblings)
 
     let targetIndex = targetSiblings.length
     if (beforeId) {

@@ -1,3 +1,4 @@
+import { compareOutlineSiblings } from '../../data/outline-order'
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronRight, Search } from 'lucide-react'
 import { isCodexEntryArchived, type ArcEntity, type GenerationContextProfile } from '../../data/persistence'
@@ -20,7 +21,7 @@ type PickerProps = {
   unusedSourceIds?: ReadonlySet<string>
 }
 
-const isStructural = (item: ArcEntity) => item.type === 'act' || item.type === 'chapter' || item.type === 'scene'
+const isStructural = (item: ArcEntity) => !item.hiddenInBook && (item.type === 'act' || item.type === 'chapter' || item.type === 'scene')
 const titleOf = (item: ArcEntity) => item.title || 'Untitled'
 const selectionKey = (item: ArcEntity): SelectionKey =>
   item.type === 'note' ? 'noteIds' : item.type === 'codexEntry' ? 'codexEntryIds' : 'structuralIds'
@@ -49,7 +50,7 @@ function indexSources(sources: ArcEntity[], currentDocumentId?: string) {
     }
     ancestors.set(item.id, path)
   }
-  for (const siblings of children.values()) siblings.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+  for (const siblings of children.values()) siblings.sort(compareOutlineSiblings)
   return { available, children, ancestors, sceneOrder: orderedContextScenes(outline).map(item => item.id) }
 }
 

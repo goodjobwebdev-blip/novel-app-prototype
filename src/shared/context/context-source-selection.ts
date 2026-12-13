@@ -1,5 +1,7 @@
+import { compareOutlineSiblings } from '../../data/outline-order.ts'
+
 /** Resolve structural selections without changing their stored identities. */
-export type ContextTreeItem = { id: string; parentId?: string; type: string; order?: number }
+export type ContextTreeItem = { id: string; parentId?: string; type: string; order?: number; createdAt?: number }
 export function structuralSelectionIds(items: ContextTreeItem[], selected: string[]): Set<string> {
   const result = new Set(selected)
   for (const item of items) {
@@ -22,8 +24,8 @@ export function orderedContextScenes(items: ContextTreeItem[]): ContextTreeItem[
     if (seen.has(item.id)) return
     seen.add(item.id)
     if (item.type === 'scene') result.push(item)
-    structural.filter(child => child.parentId === item.id).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).forEach(visit)
+    structural.filter(child => child.parentId === item.id).sort(compareOutlineSiblings).forEach(visit)
   }
-  structural.filter(item => !item.parentId || !ids.has(item.parentId)).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).forEach(visit)
+  structural.filter(item => !item.parentId || !ids.has(item.parentId)).sort(compareOutlineSiblings).forEach(visit)
   return result
 }

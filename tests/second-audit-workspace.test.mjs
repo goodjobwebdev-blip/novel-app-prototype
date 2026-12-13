@@ -74,6 +74,23 @@ async function mount(t, beforeRender = async () => {}) {
 }
 function gate() { let release, enter; const entered = new Promise(r => enter = r), held = new Promise(r => release = r); return { entered, release, async wait() { enter(); await held } } }
 
+test('Outline chapter numbers span Acts, collapsed chapters and standalone chapters just like Plan', async t => {
+  await mount(t, async ({ book }) => {
+    for (const title of ['Departure', 'Homecoming']) {
+      const act = await p.createStructuralEntity('act', book.id, book.id, title)
+      await p.createStructuralEntity('chapter', book.id, act.id, 'Repeated title')
+    }
+  })
+  await click(button('Open book workspace'))
+  await click([...document.querySelectorAll('.book-panel nav button')].find(item => item.textContent.trim() === 'outline'))
+  await settle(() => button('Collapse Departure'))
+  const chapterLabels = () => [...document.querySelectorAll('.outline-row .tree-label small')]
+    .map(label => label.textContent.split(' · ')[0]).filter(label => label.startsWith('Chapter '))
+  assert.deepEqual(chapterLabels(), ['Chapter 1', 'Chapter 2', 'Chapter 3'])
+  await click(button('Collapse Departure'))
+  assert.deepEqual(chapterLabels(), ['Chapter 2', 'Chapter 3'])
+})
+
 test('a writer can plan from a dirty draft and return to the same scene card after drafting', async t => {
   const f = await mount(t)
   await edit('The ferry leaves at dawn.')

@@ -61,6 +61,36 @@ test('a scene keeps one outline row and independently editable blank and duplica
   assert.deepEqual(await p.getEntity(f.scene.id), deleted)
 })
 
+test('Plan, chapter summaries and both manuscript exports agree on a tied scene order before and after a move', async t => {
+  const exportManuscript = await manuscriptExporter()
+  const { buildBookPlan } = await import('../src/features/book-plan/book-plan.ts')
+  const { buildSummarySource } = await import('../src/features/writing/summary-service.ts')
+  const { book: { id }, chapter, scene } = await book(t)
+  await p.saveDocumentContent(scene.id, 'Second passage.')
+  // Same title and position, with database key order opposite to creation time.
+  const first = { ...scene, id: 'z-' + scene.id, createdAt: scene.createdAt - 1, content: 'First passage.' }
+  await p.putEntity(first)
+  await p.putEntity({ ...scene, id: 'hidden-' + scene.id, content: 'Hidden passage.', hiddenInBook: true })
+  await p.rememberLastOpenedScene(id, first.id)
+  const verify = async (before, after) => {
+    const plan = buildBookPlan(id, await p.listEntitiesByBook(id), [])
+    assert.deepEqual(plan[0].scenes.map(item => item.scene.id), [before.id, after.id])
+    const check = text => {
+      assert.ok(text.includes(before.content) && text.indexOf(before.content) < text.indexOf(after.content))
+      assert.doesNotMatch(text, /Hidden passage/)
+    }
+    check((await buildSummarySource(chapter.id, id)).content)
+    for (const [scope, format] of [['', 'md'], [chapter.id, 'html']]) {
+      check(await (await exportManuscript(id, scope, format)).file.text())
+    }
+    assert.equal((await p.getLastWritingScene(id)).id, first.id)
+  }
+  const second = await p.getEntity(scene.id)
+  await verify(first, second)
+  await p.moveStructuralEntity(first.id, 1)
+  await verify(second, first)
+})
+
 test('promotion changes manuscript exports and totals while full backups retain every draft', async t => {
   const exportManuscript = await manuscriptExporter()
   const f = await book(t)
