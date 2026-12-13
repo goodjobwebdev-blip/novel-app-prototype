@@ -118,7 +118,7 @@ async function addArchiveRows(db: any, data: BookArchiveData, entities: ArcEntit
 async function acceptedArchiveState(db: any, book: BookEntity, state: BookSyncState): Promise<BookSyncState> {
   const selection = await db.table('entities').get(`settings-profiles-book-${book.id}`) as ArcEntity | undefined
   if (selection?.definitions === undefined) return state
-  const installed = importSettingsProfilesReceipt(selection.definitions as SettingsProfile[], selection.value as BookProfileSelections)
+  const installed = importSettingsProfilesReceipt(selection.definitions as SettingsProfile[], selection.value as BookProfileSelections, Dexie.currentTransaction!.idbtrans)
   const { definitions: _portable, ...local } = selection
   await db.table('entities').put({ ...local, value: installed.selections })
   const localContentHash = await Dexie.waitFor(archiveContentHash(encodeBookArchive(await currentArchive(db, book, installed.definitions))))

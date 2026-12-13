@@ -856,7 +856,7 @@ async function readBookProfileSelectionsEntity(bookId: string): Promise<BookProf
         validatedBookModelMetadata(existing.modelMetadata)
         if (existing.definitions !== undefined) {
           if (!Array.isArray(existing.definitions)) throw new Error('Invalid portable profile definitions. Original data was preserved.')
-          const value = importSettingsProfiles(existing.definitions, existing.value)
+          const value = importSettingsProfiles(existing.definitions, existing.value, Dexie.currentTransaction!.idbtrans)
           const { definitions: _portable, ...local } = existing
           const installed = { ...local, value }
           await db.table('entities').put(installed)
@@ -1108,7 +1108,7 @@ export async function getWorldProfileSelections(ownerId: string): Promise<BookPr
     if (existing) {
       if (existing.settingsType !== 'profiles-world' || existing.bookId !== ownerId || existing.worldId !== ownerId) throw new Error('Invalid World profile selections. Original data was preserved.')
       if (existing.definitions) {
-        const value = importSettingsProfiles(existing.definitions, existing.value)
+        const value = importSettingsProfiles(existing.definitions, existing.value, Dexie.currentTransaction!.idbtrans)
         const { definitions: _portable, ...local } = existing
         await db.table('entities').put({ ...local, value })
         return value
@@ -2061,7 +2061,7 @@ export function prepareBookArchiveProfiles(data: BookArchiveData): BookArchiveDa
     if (entity.type !== 'settings' || entity.settingsType !== 'profiles-book') return entity
     const definitions = (entity.definitions ?? data.settingsProfiles) as SettingsProfile[] | undefined
     if (!definitions) throw new Error('This backup is missing its selected profile definitions.')
-    const value = importSettingsProfiles(definitions, entity.value as BookProfileSelections)
+    const value = importSettingsProfiles(definitions, entity.value as BookProfileSelections, Dexie.currentTransaction?.idbtrans)
     const { definitions: _definitions, ...local } = entity
     return { ...local, value }
   })
@@ -2072,15 +2072,15 @@ export function prepareBookArchiveProfiles(data: BookArchiveData): BookArchiveDa
 export async function writeBookArchive(data: BookArchiveData): Promise<void> {
   const db = await database()
   await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), async () => {
-    // Install definitions under the reference-writer lock, so deletion cannot remove a
-    // newly imported profile before the book that references it has been inserted.
-    data = prepareBookArchiveProfiles(data)
+    // Stage potentially large media and history writes before touching localStorage.
     await db.table('galleryImages').bulkAdd(data.galleryImages ?? [])
     await db.table('imageJobs').bulkAdd(data.imageJobs ?? [])
-    await db.table('entities').bulkAdd(data.entities)
     await db.table('snapshots').bulkAdd(data.snapshots)
-    await db.table('codexDependencies').bulkAdd(data.dependencies)
     await db.table('illustrations').bulkAdd(data.illustrations)
+    // Keep profile installation and its references under the same writer lock.
+    data = prepareBookArchiveProfiles(data)
+    await db.table('entities').bulkAdd(data.entities)
+    await db.table('codexDependencies').bulkAdd(data.dependencies)
   })
 }
 
