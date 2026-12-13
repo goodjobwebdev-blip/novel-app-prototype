@@ -144,3 +144,13 @@ test('creating an article rolls back its identity if saving the answer body fail
   finally { db.table('entities').hook('updating').unsubscribe(fail) }
   assert.equal((await p.listEntitiesByBook(f.world.id, 'codexEntry')).some(entry => entry.title === 'New answer article'), false)
 })
+
+test('reading a generated Chat response renders image descriptions without fetching Markdown images', async t => {
+  const render = await mount(t, MarkdownMessage, { content: '![Harbor](https://images.invalid/coast.png)' })
+  const body = () => document.querySelector('.chat-markdown')
+  assert.equal(body().querySelectorAll('img').length, 0)
+  assert.match(body().textContent, /Harbor/)
+  await render({ content: '[![Quay][picture]](https://example.invalid/map)\n\n[picture]: //images.invalid/quay.png' })
+  assert.equal(body().querySelectorAll('img').length, 0)
+  assert.equal(body().querySelector('a[href="https://example.invalid/map"]')?.textContent, 'Quay')
+})
