@@ -359,7 +359,11 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   const unique = (rows: any[]) => rows.every((row) => row && typeof row.id === 'string' && row.id.length > 0) && new Set(rows.map((row) => row.id)).size === rows.length
   valid(unique(manifest.snapshots) && unique(manifest.dependencies) && unique(manifest.illustrations))
   for (const snapshot of manifest.snapshots) valid(byId.has(snapshot.entityId) && typeof snapshot.content === 'string' && Number.isFinite(snapshot.createdAt))
-  for (const edge of manifest.dependencies) valid(edge.bookId === book.id && byId.get(edge.sourceId)?.type === 'codexEntry' && byId.get(edge.targetId)?.type === 'codexEntry' && edge.sourceId !== edge.targetId)
+  for (const edge of manifest.dependencies) {
+    valid(edge.bookId === book.id && byId.get(edge.sourceId)?.type === 'codexEntry' && byId.get(edge.targetId)?.type === 'codexEntry' && edge.sourceId !== edge.targetId)
+    valid(edge.includeWithSource === undefined || typeof edge.includeWithSource === 'boolean')
+    valid(edge.relationLabel === undefined || typeof edge.relationLabel === 'string')
+  }
   let offset = 12 + length
   const illustrations: Illustration[] = []
   const usedEntries = new Set<string>()
