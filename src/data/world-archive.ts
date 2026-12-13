@@ -1,6 +1,6 @@
 import Dexie from 'dexie'
 import { guardChatReplacement } from './chat-replacement'
-import { database, type ArcEntity, type WorldEntity, type DocumentSnapshot, type CodexDependencyEdge, type Illustration } from './persistence'
+import { database, type ArcEntity, type BookEntity, type WorldEntity, type DocumentSnapshot, type CodexDependencyEdge, type Illustration } from './persistence'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
 import { documentBlocks } from '../features/editor/document-projection'
 import { assertImageFile, checkStorageHeadroom } from '../features/images/illustration-image'
@@ -248,7 +248,7 @@ async function apply(db: any, data: WorldArchiveData) {
   }) }
   // Detach against the OLD registry so inherited custom definitions survive.
   const wanted = new Set(data.bookReferences)
-  const members = (await db.table('entities').where('worldId').equals(worldId).toArray() as ArcEntity[]).filter(row => row.type === 'book')
+  const members = (await db.table('entities').where('worldId').equals(worldId).toArray() as ArcEntity[]).filter((row): row is BookEntity => row.type === 'book')
   for (const book of members) if (!wanted.has(book.id)) await setBookWorld(book.id, '')
   // Replace this owner's rows, never delete or import any Book manuscript.
   await db.table('snapshots').where('entityId').anyOf([...ids]).delete()
@@ -263,9 +263,10 @@ async function apply(db: any, data: WorldArchiveData) {
   // changing the archive hash despite no authored edit. Keep strict hash checks.
   await ensureLoreTypesWithDb(db, worldId)
   for (const [table, incoming] of rows) if (table !== 'entities' && incoming.length) await db.table(table).bulkAdd(incoming)
-  // Retained links must not keep edges to lore removed by the selected version.
+  // Prune deleted endpoints, but keep Book-owned relationships to World
+  // entries hidden in that Book. Visibility is reversible and checked on read.
   for (const member of members.filter(book => wanted.has(book.id))) {
-    const book = await db.table('entities').get(member.id)
+    const book = { ...member, hiddenWorldEntryIds: [] }
     const available = new Set((await db.table('entities').where('bookId').anyOf([member.id, worldId]).toArray() as ArcEntity[])
       .filter(row => row.type === 'codexEntry' && entityAvailableInBook(row, book)).map(row => row.id))
     await db.table('codexDependencies').where('bookId').equals(member.id)
