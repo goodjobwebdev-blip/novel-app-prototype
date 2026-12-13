@@ -645,13 +645,22 @@ export async function updateCodexDependency(id: string, patch: CodexDependencyOp
       if (isCodexEntryArchived(source) || isCodexEntryArchived(target)) throw new Error('Restore the archived Codex entry before editing this relationship.')
     }
     const color = patch.color === undefined ? current.color : dependencyColor(patch.color)
-    if (color === current.color && (patch.relationLabel === undefined || patch.relationLabel.trim() === current.relationLabel) && (patch.includeWithSource === undefined || patch.includeWithSource === current.includeWithSource)) return current
-    await db.table('entities').update(source.id, { updatedAt: Math.max(Date.now(), source.updatedAt + 1), sourceRevision: Math.max(Date.now(), Number(source.sourceRevision ?? 0) + 1) })
+    const labelChanged = patch.relationLabel !== undefined && patch.relationLabel.trim() !== current.relationLabel
+    const inclusionChanged = patch.includeWithSource !== undefined && patch.includeWithSource !== current.includeWithSource
+    if (color === current.color && !labelChanged && !inclusionChanged) return current
+    const now = Date.now()
+    // Keep change detection for relationship edits while preserving the summary
+    // baseline for styling. Legacy articles use updatedAt as their revision.
+    const sourceRevision = source.sourceRevision ?? source.updatedAt
+    await db.table('entities').update(source.id, {
+      updatedAt: Math.max(now, source.updatedAt + 1),
+      sourceRevision: labelChanged || inclusionChanged ? Math.max(now, sourceRevision + 1) : sourceRevision,
+    })
     const next = {
       ...(patch.relationLabel !== undefined ? { relationLabel: patch.relationLabel.trim() } : {}),
       ...(patch.color !== undefined ? { color } : {}),
       ...(patch.includeWithSource !== undefined ? { includeWithSource: patch.includeWithSource } : {}),
-      updatedAt: Date.now(),
+      updatedAt: now,
     }
     await db.table('codexDependencies').update(id, next)
     const updated = await db.table('codexDependencies').get(id) as CodexDependencyEdge | undefined
