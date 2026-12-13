@@ -50,12 +50,13 @@ const stopButton = () => button('Stop generation')
 const { EditorView } = await import('@codemirror/view')
 const { undo, redo } = await import('@codemirror/commands')
 const view = () => EditorView.findFromDOM(document.querySelector('.cm-editor'))
-async function openWorkspace(t, settings) {
+async function openWorkspace(t, settings, beforeRender) {
   ai.saveAiSettings(settings)
   await p.ensurePrototypeSeed('demo')
   const { book, scene } = await p.createBook(settings, `Generation test ${crypto.randomUUID()}`)
   await assignBookTestProfiles({ persistence: p, ai, profiles }, book.id, settings, ['text', 'story', 'ui'])
   await p.saveDocumentContent(scene.id, 'Original scene.')
+  if (beforeRender) await beforeRender(book)
   const root = createRoot(document.getElementById('root'))
   t.after(async () => { await act(async () => root.unmount()) })
   await act(async () => root.render(React.createElement(React.StrictMode, null, React.createElement(Workspace))))
@@ -456,3 +457,45 @@ test('Arc preserves drafts across collapse, saves presets, and inserts without g
   assert.equal(view().state.doc.toString(), 'Original scene.')
   assert.equal(calls.mock.callCount(), 0)
 })
+
+for (const dedicated of [true, false]) {
+  test(`Codex generation uses the ${dedicated ? 'dedicated' : 'fallback Main'} model's own context length`, async t => {
+    const config = {
+      ...settings(), codexModel: dedicated ? 'lore' : '', codexModelContextLength: dedicated ? undefined : 12000,
+      mainThinkingEffort: 'low', codexThinkingEffort: 'high',
+    }
+    const requests = []
+    let catalogCalls = 0
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (String(url).includes('/models?')) {
+        catalogCalls++
+        return Response.json({ data: [{ id: 'lore', context_length: 32000 }] })
+      }
+      requests.push(JSON.parse(init.body))
+      const response = new Response(event({ content: 'New lore.' }) + 'data: [DONE]\n\n')
+      t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+      return response
+    })
+    let entry
+    const { book } = await openWorkspace(t, config, async book => {
+      entry = await p.createCodexEntry(book.id, 'Salt Harbor', 'Place')
+      await p.saveDocumentContent(entry.id, 'A coastal village.')
+    })
+    await click(button('Open book workspace'))
+    await click([...document.querySelectorAll('.book-panel nav button')].find(item => item.textContent.trim() === 'codex'))
+    const row = () => [...document.querySelectorAll('.codex-dashboard-entry')].find(item => item.querySelector('strong')?.textContent === entry.title)
+    await settle(row)
+    await click(row().querySelector('.arc-resource-row__open, .codex-dashboard-open'))
+    await settle(() => document.querySelector('.document-titlebar h1')?.textContent === entry.title && generateButton())
+    await click(generateButton())
+    await settle(() => requests.length && !stopButton() && view().state.doc.toString().includes('New lore.'))
+    await waitSaved(entry.id, view().state.doc.toString())
+    assert.equal(catalogCalls, dedicated ? 1 : 0)
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].model, dedicated ? 'lore' : config.mainModel)
+    assert.equal(requests[0].reasoning?.effort, 'high')
+    const live = await p.getBookAiSettings(book.id, [])
+    assert.equal(live.mainModelContextLength, config.mainModelContextLength)
+    if (dedicated) assert.equal(live.codexModelContextLength, 32000)
+  })
+}
