@@ -275,8 +275,7 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
     const currentEntities = await db.table('entities').where('bookId').equals(bookId).toArray() as ArcEntity[]
     const { checkDrafts, localRow } = await guardChatReplacement(db, currentEntities, incomingById)
     const ids = new Set([bookId, ...currentEntities.map(entity => entity.id)])
-    const snapshots = await db.table('snapshots').toArray() as DocumentSnapshot[]
-    await db.table('snapshots').bulkDelete(snapshots.filter(row => ids.has(row.entityId)).map(row => row.id))
+    await db.table('snapshots').where('entityId').anyOf([...ids]).delete()
     await db.table('codexDependencies').where('bookId').equals(bookId).delete()
     await db.table('illustrations').where('bookId').equals(bookId).delete()
     await db.table('illustrationUndo').where('bookId').equals(bookId).delete()
