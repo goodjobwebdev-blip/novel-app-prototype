@@ -373,3 +373,31 @@ test('TriggerConflictsDialog exposes an accessible empty result and closes expli
   await click('Close')
   assert.equal(closed, true)
 })
+
+test('World Autotitle omits archived lore from the preview and provider request until restored', async t => {
+  const { world, entry } = await fixture()
+  const settings = configureGlobalDefault()
+  const retired = await p.createCodexEntry(world.id, 'Retired-city', 'Place')
+  await p.saveDocumentContent(retired.id, 'Retired-body. <!-- PRIVATE -->')
+  await p.archiveCodexEntry(retired.id)
+  const abort = new AbortController()
+  t.after(() => abort.abort())
+  t.after(fake.clearFakeProviderTrace)
+
+  async function send() {
+    const request = await autotitle.prepareAutotitleRequest(world.id, world.id, settings)
+    await autotitle.generateAutotitleSuggestion(settings, request, abort.signal)
+    const trace = fake.getFakeProviderTrace().at(-1)
+    assert.equal(trace.task, 'autotitle')
+    assert.equal(trace.outcome, 'complete')
+    const sent = trace.messages.at(-1).content
+    assert.equal(sent, request.userMessage)
+    assert.ok(sent.includes(entry.title))
+    assert.doesNotMatch(sent, /PRIVATE/)
+    return sent
+  }
+  assert.doesNotMatch(await send(), /Retired-city|Retired-body/)
+  assert.match((await p.getEntity(retired.id)).content, /Retired-body/)
+  await p.restoreCodexEntry(retired.id)
+  assert.match(await send(), /Retired-city[\s\S]*Retired-body/)
+})
