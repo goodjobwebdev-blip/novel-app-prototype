@@ -26,6 +26,21 @@ export async function fetchCompletionResponse(url: string, init: RequestInit, si
   return abortable(pending, signal)
 }
 
+export function parseCompletionEvent(data: string): unknown {
+  try {
+    return JSON.parse(data)
+  } catch {
+    // Native syntax errors can quote prose, tool arguments or a provider's response.
+    // Chat can save this message in the conversation, so discard the original error.
+    throw new SyntaxError('The provider sent a malformed streaming response.')
+  }
+}
+
+export function redactCompletionKey(text: string, apiKey: string): string {
+  const key = apiKey?.trim()
+  return key ? text.split(key).join('[redacted]') : text
+}
+
 /** Read SSE lines with cancellation independent of the provider closing its connection. */
 export async function consumeCompletionStream(
   body: ReadableStream<Uint8Array>,

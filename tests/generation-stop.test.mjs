@@ -154,6 +154,28 @@ for (const [name, run] of [['chat', streamChatCompletion], ['writing', streamTex
     await assert.rejects(run(request, () => {}, new AbortController().signal), /Limit for \[redacted\]/)
   })
 
+  test(`${name}: stream errors never quote a malformed event or an echoed trimmed credential`, async t => {
+    const abort = new AbortController()
+    t.after(() => abort.abort())
+    const config = { ...request, apiKey: '  fixture-key  ' }
+    const malformed = new Response('data: PRIVATE-PROSE\n\n')
+    t.after(async () => { if (!malformed.body.locked) await malformed.body.cancel() })
+    const fetch = t.mock.method(globalThis, 'fetch', async () => malformed)
+    const attempt = () => run(config, () => {}, abort.signal)
+    await assert.rejects(attempt(), error => {
+      assert.ok(error instanceof SyntaxError)
+      assert.match(error.message, /malformed streaming response/i)
+      assert.doesNotMatch(error.message, /PRIVATE-PROSE/)
+      return true
+    })
+    assert.equal(malformed.body.locked, false)
+    const failed = Response.json({ error: { message: 'Invalid key: fixture-key' } }, { status: 401 })
+    t.after(async () => { if (!failed.body.locked) await failed.body.cancel() })
+    fetch.mock.mockImplementation(async () => failed)
+    await assert.rejects(attempt(), /Invalid key: \[redacted\]/)
+    assert.equal(failed.body.locked, false)
+  })
+
   test(`${name}: Stop also interrupts a stalled provider error body`, async t => {
     let cancelled = 0
     const response = new Response(new ReadableStream({
