@@ -86,49 +86,51 @@ function summaryMap(entities: ArcEntity[], outline: StructuralEntity[], alternat
   return summaries
 }
 
-function descendantScenes(source: StructuralEntity, outline: StructuralEntity[]) {
-  if (source.type === 'scene') return [source]
-  const result: StructuralEntity[] = []
-  const visit = (id: string) => outline.filter((item) => item.parentId === id).forEach((item) => item.type === 'scene' ? result.push(item) : visit(item.id))
-  visit(source.id)
-  return result
-}
-
-function automaticSummaries(bookId: string, summaries: Map<string, SummaryEntity>, outline: StructuralEntity[], currentSceneId?: string, excludedSceneId?: string) {
-  if (!currentSceneId) return { text: '', ids: new Set<string>(), sources: [] as DynamicContextSource[] }
-  const scenes = outline.filter((item) => item.type === 'scene')
-  const currentIndex = scenes.findIndex((item) => item.id === currentSceneId)
-  if (currentIndex < 0) return { text: '', ids: new Set<string>(), sources: [] as DynamicContextSource[] }
-  const chosen: SummaryEntity[] = []
-  const visit = (item: StructuralEntity) => {
-    const indices = descendantScenes(item, outline).map((scene) => scenes.findIndex((candidate) => candidate.id === scene.id)).filter((index) => index >= 0)
-    const entirelyBefore = indices.length > 0 && Math.max(...indices) < currentIndex
-    const ownSummary = summaries.get(item.id)
-    if (item.type !== 'scene' && entirelyBefore && ownSummary) { chosen.push(ownSummary); return }
-    if (item.type === 'scene') {
-      const index = scenes.findIndex((scene) => scene.id === item.id)
-      if (index < currentIndex && item.id !== excludedSceneId && ownSummary) chosen.push(ownSummary)
-      return
+// orderedBookOutline is a preorder traversal. Each subtree occupies a contiguous
+// range, so two passes suffice for summary boundaries and full-text selections.
+export function selectOutlineContext(
+  outline: StructuralEntity[], summaries: Map<string, SummaryEntity>, profile: GenerationContextProfile,
+  currentSceneId: string | undefined, automatic: boolean, previousFullId?: string,
+) {
+  const spans = new Map<string, { first: number; last: number }>()
+  let anchor = -1
+  for (let i = outline.length - 1; i >= 0; i--) {
+    const { id, parentId, type } = outline[i]
+    if (type === 'scene') {
+      spans.set(id, { first: i, last: i })
+      if (id === currentSceneId) anchor = i
     }
-    outline.filter((child) => child.parentId === item.id).forEach(visit)
+    const span = spans.get(id)
+    if (span) spans.set(parentId, { first: span.first, last: spans.get(parentId)?.last ?? span.last })
   }
-  outline.filter((item) => item.parentId === bookId).forEach(visit)
-  return {
-    text: chosen.map((summary) => section(summary.title, summary.content)).join('\n\n'),
-    ids: new Set(chosen.map((summary) => summary.id)),
-    sources: chosen.map((summary) => ({ sourceId: summary.id, title: summary.title, type: 'summary', representation: 'Summary', content: summary.content, reason: 'Earlier-story summary' })),
-  }
-}
 
-function summaryMatches(source: StructuralEntity, outline: StructuralEntity[], currentSceneId: string | undefined, range: GenerationContextProfile['summaryRange']) {
-  if (range === 'none') return false
-  if (range === 'all') return true
-  if (!currentSceneId) return false
-  const scenes = outline.filter((item) => item.type === 'scene')
-  const currentIndex = scenes.findIndex((item) => item.id === currentSceneId)
-  const indices = descendantScenes(source, outline).map((scene) => scenes.findIndex((item) => item.id === scene.id)).filter((index) => index >= 0)
-  if (currentIndex < 0 || !indices.length) return false
-  return range === 'before' ? Math.max(...indices) < currentIndex : Math.min(...indices) > currentIndex
+  const selected = new Set(profile.structuralIds)
+  const selectedParents = new Set<string>()
+  const fullSceneIds = new Set<string>()
+  const earlier: SummaryEntity[] = []
+  const additional: SummaryEntity[] = []
+  let coveredThrough = -1
+  for (const { id, parentId, type } of outline) {
+    if (selected.has(id) || selectedParents.has(parentId)) {
+      if (type !== 'scene') selectedParents.add(id)
+      else if ((!automatic || id !== currentSceneId) && id !== previousFullId) fullSceneIds.add(id)
+    }
+    const summary = summaries.get(id)
+    if (!summary) continue
+    const span = spans.get(id)
+    const before = span && span.last < anchor
+    // An earlier parent replaces only its automatic descendants. Explicitly
+    // requested child summaries and full text can still accompany that parent.
+    if (automatic && span && before && span.first > coveredThrough && id !== previousFullId) {
+      earlier.push(summary)
+      coveredThrough = span.last
+    } else if (profile.summaryRange === 'all'
+      || (profile.summaryRange === 'before' && before)
+      || (profile.summaryRange === 'after' && anchor >= 0 && span && span.first > anchor)) {
+      additional.push(summary)
+    }
+  }
+  return { earlier, additional, fullSceneIds }
 }
 
 function additionalContextOrder(a: AdditionalContextSection, b: AdditionalContextSection) {
@@ -169,20 +171,11 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
     ? String(previousScene?.content ?? '')
     : ''
   const summaries = summaryMap(entities, outline, options.alternateDraft ? anchorSceneId : undefined)
-  const automatic = storyAnchorEnabled
-    ? automaticSummaries(options.bookId, summaries, outline, anchorSceneId, previousSceneText ? previousScene?.id : undefined)
-    : { text: '', ids: new Set<string>(), sources: [] as DynamicContextSource[] }
-  const automaticFullIds = new Set<string>()
-  if (storyAnchorEnabled && anchorSceneId) automaticFullIds.add(anchorSceneId)
-  if (previousSceneText && previousScene?.id) automaticFullIds.add(previousScene.id)
-  if ((options.type === 'codex' || options.type === 'chat') && options.profile.includeLastScene && anchorSceneId) automaticFullIds.add(anchorSceneId)
-
-  const selectedSceneIds = new Set<string>()
-  outline.filter((item) => options.profile.structuralIds.includes(item.id)).forEach((item) => descendantScenes(item, outline).forEach((scene) => {
-    if (!automaticFullIds.has(scene.id)) selectedSceneIds.add(scene.id)
-  }))
+  const { earlier, additional, fullSceneIds } = selectOutlineContext(
+    outline, summaries, options.profile, anchorSceneId, storyAnchorEnabled, previousSceneText ? previousScene?.id : undefined,
+  )
   const fullSections: AdditionalContextSection[] = scenes
-    .filter((scene) => selectedSceneIds.has(scene.id) && String(scene.content ?? '').trim())
+    .filter((scene) => fullSceneIds.has(scene.id) && String(scene.content ?? '').trim())
     .map((scene) => ({
       text: section(`Scene — ${scene.title}`, String(scene.content)),
       id: scene.id,
@@ -192,8 +185,7 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
       outlineIndex: outlineIndex.get(scene.id) ?? Number.MAX_SAFE_INTEGER,
     }))
 
-  const summarySections: AdditionalContextSection[] = outline.filter((item) => summaryMatches(item, outline, anchorSceneId, options.profile.summaryRange))
-    .map((item) => summaries.get(item.id)).filter((item): item is SummaryEntity => Boolean(item) && !automatic.ids.has(item!.id))
+  const summarySections: AdditionalContextSection[] = additional
     .map((summary) => ({
       text: section(summary.title, summary.content),
       id: summary.id,
@@ -289,14 +281,14 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
     previousSceneId: previousSceneText ? previousScene?.id ?? '' : '',
     previousSceneText,
     previousSceneTitle: previousSceneText ? previousScene?.title ?? '' : '',
-    summaryContext: automatic.text,
+    summaryContext: earlier.map((summary) => section(summary.title, summary.content)).join('\n\n'),
     lastSceneText: (options.type === 'codex' || options.type === 'chat') && options.profile.includeLastScene && liveCurrentText.trim() ? liveCurrentText : '',
     lastSceneTitle: (options.type === 'codex' || options.type === 'chat') && options.profile.includeLastScene && liveCurrentText.trim() ? currentScene?.title ?? '' : '',
     codexRepresentations,
     automaticCodex,
     automaticCodexContext: automaticText,
     manualAdditionalContext: manualSections.map((item) => item.text).join('\n\n'),
-    storySoFarSources: automatic.sources,
+    storySoFarSources: earlier.map((summary) => ({ sourceId: summary.id, title: summary.title, type: 'summary', representation: 'Summary', content: summary.content, reason: 'Earlier-story summary' })),
     automaticSources: automaticEntries.map((item) => {
       const representation = automaticRepresentations.find((candidate) => candidate.entryId === item.entry.id)!
       return { sourceId: item.entry.id, title: item.entry.title, type: 'codex', category: item.entry.category, representation: representation.representation, content: representation.content, reason: item.source === 'dependency' ? 'Dependency cascade' : 'Trigger match' }
