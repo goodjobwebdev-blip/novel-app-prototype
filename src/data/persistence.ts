@@ -1648,11 +1648,20 @@ export async function collectEntityTreeIds(id: string): Promise<string[]> {
   return (await collectEntityTreeIdsWithDb(db, id)).ids
 }
 
-export async function deleteEntityTree(id: string): Promise<string[]> {
+export async function deleteEntityTree(
+  id: string,
+  beforeDelete?: (root: ArcEntity, ids: string[]) => Promise<void>,
+): Promise<string[]> {
   const db = await database()
   let deletedIds: string[] = []
   await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), async () => {
     const { root, ids, chatIds } = await collectEntityTreeIdsWithDb(db, id)
+    // Conditional deletions must check the final subtree under this write
+    // lock. Any approval update made here rolls back with a failed delete.
+    if (beforeDelete) {
+      if (!root) throw new Error('The item to delete is no longer available.')
+      await beforeDelete(root, ids)
+    }
     // Device drafts and running providers cannot be rolled back. Wait for the
     // underlying IndexedDB commit, including when nested in a larger write.
     if (root?.type === 'book') {

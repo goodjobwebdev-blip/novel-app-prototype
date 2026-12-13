@@ -1,14 +1,12 @@
 import type { ChatToolCall, ChatToolDefinition } from './chat-api'
-import { sceneDrafts } from '../scene-drafts/drafts'
+import { deleteApprovedTree, hasOutlineWork, hasSavedOutlineHistory } from './chat-proposal-deletion'
 import {
   claimChatMessageProposal,
   transitionChatMessageProposal,
-  type ChatMessageEntity,
   type ChatOutlineActionProposal,
 } from './chat-service'
 import {
   createStructuralEntity,
-  deleteEntityTree,
   getEntity,
   listEntitiesByBook,
   placeStructuralEntity,
@@ -97,7 +95,7 @@ export const chatOutlineTools: ChatToolDefinition[] = [
     type: 'function',
     function: {
       name: 'propose_outline_delete',
-      description: 'Propose deleting an Act, Chapter, or Scene. Deletion is allowed only when the target and every descendant Scene have empty content. This does not delete anything until the user approves it.',
+      description: 'Propose deleting an Act, Chapter, or Scene. Deletion requires an empty item and descendants with no drafts, plans, summaries or saved prose. This does not delete anything until the user approves it.',
       parameters: {
         type: 'object',
         properties: {
@@ -155,12 +153,11 @@ async function outlineParent(bookId: string, type: StructuralEntityType, parentI
   return parent!
 }
 
-async function nonEmptyScenesInSubtree(bookId: string, rootId: string) {
-  const structural = (await listEntitiesByBook(bookId))
-    .filter((entity): entity is StructuralEntity => structuralTypeSet.has(entity.type))
-  const children = new Map<string, StructuralEntity[]>()
-  for (const entity of structural) {
-    if (!entity.parentId) continue
+async function outlineDeletionBlockers(bookId: string, rootId: string) {
+  const children = new Map<string, ArcEntity[]>()
+  const rows = await listEntitiesByBook(bookId)
+  for (const entity of rows) {
+    if (!entity.parentId || entity.bookId !== bookId) continue
     const list = children.get(entity.parentId) ?? []
     list.push(entity)
     children.set(entity.parentId, list)
@@ -172,9 +169,9 @@ async function nonEmptyScenesInSubtree(bookId: string, rootId: string) {
     for (const child of children.get(id) ?? []) visit(child.id)
   }
   visit(rootId)
-  // Deleting an empty main draft would also delete its alternate prose.
-  return structural.filter((entity) => ids.has(entity.id) && entity.type === 'scene'
-    && sceneDrafts(entity).some(draft => draft.content.trim()))
+  const blockers = rows.filter(entity => ids.has(entity.id) && hasOutlineWork(entity))
+  if (!blockers.length && !await hasSavedOutlineHistory([...ids])) return undefined
+  return blockers.filter(entity => entity.type === 'scene').map(scene => ({ id: scene.id, title: entityTitle(scene) }))
 }
 
 async function validateBefore(bookId: string, entity: StructuralEntity, targetParentId: string, beforeId?: string) {
@@ -205,7 +202,7 @@ export async function executeChatOutlineTool(bookId: string, call: ChatToolCall)
           parentId: entity.parentId,
           order: entity.order ?? 0,
           updatedAt: entity.updatedAt,
-          contentEmpty: entity.type === 'scene' ? !String(entity.content ?? '').trim() : undefined,
+          contentEmpty: entity.type === 'scene' ? !hasOutlineWork(entity) : undefined,
         })),
       }) }
     }
@@ -285,9 +282,9 @@ export async function executeChatOutlineTool(bookId: string, call: ChatToolCall)
     if (call.function.name === 'propose_outline_delete') {
       const entityId = typeof args.entity_id === 'string' ? args.entity_id : ''
       const entity = await structuralEntity(bookId, entityId)
-      const blockers = await nonEmptyScenesInSubtree(bookId, entity.id)
-      if (blockers.length) {
-        return { content: result({ ok: false, error: 'This outline item cannot be deleted because it contains non-empty Scene content.', nonEmptyScenes: blockers.map((scene) => ({ id: scene.id, title: entityTitle(scene) })) }) }
+      const nonEmptyScenes = await outlineDeletionBlockers(bookId, entity.id)
+      if (nonEmptyScenes) {
+        return { content: result({ ok: false, error: 'This outline item contains saved work. Review it in Outline before deleting.', nonEmptyScenes }) }
       }
       const proposal: ChatOutlineActionProposal = {
         id: makeProposalId(),
@@ -358,14 +355,7 @@ export async function applyChatOutlineAction(messageId: string, proposalId: stri
       return { entityId: entity.id, appliedAt }
     }
 
-    const blockers = await nonEmptyScenesInSubtree(message.bookId, entity.id)
-    if (blockers.length) {
-      await setOutlineActionStatus(message.id, proposal.id, { status: 'stale' })
-      throw new Error('This outline item now contains non-empty Scene content, so it cannot be deleted.')
-    }
-    const deletedIds = await deleteEntityTree(entity.id)
-    const appliedAt = Date.now()
-    await setOutlineActionStatus(message.id, proposal.id, { status: 'applied', appliedAt })
+    const { deletedIds, appliedAt } = await deleteApprovedTree(message, 'outlineActions', proposal, entity)
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('arc-entity-changed', { detail: { bookId: message.bookId, entityId: entity.id, deletedIds } }))
     return { entityId: entity.id, appliedAt, deletedIds }
   } catch (error) {
