@@ -173,3 +173,31 @@ test('character voice is optional, editable in a compact disclosure and independ
   await act(async () => root.render(h(CharacterVoiceProfile, { ...props, entry: { ...saved, typeId: 'lore-location' } })))
   assert.equal(document.querySelectorAll('.voice-profile').length, 0)
 })
+
+for (const change of ['edit', 'deletion']) {
+  test(`an open checkpoint draft survives a remote ${change} without overwriting it after refresh`, async t => {
+    const f = await fixture()
+    t.after(() => p.deleteEntityTree(f.book.id))
+    const point = { id: crypto.randomUUID(), label: 'Arrival', anchorBookId: f.book.id, sceneId: f.scene.id, content: 'At sea', revision: 1 }
+    const saved = await service.saveCodexCheckpoints(f.book.id, f.entry.id, [], [point])
+    await mount(t, f)
+    await chooseView(point.id)
+    await click('Edit checkpoint')
+    await input('Checkpoint body', 'My unsaved draft')
+    const remote = change === 'edit' ? [{ ...point, label: 'Harbor', content: 'Their new state' }] : []
+    await act(async () => { await service.saveCodexCheckpoints(f.book.id, f.entry.id, saved.checkpoints, remote) })
+    // Wait for the notification-driven read. Otherwise the transaction's
+    // existing stale-list check alone would be enough to pass this test.
+    const label = () => document.querySelector('.codex-timeline li strong')?.textContent
+    await settle(() => change === 'edit' ? label() === 'Harbor' : !label())
+    await click('Save checkpoint')
+    const error = () => document.querySelector('.codex-timeline [role="alert"]')
+    await settle(() => Boolean(error()) || !button('Save checkpoint'))
+    assert.match(error()?.textContent ?? '', /changed or was deleted/)
+    assert.equal(document.querySelector('textarea[aria-label="Checkpoint body"]').value, 'My unsaved draft')
+    assert.deepEqual((await p.getEntity(f.entry.id)).checkpoints.map(p => p.content), remote.map(p => p.content))
+    await click('Cancel checkpoint edit')
+    assert.equal(document.querySelector('select[aria-label="Codex timeline view"]').value, change === 'edit' ? point.id : 'baseline')
+    assert.ok(!error())
+  })
+}
