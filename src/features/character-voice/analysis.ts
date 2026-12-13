@@ -56,7 +56,7 @@ export async function analyzeVoice(
   const { context, assertCurrent } = await voiceContext(capture, targets)
   signal.throwIfAborted()
   const limit = settings.mainModelContextLength ??
-    await fetchTextProviderModelContextLength({ provider, apiKey, baseUrl, model }).catch(() => undefined)
+    await fetchTextProviderModelContextLength({ provider, apiKey, baseUrl, model }, signal).catch(() => undefined)
   signal.throwIfAborted()
 
   // Shrink the batch before trimming optional references. Never truncate a target.

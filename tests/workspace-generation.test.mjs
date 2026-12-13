@@ -204,6 +204,53 @@ test('Story retains its request snapshot when profiles and the global connection
   assert.equal(completionCalls, 1)
 })
 
+for (const stalled of ['headers', 'body']) {
+  test(`Story Stop during catalog ${stalled} releases the editor before a late response and allows retry`, async t => {
+    const gate = Promise.withResolvers()
+    let catalogCalls = 0, completions = 0, cancelled = 0, firstSignal
+    const lateCatalog = new Response(new ReadableStream({
+      start(controller) { controller.enqueue(encoder.encode('{"data":[{"id":"test","context_length":4096}]}')) },
+      cancel() { cancelled++ },
+    }))
+    t.after(async () => {
+      gate.resolve(lateCatalog)
+      if (!lateCatalog.body.locked) await lateCatalog.body.cancel().catch(() => {})
+    })
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      if (String(url).includes('/models?')) {
+        if (++catalogCalls === 1) {
+          firstSignal = init.signal
+          // Ignore abort to verify that the caller can still stop and immediately retry.
+          return stalled === 'headers' ? gate.promise : lateCatalog
+        }
+        return Response.json({ data: [{ id: 'test', context_length: 96000 }] })
+      }
+      completions++
+      const response = new Response(event({ content: 'Fresh passage.' }) + 'data: [DONE]\n\n')
+      t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+      return response
+    })
+    const { scene, book } = await openWorkspace(t, { ...settings(), mainModelContextLength: undefined })
+    await click(generateButton())
+    await settle(() => catalogCalls === 1 && stopButton() && (stalled === 'headers' || lateCatalog.body.locked))
+    await click(stopButton())
+    await settle(() => generateButton() && !stopButton())
+    assert.equal(firstSignal.aborted, true)
+    assert.equal(completions, 0)
+    assert.equal(view().state.doc.toString(), 'Original scene.')
+    await click(generateButton())
+    await settle(() => !stopButton() && view().state.doc.toString().includes('Fresh passage.'))
+    await waitSaved(scene.id, 'Original scene.\n\nFresh passage.')
+    await act(async () => { gate.resolve(lateCatalog); await new Promise(resolve => setImmediate(resolve)) })
+    assert.equal(lateCatalog.body.locked, false)
+    assert.equal(cancelled, 1)
+    assert.equal(catalogCalls, 2)
+    assert.equal(completions, 1)
+    assert.equal((await p.getBookAiSettings(book.id, [])).mainModelContextLength, 96000)
+    assert.equal(view().state.doc.toString(), 'Original scene.\n\nFresh passage.')
+  })
+}
+
 for (const phase of ['sending', 'thinking', 'writing', 'buffered']) {
   test(`Scene Stop during ${phase} releases a stalled provider, preserves text and allows Generate again`, async t => {
     let requests = 0, cancelled = 0, releaseHeaders, source, finishCancellation

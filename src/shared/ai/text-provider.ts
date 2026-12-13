@@ -31,10 +31,11 @@ export function textProviderRequestText(request: Pick<TextProviderGenerationRequ
   return JSON.stringify({ messages: textProviderMessages(request) })
 }
 
-export async function fetchTextProviderModelContextLength(request: Pick<TextProviderGenerationRequest, 'provider' | 'apiKey' | 'baseUrl' | 'model'>) {
+export async function fetchTextProviderModelContextLength(request: Pick<TextProviderGenerationRequest, 'provider' | 'apiKey' | 'baseUrl' | 'model'>, signal?: AbortSignal) {
+  signal?.throwIfAborted()
   if (request.provider === 'fake') return request.model === FAKE_PROVIDER_MODEL.id ? FAKE_PROVIDER_MODEL.context_length : undefined
   if (request.provider !== 'nanogpt') return undefined
-  return fetchNanoGPTModelContextLength(request.apiKey, request.baseUrl, request.model)
+  return fetchNanoGPTModelContextLength(request.apiKey, request.baseUrl, request.model, signal)
 }
 
 export async function streamTextProviderCompletion(

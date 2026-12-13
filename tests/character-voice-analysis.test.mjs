@@ -302,6 +302,25 @@ test('malformed, incomplete, duplicate, unexpected and unsafe responses never be
   assert.throws(() => parseVoiceResults('{"results":[', targets), /invalid/)
 })
 
+test('Stop aborts the voice model catalog request and never dispatches completion', async t => {
+  const { book, capture, line, signal, controller } = await fixture(t, '“Hello.”')
+  const settings = { ...ai.initialAiSettings, provider: 'nanogpt', apiKey: 'mock', baseUrl: 'https://provider.invalid/v1',
+    mainModel: 'voice-catalog', mainModelContextLength: undefined }
+  await assignBookTestProfiles({ persistence, ai, profiles }, book.id, settings)
+  const late = Response.json({ data: [{ id: 'voice-catalog', context_length: 32768 }] })
+  t.after(async () => { if (!late.body.locked) await late.body.cancel().catch(() => {}) })
+  let catalogSignal, completions = 0
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (!String(url).includes('/models?')) { completions++; throw new Error('Unexpected completion') }
+    catalogSignal = init.signal
+    controller.abort()
+    return late
+  })
+  await assert.rejects(analyzeVoice(capture, [line('Hello.')], signal), { name: 'AbortError' })
+  assert.equal(catalogSignal?.aborted, true)
+  assert.equal(completions, 0)
+})
+
 test('strict completion applies to voice checks and rejects EOF even with valid-looking JSON', async t => {
   const controller = new AbortController()
   t.after(() => controller.abort())
