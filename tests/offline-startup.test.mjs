@@ -13,8 +13,10 @@ function worker(fetch, cacheUnavailable = false) {
   const entries = new Map(), listeners = {}, deleted = []
   const key = (request) => typeof request === 'string' ? request : request.url
   const cache = { match: async (request) => entries.get(key(request))?.clone(), put: async (request, response) => entries.set(key(request), response), add: async () => {} }
+  cache.keys = async () => [...entries.keys()].map(path => new Request(new URL(path, origin)))
+  cache.delete = async request => entries.delete(key(request))
   vm.runInNewContext(source, { URL, Response, fetch, caches: { open: async () => { if (cacheUnavailable) throw new Error('Cache unavailable'); return cache }, keys: async () => ['unrelated-app', 'novel-app-prototype-v0', 'novel-app-prototype-v1'], delete: async (key) => deleted.push(key) }, self: { location: { origin }, addEventListener: (name, callback) => { listeners[name] = callback }, skipWaiting() {}, clients: { claim() {} } } })
-  return { entries, deleted, async activate() { let pending; listeners.activate({ waitUntil: (promise) => { pending = promise } }); await pending }, async request(url, mode = 'cors') { let pending; listeners.fetch({ request: { url, mode, method: 'GET' }, respondWith: (promise) => { pending = promise } }); return pending } }
+  return { entries, deleted, async activate() { const pending = []; listeners.activate({ waitUntil: promise => pending.push(promise) }); await Promise.all(pending) }, async request(url, mode = 'cors', options = {}) { let pending; listeners.fetch({ request: { url, mode, method: 'GET', ...options }, respondWith: (promise) => { pending = promise } }); return pending } }
 }
 
 test('a deployment cannot replace a cached hashed bundle with a 404', async () => {
@@ -51,4 +53,30 @@ test('the worker stays within the app scope and preserves unrelated caches', asy
 test('unavailable cache storage does not block an online app load', async () => {
   const w = worker(async () => new Response('online bundle'), true)
   assert.equal(await (await w.request(asset)).text(), 'online bundle')
+})
+
+test('a same-origin sync endpoint cannot cache an archive or substitute one for a failed authorization', async () => {
+  const url = origin + root + 'sync/api/v1/books/example/state'
+  let intercepted = 0
+  const w = worker(async () => { intercepted++; return new Response('denied', { status: 403 }) })
+  w.entries.set(url, new Response('previous account'))
+  w.entries.set(asset, new Response('working bundle'))
+  // Undefined means that the worker leaves the browser to handle the request.
+  assert.equal(await w.request(url), undefined)
+  await w.activate()
+  assert.equal(w.entries.has(url), false)
+  assert.equal(await (await w.request(asset)).text(), 'working bundle')
+  assert.equal(await w.request(url, 'cors', { cache: 'no-store', headers: new Headers({ 'X-Sync-Token': 'synthetic' }) }), undefined)
+  assert.equal(w.entries.has(url), false)
+  assert.equal(intercepted, 0)
+})
+
+test('no-store and authenticated GET requests bypass the app cache even on custom routes', async () => {
+  const w = worker(async () => new Response('private'))
+  const url = origin + root + 'custom/metadata'
+  assert.equal(await w.request(url, 'cors', { cache: 'no-store' }), undefined)
+  for (const name of ['Authorization', 'X-Sync-Token']) {
+    assert.equal(await w.request(url, 'cors', { headers: new Headers({ [name]: 'synthetic' }) }), undefined)
+  }
+  assert.equal(w.entries.has(url), false)
 })
