@@ -139,6 +139,12 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
   const formView = form && <PlanForm key={formVersion.current} target={form} busy={busy} error={error}
     draftRef={draftRef} bookId={book.id} acts={acts} onSubmit={submit} onCancel={leaveForm} />
 
+  // A concurrent edit can move a scene out of the focused chapter or
+  // active filters. Keep the writer's text and the conflict visible.
+  const detachedDescription = form?.kind === 'description' && !visibleChapters.some(({ chapter, scenes }) =>
+    chapter.id === form.entity.id || ((activeChapter || !collapsed.has(chapter.id))
+      && expandedSceneId === form.entity.id && scenes.some(row => row.scene.id === form.entity.id)))
+
   function toggleChapter(id: string) {
     if (!leaveForm()) return
     setCollapsed(previous => {
@@ -157,6 +163,7 @@ function BookPlan({ visible = true, book, entities, entries, summaries, summaryS
     </div></header>
     <div className="plan-body">
       {form?.kind === 'chapter' && formView}
+      {detachedDescription && <><p className="plan-muted">“{form.entity.title}” is no longer in this view.</p>{formView}</>}
       <div className="plan-toolbar">
         <Select aria-label="Planning scope" value={activeChapter?.chapter.id ?? ''} disabled={busy} onChange={event => focusChapter(event.target.value)}>
           <option value="">Whole book</option>

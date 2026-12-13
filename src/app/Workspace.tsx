@@ -1799,7 +1799,7 @@ export default function Workspace() {
     setBookList(items => items.map(item => item.id === updated.id ? { ...item, ...changes } : item))
   }
 
-  async function saveThreadChange(bookId: string, write: () => Promise<BookEntity | StructuralEntity>) {
+  async function savePlanChange(bookId: string, write: () => Promise<BookEntity | StructuralEntity>) {
     let updated
     try { updated = await write() }
     catch (error) {
@@ -1818,15 +1818,20 @@ export default function Workspace() {
   }
 
   async function savePlan(entity: StructuralEntity, changes: OutlinePlanFields) {
-    await saveOutlinePlan(entity.bookId, entity.id, changes, entity)
-    await refreshAfterPlanChange(entity.bookId)
+    await savePlanChange(entity.bookId, () => saveOutlinePlan(entity.bookId, entity.id, changes, entity))
   }
 
   async function editOutlineTitle(entity: StructuralEntity) {
     const title = window.prompt(`${entity.type[0].toUpperCase()}${entity.type.slice(1)} title`, entity.title)
     if (title === null || !title.trim() || !currentBook) return
-    await renameEntity(entity.id, title)
-    await reloadBookContent(currentBook.id)
+    try {
+      if (entity.type === 'scene') await saveDocumentTitle(entity, title)
+      else await renameEntity(entity.id, title)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not rename this item.')
+      return
+    }
+    if (currentBookIdRef.current === entity.bookId) await reloadBookContent(entity.bookId)
   }
 
   async function moveOutlineEntity(entity: StructuralEntity, direction: -1 | 1) {
@@ -3197,8 +3202,8 @@ export default function Workspace() {
           await createPlannedScene(currentBook.id, chapterId, description, afterSceneId)
           await refreshAfterPlanChange(currentBook.id)
         }}
-        onSaveThread={(thread, previous) => saveThreadChange(currentBook.id, () => savePlotThread(currentBook.id, thread, previous))}
-        onSaveThreadLinks={(scene, links) => saveThreadChange(scene.bookId, () => saveThreadLinks(scene, links))}
+        onSaveThread={(thread, previous) => savePlanChange(currentBook.id, () => savePlotThread(currentBook.id, thread, previous))}
+        onSaveThreadLinks={(scene, links) => savePlanChange(scene.bookId, () => saveThreadLinks(scene, links))}
         onSavePlan={savePlan} onMoveScene={placeOutlineScene} />}
     {screen === 'plan' && workspaceToast}
     {screen !== 'plan' && <main ref={workspaceRef} data-focus-mode={focus.active || undefined} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${screen === 'chat' ? 'chat-active' : ''}`}>

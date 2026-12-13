@@ -1278,13 +1278,18 @@ async function insertStructuralEntity(
   })
 }
 
-export async function saveOutlinePlan(bookId: string, id: string, changes: OutlinePlanFields, expected?: OutlinePlanFields): Promise<StructuralEntity> {
+export async function saveOutlinePlan(
+  bookId: string, id: string, changes: OutlinePlanFields,
+  expected?: OutlinePlanFields & Partial<Pick<StructuralEntity, 'type' | 'createdAt'>>,
+): Promise<StructuralEntity> {
   const patch: OutlinePlanFields = {}
   if (changes.planDescription !== undefined) patch.planDescription = changes.planDescription.trim()
   if (changes.planCharacterIds !== undefined) patch.planCharacterIds = uniqueIds(changes.planCharacterIds)
   if (changes.planDismissedCharacterIds !== undefined) patch.planDismissedCharacterIds = uniqueIds(changes.planDismissedCharacterIds)
   const keys = Object.keys(patch) as Array<keyof OutlinePlanFields>
   const baseline = expected && {
+    type: expected.type,
+    createdAt: expected.createdAt,
     planDescription: expected.planDescription ?? '',
     planCharacterIds: [...(expected.planCharacterIds ?? [])],
     planDismissedCharacterIds: [...(expected.planDismissedCharacterIds ?? [])],
@@ -1294,7 +1299,10 @@ export async function saveOutlinePlan(bookId: string, id: string, changes: Outli
   return db.transaction('rw', entities, async () => {
     const book = await entities.get(bookId) as BookEntity | undefined
     const current = await entities.get(id) as StructuralEntity | undefined
-    if (book?.type !== 'book' || current?.bookId !== bookId || (current.type !== 'scene' && current.type !== 'chapter')) {
+    if (book?.type !== 'book' || current?.bookId !== bookId || (current.type !== 'scene' && current.type !== 'chapter')
+      || current.hiddenInBook || current.worldId !== undefined
+      || (baseline?.type !== undefined && baseline.type !== current.type)
+      || (baseline?.createdAt !== undefined && baseline.createdAt !== current.createdAt)) {
       throw new Error('This scene or chapter is no longer available in this book.')
     }
     const characterKeys = (['planCharacterIds', 'planDismissedCharacterIds'] as const).filter(key => patch[key] !== undefined)

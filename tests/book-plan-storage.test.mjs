@@ -30,6 +30,16 @@ test('planning saves preserve manuscript revisions, merge independent fields and
   assert.equal((await p.getEntity(f.chapter.id)).planDescription, 'Escape from the city.')
 })
 
+test('an open plan cannot write through a hidden or replaced scene with the same plan fields', async t => {
+  const { scene, book: owner } = await book(t)
+  const save = () => p.saveOutlinePlan(owner.id, scene.id, { planDescription: 'Stale idea' }, scene)
+  await assert.rejects(withTransactionPaused(t, db, save,
+    () => db.table('entities').update(scene.id, { hiddenInBook: true })), /no longer available/)
+  await db.table('entities').put({ ...scene, createdAt: scene.createdAt + 1 })
+  await assert.rejects(save, /no longer available/)
+  assert.equal((await p.getEntity(scene.id)).planDescription, undefined)
+})
+
 test('inserting a scene uses current sibling order and rolls back an invalid anchor', async t => {
   const f = await book(t)
   const sibling = await p.createStructuralEntity('scene', f.book.id, f.chapter.id, 'Later')
