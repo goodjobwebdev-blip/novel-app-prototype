@@ -84,6 +84,26 @@ test('live transcription configures the selected model with JSON then negotiates
   assert.equal(h.peer.closed, true)
 })
 
+test('a rejected provisional edit releases the live microphone and permits retry', async t => {
+  const h = harness(t, async url => url.endsWith('/client_secrets') ? json({ value: 'ephemeral' }) : new Response('answer'))
+  let cancelled = 0
+  await startSttSession(settings, {
+    ...target, kind: 'editor',
+    onProvisional() { throw new Error('Editor revision changed') },
+    onCancel() { cancelled++ },
+  })
+  h.peer.channel.onmessage({ data: '{' })
+  assert.equal(getSttState().status, 'recording-live')
+  h.peer.channel.onmessage({ data: JSON.stringify({ type: 'conversation.item.input_audio_transcription.delta', delta: 'Late' }) })
+  assert.equal(getSttState().status, 'failed')
+  assert.match(getSttState().error, /Editor revision changed/)
+  assert.equal(cancelled, 1)
+  assert.equal(h.stopped, 1)
+  assert.equal(h.peer.closed, true)
+  await startSttSession(settings, target)
+  assert.equal(getSttState().status, 'recording-live')
+})
+
 test('a rejected session token cleans up the microphone and never attempts the SDP call', async t => {
   const h = harness(t, async () => json({ error: { message: 'Invalid test key' } }, 401))
   await assert.rejects(startSttSession(settings, target), /Invalid test key/)

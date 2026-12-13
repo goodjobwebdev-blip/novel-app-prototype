@@ -368,6 +368,7 @@ export default function Workspace() {
   const [lastGeneratedPassage, setLastGeneratedPassage] = useState('')
   const [sttState, setSttState] = useState<SttState>(() => getSttState())
   const startingDictation = useRef(false)
+  const dictationOwner = useRef(0)
   const [editorHistory, setEditorHistory] = useState({ canUndo: false, canRedo: false })
   const [autotitle, setAutotitle] = useState<AutotitleUiState | null>(null)
   const [reference, setReference] = useState<ReferencePreview | null>(null)
@@ -2973,6 +2974,7 @@ export default function Workspace() {
     const documentId = activeDocumentIdRef.current
     const editor = editorRef.current
     if (speechBusy || startingDictation.current || !currentBook || !documentId || !editor || activeDocument?.type === 'summary' || activeCodexArchived) return
+    const owner = dictationOwner.current
     const sessionId = editor.beginDictation()
     if (!sessionId) { showToast('The editor is busy and cannot start dictation right now.'); return }
     startingDictation.current = true
@@ -2981,7 +2983,8 @@ export default function Workspace() {
       await startSttSession(speech, {
         kind: 'editor',
         label: 'Dictate to editor',
-        isValid: () => activeDocumentIdRef.current === documentId && Boolean(editorRef.current),
+        isValid: () => dictationOwner.current === owner && currentBookIdRef.current === currentBook.id &&
+          activeDocumentIdRef.current === documentId && editorRef.current === editor,
         onProvisional: (transcript) => { if (!editorRef.current?.updateDictation(sessionId, transcript)) throw new Error('The original editor dictation target is no longer available.') },
         onFinal: (transcript) => { if (!editorRef.current?.finishDictation(sessionId, transcript)) throw new Error('The original editor dictation target is no longer available.') },
         onCancel: () => { editorRef.current?.cancelDictation(sessionId) },
@@ -3003,7 +3006,9 @@ export default function Workspace() {
     const setPrompt = isLore ? setLorePrompt : setArcPrompt
     const start = target?.selectionStart ?? input?.selectionStart ?? base.length
     const end = target?.selectionEnd ?? input?.selectionEnd ?? start
-    const targetIsValid = () => activeDocumentIdRef.current === documentId && (target ? target.isValid() : Boolean(promptRef.current))
+    const owner = dictationOwner.current
+    const targetIsValid = () => dictationOwner.current === owner && activeDocumentIdRef.current === documentId &&
+      (target ? target.isValid() : Boolean(input && promptRef.current === input))
     const setTargetValue = (nextValue: string) => {
       if (!targetIsValid()) return false
       if (target) return target.setValue(nextValue)
@@ -3017,7 +3022,8 @@ export default function Workspace() {
     startingDictation.current = true
     try {
       const speech = await currentSpeechSettings()
-      if (!targetIsValid()) return false
+      // A settings read can finish after the writer has edited the prompt.
+      if (!targetIsValid() || input?.value !== base) return false
       await startSttSession(speech, {
         kind: 'instruction',
         presentation: target ? 'expanded' : undefined,
@@ -3036,7 +3042,6 @@ export default function Workspace() {
       })
       return true
     } catch (error) {
-      setTargetValue(base)
       const message = error instanceof Error ? error.message : 'Could not start instruction dictation.'
       if (target) target.reportError(message)
       else showToast(message)
@@ -3084,6 +3089,13 @@ export default function Workspace() {
         : isWorldWorkspace ? `World / ${currentBook?.title ?? ''}` : ['Outline', activeAct?.title, activeChapter?.title, activeDocument?.title].filter(Boolean).join(' / ')
   const activeCodexArchived = activeDocument?.type === 'codexEntry' && isCodexEntryArchived(activeDocument)
   const activeSummarySourceArchived = Boolean(summaryCodexSource && isCodexEntryArchived(summaryCodexSource))
+  // A refresh can replace the editor without changing the scene ID. End the
+  // original recording immediately, including while permission is pending.
+  useLayoutEffect(() => () => {
+    const target = getSttState().target
+    if (target === 'editor' || target === 'instruction') cancelSttSession()
+    dictationOwner.current++
+  }, [screen, uiKitOpen, currentBook?.id, activeDocument?.id, editorRevision, drafts.editorKey, activeCodexArchived, articleIssue?.kind])
   const isReferenceDocument = activeDocument?.type === 'note' || activeDocument?.type === 'codexEntry'
   const pageLabel = activeDocument?.type === 'summary' ? 'Σ' : null
   const openSummaryState = summarySource ? summaryStates[summarySource.id] ?? 'missing' : 'missing'

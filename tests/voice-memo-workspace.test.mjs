@@ -210,3 +210,34 @@ test('Story menu cancellation discards audio and Notes can save in place without
   assert.equal(editor().state.selection.main.head, 5)
   assert.equal(prompt().value, instruction)
 })
+
+for (const target of ['editor', 'instruction']) {
+  test('refreshing the same scene cancels ' + target + ' recording without uploading audio', async t => {
+    const { scene, tracks, uploads } = await openStory(t, 'Refresh during ' + target, ['quietly'])
+    if (target === 'editor') await pressStoryMic(false)
+    else {
+      await click('Open Generate actions')
+      await click('Dictate instruction')
+    }
+    await waitFor(() => stt.getSttState().status === 'recording', 'Recording started')
+    assert.equal(stt.getSttState().target, target)
+    const refreshed = 'Another writer revised the scene.'
+    await act(async () => {
+      await p.saveDocumentContent(scene.id, refreshed)
+      window.dispatchEvent(new Event('focus'))
+    })
+    await waitFor(() => source() === refreshed, 'Same scene reopens with the new text')
+    assert.equal(stt.getSttState().status, 'cancelled')
+    assert.equal(tracks[0].stopped, true)
+    await act(async () => stt.stopSttSession())
+    assert.equal(uploads.length, 0)
+    assert.equal(source(), refreshed)
+    assert.equal(prompt().value, instruction)
+    await pressStoryMic(false)
+    await click('Stop dictation')
+    await waitFor(() => stt.getSttState().status === 'completed', 'New editor accepts retry')
+    assert.equal(uploads.length, 1)
+    assert.equal(uploads[0].audio, 'take-2')
+    assert.match(source(), /quietly/)
+  })
+}
