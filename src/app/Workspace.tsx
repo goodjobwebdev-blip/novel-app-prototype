@@ -2624,7 +2624,7 @@ export default function Workspace() {
           bookId: currentBook.id,
           type: contextType,
           currentSceneId,
-          currentSceneText: isCodex ? undefined : context.sceneText,
+          currentSceneText: !isCodex || currentBook.type === 'world' ? context.sceneText : undefined,
           alternateDraft: !isCodex && drafts.alternate,
           currentDocumentId: activeDocument.id,
           profile,
@@ -3148,7 +3148,7 @@ export default function Workspace() {
     onLastBook={lastBook ? () => { void returnToLastBook() } : undefined}
     lastBookTitle={lastBook?.title}
     ownerKind={isWorldWorkspace ? 'world' : 'book'}
-    book={returnScreen === 'home' || (returnScreen === 'images' && imageReturnScreen === 'home') || !currentBook ? undefined : { id: currentBook.id, title: currentBook.title, contextType, currentDocumentId: activeDocument?.id, currentDocumentText: storyMarkdown, insertionPosition: storyMarkdown.length, promptValues: toBookPromptValues(currentBook, seriesList), chatId: contextType === 'chat' ? activeChatId || undefined : undefined, ...(activeDocument?.type === 'summary' ? { currentSummary: { id: activeDocument.id, sourceEntityId: activeDocument.sourceEntityId, sourceType: activeDocument.sourceType, content: activeDocument.content } } : {}) }}
+    book={returnScreen === 'home' || (returnScreen === 'images' && imageReturnScreen === 'home') || !currentBook ? undefined : { id: currentBook.id, title: currentBook.title, contextType, currentDocumentId: activeDocument?.id, currentDocumentText: storyMarkdown, alternateDraft: drafts.alternate, insertionPosition: storyMarkdown.length, promptValues: toBookPromptValues(currentBook, seriesList), chatId: contextType === 'chat' ? activeChatId || undefined : undefined, ...(activeDocument?.type === 'summary' ? { currentSummary: { id: activeDocument.id, sourceEntityId: activeDocument.sourceEntityId, sourceType: activeDocument.sourceType, content: activeDocument.content } } : {}) }}
     onHome={() => setScreen('home')}
     onBack={() => setScreen(returnScreen)}
     onSaved={(settings) => {
@@ -3356,7 +3356,7 @@ export default function Workspace() {
       {leftOpen && <aside className="settings-sidebar" aria-label="Workspace settings">
         <AiSettingsScreen embedded panelRef={settingsPanelRef} initialTab={settingsInitialTab}
           ownerKind={isWorldWorkspace ? 'world' : 'book'}
-          book={currentBook ? { id: currentBook.id, title: currentBook.title, contextType, currentDocumentId: activeDocument?.id, currentDocumentText: storyMarkdown, insertionPosition: settingsCaret && settingsCaret.documentId === activeDocument?.id ? Math.min(settingsCaret.position, storyMarkdown.length) : storyMarkdown.length, promptValues: toBookPromptValues(currentBook, seriesList), chatId: contextType === 'chat' ? activeChatId || undefined : undefined, ...(activeDocument?.type === 'summary' ? { currentSummary: { id: activeDocument.id, sourceEntityId: activeDocument.sourceEntityId, sourceType: activeDocument.sourceType, content: storyMarkdown } } : {}) } : undefined}
+          book={currentBook ? { id: currentBook.id, title: currentBook.title, contextType, currentDocumentId: activeDocument?.id, currentDocumentText: storyMarkdown, alternateDraft: drafts.alternate, insertionPosition: settingsCaret && settingsCaret.documentId === activeDocument?.id ? Math.min(settingsCaret.position, storyMarkdown.length) : storyMarkdown.length, promptValues: toBookPromptValues(currentBook, seriesList), chatId: contextType === 'chat' ? activeChatId || undefined : undefined, ...(activeDocument?.type === 'summary' ? { currentSummary: { id: activeDocument.id, sourceEntityId: activeDocument.sourceEntityId, sourceType: activeDocument.sourceType, content: storyMarkdown } } : {}) } : undefined}
           onHome={() => { void goHome(true) }}
           onBack={() => setLeftOpen(false)}
           onLastBook={lastBook ? currentBook?.id === lastBook.id ? () => setLeftOpen(false) : () => { void returnToLastBook() } : undefined}

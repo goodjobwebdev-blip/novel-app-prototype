@@ -341,3 +341,38 @@ test('renaming a scene cannot adopt a deleted alternate as the main document', a
   assert.equal((await stored()).length, 1)
   assert.equal((await p.getEntity(scene.id)).content, manuscript)
 })
+
+test('Story preview and generation both exclude main summaries on an alternate with identical text', async t => {
+  const { scene, requests } = await openStory(t, 'Two currents')
+  const main = await p.getEntity(scene.id)
+  const summary = await p.getOrCreateSummary(main)
+  await p.saveSummaryContent(summary.id, 'Main-only ending', main.updatedAt)
+  const settings = await p.getBookContextSettings(scene.bookId)
+  settings.profiles.scene.summaryRange = 'all'
+  await p.saveBookContextSettings(scene.bookId, settings)
+
+  async function inspectStory() {
+    await click('Open current book settings')
+    await click(await waitFor(() => [...document.querySelectorAll('.settings-rail nav button')]
+      .find(item => item.textContent.trim() === 'Context'), 'Context tab is available'))
+    const preview = await waitFor(() => {
+      const value = [...document.querySelectorAll('.context-inspector section:not(.omitted) > .context-preview-copy')]
+        .map(item => item.textContent).join('\n')
+      return value.includes(manuscript) && value
+    }, 'Story message preview includes the live prose')
+    await click('Close settings')
+    await waitFor(() => !document.querySelector('.settings-sidebar'), 'Settings closed')
+    return preview
+  }
+
+  assert.match(await inspectStory(), /Main-only ending/)
+  await outline()
+  await draftsFromOutline(scene)
+  await createDraft('Across', 'copy', manuscript)
+  await position(manuscript.length, 0)
+  const alternate = await inspectStory()
+  assert.doesNotMatch(alternate, /Main-only ending/)
+  await generate(manuscript + '\n\n' + replies[0])
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0], alternate)
+})
