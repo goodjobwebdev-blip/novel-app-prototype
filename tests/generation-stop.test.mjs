@@ -171,3 +171,32 @@ for (const [name, run] of [['chat', streamChatCompletion], ['writing', streamTex
     assert.equal(response.body.locked, false)
   })
 }
+
+for (const provider of ['nanogpt', 'litellm']) {
+  for (const task of ['summary', 'autotitle']) {
+    test(`${provider} requires a complete ${task} stream even after receiving text`, async t => {
+      const abort = new AbortController()
+      t.after(() => abort.abort())
+      let ending
+      t.mock.method(globalThis, 'fetch', async () => {
+        const response = new Response(event({ content: 'First words' }) + ending)
+        t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+        return response
+      })
+      const run = () => streamTextProviderCompletion({ ...request, provider, task }, () => {}, abort.signal)
+      for (const [suffix, expected] of [
+        ['', /did not complete/],
+        ['event: error\n\ndata: [DONE]\n\n', /streaming error/],
+        ['data: {"error":{"message":"private"}}\n\ndata: [DONE]\n\n', /streaming error/],
+        ['data: {"choices":[{"finish_reason":"length"}]}\n\ndata: [DONE]\n\n', /incomplete response/],
+      ]) {
+        ending = suffix
+        await assert.rejects(run(), expected)
+      }
+      ending = 'data: {"choices":[{"finish_reason":"stop"}]}'
+      await run()
+      ending = 'data: [DONE]\n\n'
+      await run()
+    })
+  }
+}

@@ -5,7 +5,7 @@ export const FAKE_PROVIDER_MODEL = {
   context_length: 32_768,
 } as const
 
-export type FakeProviderTask = 'story' | 'codex' | 'summary' | 'autotitle' | 'autocomplete' | 'character-voice' | 'chat' | 'unknown'
+export type FakeProviderTask = 'story' | 'codex' | 'summary' | 'autotitle' | 'autocomplete' | 'character-voice' | 'enhancement' | 'chat' | 'unknown'
 
 export type FakeProviderToolCall = {
   id: string
@@ -178,6 +178,7 @@ function defaultOutput(task: FakeProviderTask, messages: FakeProviderMessage[]) 
   if (task === 'codex') return 'FAKE TEST OUTPUT — Codex generation.'
   if (task === 'summary') return 'FAKE TEST OUTPUT — Summary generation.'
   if (task === 'autotitle') return 'Fake Test Title'
+  if (task === 'enhancement') return 'FAKE TEST OUTPUT — Enhanced media prompt.'
   if (task === 'autocomplete') return ' and the story continued.'
   if (task === 'chat') return 'FAKE TEST RESPONSE'
   return 'FAKE TEST OUTPUT'

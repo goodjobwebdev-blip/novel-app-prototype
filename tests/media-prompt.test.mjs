@@ -31,6 +31,30 @@ test('enhancement context includes only prompt, guidance and media capabilities'
   assert.equal(JSON.parse(unguided.providerMessages.at(-1).content).guidance, '')
 })
 
+for (const provider of ['nanogpt', 'litellm']) {
+  test(`${provider} media enhancement never returns a truncated prompt as a replacement`, async t => {
+    const settings = {
+      ...initialAiSettings, provider, apiKey: 'fixture-only', baseUrl: 'https://provider.invalid/v1',
+      supportModel: 'helper', supportModelContextLength: 32000,
+    }
+    const abort = new AbortController()
+    t.after(() => abort.abort())
+    let ending = ''
+    t.mock.method(globalThis, 'fetch', async () => {
+      const response = new Response('data: {"choices":[{"delta":{"content":"An arch"}}]}\n\n' + ending)
+      t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+      return response
+    })
+    const enhance = () => enhanceMediaPrompt(draft, 'Still', undefined, abort.signal, undefined, settings)
+    await assert.rejects(enhance(), /did not complete/)
+    ending = 'data: {"error":{"message":"private"}}\n\ndata: [DONE]\n\n'
+    await assert.rejects(enhance(), /streaming error/)
+    assert.equal(draft.prompt, 'Moonlit gate')
+    ending = 'data: [DONE]\n\n'
+    assert.equal(await enhance(), 'An arch')
+  })
+}
+
 test('legacy drafts keep their selected text and merge custom instructions into one guidance field', () => {
   const completed = { ...draft, enhancedPrompt: '  Enhanced gate\n', enhancementTemplate: 'Preserve the stone arch', promptSelection: 'enhanced' }
   const current = normalizeMediaPromptDraft(completed)
@@ -73,4 +97,23 @@ test('durable workspace drafts round-trip original, enhanced, guidance, selectio
   assert.equal(restored.draft.enhancementGuidance, 'Vintage illustration')
   assert.equal(restored.draft.promptSelection, 'enhanced')
   assert.equal(await restored.draft.sources[0].data.text(), 'SOURCE-SECRET')
+})
+
+test('enhancement sends Support thinking effort alongside the Support model', async t => {
+  const settings = {
+    ...initialAiSettings, provider: 'litellm', apiKey: 'fixture-only', baseUrl: 'https://provider.invalid/v1',
+    mainModel: 'writer', mainThinkingEffort: 'high', supportModel: 'helper', supportThinkingEffort: 'low', supportModelContextLength: 32000,
+  }
+  const abort = new AbortController()
+  t.after(() => abort.abort())
+  let body
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    body = JSON.parse(init.body)
+    const response = new Response('data: {"choices":[{"delta":{"content":"Moonlit arch"}}]}\n\ndata: [DONE]\n\n')
+    t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+    return response
+  })
+  assert.equal(await enhanceMediaPrompt(draft, 'Still', undefined, abort.signal, undefined, settings), 'Moonlit arch')
+  assert.equal(body.model, 'helper')
+  assert.equal(body.reasoning_effort, 'low')
 })
