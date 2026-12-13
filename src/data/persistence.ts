@@ -414,12 +414,14 @@ function uniqueIds(ids: string[]) {
   return [...new Set(ids.filter((id) => typeof id === 'string' && id.trim()))]
 }
 
-async function touchAncestors(db: any, parentId: string | undefined, now: number, outlineChanged = false) {
+async function touchAncestors(db: any, parentId: string | undefined, now: number, invalidateSummaries = false) {
   let nextId = parentId
   while (nextId) {
     const parent = await db.table('entities').get(nextId) as ArcEntity | undefined
     if (!parent) return
-    if (outlineChanged) {
+    if (invalidateSummaries) {
+      // A child (or a restored book) can have a revision ahead of this
+      // device's clock. Affected summaries must never become current again.
       const summary = parent.type === 'chapter' || parent.type === 'act'
         ? await db.table('entities').get(summaryId(parent.id)) as SummaryEntity | undefined
         : undefined
@@ -1331,6 +1333,26 @@ export async function createCodexEntry(bookId: string, title = 'Untitled Entry',
   })
 }
 
+async function storedSourceSummary(db: Dexie, source: ArcEntity): Promise<SummaryEntity | undefined> {
+  const entities = db.table('entities')
+  let row = await entities.get(summaryId(source.id)) as SummaryEntity | undefined
+  if (source.type === 'codexEntry') {
+    // A connected Book preserves a detached World summary's portable ID.
+    // Follow the indexed source link without renaming it or losing its history.
+    const linked = await entities.where('parentId').equals(source.id)
+      .filter(item => item.type === 'summary').limit(2).toArray() as SummaryEntity[]
+    if (linked.length > 1 || (row && linked.length && linked[0].id !== row.id)) {
+      throw new Error('This article has conflicting summaries. Both versions were preserved.')
+    }
+    row ??= linked[0]
+  }
+  if (row && (row.type !== 'summary' || row.bookId !== source.bookId || row.worldId !== source.worldId
+    || row.parentId !== source.id || row.sourceEntityId !== source.id || row.sourceType !== source.type)) {
+    throw new Error('The summary identity belongs to a different document. Nothing was changed.')
+  }
+  return row
+}
+
 export async function getOrCreateSummary(source: StructuralEntity | CodexEntryEntity): Promise<SummaryEntity> {
   const db = await database()
   return db.transaction('rw', db.table('entities'), async () => {
@@ -1338,8 +1360,8 @@ export async function getOrCreateSummary(source: StructuralEntity | CodexEntryEn
     if (!current || !['act', 'chapter', 'scene', 'codexEntry'].includes(current.type)) throw new Error('The summary source no longer exists.')
     source = current
     const id = summaryId(source.id)
-    const existing = await db.table('entities').get(id) as SummaryEntity | undefined
-    if (existing?.type === 'summary') return existing
+    const existing = await storedSourceSummary(db, source)
+    if (existing) return existing
     const now = Date.now()
     const summary: SummaryEntity = {
       id,
@@ -1354,7 +1376,7 @@ export async function getOrCreateSummary(source: StructuralEntity | CodexEntryEn
       createdAt: now,
       updatedAt: now,
     }
-    await db.table('entities').put(summary)
+    await db.table('entities').add(summary)
     return summary
   })
 }
@@ -1377,9 +1399,16 @@ export async function saveSummaryContent(summaryIdValue: string, content: string
       if (message?.type !== 'chatMessage' || message.bookId !== (requestingBookId ?? current.bookId) || !proposals?.some((item) => item.id === approval.proposalId && item.status === 'applying')) throw new Error('The summary approval is no longer active. The previous summary was kept.')
     }
     if (expected && (current.updatedAt !== expected.updatedAt || current.content !== expected.content)) throw Object.assign(new Error('The summary changed during generation. Its newer content was kept.'), { code: 'DOCUMENT_CONFLICT' })
-    const updated: SummaryEntity = { ...current, content, proseProjectionVersion: PROSE_PROJECTION_VERSION, summarizedSourceRevision: sourceRevision, updatedAt: Date.now() }
+    const updated: SummaryEntity = { ...current, content, proseProjectionVersion: PROSE_PROJECTION_VERSION, summarizedSourceRevision: sourceRevision, updatedAt: Math.max(Date.now(), current.updatedAt + 1) }
     await db.table('entities').put(updated)
-    await touchAncestors(db, current.bookId, updated.updatedAt)
+    // An edited or cleared child summary changes the input for its ancestors,
+    // but does not change the manuscript revision of the child itself.
+    const child = current.sourceType === 'scene' || current.sourceType === 'chapter'
+      ? await db.table('entities').get(current.sourceEntityId) as StructuralEntity | undefined
+      : undefined
+    if (child && child.type === current.sourceType && child.bookId === current.bookId) {
+      await touchAncestors(db, child.parentId, updated.updatedAt, true)
+    } else await touchAncestors(db, current.bookId, updated.updatedAt)
     return updated
   })
 }
@@ -1432,6 +1461,13 @@ export async function restoreCodexEntry(id: string): Promise<CodexEntryEntity> {
   })
 }
 
+// Metadata-only edits can leave updatedAt behind a restored sourceRevision.
+// A title, category or body edit must advance beyond both before AI can reuse a summary.
+export function nextSummarySourceRevision(entry: ArcEntity) {
+  const revision = typeof entry.sourceRevision === 'number' ? entry.sourceRevision : 0
+  return Math.max(Date.now(), entry.updatedAt + 1, revision + 1)
+}
+
 export async function updateCodexCategory(id: string, category: string): Promise<CodexEntryEntity> {
   const db = await database()
   return db.transaction('rw', db.table('entities'), async () => {
@@ -1439,7 +1475,7 @@ export async function updateCodexCategory(id: string, category: string): Promise
     if (!current || current.type !== 'codexEntry') throw new Error(`Cannot update missing Codex entry ${id}`)
     const loreType = resolveLoreType(await ensureLoreTypesWithDb(db, current.bookId), category)
     if (!loreType) throw new Error('This lore type is unavailable in this scope.')
-    const now = Date.now()
+    const now = nextSummarySourceRevision(current)
     await db.table('entities').update(id, { category: loreType.name, typeId: loreType.id, sourceRevision: now, updatedAt: now })
     await touchAncestors(db, current.bookId, now)
     const updated = await db.table('entities').get(id) as CodexEntryEntity | undefined
@@ -1484,16 +1520,19 @@ export async function renameEntity(id: string, title: string): Promise<ArcEntity
   return db.transaction('rw', db.table('entities'), async () => {
     const entity = await db.table('entities').get(id) as ArcEntity | undefined
     if (!entity) throw new Error(`Cannot rename missing entity ${id}`)
-    const now = Date.now()
+    const structural = ['act', 'chapter', 'scene'].includes(entity.type)
+    const summary = structural || entity.type === 'codexEntry'
+      ? await storedSourceSummary(db, entity)
+      : undefined
+    const now = structural || entity.type === 'codexEntry'
+      ? Math.max(nextSummarySourceRevision(entity), (summary?.summarizedSourceRevision ?? 0) + 1)
+      : Date.now()
     const nextTitle = title.trim() || entity.title || 'Untitled'
     const patch: Record<string, unknown> = { title: nextTitle, updatedAt: now }
     if (entity.type === 'codexEntry') patch.sourceRevision = now
     await db.table('entities').update(id, patch)
-    if (['act', 'chapter', 'scene', 'codexEntry'].includes(entity.type)) {
-      const summary = await db.table('entities').get(summaryId(entity.id)) as SummaryEntity | undefined
-      if (summary?.type === 'summary') await db.table('entities').update(summary.id, { title: `${nextTitle} summary`, updatedAt: now })
-    }
-    if (['act', 'chapter', 'scene'].includes(entity.type)) await touchAncestors(db, entity.parentId, now)
+    if (summary?.type === 'summary') await db.table('entities').update(summary.id, { title: `${nextTitle} summary`, updatedAt: now })
+    if (structural) await touchAncestors(db, entity.parentId, now, true)
     else if (entity.bookId) await touchAncestors(db, entity.bookId, now)
     const updated = await db.table('entities').get(id) as ArcEntity | undefined
     if (!updated) throw new Error(`Cannot rename missing entity ${id}`)
@@ -1692,7 +1731,7 @@ export async function deleteEntityTree(
       await db.table('syncState').delete(root.id)
       await db.table('meta').delete(preservedAiId(root.id))
     }
-    await touchAncestors(db, root?.parentId, Date.now())
+    await touchAncestors(db, root?.parentId, Date.now(), root?.type === 'scene' || root?.type === 'chapter' || root?.type === 'act')
   })
   await deleteTtsCacheOwners(deletedIds).catch(() => undefined)
   return deletedIds
@@ -1735,12 +1774,14 @@ export async function saveDocumentContent(entityId: string, content: string, exp
     if (!current) throw new Error(`Cannot save missing entity ${entityId}`)
     if (expected && (current.bookId !== expected.bookId || current.updatedAt !== expected.updatedAt || String(current.content ?? '') !== expected.content)) throw Object.assign(new Error('This document changed after the proposal was created. Read it again and prepare a new edit.'), { code: 'DOCUMENT_CONFLICT' })
 
-    const now = Math.max(Date.now(), current.updatedAt + 1)
+    const now = current.type === 'codexEntry' ? nextSummarySourceRevision(current) : Math.max(Date.now(), current.updatedAt + 1)
     const patch: Record<string, unknown> = { content, updatedAt: now }
     if (current.type === 'codexEntry') patch.sourceRevision = now
     await db.table('entities').update(entityId, patch)
-    if (current.type === 'scene') await touchAncestors(db, current.parentId, now)
-    if (current.bookId) {
+    // The ancestor walk already advances the book. Writing the scene's
+    // timestamp to it again here could undo the higher aggregate revision.
+    if (current.type === 'scene' && current.parentId) await touchAncestors(db, current.parentId, now, true)
+    else if (current.bookId) {
       const book = await db.table('entities').get(current.bookId) as ArcEntity | undefined
       if (book) await db.table('entities').update(book.id, { updatedAt: now })
     }
