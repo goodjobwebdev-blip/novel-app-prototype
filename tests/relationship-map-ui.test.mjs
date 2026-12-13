@@ -208,6 +208,31 @@ test('a World has its own viewport and can open a shared relationship without a 
   assert.ok(localStorage.getItem('arc-relationship-map-world-' + world.id))
 })
 
+test('switching owners with a relationship sheet open releases both scroll locks', async t => {
+  const style = document.documentElement.style
+  const before = style.overflow
+  t.after(() => { style.overflow = before })
+  style.overflow = 'auto'
+  const world = await createWorld('Map owner')
+  const first = await p.createCodexEntry(world.id, 'First')
+  const second = await p.createCodexEntry(world.id, 'Second')
+  const root = createRoot(find('#root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const dashboard = (bookId, entries) => h(Dashboard, { ownerKind: 'world', bookId, entries, activeId: null, dependencies: [], summaryStates: {} })
+  await act(async () => root.render(dashboard(world.id, [first, second])))
+  await click('Map')
+  await click('Connect')
+  assert.equal(document.querySelectorAll('dialog[open]').length, 2)
+  await click(find('[aria-label="Close new relationship"]'))
+  assert.equal(style.overflow, 'hidden')
+  await click('Connect')
+  assert.equal(document.querySelectorAll('dialog[open]').length, 2)
+  const other = await createWorld('Next owner')
+  await act(async () => root.render(dashboard(other.id, [])))
+  assert.equal(document.querySelectorAll('dialog[open]').length, 0)
+  assert.equal(style.overflow, 'auto')
+})
+
 test('empty map routes back to the Codex without a dangling editor', async t => {
   const { book } = await p.createBook(initialAiSettings)
   await mount(t, book, [], null, [])
