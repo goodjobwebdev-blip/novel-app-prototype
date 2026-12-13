@@ -95,6 +95,12 @@ async function syncConnected(worldId: string): Promise<WorldSyncResult> {
     }
     const remote = await getRemoteBook(configured, state.remoteWorldId)
     assertIdentity(remote.book, worldId)
+    // A failed first download leaves a retryable connection but no shared
+    // baseline. Even a matching metadata ETag cannot authorize an overwrite.
+    // Retry the import before reading local content (it may not exist yet).
+    if (!state.localContentHash && !(remote.book.currentRevision === 0 && remote.book.currentSize === 0)) {
+      return await captureRemote(state)
+    }
     const archive = await exportWorldArchiveBlob(worldId), hash = await archiveContentHash(archive)
     if (remote.etag !== state.remoteETag) return await captureRemote(state, state.localContentHash, hash !== state.localContentHash)
     if (hash === state.localContentHash) {
