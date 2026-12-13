@@ -101,3 +101,98 @@ test('Gallery deletion protects an alternate-only image and its job until the la
   assert.equal(Boolean(await db.table('galleryImages').get(assetId)), false)
   assert.equal((await db.table('imageJobs').get(jobId))?.decision, 'discarded')
 })
+
+test('legacy editor copies survive backup and restore independently of a deleted Codex original', async t => {
+  const { book: { id: bookId }, scene } = await book(t)
+  const image = new Blob([png], { type: 'image/png' })
+  const legacy = {
+    id: 'editor-image-legacy', bookId, kept: true, prompt: 'Editor image', width: 1, height: 1, createdAt: 1,
+    entryId: 'old-entry', illustrationId: 'old-illustration', image, thumbnail: image,
+  }
+  await db.table('galleryImages').add(legacy)
+  await addAlternate(scene, legacy.id)
+  const backup = await p.readBookArchive(bookId)
+  assert.equal(backup.galleryImages[0].entryId, undefined)
+  assert.equal(backup.galleryImages[0].illustrationId, undefined)
+  assert.equal((await db.table('galleryImages').get(legacy.id)).entryId, legacy.entryId)
+
+  // Simulate an existing backup from before the editor stopped copying the IDs.
+  const file = encodeBookArchive({ ...backup, galleryImages: [legacy] })
+  const decoded = await decodeBookArchive(file)
+  assert.equal(decoded.galleryImages[0].entryId, undefined)
+  assert.equal(decoded.galleryImages[0].illustrationId, undefined)
+  const copy = copyBookArchive(decoded)
+  t.after(() => p.deleteEntityTree(copy.bookId))
+  await p.writeBookArchive(copy.data)
+  const [restored] = await p.listEntitiesByBook(copy.bookId, 'scene')
+  const [{ block }] = documentBlocks(sceneDrafts(restored)[1].content)
+  assert.notEqual(block.assetId, legacy.id)
+  const asset = await db.table('galleryImages').get(block.assetId)
+  assert.equal(asset.bookId, copy.bookId)
+  assert.deepEqual(Buffer.from(await asset.image.arrayBuffer()), png)
+  await decodeBookArchive(encodeBookArchive(await p.readBookArchive(copy.bookId)))
+  await assert.rejects(decodeBookArchive(encodeBookArchive({
+    ...backup, galleryImages: [{ ...legacy, id: 'unrelated-record' }],
+  })), /invalid/)
+})
+
+test('import rejects a dangling alternate image even when an existing book owns that exact asset', async t => {
+  const { importBookArchiveBlob } = await import('../src/data/book-import.ts')
+  const { book: { id: bookId }, scene } = await book(t)
+  const assetId = await unkeptImage(bookId)
+  await addAlternate(scene, assetId)
+  const backup = await p.readBookArchive(bookId)
+  const damaged = encodeBookArchive({ ...backup, galleryImages: [] })
+  const before = await db.table('entities').count()
+  await assert.rejects(importBookArchiveBlob(damaged), /unavailable media/)
+  assert.equal(await db.table('entities').count(), before)
+  assert.equal((await db.table('galleryImages').get(assetId)).bookId, bookId)
+  assert.equal(sceneDrafts(await p.getEntity(scene.id))[1].name, 'Evening')
+})
+
+test('legacy editor images survive World transfers and both archive formats without rebinding a deleted illustration', async t => {
+  const { createWorld, setBookWorld, moveEntryToWorld, copyWorldEntryToBook, deleteWorld } = await import('../src/features/worlds/world-service.ts')
+  const { decodeWorldArchive, exportWorldArchiveBlob } = await import('../src/data/world-archive.ts')
+  const { book: { id } } = await book(t)
+  const world = await createWorld('Legacy media')
+  t.after(async () => {
+    for (const entry of await p.listEntitiesByBook(world.id, 'codexEntry')) await p.deleteEntityTree(entry.id)
+    await deleteWorld(world.id)
+  })
+  await setBookWorld(id, world.id)
+  const local = await p.createCodexEntry(id, 'The coast')
+  const image = new Blob([png], { type: 'image/png' })
+  const legacy = { entryId: 'old-entry', illustrationId: 'old-illustration' }
+  const asset = {
+    id: 'editor-image-old', bookId: id, kept: true, prompt: 'Editor image',
+    width: 1, height: 1, createdAt: 1, image, thumbnail: image, ...legacy,
+  }
+  await db.table('galleryImages').add(asset)
+  await p.saveDocumentContent(local.id, encodeDocumentBlock({ id: 'coast', type: 'image', assetId: asset.id, caption: 'Dawn' }))
+  const moved = await moveEntryToWorld(id, local.id)
+  const sharedId = documentBlocks(moved.content)[0].block.assetId
+  assert.notEqual(sharedId, asset.id)
+  assert.equal((await db.table('galleryImages').get(sharedId)).entryId, undefined)
+
+  // Simulate a previous transfer and a copy saved directly in a World article.
+  await db.table('galleryImages').update(sharedId, legacy)
+  await db.table('galleryImages').add({ ...asset, id: 'editor-image-world', bookId: world.id })
+  const restored = await decodeWorldArchive(await exportWorldArchiveBlob(world.id))
+  assert.equal(restored.galleryImages.length, 2)
+  for (const row of restored.galleryImages) {
+    assert.equal(row.entryId, undefined)
+    assert.equal(row.illustrationId, undefined)
+    assert.equal(row.bookId, world.id)
+    assert.deepEqual(Buffer.from(await row.image.arrayBuffer()), png)
+  }
+  assert.equal((await db.table('galleryImages').get(sharedId)).entryId, legacy.entryId)
+  const copy = await copyWorldEntryToBook(id, local.id)
+  const copiedId = documentBlocks(copy.content)[0].block.assetId
+  assert.equal((await db.table('galleryImages').get(copiedId)).illustrationId, undefined)
+  await db.table('galleryImages').update(copiedId, legacy)
+  const bookCopy = await decodeBookArchive(encodeBookArchive(await p.readBookArchive(id)))
+  const copied = bookCopy.galleryImages.find(row => row.id === copiedId)
+  assert.equal(copied.entryId, undefined)
+  assert.equal(copied.bookId, id)
+  assert.deepEqual(Buffer.from(await copied.image.arrayBuffer()), png)
+})
