@@ -27,7 +27,7 @@ buildSync({
     export { playDemoTurn, readSceneSetup } from './features/visual-novel/scripted-demo'
     export { changeSceneDrafts, sceneDraftKey, sceneDrafts } from './features/scene-drafts/drafts'
     export { createBook, database } from './data/persistence'
-    export { readPlay } from './data/visual-novel'
+    export { advancePlay, readPlay } from './data/visual-novel'
     export { replay } from './features/interactive-story'
   ` },
   jsx: 'automatic', bundle: true, packages: 'external', format: 'esm', outfile, loader: { '.css': 'empty' },
@@ -129,7 +129,11 @@ test('desktop play saves only valid turns, resumes exactly, and asks again after
   await render()
   assert.match(document.body.textContent, /Line 2 of 4/)
   assert.equal((await read()).story.turns.length, 1)
-  await click('Next')
+  // Another tab saves line 3. The stale tap must refresh, never skip to line 4.
+  await app.advancePlay((await read()).state)
+  await click('Next', false)
+  assert.match(document.body.textContent, /latest saved position/)
+  assert.match(document.body.textContent, /Line 3 of 4/)
   await click('Next')
   const reply = 'I work as a detective.'
   assert.ok(document.body.textContent.includes(reply))

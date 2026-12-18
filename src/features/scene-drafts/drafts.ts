@@ -12,7 +12,24 @@ export type SceneDraft = DraftHeader & { main: boolean } & (
 export type DraftAction =
   | { type: 'create'; name: string; fromId?: string; format?: DraftFormat }
   | { type: 'rename'; id: string; name: string }
-  | { type: 'delete' | 'promote'; id: string }
+  | { type: 'promote'; id: string }
+  | { type: 'delete'; id: string; expectedPlay?: PlayVersion }
+
+type PlayVersion = { revision: number; headTurnId: string | null }
+
+// A playable draft's content field stays empty even when another tab has
+// replaced its ending. Capture just the versions when the draft sheet opens.
+export async function capturePlayVersions(scene: StructuralEntity) {
+  const versions = new Map<string, PlayVersion>()
+  const ids = sceneDrafts(scene).filter(row => !row.main && row.format === 'visualNovel').map(row => row.id)
+  if (!ids.length) return versions
+  const db = await database()
+  const rows = await db.table('vnStates').bulkGet(ids.map(id => [scene.bookId, scene.id, id])) as (PlayVersion | undefined)[]
+  rows.forEach((row, i) => {
+    if (row) versions.set(ids[i], { revision: row.revision, headTurnId: row.headTurnId })
+  })
+  return versions
+}
 
 type DraftMutation = DraftAction | { type: 'save'; id: string; content: string }
 export type DraftMetadata = {
@@ -182,7 +199,12 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
         target.name = name
       } else if (action.type === 'delete') {
         if (target.main) throw new Error('Make another draft main before deleting this one.')
-        if (target.format === 'visualNovel') await clearPlayDraft(db, sceneDraftKey(current, target.id))
+        if (target.format === 'visualNovel') {
+          const version = await db.table('vnStates').get([bookId, id, target.id]) as PlayVersion | undefined
+          if (version?.revision !== action.expectedPlay?.revision || version?.headTurnId !== action.expectedPlay?.headTurnId
+            || Boolean(version) !== Boolean(action.expectedPlay)) conflict()
+          await clearPlayDraft(db, sceneDraftKey(current, target.id))
+        }
         drafts.splice(drafts.indexOf(target), 1)
       } else {
         if (target.main) return current

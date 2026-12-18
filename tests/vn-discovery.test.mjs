@@ -141,3 +141,15 @@ test('pending approvals recheck live format and descendants even with matching t
   for (const field of ['documentEdits', 'entityActions', 'outlineActions']) assert.equal(current[field][0].status, 'stale')
   assert.deepEqual(await p.getEntity(scene.id), playable)
 })
+
+test('literal player comments cannot hide an unrelated legacy Codex summary', async t => {
+  const { book: { id }, scene } = await book(t)
+  const entry = await p.createCodexEntry(id, 'Witness')
+  const summary = await p.getOrCreateSummary(entry)
+  await db.table('entities').update(summary.id, { content: 'Knows the station.', summarizedSourceRevision: entry.updatedAt })
+  const playable = await makePlayable(scene)
+  await publishFixture(db, sceneDraftKey(playable, playable.sceneDrafts.main.id), response)
+  const read = await executeChatManagementTool(id, call('read_summary', { entity_id: entry.id }))
+  assert.equal(JSON.parse(read.content).content, 'Knows the station.')
+  assert.equal(JSON.parse(read.content).state, 'current')
+})

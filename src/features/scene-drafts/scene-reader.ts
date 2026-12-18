@@ -98,7 +98,7 @@ function isSummary(item: ArcEntity): item is SummaryEntity {
 }
 
 export async function projectBookScenes<T extends ArcEntity>(entities: T[]): Promise<T[]> {
-  if (!entities.some(item => item.type === 'scene' && item.sceneDrafts !== undefined)) return entities
+  if (!entities.some(item => (item.type === 'scene' && item.sceneDrafts !== undefined) || typeof item.draftSummaryFloor === 'number')) return entities
   const projected = await Promise.all(entities.map(async (item): Promise<T> => {
     if (!isScene(item) || item.sceneDrafts === undefined) return item
     const { body, summary, spoken } = await readMain(playableStatus(item) ? { ...item, content: '' } : item)
@@ -112,6 +112,11 @@ export async function projectBookScenes<T extends ArcEntity>(entities: T[]): Pro
   // After a return to prose, the promotion revision fences off earlier drafts.
   const byId = new Map(entities.map(item => [item.id, item]))
   const required = new Map<string, number>()
+  for (const source of entities) {
+    if ((source.type === 'chapter' || source.type === 'act') && typeof source.draftSummaryFloor === 'number') {
+      required.set(source.id, source.draftSummaryFloor)
+    }
+  }
   for (const scene of projected) {
     if (!isScene(scene)) continue
     const status = playableStatus(scene)

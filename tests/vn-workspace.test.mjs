@@ -172,6 +172,18 @@ test('a scripted alternate survives authoring trips, a failed cursor save, a rel
   assert.equal((await p.listEntitiesByBook(book.id, 'codexEntry')).length, 1, 'The guest is local')
   assert.equal(button('Scene drafts').textContent.includes('Platform'), true)
 
+  // JSDOM may not reflect inert back to the attribute like a browser does.
+  const player = document.querySelector('.vn-workspace')
+  if (!('inert' in player)) Object.defineProperty(player, 'inert', {
+    get() { return this.hasAttribute('inert') },
+    set(value) { this.toggleAttribute('inert', Boolean(value)) },
+  })
+  await click('Open current book settings')
+  await waitFor(() => document.querySelector('.settings-sidebar') && player.inert, 'Settings suspend the player')
+  await click('Open current book settings')
+  await waitFor(() => !document.querySelector('.settings-sidebar'), 'Settings closed')
+  assert.equal(player.inert, false, 'The player accepts input again')
+
   // A clean prose editor must still wait for the pending cursor write.
   const db = await p.database()
   const original = db.transaction

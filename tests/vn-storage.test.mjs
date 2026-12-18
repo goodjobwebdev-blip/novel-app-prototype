@@ -7,7 +7,7 @@ import { continueStory, previewDeletion, regenerate, replay, respond, start } fr
 import { scriptedScene } from '../src/features/interactive-story/scripted.ts'
 
 const { book, db, p } = await persistenceTestEnvironment()
-const { changeSceneDrafts, sceneDraftKey } = await import('../src/features/scene-drafts/drafts.ts')
+const { capturePlayVersions, changeSceneDrafts, sceneDraftKey } = await import('../src/features/scene-drafts/drafts.ts')
 const { advancePlay, choosePlayer, commitTurn, finishPlay, readPlay, removeTurns } =
   await import('../src/data/visual-novel.ts')
 
@@ -199,7 +199,23 @@ test('a late response cannot bypass missing setup, damaged metadata or a deleted
   await assert.rejects(save(), conflict)
   await entities.update(changed.id, { sceneDrafts: changed.sceneDrafts })
   await assert.rejects(withTransactionPaused(t, db, save,
-    () => changeSceneDrafts(changed, { type: 'delete', id })), conflict)
+    () => changeSceneDrafts(changed, { type: 'delete', id, expectedPlay: state })), conflict)
   await assert.rejects(readPlay(alternate), conflict)
   for (const table of ['vnStates', 'vnFrames', 'vnTurns']) assert.deepEqual(await rows(table, alternate), [])
+})
+
+test('a stale draft deletion cannot erase a turn saved after the sheet opened', async t => {
+  const { key, john } = await setup(t)
+  const scene = await changeSceneDrafts(await p.getEntity(key.sceneId), { type: 'create', format: 'visualNovel', name: 'Alternate' })
+  const id = scene.sceneDrafts.alternatives[0].id
+  const alternate = sceneDraftKey(scene, id)
+  const { state } = await choosePlayer((await readPlay(alternate)).state, john.id)
+  const before = await capturePlayVersions(scene)
+  const { story, first } = script(state)
+  await commitTurn(state, story, start(story), 'new-head', first)
+  const remove = versions => changeSceneDrafts(scene, { type: 'delete', id, expectedPlay: versions.get(id) })
+  await assert.rejects(remove(before), conflict)
+  assert.equal((await readPlay(alternate)).state.headTurnId, 'new-head')
+  await remove(await capturePlayVersions(scene))
+  await assert.rejects(readPlay(alternate), conflict)
 })

@@ -76,16 +76,15 @@ function Demo(props: Props) {
     }).catch(async reason => {
       if (!active.current) return false
       if (reason?.code === 'DOCUMENT_CONFLICT') {
-        if (deleting) {
-          const latest = await readPlay(key).catch(() => null)
-          if (!active.current) return false
-          if (latest) {
-            setSession(latest)
-            setError('The draft changed. Check History and confirm the deletion again.')
-            return false
-          }
-        }
-        setError('The draft changed elsewhere. Reopen it before making more changes.')
+        // Opening this same draft keeps the component mounted. Refresh from
+        // storage now, without replaying a rejected command against a new head.
+        const latest = await readPlay(key).catch(() => undefined)
+        if (!active.current) return false
+        setSession(latest)
+        if (!latest) setError('Could not reload the draft. Check that it still exists.')
+        else setError(deleting
+          ? 'The draft changed. Check History and confirm the deletion again.'
+          : 'The draft changed elsewhere. The latest saved position is shown.')
       } else {
         if (!deleting) setRetry(() => command)
         setError(deleting ? 'Could not delete these turns. Review History to try again.'

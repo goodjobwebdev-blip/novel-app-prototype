@@ -4,10 +4,10 @@ import { getEntity, type EditableEntity, type StructuralEntity } from '../../dat
 import Button from '../../shared/ui/Button'
 import type { KeyedAsyncQueue } from '../../shared/utils/keyed-async-queue'
 import DraftSheet from './DraftSheet'
-import { changeSceneDrafts, sceneDraftKey, sceneDrafts, type DraftAction, type DraftFormat, type DraftKey } from './drafts'
+import { capturePlayVersions, changeSceneDrafts, sceneDraftKey, sceneDrafts, type DraftAction, type DraftFormat, type DraftKey } from './drafts'
 import './draft-selector.css'
 
-type SheetTarget = { scene: StructuralEntity; initialFormat?: DraftFormat }
+type SheetTarget = { scene: StructuralEntity; initialFormat?: DraftFormat; versions: Awaited<ReturnType<typeof capturePlayVersions>> }
 
 export function useSceneDrafts({ scene, bookId, disabled, queue, flush, capture, onUpdate, onOpen, report }: {
   scene?: StructuralEntity
@@ -75,7 +75,8 @@ export function useSceneDrafts({ scene, bookId, disabled, queue, flush, capture,
         || row.createdAt !== entity.createdAt || row.worldId !== undefined || row.hiddenInBook) {
         throw new Error('This scene is no longer available.')
       }
-      setSheet({ scene: row, initialFormat })
+      const versions = await capturePlayVersions(row)
+      if (valid()) setSheet({ scene: row, initialFormat, versions })
     })
   }
   async function choose(entity: StructuralEntity, id: string) {
@@ -85,7 +86,8 @@ export function useSceneDrafts({ scene, bookId, disabled, queue, flush, capture,
   function change(action: DraftAction) {
     if (!target) return
     void run(async valid => {
-      const updated = await queue.run(target.id, async () => valid() ? changeSceneDrafts(target, action) : undefined)
+      const checked = action.type === 'delete' ? { ...action, expectedPlay: sheet?.versions.get(action.id) } : action
+      const updated = await queue.run(target.id, async () => valid() ? changeSceneDrafts(target, checked) : undefined)
       if (!updated || !valid()) return
       const next = sceneDrafts(updated)
       const editing = scene?.id === target.id
@@ -94,7 +96,10 @@ export function useSceneDrafts({ scene, bookId, disabled, queue, flush, capture,
       if (editing) bind(updated, visible.id)
       onUpdate(updated, editing && !retained, visible.content)
       if (action.type === 'create') await choose(updated, next[next.length - 1].id)
-      else setSheet({ scene: updated })
+      else {
+        const versions = await capturePlayVersions(updated)
+        if (valid()) setSheet({ scene: updated, versions })
+      }
     })
   }
 

@@ -644,7 +644,8 @@ export default function Workspace() {
     const update = () => {
       const mobile = media?.matches ?? window.innerWidth < 760
       for (const element of workspace.children) {
-        if (!(element instanceof HTMLElement) || element === sidebar) continue
+        // React owns the player's inert state, including while a draft dialog is open.
+        if (!(element instanceof HTMLElement) || element === sidebar || element.classList.contains('vn-workspace')) continue
         if (!previousInert.has(element)) previousInert.set(element, element.inert === true)
         element.inert = mobile || previousInert.get(element) === true
       }

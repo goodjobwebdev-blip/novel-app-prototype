@@ -54,7 +54,8 @@ function sortedChildren(entities: ArcEntity[], parentId: string, type: Structura
 }
 
 function summariesBySource(entities: ArcEntity[]) {
-  return new Map(proseEntities(entities).filter(isSummary).map((summary) => [summary.sourceEntityId, summary]))
+  // A player's literal reply cannot mark unrelated legacy summaries as private prose.
+  return new Map(proseEntities(entities.filter(row => !playableStatus(row))).filter(isSummary).map((summary) => [summary.sourceEntityId, summary]))
 }
 
 function sourceRevision(source: SummarySourceEntity, entities: ArcEntity[], summaries: Map<string, SummaryEntity>): number {
