@@ -37,7 +37,7 @@ test('Chat reads, searches and counts only the selected public transcript alongs
   const prose = await p.createStructuralEntity('scene', id, chapter.id, 'Later')
   const later = await saveSceneDraft(prose, 'original', 'A whistle. <!--hidden--> [[city name]]')
   const playable = await makePlayable(await saveSceneDraft(scene, 'original', 'alternate prose'))
-  await publishFixture(db, sceneDraftKey(playable, playable.sceneDrafts.main.id), response)
+  const { result } = await publishFixture(db, sceneDraftKey(playable, playable.sceneDrafts.main.id), response)
   const read = JSON.parse((await executeChatWorkspaceTool(id, call('read_entity', { entity_id: scene.id }))).content).entity
   assert.equal(read.readOnly, true)
   assert.equal(read.transcriptStatus, 'ready')
@@ -45,6 +45,11 @@ test('Chat reads, searches and counts only the selected public transcript alongs
   assert.match(read.content, /Kate: Sorry, I missed that/)
   assert.deepEqual(read.planningBlocks, [])
   assert.doesNotMatch(JSON.stringify(read), privateFields)
+  const summary = JSON.parse((await executeChatManagementTool(id, call('read_summary', { entity_id: scene.id }))).content)
+  assert.equal(summary.content, 'Kate misses the answer.')
+  assert.equal(summary.state, 'current')
+  const regenerate = await executeChatManagementTool(id, call('propose_summary_regeneration', { entity_id: scene.id }))
+  assert.equal(JSON.parse(regenerate.content).ok, false)
 
   const search = async query => JSON.parse((await executeChatWorkspaceTool(id, call('search_entities', { query }))).content)
   assert.equal((await search('whistle')).total, 2)
@@ -63,6 +68,13 @@ test('Chat reads, searches and counts only the selected public transcript alongs
   assert.equal(countWords(later.content), 2)
   // Six active script lines. Neither speaker labels nor the player's reply are counted.
   assert.deepEqual([...(await playableWordCounts(outline))], [[scene.id, 48]])
+
+  await db.table('vnResults').put({ ...result, inputRevision: 'stale' })
+  assert.equal((await search('silver-token')).total, 0)
+  assert.equal((await playableWordCounts(outline)).get(scene.id), 'unavailable')
+  const stale = JSON.parse((await executeChatManagementTool(id, call('read_summary', { entity_id: scene.id }))).content)
+  assert.equal(stale.content, '')
+  await assert.rejects(resolveMentionSources(chat, [scene.id]), /no longer available/)
 })
 
 test('Character Chat respects the scene boundary before a playable and reads it literally afterwards', async t => {

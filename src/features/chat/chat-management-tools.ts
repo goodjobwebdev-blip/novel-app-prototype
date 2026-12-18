@@ -1,7 +1,7 @@
 import { authorPlanning, applyAuthorPlanOperation, authorPlanChanges, type AuthorPlanOperation, type AuthorGoal, type AuthorTask } from '../author-planning/author-planning'
 import { readAuthorPlanning } from '../author-planning/author-planning-service'
 import { sceneBeats } from '../writing/scene-beats'
-import { isPlayableMain, projectBookScenes } from '../scene-drafts/scene-reader'
+import { isPlayableMain, playableStatus, playableSummary, projectBookScenes } from '../scene-drafts/scene-reader'
 import { proseEntities } from '../editor/document-projection.ts'
 import { sceneWritingFields, sceneWritingLabels, sceneWritingValues, validateSceneWritingPatch, resolveSceneWriting } from '../writing/scene-writing'
 import type { ChatToolCall, ChatToolDefinition } from './chat-api'
@@ -152,10 +152,18 @@ export async function executeChatManagementTool(bookId: string, call: ChatToolCa
       item = proposal(entry, 'update_dependency', { kind: 'dependency', action, targetId: target.id, relationLabel, includeWithSource, before }, args, [{ field: `${entry.title} → ${target.title}`, before: before ? `${before.relationLabel || 'Dependency'}; include: ${before.includeWithSource}` : 'No dependency', after: action === 'remove' ? 'No dependency' : `${relationLabel || 'Dependency'}; include: ${includeWithSource}` }])
     } else if (name === 'read_summary' || name === 'propose_summary_regeneration') {
       const source = await summarySource(bookId, args.entity_id)
-      const entities = await projectBookScenes(proseEntities(await listEntitiesByBook(bookId)))
+      const entities = await projectBookScenes(await listEntitiesByBook(bookId))
       const entity = entities.find((item): item is SummarySourceEntity => item.id === source.id && item.type === source.type)
       if (!entity) throw new Error('The summary source is unavailable in this Book.')
-      const summary = entities.find((e): e is SummaryEntity => e.type === 'summary' && e.sourceEntityId === entity.id)
+      const status = playableStatus(entity)
+      if (status) {
+        if (name !== 'read_summary') throw new Error('A playable summary comes from its finished result. Chat cannot regenerate it.')
+        return { content: JSON.stringify({
+          ok: true, entityId: entity.id, title: entity.title, transcriptStatus: status,
+          state: status === 'ready' ? 'current' : 'missing', content: playableSummary(entity), summaryId: null, updatedAt: null,
+        }) }
+      }
+      const summary = proseEntities(entities).find((e): e is SummaryEntity => e.type === 'summary' && e.sourceEntityId === entity.id)
       const state = summaryStateForSource(entity, entities)
       if (name === 'read_summary') return { content: JSON.stringify({ ok: true, entityId: entity.id, title: entity.title, state, summaryId: summary?.id ?? null, content: summary?.content ?? '', updatedAt: summary?.updatedAt ?? null }) }
       if (isCodexEntryArchived(entity)) throw new Error('Restore this Codex entry before regenerating its summary.')
