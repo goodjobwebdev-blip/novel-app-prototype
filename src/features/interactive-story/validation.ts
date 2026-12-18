@@ -1,0 +1,251 @@
+import type {
+  DraftKey, ElementRecord, LoreRef, PlayerAction, Situation, Story, TurnChange, TurnRecord,
+} from './types.ts'
+
+export function check(valid: unknown, message: string): asserts valid {
+  if (!valid) throw new Error(message)
+}
+
+function record(value: unknown): asserts value is Record<string, unknown> {
+  check(value !== null && typeof value === 'object' && !Array.isArray(value), 'Expected a record')
+}
+
+export function fields(value: unknown, ...allowed: string[]) {
+  record(value)
+  for (const key of Object.keys(value)) check(allowed.includes(key), 'Unexpected field: ' + key)
+}
+
+export function nonEmpty(value: unknown): asserts value is string {
+  check(typeof value === 'string' && value.trim(), 'Expected non-empty text or ID')
+}
+
+export function sameDraft(a: DraftKey, b: DraftKey) {
+  check(a.bookId === b.bookId && a.sceneId === b.sceneId && a.draftId === b.draftId, 'Wrong draft')
+}
+
+function indexWithin(index: number, length: number) {
+  check(Number.isSafeInteger(index) && index >= 0 && index < length, 'Invalid element index')
+}
+
+export function validateAction(action: PlayerAction, first: boolean) {
+  if (action.kind === 'respond') {
+    fields(action, 'kind', 'text')
+    nonEmpty(action.text)
+  } else {
+    fields(action, 'kind')
+    check(action.kind === 'start' || action.kind === 'continue', 'Invalid player action')
+  }
+  check((action.kind === 'start') === first, 'Only the first turn can start the story')
+}
+
+const character = 'lore-character'
+const place = 'lore-place'
+type Lore = { entries: Map<string, string>; locals: Map<string, string>; types: Set<string> }
+
+function resolve(lore: Lore, ref: LoreRef, expectedType?: string) {
+  let type: string | undefined
+  if (ref.kind === 'codex') {
+    fields(ref, 'kind', 'entryId')
+    type = lore.entries.get(ref.entryId)
+  } else {
+    fields(ref, 'kind', 'localId')
+    check(ref.kind === 'local', 'Invalid reference kind')
+    type = lore.locals.get(ref.localId)
+  }
+  check(type && (!expectedType || type === expectedType), 'Unknown reference or wrong lore type')
+}
+
+function referenceKey(ref: LoreRef) {
+  return ref.kind === 'codex' ? 'codex:' + ref.entryId : 'local:' + ref.localId
+}
+
+function validateSituation(lore: Lore, situation: Situation) {
+  fields(situation, 'location', 'present', 'time')
+  if (situation.location !== null) resolve(lore, situation.location, place)
+  if (situation.time !== undefined) nonEmpty(situation.time)
+  check(Array.isArray(situation.present), 'Invalid cast')
+  const seen = new Set<string>()
+  for (const ref of situation.present) {
+    resolve(lore, ref, character)
+    const key = referenceKey(ref)
+    check(!seen.has(key), 'Duplicate cast member')
+    seen.add(key)
+  }
+}
+
+function validateOpening({ state, opening, entries }: Story): Lore {
+  for (const id of [state.bookId, state.sceneId, state.draftId, opening.id, opening.inputRevision]) nonEmpty(id)
+  sameDraft(state, opening)
+  check(state.schemaVersion === 1 && Number.isSafeInteger(state.revision) && state.revision >= 0, 'Invalid play state')
+  check(opening.throughTurnId === null && state.contextId === opening.id, 'Invalid opening context')
+  const lore: Lore = {
+    entries: new Map(), locals: new Map(),
+    types: new Set([character, place, 'lore-object', 'lore-event', 'lore-group', 'lore-other']),
+  }
+  check(Array.isArray(entries), 'Invalid entry list')
+  for (const { entryId, loreTypeId } of entries) {
+    nonEmpty(entryId)
+    nonEmpty(loreTypeId)
+    check(!lore.entries.has(entryId), 'Duplicate entry ID')
+    lore.entries.set(entryId, loreTypeId)
+    lore.types.add(loreTypeId)
+  }
+  if (state.playerEntryId !== null) resolve(lore, { kind: 'codex', entryId: state.playerEntryId }, character)
+  check(typeof state.playerLocked === 'boolean' && (!state.playerLocked || state.playerEntryId !== null), 'Invalid player lock')
+  validateSituation(lore, opening.initialSituation)
+  record(opening.referenceMap)
+  for (const [alias, ref] of Object.entries(opening.referenceMap)) {
+    nonEmpty(alias)
+    resolve(lore, ref)
+  }
+  check(Array.isArray(opening.orderedMessages), 'Invalid opening messages')
+  for (const message of opening.orderedMessages) {
+    fields(message, 'role', 'content')
+    check(['system', 'assistant', 'user'].includes(message.role), 'Invalid message role')
+    nonEmpty(message.content)
+  }
+  return lore
+}
+
+function applyChange(lore: Lore, change: TurnChange, situation: Situation): Situation {
+  switch (change.kind) {
+    case 'introduce':
+      fields(change, 'kind', 'localId', 'loreTypeId', 'title', 'description', 'appearance')
+      nonEmpty(change.localId)
+      nonEmpty(change.title)
+      nonEmpty(change.description)
+      if (change.appearance !== undefined) nonEmpty(change.appearance)
+      check(lore.types.has(change.loreTypeId), 'Unknown lore type')
+      check(!lore.locals.has(change.localId), 'Duplicate introduction')
+      lore.locals.set(change.localId, change.loreTypeId)
+      return situation
+    case 'progress':
+      fields(change, 'kind', 'target', 'change')
+      resolve(lore, change.target)
+      nonEmpty(change.change)
+      return situation
+    case 'situation':
+      fields(change, 'kind', 'value')
+      validateSituation(lore, change.value)
+      return change.value
+    default:
+      throw new Error('Invalid turn change')
+  }
+}
+
+function validateElement(lore: Lore, situation: Situation, element: ElementRecord, playerId: string) {
+  fields(element, 'speaker', 'speakerLabel', 'text', 'expression', 'pose', 'shot')
+  nonEmpty(element.text)
+  nonEmpty(element.speakerLabel)
+  if (element.expression !== undefined) nonEmpty(element.expression)
+  if (element.pose !== undefined) nonEmpty(element.pose)
+  if (element.shot !== undefined) {
+    fields(element.shot, 'focus', 'direction')
+    nonEmpty(element.shot.direction)
+    if (element.shot.focus !== undefined) resolve(lore, element.shot.focus)
+  }
+  const { speaker } = element
+  if (speaker === 'narrator') return
+  resolve(lore, speaker, character)
+  check(speaker.kind !== 'codex' || speaker.entryId !== playerId, 'Cannot speak for the player')
+  check(situation.present.some(ref => referenceKey(ref) === referenceKey(speaker)), 'Speaker is absent')
+}
+
+export const candidateFields = ['schemaVersion', 'assistantJson', 'elements', 'changes']
+
+function validateTurn(lore: Lore, situation: Situation, turn: TurnRecord, playerId: string) {
+  fields(turn, ...candidateFields, 'bookId', 'sceneId', 'draftId', 'id', 'contextId', 'parentTurnId', 'action', 'direction')
+  check(turn.schemaVersion === 1, 'Unsupported turn version')
+  validateAction(turn.action, turn.parentTurnId === null)
+  if (turn.direction !== undefined) nonEmpty(turn.direction)
+  nonEmpty(turn.assistantJson)
+  record(JSON.parse(turn.assistantJson))
+  check(Array.isArray(turn.elements) && turn.elements.length, 'Expected one or more elements')
+  check(Array.isArray(turn.changes), 'Invalid change list')
+  // An introduction can be used by a later change at the same element, then
+  // by that element's speaker. An earlier element cannot see it.
+  let next = 0
+  for (const [index, element] of turn.elements.entries()) {
+    while (next < turn.changes.length) {
+      const change = turn.changes[next]
+      fields(change, 'atElement', 'value')
+      indexWithin(change.atElement, turn.elements.length)
+      check(change.atElement >= index, 'Changes must be ordered')
+      if (change.atElement > index) break
+      situation = applyChange(lore, change.value, situation)
+      next++
+    }
+    validateElement(lore, situation, element, playerId)
+  }
+  return situation
+}
+
+function validateShots({ state, shots }: Story, byId: Map<string, TurnRecord>) {
+  check(Array.isArray(shots), 'Invalid shot list')
+  const requests = new Set<string>()
+  for (const shot of shots) {
+    sameDraft(state, shot)
+    nonEmpty(shot.requestId)
+    if (shot.assetId !== undefined) nonEmpty(shot.assetId)
+    if (shot.jobId !== undefined) nonEmpty(shot.jobId)
+    const turn = byId.get(shot.turnId)
+    check(turn, 'Unknown shot turn')
+    indexWithin(shot.elementIndex, turn.elements.length)
+    const key = JSON.stringify([shot.turnId, shot.elementIndex, shot.requestId])
+    check(!requests.has(key), 'Duplicate shot binding')
+    requests.add(key)
+  }
+}
+
+// Traverse all versions, including inactive ones, without relying on database
+// order or recursion depth. Undo local introductions when leaving a branch.
+export function validateStory(story: Story) {
+  const { state, turns, opening } = story
+  const lore = validateOpening(story)
+  check(Array.isArray(turns) && (!turns.length || state.playerLocked), 'History requires a locked player')
+  const byId = new Map<string, TurnRecord>()
+  const children = new Map<string | null, TurnRecord[]>()
+  for (const turn of turns) {
+    sameDraft(state, turn)
+    nonEmpty(turn.id)
+    check(turn.contextId === opening.id, 'Wrong turn context')
+    check(!byId.has(turn.id), 'Duplicate turn ID')
+    byId.set(turn.id, turn)
+    if (!children.has(turn.parentTurnId)) children.set(turn.parentTurnId, [])
+    children.get(turn.parentTurnId)!.push(turn)
+  }
+
+  type Visit = { turn: TurnRecord; situation: Situation } | { leave: TurnRecord }
+  const stack: Visit[] = []
+  for (const turn of children.get(null) ?? []) stack.push({ turn, situation: opening.initialSituation })
+  let visited = 0
+  while (stack.length) {
+    const visit = stack.pop()!
+    if ('leave' in visit) {
+      for (const { value } of visit.leave.changes) if (value.kind === 'introduce') lore.locals.delete(value.localId)
+      continue
+    }
+    const { turn } = visit
+    const situation = validateTurn(lore, visit.situation, turn, state.playerEntryId!)
+    visited++
+    stack.push({ leave: turn })
+    for (const child of children.get(turn.id) ?? []) stack.push({ turn: child, situation })
+  }
+  check(visited === turns.length, 'Missing parent or cyclic history')
+  validateShots(story, byId)
+
+  const { headTurnId, cursor, phase } = state
+  if (headTurnId === null) {
+    check(cursor === null && phase === 'setup', 'Invalid empty history')
+    return { path: [], children }
+  }
+  const head = byId.get(headTurnId)
+  check(head && cursor && cursor.turnId === head.id, 'Invalid head or cursor')
+  indexWithin(cursor.elementIndex, head.elements.length)
+  check(phase === 'playing' || (phase === 'finished' && cursor.elementIndex === head.elements.length - 1), 'Invalid phase')
+  const path: TurnRecord[] = []
+  for (let turn: TurnRecord | undefined = head; turn; turn = turn.parentTurnId === null ? undefined : byId.get(turn.parentTurnId)) {
+    path.push(turn)
+  }
+  return { path: path.reverse(), children }
+}

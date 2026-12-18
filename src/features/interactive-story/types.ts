@@ -1,0 +1,134 @@
+export type DraftKey = { bookId: string; sceneId: string; draftId: string }
+
+export type LoreRef =
+  | { kind: 'codex'; entryId: string }
+  | { kind: 'local'; localId: string }
+
+export type Situation = {
+  location: LoreRef | null
+  present: LoreRef[]
+  time?: string
+}
+
+export type PlayState = DraftKey & {
+  schemaVersion: 1
+  revision: number
+  playerEntryId: string | null
+  playerLocked: boolean
+  phase: 'setup' | 'playing' | 'finished'
+  contextId: string | null
+  headTurnId: string | null
+  cursor: { turnId: string; elementIndex: number } | null
+}
+
+export type ElementRecord = {
+  speaker: LoreRef | 'narrator'
+  speakerLabel: string
+  text: string
+  expression?: string
+  pose?: string
+  shot?: { focus?: LoreRef; direction: string }
+}
+
+type Introduction = {
+  kind: 'introduce'
+  localId: string
+  loreTypeId: string
+  title: string
+  description: string
+  appearance?: string
+}
+type Progression = { kind: 'progress'; target: LoreRef; change: string }
+
+export type TurnChange = Introduction | Progression | { kind: 'situation'; value: Situation }
+export type PlayerAction = { kind: 'start' | 'continue' } | { kind: 'respond'; text: string }
+
+// The adapter resolves aliases before handing over the candidate. Keep the
+// original JSON separately so future prompts can reuse it byte for byte.
+export type TurnCandidate = {
+  schemaVersion: 1
+  assistantJson: string
+  elements: ElementRecord[]
+  changes: { atElement: number; value: TurnChange }[]
+}
+
+export type TurnRecord = DraftKey & TurnCandidate & {
+  id: string
+  parentTurnId: string | null
+  contextId: string
+  action: PlayerAction
+  direction?: string
+}
+
+export type ContextFrame = DraftKey & {
+  id: string
+  throughTurnId: string | null
+  inputRevision: string
+  orderedMessages: { role: 'system' | 'user' | 'assistant'; content: string }[]
+  initialSituation: Situation
+  referenceMap: Record<string, LoreRef>
+}
+
+export type SceneResult = DraftKey & {
+  headTurnId: string
+  inputRevision: string
+  summary: string
+  closingSituation: Situation
+  progressions: { target: LoreRef; change: string; sourceTurnIds: string[] }[]
+  discoveries: { localId: string; entryId: string; sourceTurnId: string }[]
+}
+
+export type ShotBinding = DraftKey & {
+  turnId: string
+  elementIndex: number
+  requestId: string
+  jobId?: string
+  assetId?: string
+}
+
+// A snapshot of eligible entry identities and types, independent of later
+// renames, archival or removal. Live generation checks belong to the caller.
+export type StoryEntry = { entryId: string; loreTypeId: string }
+export type Story = {
+  state: PlayState
+  opening: ContextFrame
+  entries: StoryEntry[]
+  turns: TurnRecord[]
+  shots: ShotBinding[]
+}
+
+type Source = { sourceTurnId: string; atElement: number }
+export type StoryFacts = {
+  situation: Situation
+  discoveries: (Introduction & Source)[]
+  progressions: (Progression & Source)[]
+  shots: ShotBinding[]
+}
+
+export type Replay = StoryFacts & {
+  history: Pick<TurnRecord, 'id' | 'action' | 'elements'>[]
+  currentElement: ElementRecord | null
+  elementCount: number
+  canReveal: boolean
+  canRespond: boolean
+  canContinue: boolean
+  canRegenerate: boolean
+  canFinish: boolean
+}
+
+export type StoryVersion = DraftKey & {
+  expectedRevision: number
+  expectedHeadTurnId: string | null
+}
+
+export type TurnRequest = StoryVersion & {
+  mode: 'append' | 'replace'
+  playerEntryId: string
+  contextId: string
+  parentTurnId: string | null
+  action: PlayerAction
+  direction?: string
+  memory: StoryFacts & { turns: Omit<TurnRecord, 'direction'>[] }
+}
+
+export type DeletionPreview = StoryVersion & { turnId: string; count: number }
