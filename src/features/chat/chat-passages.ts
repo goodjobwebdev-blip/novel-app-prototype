@@ -1,6 +1,7 @@
 import { orderedBookOutline, sceneDisplayTitle } from '../../data/outline-order'
 import { database, type ArcEntity, type StructuralEntity } from '../../data/persistence'
 import { protectedRanges, type SourceRange } from '../editor/document-projection'
+import { isPlayableMain, projectBookScenes } from '../scene-drafts/scene-reader'
 import type { ChatToolCall, ChatToolDefinition } from './chat-api'
 
 export type PassageCitation = SourceRange & {
@@ -12,6 +13,8 @@ export type PassageCitation = SourceRange & {
   requireUniqueMatch?: boolean
 }
 
+type TranscriptExcerpt = Pick<PassageCitation, 'bookId' | 'sceneId' | 'sceneTitle' | 'quote'> & { format: 'visualNovel' }
+
 const MAX_QUERY = 256
 const MAX_QUOTE = 640
 const MAX_PAGE = 20
@@ -20,7 +23,7 @@ export const passageSearchTools: ChatToolDefinition[] = [{
   type: 'function',
   function: {
     name: 'search_passages',
-    description: 'Find exact words or phrases in this book’s scene prose, ignoring case. Results follow manuscript order with one excerpt per matching paragraph. Use before_current_scene for earlier descriptions and continuity checks. Try specific words, names, or phrase variants for broader questions. Cite evidence with a Markdown link using the exact href returned for that result, e.g. [Scene title](href). Follow next_offset for more passages.',
+    description: 'Find exact words or phrases in this book’s prose and public playable transcripts, ignoring case. Results follow manuscript order with one excerpt per matching paragraph. Use before_current_scene for earlier descriptions and continuity checks. Try specific words, names, or phrase variants for broader questions. Cite prose with a Markdown link using the exact href returned for that result, e.g. [Scene title](href). Transcript excerpts have no editor link. Cite them by scene title. Follow next_offset for more passages.',
     parameters: {
       type: 'object', required: ['query'], additionalProperties: false,
       properties: {
@@ -70,9 +73,9 @@ function excerptRange(source: string, from: number, to: number, pattern: RegExp)
   return { from: start + excerpt.length - excerpt.trimStart().length, to: start + excerpt.trimEnd().length }
 }
 
-function* matchingParagraphs(source: string, pattern: RegExp): Generator<SourceRange> {
+function* matchingParagraphs(source: string, pattern: RegExp, literal: boolean): Generator<SourceRange> {
   if (!pattern.test(source)) return
-  const blocked = protectedRanges(source)
+  const blocked = literal ? [] : protectedRanges(source)
   let firstBlock = 0
   // A soft line break belongs to the paragraph. Blank lines separate paragraphs.
   for (const paragraph of source.matchAll(/[^\r\n]+(?:(?:\r\n|\n|\r)(?![ \t]*(?:[\r\n]|$))[^\r\n]+)*/g)) {
@@ -99,19 +102,21 @@ export async function executePassageSearch(bookId: string, call: ChatToolCall, c
     const end = earlierOnly ? scenes.findIndex(scene => scene.id === currentSceneId) : scenes.length
     if (end < 0) throw new Error('An earlier-passage search requires a current scene in this book.')
     const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu')
-    const citations: PassageCitation[] = []
+    const citations: (PassageCitation | TranscriptExcerpt)[] = []
     let total = 0
-    for (let i = 0; i < end; i++) {
-      const scene = scenes[i]
+    for (const scene of await projectBookScenes(scenes.slice(0, end))) {
+      const playable = isPlayableMain(scene)
       const source = scene.content ?? ''
-      for (const range of matchingParagraphs(source, pattern)) {
+      for (const range of matchingParagraphs(source, pattern, playable)) {
         if (total >= offset && citations.length < limit) {
-          citations.push({ bookId, sceneId: scene.id, sceneTitle: sceneDisplayTitle(scene), ...range, quote: source.slice(range.from, range.to) })
+          const excerpt = { bookId, sceneId: scene.id, sceneTitle: playable ? scene.title : sceneDisplayTitle(scene), quote: source.slice(range.from, range.to) }
+          citations.push(playable ? { ...excerpt, format: 'visualNovel' } : { ...excerpt, ...range })
         }
         total++
       }
     }
-    const results = citations.map((citation, index) => ({ ...citation, href: `arc-passage:${encodeURIComponent(call.id)}:${index + 1}` }))
+    const results = citations.map((citation, index) => 'from' in citation
+      ? { ...citation, href: `arc-passage:${encodeURIComponent(call.id)}:${index + 1}` } : citation)
     const next = offset + results.length
     return { content: JSON.stringify({ ok: true, results, total, offset, next_offset: next < total ? next : null }) }
   } catch (error) {

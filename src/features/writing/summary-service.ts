@@ -1,4 +1,5 @@
 import { compareOutlineSiblings } from '../../data/outline-order.ts'
+import { playableStatus, playableSummary, projectBookScenes, sceneGap } from '../scene-drafts/scene-reader.ts'
 import { proseText, proseEntities } from '../editor/document-projection.ts'
 import {
   getEntity,
@@ -99,6 +100,18 @@ export function summaryStatesForEntities(entities: ArcEntity[]): Record<string, 
 }
 
 function sceneSource(scene: StructuralEntity, summary: SummaryEntity | undefined, state: SummaryState) {
+  const status = playableStatus(scene)
+  if (status) {
+    const content = status === 'ready' ? playableSummary(scene) : sceneGap(status)
+    return {
+      content: `## Scene: ${scene.title}\n\n${content}`,
+      diagnostic: {
+        sourceId: scene.id, title: scene.title, type: 'scene', content,
+        representation: status === 'ready' ? 'Visual Novel result' : 'Visual Novel gap',
+        reason: status === 'ready' ? 'Finished main draft' : content,
+      } satisfies DynamicContextSource,
+    }
+  }
   const usesSummary = state === 'current' && Boolean(summary?.content.trim())
   const content = usesSummary ? summary!.content.trim() : proseText(String(scene.content ?? '')).trim()
   return {
@@ -133,9 +146,10 @@ export async function buildSummarySource(sourceId: string, bookId?: string): Pro
     const owner = await getEntity<WorkspaceOwner>(bookId)
     if (!entityAvailableInBook(source, owner)) throw new Error(`The summary source is unavailable in this ${owner?.type === 'world' ? 'World' : 'book'}.`)
   }
-  const entities = proseEntities(await listEntitiesByBook(bookId ?? source.bookId))
+  const prose = proseEntities(await listEntitiesByBook(bookId ?? source.bookId))
+  const entities = source.type === 'codexEntry' ? prose : await projectBookScenes(prose)
   if (bookId !== undefined && !entities.some(entity => entity.id === source.id && isSummarySource(entity))) throw new Error('The summary source is unavailable in this book.')
-  const summaries = summariesBySource(entities)
+  const summaries = new Map(entities.filter(isSummary).map(summary => [summary.sourceEntityId, summary]))
   let content: string
   let diagnostics: DynamicContextSource[]
 
@@ -143,8 +157,12 @@ export async function buildSummarySource(sourceId: string, bookId?: string): Pro
     content = `# Codex entry: ${source.title}\n\nCategory: ${source.category}\n\n${proseText(String(source.content ?? '')).trim() || '_No content_'}`
     diagnostics = [{ sourceId: source.id, title: source.title, type: 'codexEntry', category: source.category, representation: 'Full Codex body + metadata', content, reason: 'Authoritative Codex source; Summary preference never replaces canon here' }]
   } else if (source.type === 'scene') {
-    content = `# Scene: ${source.title}\n\n${proseText(String(source.content ?? '')).trim() || '_No content_'}`
-    diagnostics = [{ sourceId: source.id, title: source.title, type: 'scene', representation: 'Full Scene body', content, reason: 'Authoritative current Scene source' }]
+    const scene = entities.find(item => item.type === 'scene' && item.id === source.id)
+    if (!scene || scene.updatedAt !== source.updatedAt) throw new Error('The scene changed. Reopen it before summarizing.')
+    const status = playableStatus(scene)
+    if (status && status !== 'ready') throw new Error(sceneGap(status))
+    content = `# Scene: ${source.title}\n\n${scene.content?.trim() || '_No content_'}`
+    diagnostics = [{ sourceId: source.id, title: source.title, type: 'scene', representation: status ? 'Visual Novel transcript' : 'Full Scene body', content, reason: 'Authoritative current Scene source' }]
   } else if (source.type === 'chapter') {
     const selected = chapterSource(source, entities, summaries)
     content = selected.content

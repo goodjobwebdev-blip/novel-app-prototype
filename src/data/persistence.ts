@@ -417,7 +417,7 @@ function uniqueIds(ids: string[]) {
   return [...new Set(ids.filter((id) => typeof id === 'string' && id.trim()))]
 }
 
-async function touchAncestors(db: any, parentId: string | undefined, now: number, invalidateSummaries = false) {
+export async function touchAncestors(db: any, parentId: string | undefined, now: number, invalidateSummaries = false) {
   let nextId = parentId
   while (nextId) {
     const parent = await db.table('entities').get(nextId) as ArcEntity | undefined
@@ -1443,7 +1443,8 @@ export async function getOrCreateSummary(source: StructuralEntity | CodexEntryEn
 
 export async function saveSummaryContent(summaryIdValue: string, content: string, sourceRevision: number, expected?: Pick<SummaryEntity, 'updatedAt' | 'content'>, approval?: { messageId: string; proposalId: string }, requestingBookId?: string): Promise<SummaryEntity> {
   const db = await database()
-  return db.transaction('rw', db.table('entities'), async () => {
+  const sources = requestingBookId === undefined ? [] : playTables(db)
+  return db.transaction('rw', db.table('entities'), ...sources, async () => {
     const current = await db.table('entities').get(summaryIdValue) as SummaryEntity | undefined
     if (!current || current.type !== 'summary') throw new Error(`Cannot save missing summary ${summaryIdValue}`)
     if (requestingBookId !== undefined) {
@@ -1823,6 +1824,14 @@ export async function deleteEntity(id: string) {
   await deleteTtsCacheOwners([id]).catch(() => undefined)
 }
 
+function assertProseTarget(entity: ArcEntity) {
+  if (entity.type !== 'scene') return
+  const format = (entity.sceneDrafts as { main?: { format?: string } } | undefined)?.main?.format
+  if (format !== undefined && format !== 'manuscript') {
+    throw Object.assign(new Error('This scene is not an editable manuscript. Open a manuscript draft to edit its text.'), { code: 'DOCUMENT_CONFLICT' })
+  }
+}
+
 export async function saveDocumentContent(entityId: string, content: string, expected?: { bookId?: string; updatedAt: number; content: string; workspaceOwnerId?: string }) {
   const db = await database()
   return db.transaction('rw', db.table('entities'), async () => {
@@ -1834,6 +1843,7 @@ export async function saveDocumentContent(entityId: string, content: string, exp
       if (!entityAvailableInOwner(current, owner)) throw Object.assign(new Error('This article is no longer available in this workspace. Recover your unsaved draft before leaving.'), { code: 'ARTICLE_ACCESS_LOST' })
     }
     if (!current) throw new Error(`Cannot save missing entity ${entityId}`)
+    assertProseTarget(current)
     if (expected && (current.bookId !== expected.bookId || current.updatedAt !== expected.updatedAt || String(current.content ?? '') !== expected.content)) throw Object.assign(new Error('This document changed after the proposal was created. Read it again and prepare a new edit.'), { code: 'DOCUMENT_CONFLICT' })
 
     const now = current.type === 'codexEntry' ? nextSummarySourceRevision(current) : Math.max(Date.now(), current.updatedAt + 1)
@@ -1871,6 +1881,7 @@ export async function createSnapshot(entityId: string, reason: SnapshotReason, c
   await db.transaction('rw', db.table('entities'), db.table('snapshots'), async () => {
     const entity = await db.table('entities').get(entityId) as ArcEntity | undefined
     if (!entity) throw new Error(`Cannot snapshot missing entity ${entityId}`)
+    assertProseTarget(entity)
     const content = contentOverride ?? String(entity.content ?? '')
     const snapshots: DocumentSnapshot[] = await db.table('snapshots').where('entityId').equals(entityId).toArray()
     snapshots.sort((a, b) => b.createdAt - a.createdAt)
@@ -1915,6 +1926,7 @@ export async function restoreSnapshot(snapshotId: string) {
       || current.updatedAt !== entity.updatedAt || current.content !== entity.content) {
       throw Object.assign(new Error('The document or snapshot changed. Review it again before restoring.'), { code: 'DOCUMENT_CONFLICT' })
     }
+    assertProseTarget(current)
     await createSnapshot(entity.id, 'manual')
     return saveDocumentContent(entity.id, source.content)
   })
@@ -1986,6 +1998,7 @@ export async function applyChatManagementChange(bookId: string, entityId: string
       return
     }
     if (operation.kind === 'beat') {
+      assertProseTarget(entity)
       if (entity.type !== 'scene' || entity.bookId !== bookId || typeof operation.text !== 'string' || !operation.text.trim() || !['create', 'edit'].includes(operation.action)) throw new Error('Provide a nonempty beat for a Scene in this Book.')
       const content = String(entity.content ?? '')
       const matches = documentBlocks(content).filter((item) => item.block.id === operation.beatId)

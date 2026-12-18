@@ -1,6 +1,7 @@
 import { authorPlanning, applyAuthorPlanOperation, authorPlanChanges, type AuthorPlanOperation, type AuthorGoal, type AuthorTask } from '../author-planning/author-planning'
 import { readAuthorPlanning } from '../author-planning/author-planning-service'
 import { sceneBeats } from '../writing/scene-beats'
+import { isPlayableMain, projectBookScenes } from '../scene-drafts/scene-reader'
 import { proseEntities } from '../editor/document-projection.ts'
 import { sceneWritingFields, sceneWritingLabels, sceneWritingValues, validateSceneWritingPatch, resolveSceneWriting } from '../writing/scene-writing'
 import type { ChatToolCall, ChatToolDefinition } from './chat-api'
@@ -75,7 +76,7 @@ export async function executeChatManagementTool(bookId: string, call: ChatToolCa
     let item: ChatEntityActionProposal
     if (name === 'read_author_plan') { const value = await readAuthorPlanning(bookId); return { content: JSON.stringify({ ok: true, bookId, ...value.planning, manuscriptWords: value.words }) } }
     if (name === 'read_book_metadata') return { content: JSON.stringify({ ok: true, bookId, metadata: metadataValues(await bookEntity(bookId)), series: (await listSeries()).map(({ id, title }) => ({ id, title })) }) }
-    if (name === 'list_entities') return { content: JSON.stringify(searchBookEntities(await listEntitiesByBook(bookId), args, true)) }
+    if (name === 'list_entities') return { content: JSON.stringify(await searchBookEntities(await listEntitiesByBook(bookId), args, true)) }
     if (name === 'propose_author_goal' || name === 'propose_author_task') {
       const book = await bookEntity(bookId), planning = authorPlanning(book), isGoal = name === 'propose_author_goal'
       const changes = args.changes
@@ -104,6 +105,7 @@ export async function executeChatManagementTool(bookId: string, call: ChatToolCa
     } else if (name === 'propose_scene_beat') {
       const entry = await getEntity(String(args.entity_id ?? ''))
       if (!entry || entry.type !== 'scene' || entry.bookId !== bookId) throw new Error('Choose a Scene in this Book.')
+      if (isPlayableMain(entry)) throw new Error('Playable scenes are read-only in Chat. Choose a manuscript scene for a beat.')
       if (typeof args.text !== 'string' || !args.text.trim()) throw new Error('Provide nonempty planning text.')
       const existing = args.beat_id ? sceneBeats(String(entry.content ?? '')).filter((item) => item.block.id === args.beat_id) : []
       if (args.beat_id && existing.length !== 1) throw new Error('The beat is unavailable. Read the Scene again.')
@@ -149,11 +151,13 @@ export async function executeChatManagementTool(bookId: string, call: ChatToolCa
       const includeWithSource = typeof args.include_with_source === 'boolean' ? args.include_with_source : before?.includeWithSource ?? true
       item = proposal(entry, 'update_dependency', { kind: 'dependency', action, targetId: target.id, relationLabel, includeWithSource, before }, args, [{ field: `${entry.title} → ${target.title}`, before: before ? `${before.relationLabel || 'Dependency'}; include: ${before.includeWithSource}` : 'No dependency', after: action === 'remove' ? 'No dependency' : `${relationLabel || 'Dependency'}; include: ${includeWithSource}` }])
     } else if (name === 'read_summary' || name === 'propose_summary_regeneration') {
-      const entity = await summarySource(bookId, args.entity_id)
-      const entities = await listEntitiesByBook(bookId)
+      const source = await summarySource(bookId, args.entity_id)
+      const entities = await projectBookScenes(proseEntities(await listEntitiesByBook(bookId)))
+      const entity = entities.find((item): item is SummarySourceEntity => item.id === source.id && item.type === source.type)
+      if (!entity) throw new Error('The summary source is unavailable in this Book.')
       const summary = entities.find((e): e is SummaryEntity => e.type === 'summary' && e.sourceEntityId === entity.id)
       const state = summaryStateForSource(entity, entities)
-      if (name === 'read_summary') return { content: JSON.stringify({ ok: true, entityId: entity.id, title: entity.title, state, summaryId: summary?.id ?? null, content: proseEntities(entities).find((item) => item.id === summary?.id)?.content ?? '', updatedAt: summary?.updatedAt ?? null }) }
+      if (name === 'read_summary') return { content: JSON.stringify({ ok: true, entityId: entity.id, title: entity.title, state, summaryId: summary?.id ?? null, content: summary?.content ?? '', updatedAt: summary?.updatedAt ?? null }) }
       if (isCodexEntryArchived(entity)) throw new Error('Restore this Codex entry before regenerating its summary.')
       item = proposal(entity, 'regenerate_summary', { kind: 'summary' }, args, [{ field: 'Summary', before: state, after: 'Regenerate from the current source using Book summary settings' }])
     } else throw new Error(`Unknown tool: ${name}`)

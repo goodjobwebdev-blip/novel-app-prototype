@@ -1,3 +1,4 @@
+import { isPlayableMain } from '../scene-drafts/scene-format'
 import { activeMemory, type ChatMemory } from './chat-memory'
 import { moveMentions, validMentions, type ChatMention } from './chat-mentions'
 import type { DiscussionPassage } from './discussion-passage'
@@ -360,7 +361,7 @@ export async function createChatWithContextSource(bookId: string, title = 'New c
         if (entry?.type !== 'codexEntry' || !entityAvailableInBook(entry, book.type === 'book' ? book : undefined) || entry.archivedAt || (entry.typeId !== 'lore-character' && entry.roleplayParticipant !== true)) throw new Error('A selected character is no longer available.')
       }
       const cutoff = chat.character.cutoff, scene = await db.table('entities').get(cutoff.sceneId)
-      if (cutoff.bookId !== bookId || scene?.type !== 'scene' || scene.bookId !== bookId || !Number.isInteger(cutoff.position) || cutoff.position! < 0 || cutoff.position! > String(scene.content ?? '').length) throw new Error('The selected character-chat position changed. Choose it again.')
+      if (cutoff.bookId !== bookId || scene?.type !== 'scene' || scene.bookId !== bookId || !Number.isInteger(cutoff.position) || cutoff.position! < 0 || cutoff.position! > (isPlayableMain(scene) ? 0 : String(scene.content ?? '').length)) throw new Error('The selected character-chat position changed. Choose it again.')
     }
     await db.table('entities').add(chat)
     return sourceTitle
