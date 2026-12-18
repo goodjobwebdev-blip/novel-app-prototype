@@ -17,12 +17,15 @@ const directory = mkdtempSync(new URL('../node_modules/.scene-draft-sheet-', imp
 after(() => rmSync(directory, { recursive: true, force: true }))
 const outfile = directory + '/ui.mjs'
 buildSync({
-  entryPoints: [new URL('../src/features/scene-drafts/DraftSheet.tsx', import.meta.url).pathname],
+  stdin: {
+    contents: "export { default } from './DraftSheet'\nexport { NewSceneButton } from './SceneFormat'",
+    resolveDir: new URL('../src/features/scene-drafts/', import.meta.url).pathname,
+  },
   jsx: 'automatic', bundle: true, packages: 'external', format: 'esm', outfile, loader: { '.css': 'empty' },
 })
 const { act, createElement } = await import('react')
 const { createRoot } = await import('react-dom/client')
-const { default: DraftSheet } = await import(pathToFileURL(outfile))
+const { default: DraftSheet, NewSceneButton } = await import(pathToFileURL(outfile))
 
 const drafts = [
   { id: 'one', name: 'Original', main: true, content: 'Rain fell. <!--private--> [[town name]]' },
@@ -134,4 +137,76 @@ test('cancellation, pending writes and promotion protect the deletion target', a
   await click('Make main Original')
   await cancel()
   assert.deepEqual(actions, [{ type: 'delete', id: 'three' }, { type: 'promote', id: 'one' }, 'close'])
+})
+
+const playable = { id: 'play', name: 'Station', format: 'visualNovel', main: false, content: '' }
+const formatOption = label => [...document.querySelectorAll('dialog [role="radio"]')].find(item => item.textContent === label)
+const chooseFormat = label => act(async () => formatOption(label).click())
+function checkDemoWarning(submit) {
+  const warning = document.getElementById(control(submit).getAttribute('aria-describedby'))
+  assert.match(warning?.textContent ?? '', /Scripted demo.*Book backup and sync are unavailable until you remove all Visual Novel drafts/)
+}
+
+test('New scene selects the main format using the keyboard and resets after cancellation', async t => {
+  const formats = []
+  const root = createRoot(document.querySelector('#root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(createElement(NewSceneButton, { onCreate: format => formats.push(format) })))
+  const open = () => act(async () => document.querySelector('#root button').click())
+  await open()
+  assert.equal(formatOption('Manuscript').getAttribute('aria-checked'), 'true')
+  await act(async () => {
+    formatOption('Manuscript').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  })
+  assert.equal(formatOption('Visual Novel').getAttribute('aria-checked'), 'true')
+  assert.ok(document.activeElement === formatOption('Visual Novel'), 'Arrow keys move focus with the selection')
+  checkDemoWarning('Create scene')
+  await cancel()
+  await open()
+  await click('Create scene')
+  await open()
+  await chooseFormat('Visual Novel')
+  await click('Create scene')
+  assert.deepEqual(formats, ['manuscript', 'visualNovel'])
+})
+
+test('Visual Novel starts fresh and opening a playable sibling never promotes it', async t => {
+  const { actions, update } = await mount(t, { drafts: [drafts[0]], activeId: 'one' })
+  await click('New draft')
+  await chooseFormat('Visual Novel')
+  assert.ok(!control('Start from'))
+  checkDemoWarning('Create draft')
+  await name(' Station ')
+  await click('Create draft')
+  await update({ drafts: [drafts[0], playable] })
+  assert.match(control('Open draft Original').textContent, /Manuscript.*2 words/)
+  assert.match(control('Open draft Station').textContent, /Visual Novel/)
+  assert.doesNotMatch(control('Open draft Station').textContent, /words/)
+  assert.ok(!control('Duplicate draft Station') && !control('Compare drafts'))
+  await click('Open draft Station')
+  assert.deepEqual(actions, [{ type: 'create', format: 'visualNovel', name: 'Station' }, 'play'])
+  await click('Delete draft Station')
+  assert.match(document.querySelector('dialog').textContent, /entire play history/)
+  await cancel()
+  await click('Make main Station')
+  assert.deepEqual(actions.slice(2), [{ type: 'promote', id: 'play' }])
+})
+
+test('the character change shortcut opens a fresh playable draft and never copies a playthrough into prose', async t => {
+  const { actions } = await mount(t, {
+    drafts: [{ ...playable, main: true }, drafts[1], drafts[2]], activeId: 'play', initialFormat: 'visualNovel',
+  })
+  assert.equal(formatOption('Visual Novel').getAttribute('aria-checked'), 'true')
+  checkDemoWarning('Create draft')
+  await name('Kate')
+  await click('Create draft')
+  await click('New draft')
+  await chooseFormat('Manuscript')
+  assert.ok(!control('Start from'))
+  await name('Prose')
+  await click('Create draft')
+  assert.deepEqual(actions, [{ type: 'create', name: 'Kate', format: 'visualNovel' }, { type: 'create', name: 'Prose' }])
+  await click('Compare drafts')
+  assert.deepEqual([...control('First draft').options].map(option => option.value), ['two', 'three'])
+  assert.deepEqual([control('First draft').value, control('Second draft').value], ['two', 'three'])
 })

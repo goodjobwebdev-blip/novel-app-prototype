@@ -1246,8 +1246,9 @@ export function createStructuralEntity(
   bookId: string,
   parentId: string,
   title = `Untitled ${type[0].toUpperCase()}${type.slice(1)}`,
+  format: 'manuscript' | 'visualNovel' = 'manuscript',
 ): Promise<StructuralEntity> {
-  return insertStructuralEntity(type, bookId, parentId, title)
+  return insertStructuralEntity(type, bookId, parentId, title, undefined, format)
 }
 
 export function createPlannedScene(bookId: string, chapterId: string, description: string, afterSceneId?: string): Promise<StructuralEntity> {
@@ -1257,7 +1258,9 @@ export function createPlannedScene(bookId: string, chapterId: string, descriptio
 async function insertStructuralEntity(
   type: StructuralEntityType, bookId: string, parentId: string, title: string,
   plan?: { description: string; afterSceneId?: string },
+  format: 'manuscript' | 'visualNovel' = 'manuscript',
 ): Promise<StructuralEntity> {
+  if (format === 'visualNovel' && type !== 'scene') throw new Error('Only a scene can have a playable draft.')
   const db = await database()
   const entities = db.table('entities')
   return db.transaction('rw', entities, async () => {
@@ -1280,6 +1283,9 @@ async function insertStructuralEntity(
     const entity: StructuralEntity = {
       id: makeId(type), type, bookId, parentId, order, title,
       ...(type === 'scene' ? { content: '' } : {}),
+      ...(format === 'visualNovel' ? {
+        sceneDrafts: { main: { id: 'original', name: 'Original', format }, alternatives: [] },
+      } : {}),
       ...(plan ? { planDescription: plan.description.trim() } : {}),
       createdAt: now, updatedAt: now,
     }
