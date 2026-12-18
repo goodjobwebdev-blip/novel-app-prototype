@@ -4,9 +4,9 @@ import type { BookEntity, CodexEntryEntity, StructuralEntity } from '../../data/
 import { advancePlay, choosePlayer, finishPlay, readPlay, removeTurns, type PlaySession } from '../../data/visual-novel'
 import Button from '../../shared/ui/Button'
 import { sceneDraftKey } from '../scene-drafts/drafts'
-import { VisualNovelPlayer } from './player'
+import { VisualNovelPlayer } from './player/index'
 import { exampleReply, playDemoTurn, readingView, readSceneSetup, type DemoAction } from './scripted-demo'
-import { resolveVisualNovelSetup, VisualNovelSetup } from './setup'
+import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import './scene.css'
 
 type Props = {

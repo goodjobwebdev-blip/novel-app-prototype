@@ -6,10 +6,10 @@ import { readTimelineWorld } from '../codex/codex-timeline-service'
 import {
   continueStory, previewDeletion, regenerate, replay, respond, start,
   type DraftKey, type PlayerAction, type Story,
-} from '../interactive-story'
+} from '../interactive-story/index'
 import { scriptedScene } from '../interactive-story/scripted'
 import { listBookCodexEntries } from '../worlds/world-service'
-import { resolveVisualNovelSetup } from './setup'
+import { resolveVisualNovelSetup } from './setup/index'
 
 export const exampleReply = 'I work as a detective.'
 export type DemoAction = PlayerAction | { kind: 'regenerate'; direction?: string }
