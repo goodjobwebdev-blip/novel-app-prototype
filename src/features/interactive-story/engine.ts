@@ -1,0 +1,209 @@
+import type {
+  ContextFrame, DeletionPreview, DraftKey, PlayerAction, Replay, Story, StoryEntry,
+  StoryFacts, StoryVersion, TurnCandidate, TurnRecord, TurnRequest,
+} from './types.ts'
+import { candidateFields, check, fields, nonEmpty, sameDraft, validateAction, validateStory } from './validation.ts'
+
+function key({ bookId, sceneId, draftId }: DraftKey): DraftKey {
+  return { bookId, sceneId, draftId }
+}
+
+function version({ state }: Story): StoryVersion {
+  return { ...key(state), expectedRevision: state.revision, expectedHeadTurnId: state.headTurnId }
+}
+
+function checkVersion({ state }: Story, expected: StoryVersion) {
+  sameDraft(state, expected)
+  check(state.revision === expected.expectedRevision && state.headTurnId === expected.expectedHeadTurnId, 'Stale story version')
+}
+
+// Only freeze private copies, never the caller's candidate or setup objects.
+function freezeRecord(value: object) {
+  Object.freeze(value)
+  for (const child of Object.values(value)) {
+    if (child && typeof child === 'object' && !Object.isFrozen(child)) freezeRecord(child)
+  }
+}
+
+export function createStory(opening: ContextFrame, entries: StoryEntry[], playerEntryId: string | null = null): Story {
+  const story: Story = {
+    opening: structuredClone(opening),
+    entries: structuredClone(entries),
+    state: {
+      ...key(opening), schemaVersion: 1, revision: 0, playerEntryId, playerLocked: false,
+      phase: 'setup', contextId: opening.id, headTurnId: null, cursor: null,
+    },
+    turns: [],
+    shots: [],
+  }
+  validateStory(story)
+  freezeRecord(story.opening)
+  freezeRecord(story.entries)
+  return story
+}
+
+export function selectPlayer(story: Story, playerEntryId: string | null): Story {
+  check(!story.state.playerLocked, 'Player is locked')
+  const next = { ...story, state: { ...story.state, playerEntryId, revision: story.state.revision + 1 } }
+  validateStory(next)
+  return next
+}
+
+function facts(story: Story, path: TurnRecord[], lastIndex?: number): StoryFacts {
+  const result: StoryFacts = { situation: story.opening.initialSituation, discoveries: [], progressions: [], shots: [] }
+  const limits = new Map<string, number>()
+  for (const turn of path) {
+    const limit = turn === path.at(-1) && lastIndex !== undefined ? lastIndex : turn.elements.length - 1
+    limits.set(turn.id, limit)
+    for (const { atElement, value } of turn.changes) {
+      if (atElement > limit) break
+      const source = { sourceTurnId: turn.id, atElement }
+      if (value.kind === 'situation') result.situation = value.value
+      else if (value.kind === 'introduce') result.discoveries.push({ ...value, ...source })
+      else result.progressions.push({ ...value, ...source })
+    }
+  }
+  result.shots = story.shots.filter(shot => shot.elementIndex <= (limits.get(shot.turnId) ?? -1))
+  return result
+}
+
+// No raw assistant JSON or directions in the reading view. The full size of
+// the current turn is separate from the visible prefix in history.
+export function replay(story: Story): Replay {
+  const { path } = validateStory(story)
+  const { phase, cursor } = story.state
+  const head = path.at(-1)
+  const elementCount = head?.elements.length ?? 0
+  const canReveal = phase === 'playing' && cursor !== null && cursor.elementIndex + 1 < elementCount
+  const ready = phase === 'playing' && !canReveal
+  return structuredClone({
+    ...facts(story, path, cursor?.elementIndex),
+    history: path.map(({ id, action, elements }) => ({
+      id, action, elements: id === cursor?.turnId ? elements.slice(0, cursor.elementIndex + 1) : elements,
+    })),
+    currentElement: head && cursor ? head.elements[cursor.elementIndex] : null,
+    elementCount, canReveal, canRespond: ready, canContinue: ready, canRegenerate: ready, canFinish: ready,
+  })
+}
+
+export function revealNext(story: Story): Story {
+  const { path } = validateStory(story)
+  const { cursor, phase } = story.state
+  check(cursor && phase === 'playing' && cursor.elementIndex + 1 < path.at(-1)!.elements.length, 'Nothing left to reveal')
+  const nextCursor = { ...cursor, elementIndex: cursor.elementIndex + 1 }
+  return { ...story, state: { ...story.state, cursor: nextCursor } }
+}
+
+type Intent = { mode: 'append'; action: PlayerAction } | { mode: 'replace'; direction?: string }
+
+function prepare(story: Story, intent: Intent): TurnRequest {
+  const { path } = validateStory(story)
+  const { playerEntryId, phase, cursor } = story.state
+  check(playerEntryId && phase !== 'finished', 'Select a player in an unfinished story')
+  const head = path.at(-1)
+  if (head) check(cursor?.elementIndex === head.elements.length - 1, 'Read the whole turn first')
+
+  let action: PlayerAction
+  let direction: string | undefined
+  if (intent.mode === 'replace') {
+    check(head, 'No turn to regenerate')
+    path.pop()
+    action = head.action
+    direction = intent.direction
+    if (direction !== undefined) nonEmpty(direction)
+  } else {
+    check(intent.mode === 'append', 'Unknown request mode')
+    action = intent.action
+  }
+  validateAction(action, !path.length)
+  // Directions guide a single generation. Keep them on the immutable record
+  // for provenance, but out of later requests.
+  const turns = path.map(({ direction: _direction, ...turn }) => turn)
+  return structuredClone({
+    ...version(story), mode: intent.mode, contextId: story.opening.id, playerEntryId,
+    parentTurnId: path.at(-1)?.id ?? null, action,
+    ...(direction === undefined ? {} : { direction }),
+    memory: { turns, ...facts(story, path) },
+  })
+}
+
+export function start(story: Story) {
+  return prepare(story, { mode: 'append', action: { kind: 'start' } })
+}
+
+export function respond(story: Story, text: string) {
+  return prepare(story, { mode: 'append', action: { kind: 'respond', text } })
+}
+
+export function continueStory(story: Story) {
+  return prepare(story, { mode: 'append', action: { kind: 'continue' } })
+}
+
+export function regenerate(story: Story, direction?: string) {
+  return prepare(story, { mode: 'replace', direction })
+}
+
+export function acceptTurn(story: Story, request: TurnRequest, turnId: string, candidate: unknown): Story {
+  checkVersion(story, request)
+  // Re-derive the parent and action from the saved story. In particular,
+  // never use the request's memory or a replacement's supplied reply as state.
+  const source = prepare(story, request)
+  check(request.contextId === source.contextId && request.parentTurnId === source.parentTurnId
+    && request.playerEntryId === source.playerEntryId && request.direction === source.direction, 'Wrong turn source')
+  validateAction(request.action, source.parentTurnId === null)
+  check(request.action.kind === source.action.kind && (source.action.kind !== 'respond'
+    || (request.action.kind === 'respond' && request.action.text === source.action.text)), 'Changed player action')
+
+  fields(candidate, ...candidateFields)
+  const turn: TurnRecord = structuredClone({
+    ...candidate as TurnCandidate, ...key(story.state), id: turnId,
+    parentTurnId: source.parentTurnId, contextId: source.contextId, action: source.action,
+    ...(source.direction === undefined ? {} : { direction: source.direction }),
+  })
+  const next: Story = {
+    ...story,
+    turns: [...story.turns, turn],
+    state: {
+      ...story.state, revision: story.state.revision + 1, playerLocked: true, phase: 'playing',
+      headTurnId: turn.id, cursor: { turnId: turn.id, elementIndex: 0 },
+    },
+  }
+  validateStory(next)
+  freezeRecord(turn)
+  return next
+}
+
+function deletionPlan(story: Story, turnId: string) {
+  const { path, children } = validateStory(story)
+  const index = path.findIndex(turn => turn.id === turnId)
+  check(index !== -1, 'Turn is outside the selected history')
+  // Include inactive descendants whose parent would otherwise dangle.
+  // Sibling replacements are independent.
+  const removed = new Set([turnId])
+  for (const id of removed) {
+    for (const child of children.get(id) ?? []) removed.add(child.id)
+  }
+  return { removed, parent: path[index - 1] }
+}
+
+export function previewDeletion(story: Story, turnId: string): DeletionPreview {
+  const { removed } = deletionPlan(story, turnId)
+  return { ...version(story), turnId, count: removed.size }
+}
+
+export function deleteFrom(story: Story, preview: DeletionPreview & { confirmed: true }): Story {
+  check(preview.confirmed === true, 'Deletion needs confirmation')
+  checkVersion(story, preview)
+  const { removed, parent } = deletionPlan(story, preview.turnId)
+  check(preview.count === removed.size, 'Wrong deletion count')
+  return {
+    ...story,
+    turns: story.turns.filter(turn => !removed.has(turn.id)),
+    shots: story.shots.filter(shot => !removed.has(shot.turnId)),
+    state: {
+      ...story.state, revision: story.state.revision + 1, phase: parent ? 'playing' : 'setup',
+      headTurnId: parent?.id ?? null,
+      cursor: parent ? { turnId: parent.id, elementIndex: parent.elements.length - 1 } : null,
+    },
+  }
+}
