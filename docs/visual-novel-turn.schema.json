@@ -1,0 +1,191 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Visual Novel model response v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "elements"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "elements": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/element"
+      },
+      "minItems": 1
+    }
+  },
+  "definitions": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "alias": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "not": {
+        "const": "narrator"
+      }
+    },
+    "shot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "direction"
+      ],
+      "properties": {
+        "focus": {
+          "$ref": "#/definitions/alias"
+        },
+        "direction": {
+          "$ref": "#/definitions/text"
+        }
+      }
+    },
+    "introduce": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "alias",
+        "loreType",
+        "title",
+        "description"
+      ],
+      "properties": {
+        "kind": {
+          "const": "introduce"
+        },
+        "alias": {
+          "$ref": "#/definitions/alias"
+        },
+        "loreType": {
+          "enum": [
+            "character",
+            "place",
+            "object",
+            "event",
+            "group",
+            "other"
+          ]
+        },
+        "title": {
+          "$ref": "#/definitions/text"
+        },
+        "description": {
+          "$ref": "#/definitions/text"
+        },
+        "appearance": {
+          "$ref": "#/definitions/text"
+        }
+      }
+    },
+    "progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target",
+        "change"
+      ],
+      "properties": {
+        "kind": {
+          "const": "progress"
+        },
+        "target": {
+          "$ref": "#/definitions/alias"
+        },
+        "change": {
+          "$ref": "#/definitions/text"
+        }
+      }
+    },
+    "situation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "location",
+        "present"
+      ],
+      "properties": {
+        "kind": {
+          "const": "situation"
+        },
+        "location": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/alias"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "present": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/alias"
+          },
+          "uniqueItems": true
+        },
+        "time": {
+          "$ref": "#/definitions/text"
+        }
+      }
+    },
+    "element": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "speaker",
+        "text"
+      ],
+      "properties": {
+        "speaker": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/alias"
+            },
+            {
+              "const": "narrator"
+            }
+          ]
+        },
+        "text": {
+          "$ref": "#/definitions/text"
+        },
+        "expression": {
+          "$ref": "#/definitions/text"
+        },
+        "pose": {
+          "$ref": "#/definitions/text"
+        },
+        "shot": {
+          "$ref": "#/definitions/shot"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/introduce"
+              },
+              {
+                "$ref": "#/definitions/progress"
+              },
+              {
+                "$ref": "#/definitions/situation"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

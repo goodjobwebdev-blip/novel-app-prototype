@@ -1,0 +1,111 @@
+# Visual Novel MVP
+
+Implementation checklist · [Architecture and data model](VISUAL_NOVEL_ARCHITECTURE.md)
+
+This document describes planned work. The checklist groups product outcomes. Implementation issues may split one outcome across several pull requests.
+
+**The release test is one Book with three scenes.** Write a prose introduction, play a meeting with Kate, then write the next prose scene. The AI should remember exactly what happened in the chosen version of the meeting. Switching versions should change what the AI knows.
+
+## What we can build on
+
+The app already supports [alternate scene drafts](../src/features/scene-drafts/drafts.ts), [scene summaries](../src/features/writing/summary-service.ts), [Story Checkpoints](../src/features/codex/codex-timeline.ts) and an [image queue](../src/features/images/image-queue.ts). Today drafts contain text, and checkpoints refer to scenes. The work below adds playable drafts and makes their consequences depend on which draft is main.
+
+Keep the existing Book and optional World as the only Codex owners. Keep existing Book metadata, including Overview and point of view. Each playable draft owns its player selection, turns, position, media references and changes. Book Chat helps the author prepare. A separate engine runs the game.
+
+## Milestone 1 · Play one scene without a provider
+
+### 01 · Add a format to each draft
+
+- [ ] Offer **Manuscript** and **Visual Novel** under both **New scene** and **New draft**. Show the main draft’s format in Outline.
+- [ ] Treat existing drafts as Manuscript. Keep the existing scene ID and one outline row. Store gameplay separately from manuscript text, keyed by Book, scene and draft.
+- [ ] Open the appropriate editor or player. Make **Open** and **Make main** separate actions.
+
+**Pass when** opening a playable alternate and returning to prose leaves the text, cursor, outline and main selection intact.
+
+### 02 · Build the turn engine with scripted responses
+
+- [ ] Define a versioned turn format with ordered elements, stable speaker IDs, narration, text, optional expression, pose and visual direction. Allow location and cast changes, new lore and progressions.
+- [ ] Give each turn version a permanent ID. Validate the entire response before applying changes. Keep the accepted JSON and the player action that produced it.
+- [ ] Supply two scripted turns, a replacement turn and a malformed response. Drive the same engine that live models will use.
+
+**Pass when** replaying accepted turns restores the same location, cast and knowledge. Invalid output leaves the last good state untouched.
+
+### 03 · Make the player usable on phone and desktop
+
+- [ ] Show the illustration, speaker, one element and **Next**. Tapping the scene also advances one element. History shows only revealed text.
+- [ ] At the final element offer **Respond**, **Continue** and **Regenerate** with optional one-time direction. Keep the player’s words separate from instructions to the model.
+- [ ] Save the reading position, including the element within a turn. Resume without another generation request.
+
+**Pass when** four elements take one turn. The player cannot skip unread elements to submit an action. Reopening on the third element restores that element.
+
+## Milestone 2 · Play a live illustrated scene
+
+### 04 · Choose who to play
+
+- [ ] Allow immediate draft creation. Link to existing Book settings, Book Chat and Codex for setup, with a way back to the draft.
+- [ ] Check the existing Book Overview and a searchable **Play as** character selection before generating. Save a visible Codex entry ID per draft. Keep narrative POV independent. Lock the character on the first successful turn save. Changing character requires a fresh draft.
+- [ ] Reuse profile settings for user-selected text and image models. Let the author opt into automatic image requests. Support text-only play.
+
+**Pass when** the author can start with one character and an Overview. Failed generation leaves the player editable. Regeneration, deletion of all turns and resume preserve the locked identity.
+
+### 05 · Generate live turns and preserve request order
+
+- [ ] Freeze the starting instructions, schema, Book context, relevant lore and previous summaries. Append accepted JSON, new context and player actions in order. Never insert new discoveries into earlier messages.
+- [ ] Handle cancellation, invalid JSON and provider failures with a visible retry. Keep the previous version until a valid replacement is selected.
+- [ ] Check that successive ordinary requests keep the previous messages unchanged. Measure cached tokens when the provider reports them.
+
+**Pass when** reading uses no additional text requests, and a new NPC can appear without changing the existing prompt prefix.
+
+### 06 · Generate full-scene artwork in parallel
+
+- [ ] Default to speaker focus. Let narration retain the current shot. Resolve available character references, the previous image and location reference within the model’s input limits.
+- [ ] Keep the existing image visible while reading. Replace it only if the result still belongs to the active draft, turn version and shot.
+- [ ] Provide a fallback for the first image, slow requests and failures. Reopening a scene must never resubmit a paid job automatically.
+
+**Pass when** a late illustration from a discarded turn cannot replace the current one. Reading continues if an image fails.
+
+### 07 · Track changes and support revision
+
+- [ ] Track location, present characters and visual focus separately from lasting changes to Codex entries. Give dynamic NPCs and locations stable local IDs. Keep their first suitable reference images.
+- [ ] Attach discoveries and progressions to the originating turn. Keep them available immediately within the draft. Preserve the authored baseline.
+- [ ] Regenerate the whole current turn from its parent state with optional one-time direction. For the MVP, offer **Delete from here** with confirmation showing how many turns will be removed. Exclude discarded events, images and instructions from future requests.
+
+**Pass when** regenerating the turn where John reveals his occupation lets Kate remain unaware. Deleting the waitress’s introduction also removes her from active memory.
+
+## Milestone 3 · Carry consequences into the Book
+
+### 08 · Finish scenes and manage long sessions
+
+- [ ] Provide **Finish scene**. Create a summary, consolidate progressions and prepare draft Codex entries for discovered lore. Save the result together, with source turn IDs. Keep the original turns available.
+- [ ] When an active scene approaches the selected model’s budget, compress older complete exchanges and retain recent turns, current state and unresolved facts. Reserve space for the next response. A long conversation can stay in the same scene.
+- [ ] Invalidate any summary that covers replaced or deleted turns. A failed consolidation must be retryable without duplicate changes.
+
+**Pass when** a deliberately small context budget triggers compression without losing the player’s location, the cast or a promise made earlier.
+
+### 09 · Make only the main draft count
+
+- [ ] Apply a completed main draft’s changes **after** its scene. Keep generated changes linked to their source draft, including changes concerning World characters. Leave shared World entries untouched.
+- [ ] On promotion, change which consequences are visible and invalidate affected summaries. Flag later playable scenes that relied on the previous outcome. Preserve their original play history for review.
+- [ ] Give later prose and playable scenes a consistent text representation. Use summaries for continuity and a readable transcript when full scene text is requested. Exclude raw JSON, internal instructions and image prompts.
+
+**Pass when** Kate knows John’s secret in one draft and does not in another. Making either draft main changes the next scene’s AI context correctly, including when a prose draft becomes main.
+
+### 10 · Protect existing Books and saved work
+
+- [ ] Verify old Books, prose editing, search, word counts and manuscript export. Proposed export default for a playable main draft is a clearly identified dialogue and narration transcript.
+- [ ] Round-trip drafts, turns, selected versions, checkpoints and retained art through Book backup and restore. Verify ID remapping, deletion and existing sync behavior. Block unsupported transfers with an explanation if fidelity cannot be guaranteed.
+- [ ] Run focused regression checks, then the full guarded test suite and build. Exercise the three-scene release test on both phone and desktop.
+
+**Pass when** reopening a restored mixed Book preserves its active story without missing art, duplicate NPCs or repeated paid requests.
+
+## Scope decisions to revisit after the first playtest
+
+Start with free-text replies and Continue, speaker-focused artwork, complete JSON validation, manual scene completion and deletion from a chosen turn onward. Test the reading rhythm and frequency of image changes before adding camera settings or streamed partial responses.
+
+**First follow-up**
+
+Give Book Chat an action to adapt a completed playthrough into an editable manuscript alternative. Preserve the original and let the author review which story consequences carry over.
+
+**Later work**
+
+Defer Text Adventures, branching timelines across multiple scenes, autonomous simulation, voice, music, animation and a standalone scenario editor.
