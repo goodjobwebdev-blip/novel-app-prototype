@@ -31,7 +31,7 @@ async function loadExporter() {
 const { exportManuscript } = await loadExporter()
 
 const privateFields = /Private direction|assistantJson|Nina|A wry smile|rain-streaked|striped apron|LEAK/
-const response = '<img src=x onerror=alert(1)> [open](https://bad.example)\n~~~\n<!--arc:block {"id":"x","type":"beat","text":"literal"}-->'
+const response = '<img src=x onerror=alert(1)> [open](https://bad.example) www.bad.example name@bad.example\n~~~\n<!--arc:block {"id":"x","type":"beat","text":"literal"}-->'
 const promote = (scene, id) => changeSceneDrafts(scene, { type: 'promote', id })
 async function playable(scene) {
   const created = await changeSceneDrafts(scene, { type: 'create', format: 'visualNovel', name: 'Play' })
@@ -137,6 +137,7 @@ test('mixed exports mark gaps and escape player markup, unfinished scenes never 
     const text = await exported.file.text()
     const html = format === 'md' ? renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkGfm] }, text)) : text
     assert.match(html, /Prose <strong>first<\/strong>[\s\S]+Visual Novel transcript — Arrival[\s\S]+Kate: Ten years[\s\S]+Player: &lt;img[\s\S]+Visual Novel gap — Departure/)
+    assert.ok(html.includes('[open](https://bad.example) www.bad.example name@bad.example'))
     assert.doesNotMatch(html, /<img\b|<a\b|<script\b|<pre\b/)
     assert.doesNotMatch(html, privateFields)
   }

@@ -10,8 +10,11 @@ import 'fake-indexeddb/auto'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://arc.test/', pretendToBeVisual: true })
 after(() => dom.window.close())
-for (const name of ['window', 'document', 'HTMLElement', 'Event', 'CustomEvent']) globalThis[name] = dom.window[name]
+for (const name of ['window', 'document', 'localStorage', 'sessionStorage', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'Element', 'Node', 'Event', 'CustomEvent']) globalThis[name] = dom.window[name]
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window)
+globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window)
+window.HTMLElement.prototype.scrollIntoView = () => {}
 window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
 window.HTMLDialogElement.prototype.close = function () { this.open = false }
 

@@ -42,8 +42,11 @@ export function playDemoTurn(session: PlaySession, input: Awaited<ReturnType<typ
 
   const rewrite = action.kind === 'regenerate'
   const detective = action.kind === 'respond' && action.text === exampleReply
+  const answered = rewrite
+    ? story?.turns.find(turn => turn.id === state.headTurnId)?.action.kind === 'respond'
+    : action.kind === 'respond'
   const demo = scriptedScene(draft, selected.value,
-    friend ? { name: friend.title, entryId: friend.value } : { name: 'An old friend' }, { detective, rewrite })
+    friend ? { name: friend.title, entryId: friend.value } : { name: 'An old friend' }, { detective, rewrite, answered })
   demo.story.state.revision = state.revision
   const opening = story ?? demo.story
   const request = action.kind === 'regenerate' ? regenerate(opening, action.direction)

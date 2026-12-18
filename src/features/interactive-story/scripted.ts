@@ -9,7 +9,7 @@ export function scriptedScene(
   draft = defaultKey,
   playerId = 'entry-john',
   friend: { name: string; entryId?: string } = { entryId: 'entry-kate', name: 'Kate' },
-  { detective = true, rewrite = false } = {},
+  { detective = true, rewrite = false, answered = true } = {},
 ) {
   const player: LoreRef = { kind: 'codex', entryId: playerId }
   const guest: LoreRef = friend.entryId ? { kind: 'codex', entryId: friend.entryId } : { kind: 'local', localId: 'local-friend' }
@@ -85,8 +85,8 @@ export function scriptedScene(
   ])
 
   const alternate = candidate([
-    { speaker: 'narrator', speakerLabel: 'Narrator', text: 'A whistle echoes through the café.' },
-    { speaker: guest, speakerLabel: friend.name, text: 'Remember the summer we missed the last train?' },
+    { speaker: 'narrator', speakerLabel: 'Narrator', text: answered ? 'A whistle drowns out the answer.' : 'A whistle echoes through the café.' },
+    { speaker: guest, speakerLabel: friend.name, text: answered ? 'Sorry, I missed that. What did you say?' : 'Remember the summer we missed the last train?' },
   ], [])
   const malformed = candidate([
     { speaker: 'narrator', speakerLabel: 'Narrator', text: 'A teaspoon rattles.' },

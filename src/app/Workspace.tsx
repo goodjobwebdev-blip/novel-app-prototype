@@ -1826,11 +1826,11 @@ export default function Workspace() {
   }
 
   async function saveBookMetadata(metadata: BookMetadata, seriesLorePolicy: 'keep' | 'remove' = 'keep') {
-    const sourceBookId = currentBook?.id
-    if (!sourceBookId || currentBookIdRef.current !== sourceBookId) throw new Error('The active Book changed.')
+    const sourceBookId = currentBookIdRef.current
+    if (!sourceBookId || currentBook?.id !== sourceBookId) throw new Error('The active Book changed.')
     const updated = await bookMetadataSaveQueueRef.current.run(sourceBookId, () => updateBookMetadata(sourceBookId, metadata, seriesLorePolicy))
     setBookList((books) => books.map((book) => book.id === updated.id ? updated : book))
-    if (bookScopeMatches(sourceBookId, currentBookIdRef.current)) { currentBookRef.current = updated; setCurrentBook(updated); await reloadBookContent(sourceBookId) }
+    if (bookScopeMatches(sourceBookId, currentBookIdRef.current)) { setCurrentBook(updated); currentBookRef.current = updated; await reloadBookContent(sourceBookId) }
   }
 
   async function addSeries(title: string) {

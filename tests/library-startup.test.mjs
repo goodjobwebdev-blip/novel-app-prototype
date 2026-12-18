@@ -72,7 +72,7 @@ test('first startup retries a failed database open, intentionally resets old boo
   assert.deepEqual(library.books.map(book => book.id), [p.PROTOTYPE_BOOK_ID])
   for (const entity of existing) assert.equal(await p.getEntity(entity.id), undefined, 'First startup intentionally deletes old entities')
   const db = await p.database()
-  assert.equal(db.verno, 8)
+  assert.equal(db.verno, 9)
   assert.equal(await db.table('snapshots').get('old-snapshot'), undefined)
   assert.equal(await db.table('meta').get('old-book-metadata'), undefined)
   for (const key of ['world-model-reset-v1', 'prototype-seeded-v1', 'prototype-content-seeded-v1']) {

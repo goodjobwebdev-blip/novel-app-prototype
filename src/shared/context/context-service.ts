@@ -171,8 +171,7 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
   const timeline = temporal ? await readTimelineWorld(options.bookId) : undefined
   const resolved = timeline && anchorSceneId ? resolveTimelineEntities(rawEntities, { bookId: options.bookId, sceneId: anchorSceneId }, timeline) : rawEntities
   // Project editor markup before adding literal dialogue and player responses.
-  const prose = proseEntities(resolved)
-  const entities = await projectBookScenes(prose)
+  const entities = await projectBookScenes(proseEntities(resolved))
   const outline = orderedBookOutline(options.bookId, entities)
   const scenes = outline.filter((item) => item.type === 'scene')
   const outlineIndex = new Map(outline.map((item, index) => [item.id, index]))
@@ -246,7 +245,7 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
     ...cascadedDependencies.map((item) => ({ entry: item.entry, source: 'dependency' as const, matches: [] as CodexTriggerSceneMatch[], pathIds: item.pathIds })),
   ]
   const automaticIds = new Set(automaticEntries.map((item) => item.entry.id))
-  const automaticRepresentations = automaticEntries.map((item) => codexContextRepresentation(item.entry, prose))
+  const automaticRepresentations = automaticEntries.map((item) => codexContextRepresentation(item.entry, entities))
   const codexById = new Map(allCodexEntries.map((entry) => [entry.id, entry]))
   const automaticCodex: PreparedAutomaticCodex[] = automaticEntries.map((item) => {
     const representation = automaticRepresentations.find((candidate) => candidate.entryId === item.entry.id)!
@@ -262,7 +261,7 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
   const automaticSection = automaticText ? section('Automatic Codex', automaticText) : ''
 
   const selectedCodex = entities.filter((item): item is CodexEntryEntity => item.type === 'codexEntry' && !item.hiddenInBook && !isCodexEntryArchived(item) && item.id !== options.currentDocumentId && !automaticIds.has(item.id) && options.profile.codexEntryIds.includes(item.id))
-  const manualRepresentations = selectedCodex.map((item) => codexContextRepresentation(item, prose))
+  const manualRepresentations = selectedCodex.map((item) => codexContextRepresentation(item, entities))
   const codexRepresentations = [...automaticRepresentations, ...manualRepresentations]
   const codex: AdditionalContextSection[] = selectedCodex.map((item) => {
     const representation = manualRepresentations.find((candidate) => candidate.entryId === item.id)!
