@@ -1,6 +1,6 @@
 
 import { proseText } from '../editor/document-projection.ts'
-import { isPlayableMain, playableStatus, projectBookScenes } from '../scene-drafts/scene-reader.ts'
+import { isPlayableMain, playableStatus } from '../scene-drafts/scene-reader.ts'
 import type { ArcEntity } from '../../data/persistence'
 
 export const searchableTypes = ['scene', 'note', 'codexEntry', 'chapter', 'act'] as const
@@ -17,7 +17,7 @@ export function playableDetails(entity: ArcEntity) {
     : {}
 }
 
-export async function searchBookEntities(entities: ArcEntity[], args: Record<string, unknown>, listing = false) {
+export function searchBookEntities(entities: ArcEntity[], args: Record<string, unknown>, listing = false) {
   const query = typeof args.query === 'string' ? args.query.trim().toLocaleLowerCase() : ''
   if (!listing && !query) throw new Error('Search query is empty. Use list_entities to browse without a query.')
   const types = args.types === undefined ? null : args.types
@@ -32,7 +32,7 @@ export async function searchBookEntities(entities: ArcEntity[], args: Record<str
     && (!Array.isArray(types) || !types.length || types.includes(entity.type))
     && (args.parent_id === undefined || entity.parentId === args.parent_id),
   )
-  const matches = (await projectBookScenes(candidates)).filter((entity) =>
+  const matches = candidates.filter((entity) =>
     !query || `${entity.title ?? ''} ${entity.category ?? ''} ${chatEntityText(entity)}`.toLocaleLowerCase().includes(query),
   ).sort((a, b) => String(a.title ?? '').localeCompare(String(b.title ?? '')) || a.id.localeCompare(b.id))
   const results = matches.slice(Number(offset), Number(offset) + Number(limit)).map((entity) => {

@@ -213,7 +213,7 @@ export async function executeChatWorkspaceTool(bookId: string, call: ChatToolCal
   try {
     const args = parseArguments(call)
     if (call.function.name === 'search_entities') {
-      return { content: toolResult(await searchBookEntities(await listEntitiesByBook(bookId), args)) }
+      return { content: toolResult(searchBookEntities(await projectBookScenes(await listEntitiesByBook(bookId)), args)) }
     }
 
     if (call.function.name === 'read_entity') {

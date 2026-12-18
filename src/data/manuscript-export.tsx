@@ -21,7 +21,8 @@ function markdownScene({ label, text }: ManuscriptScene) {
   // Player responses can contain editor comments, raw HTML, links and even
   // closing fences. Escape every line, including indentation and hard breaks.
   const literal = text.replace(/\r\n?/g, '\n')
-    .replace(/[!-/;-@\[-`{-~]/g, c => c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '&' ? '&amp;' : '\\' + c)
+    // Escape URL punctuation too, so GFM cannot turn the literal into a link.
+    .replace(/[!-/:-@\[-`{-~]/g, c => `&#${c.charCodeAt(0)};`)
     .replace(/^[ \t]+/gm, spaces => spaces.replace(/ /g, '&#32;').replace(/\t/g, '&#9;'))
     .replace(/([^\n])\n(?=[^\n])/g, '$1  \n')
   return `### ${markdownHeading(label)}\n\n${literal}`

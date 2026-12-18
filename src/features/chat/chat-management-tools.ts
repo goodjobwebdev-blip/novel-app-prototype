@@ -76,7 +76,7 @@ export async function executeChatManagementTool(bookId: string, call: ChatToolCa
     let item: ChatEntityActionProposal
     if (name === 'read_author_plan') { const value = await readAuthorPlanning(bookId); return { content: JSON.stringify({ ok: true, bookId, ...value.planning, manuscriptWords: value.words }) } }
     if (name === 'read_book_metadata') return { content: JSON.stringify({ ok: true, bookId, metadata: metadataValues(await bookEntity(bookId)), series: (await listSeries()).map(({ id, title }) => ({ id, title })) }) }
-    if (name === 'list_entities') return { content: JSON.stringify(await searchBookEntities(await listEntitiesByBook(bookId), args, true)) }
+    if (name === 'list_entities') return { content: JSON.stringify(searchBookEntities(await projectBookScenes(await listEntitiesByBook(bookId)), args, true)) }
     if (name === 'propose_author_goal' || name === 'propose_author_task') {
       const book = await bookEntity(bookId), planning = authorPlanning(book), isGoal = name === 'propose_author_goal'
       const changes = args.changes
