@@ -163,7 +163,7 @@ export async function executeChatManagementTool(bookId: string, call: ChatToolCa
           state: status === 'ready' ? 'current' : 'missing', content: playableSummary(entity), summaryId: null, updatedAt: null,
         }) }
       }
-      const summary = proseEntities(entities).find((e): e is SummaryEntity => e.type === 'summary' && e.sourceEntityId === entity.id)
+      const summary = proseEntities(entities.filter(row => !playableStatus(row))).find((e): e is SummaryEntity => e.type === 'summary' && e.sourceEntityId === entity.id)
       const state = summaryStateForSource(entity, entities)
       if (name === 'read_summary') return { content: JSON.stringify({ ok: true, entityId: entity.id, title: entity.title, state, summaryId: summary?.id ?? null, content: summary?.content ?? '', updatedAt: summary?.updatedAt ?? null }) }
       if (isCodexEntryArchived(entity)) throw new Error('Restore this Codex entry before regenerating its summary.')

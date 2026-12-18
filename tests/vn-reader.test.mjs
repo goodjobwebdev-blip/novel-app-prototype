@@ -9,6 +9,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { JSDOM } from 'jsdom'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 import { publishFixture } from './vn-public-fixture.mjs'
 
@@ -116,6 +117,20 @@ test('explicit selection, previous-scene fallback and aggregate summaries share 
   const aggregate = await buildSummarySource(act.id, id)
   assert.match(aggregate.content, /unavailable/)
   assert.doesNotMatch(aggregate.content, /LEAK|two sugars|Kate misses/)
+
+  // The former parents no longer have a playable descendant to identify the stale branch.
+  await p.placeStructuralEntity(main.id, anchor.parentId)
+  for (const row of [chapter, act]) {
+    assert.equal((await buildSummarySource(row.id, id)).previousSummary, '')
+  }
+  const target = await p.getEntity(anchor.parentId)
+  const outdated = await p.getOrCreateSummary(target)
+  await p.saveSummaryContent(outdated.id, 'LEAK deleted branch', Date.now() + 60_000)
+  await p.deleteEntityTree(main.id)
+  const fresh = await buildSummarySource(target.id, id)
+  assert.equal(fresh.previousSummary, '')
+  await p.saveSummaryContent(outdated.id, 'Rebuilt from prose', fresh.sourceRevision)
+  assert.equal((await buildSummarySource(target.id, id)).previousSummary, 'Rebuilt from prose')
 })
 
 test('mixed exports mark gaps and escape player markup, unfinished scenes never count as empty prose', async t => {
@@ -137,7 +152,7 @@ test('mixed exports mark gaps and escape player markup, unfinished scenes never 
     const text = await exported.file.text()
     const html = format === 'md' ? renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkGfm] }, text)) : text
     assert.match(html, /Prose <strong>first<\/strong>[\s\S]+Visual Novel transcript — Arrival[\s\S]+Kate: Ten years[\s\S]+Player: &lt;img[\s\S]+Visual Novel gap — Departure/)
-    assert.ok(html.includes('[open](https://bad.example) www.bad.example name@bad.example'))
+    assert.match(JSDOM.fragment(html).textContent, /\[open\]\(https:\/\/bad\.example\) www\.bad\.example name@bad\.example/)
     assert.doesNotMatch(html, /<img\b|<a\b|<script\b|<pre\b/)
     assert.doesNotMatch(html, privateFields)
   }

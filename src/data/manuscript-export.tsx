@@ -16,13 +16,23 @@ function markdownHeading(title: string) {
   return title.replace(/\s+/g, ' ').trim().replace(/[!-/:-@\[-`{-~]/g, '\\$&')
 }
 
+function markdownWord(word: string) {
+  // GFM detects links again after decoding character references. Inline code
+  // keeps addresses literal, even if they contain Markdown or backticks.
+  if (/:\/\/|www\.|@/i.test(word)) {
+    let fence = '`'
+    for (const run of word.match(/`+/g) ?? []) if (run.length >= fence.length) fence = run + '`'
+    return fence + ' ' + word + ' ' + fence
+  }
+  return word.replace(/[!-/;-@\[-`{-~]/g, c => c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '&' ? '&amp;' : '\\' + c)
+}
+
 function markdownScene({ label, text }: ManuscriptScene) {
   if (!label) return text
   // Player responses can contain editor comments, raw HTML, links and even
   // closing fences. Escape every line, including indentation and hard breaks.
   const literal = text.replace(/\r\n?/g, '\n')
-    // Escape URL punctuation too, so GFM cannot turn the literal into a link.
-    .replace(/[!-/:-@\[-`{-~]/g, c => `&#${c.charCodeAt(0)};`)
+    .replace(/\S+/g, markdownWord)
     .replace(/^[ \t]+/gm, spaces => spaces.replace(/ /g, '&#32;').replace(/\t/g, '&#9;'))
     .replace(/([^\n])\n(?=[^\n])/g, '$1  \n')
   return `### ${markdownHeading(label)}\n\n${literal}`

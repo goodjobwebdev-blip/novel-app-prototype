@@ -417,7 +417,21 @@ function uniqueIds(ids: string[]) {
   return [...new Set(ids.filter((id) => typeof id === 'string' && id.trim()))]
 }
 
-export async function touchAncestors(db: any, parentId: string | undefined, now: number, invalidateSummaries = false) {
+// Moving or removing a scene must not make its former chapter's or act's
+// pre-promotion summary visible again after the scene leaves that subtree.
+async function needsDraftSummaryGuard(db: any, root: ArcEntity | undefined) {
+  function hasDraftHistory(item: ArcEntity) {
+    const drafts = item.sceneDrafts as { main?: { format?: string }; promotedAt?: number } | undefined
+    return item.type === 'scene' && (drafts?.main?.format === 'visualNovel' || drafts?.promotedAt !== undefined)
+  }
+  if (!root) return false
+  if (root.type !== 'chapter') return hasDraftHistory(root)
+  if (typeof root.draftSummaryFloor === 'number') return true
+  const children = await db.table('entities').where('parentId').equals(root.id).toArray() as ArcEntity[]
+  return children.some(hasDraftHistory)
+}
+
+export async function touchAncestors(db: any, parentId: string | undefined, now: number, invalidateSummaries = false, draftRemoved = false) {
   let nextId = parentId
   while (nextId) {
     const parent = await db.table('entities').get(nextId) as ArcEntity | undefined
@@ -430,6 +444,7 @@ export async function touchAncestors(db: any, parentId: string | undefined, now:
         : undefined
       now = Math.max(now, parent.updatedAt + 1, (summary?.summarizedSourceRevision ?? 0) + 1)
     }
+    if (draftRemoved && (parent.type === 'chapter' || parent.type === 'act')) parent.draftSummaryFloor = now
     await db.table('entities').put({ ...parent, updatedAt: now })
     nextId = parent.parentId
   }
@@ -1714,7 +1729,8 @@ export async function placeStructuralEntity(id: string, targetParentId: string, 
       for (const [order, item] of sourceSiblings.entries()) positions.push({ item, parentId: sourceParentId, order })
     }
     await updateOutlinePositions(db, positions, now)
-    await touchAncestors(db, sourceParentId, now, true)
+    const movedDraft = targetParentId !== sourceParentId && await needsDraftSummaryGuard(db, entity)
+    await touchAncestors(db, sourceParentId, now, true, movedDraft)
     if (targetParentId !== sourceParentId) await touchAncestors(db, targetParentId, now, true)
     const updated = await db.table('entities').get(id) as StructuralEntity | undefined
     if (!updated || !['act', 'chapter', 'scene'].includes(updated.type)) throw new Error(`Cannot move missing structural entity ${id}`)
@@ -1781,6 +1797,7 @@ export async function deleteEntityTree(
     if (root?.type === 'world') throw new Error('Use deleteWorld to delete an empty World safely.')
     await db.table('illustrationUndo').bulkDelete(ids)
     deletedIds = ids
+    const removedDraft = await needsDraftSummaryGuard(db, root)
     await clearPlayOwners(db, root, ids)
     await deleteImageJobsWithDb(db, ids)
     await db.table('illustrations').where('entryId').anyOf(ids).delete()
@@ -1793,7 +1810,7 @@ export async function deleteEntityTree(
       await db.table('syncState').delete(root.id)
       await db.table('meta').delete(preservedAiId(root.id))
     }
-    await touchAncestors(db, root?.parentId, Date.now(), root?.type === 'scene' || root?.type === 'chapter' || root?.type === 'act')
+    await touchAncestors(db, root?.parentId, Date.now(), root?.type === 'scene' || root?.type === 'chapter' || root?.type === 'act', removedDraft)
   })
   await deleteTtsCacheOwners(deletedIds).catch(() => undefined)
   return deletedIds
@@ -1806,6 +1823,7 @@ export async function deleteEntity(id: string) {
   if (linked && ['codexEntry', 'note', 'chat'].includes(linked.type)) { await deleteEntityTree(id); return }
   await db.transaction('rw', db.table('entities'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), ...playTables(db), async () => {
     const current = await db.table('entities').get(id) as ArcEntity | undefined
+    if (await needsDraftSummaryGuard(db, current)) await touchAncestors(db, current?.parentId, Date.now(), true, true)
     await clearPlayOwners(db, current, [id])
     await deleteImageJobsWithDb(db, [id])
     await db.table('illustrations').where('entryId').equals(id).delete()
