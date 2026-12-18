@@ -1,3 +1,4 @@
+import { clearPlayDraft, playTables } from '../../data/visual-novel-tables.ts'
 import { database, saveDocumentContent, type BookEntity, type StructuralEntity, type SummaryEntity } from '../../data/persistence.ts'
 
 export type DraftKey = { bookId: string; sceneId: string; draftId: string }
@@ -49,7 +50,7 @@ function readDraft({ id, name, format }: DraftHeader, content: unknown, main: bo
   return format === undefined ? { id, name, main, content } : { id, name, format, main, content }
 }
 
-function readDrafts(scene: StructuralEntity): SceneDraft[] | null {
+export function readDrafts(scene: StructuralEntity): SceneDraft[] | null {
   const metadata = scene.sceneDrafts as DraftMetadata | undefined
   if (metadata !== undefined && (!metadata?.main || !Array.isArray(metadata.alternatives))) return null
   const main = readDraft(metadata?.main ?? original, scene.content ?? '', true)
@@ -137,7 +138,8 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
   if (scene.type !== 'scene' || !baseline) conflict()
   const db = await database()
   const entities = db.table('entities')
-  return db.transaction('rw', entities, async () => {
+  const cleanup = action.type === 'delete' ? playTables(db) : []
+  return db.transaction('rw', entities, ...cleanup, async () => {
     const owner = await entities.get(bookId) as BookEntity | undefined
     const current = await entities.get(id) as StructuralEntity | undefined
     if (owner?.type !== 'book' || current?.type !== 'scene' || current.bookId !== bookId
@@ -180,6 +182,7 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
         target.name = name
       } else if (action.type === 'delete') {
         if (target.main) throw new Error('Make another draft main before deleting this one.')
+        if (target.format === 'visualNovel') await clearPlayDraft(db, sceneDraftKey(current, target.id))
         drafts.splice(drafts.indexOf(target), 1)
       } else {
         if (target.main) return current
