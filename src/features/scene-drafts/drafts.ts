@@ -1,35 +1,65 @@
 import { database, saveDocumentContent, type BookEntity, type StructuralEntity, type SummaryEntity } from '../../data/persistence.ts'
 
-export type SceneDraft = { id: string; name: string; content: string; main: boolean }
+export type DraftKey = { bookId: string; sceneId: string; draftId: string }
+export type DraftFormat = 'manuscript' | 'visualNovel'
+export type DraftHeader = { id: string; name: string; format?: DraftFormat }
+// Legacy text consumers expect a string. A playable draft has no editable text.
+export type SceneDraft = DraftHeader & { main: boolean } & (
+  | { format?: 'manuscript'; content: string }
+  | { format: 'visualNovel'; content: '' }
+)
 export type DraftAction =
-  | { type: 'create'; name: string; fromId?: string }
+  | { type: 'create'; name: string; fromId?: string; format?: DraftFormat }
   | { type: 'rename'; id: string; name: string }
   | { type: 'delete' | 'promote'; id: string }
 
 type DraftMutation = DraftAction | { type: 'save'; id: string; content: string }
 export type DraftMetadata = {
-  main: Pick<SceneDraft, 'id' | 'name'>
-  alternatives: Omit<SceneDraft, 'main'>[]
+  main: DraftHeader
+  alternatives: (DraftHeader & (
+    | { format?: 'manuscript'; content: string }
+    | { format: 'visualNovel'; content?: never }
+  ))[]
   promotedAt?: number
 }
 
 const original = { id: 'original', name: 'Original' }
 
-// Keep the main text in one place. Manuscript export, previous-scene context,
-// summaries and ordinary document edits all continue to use scene.content.
+export function sceneDraftKey(scene: StructuralEntity, draftId: string): DraftKey {
+  return { bookId: scene.bookId, sceneId: scene.id, draftId }
+}
+
+export function draftFormat(draft: DraftHeader): DraftFormat {
+  return draft.format ?? 'manuscript'
+}
+
+// Keep untagged legacy descriptors intact, including their scene-local IDs.
+function header({ id, name, format }: DraftHeader): DraftHeader {
+  return format === undefined ? { id, name } : { id, name, format }
+}
+
+function readDraft({ id, name, format }: DraftHeader, content: unknown, main: boolean): SceneDraft | null {
+  if (typeof id !== 'string' || !id.trim() || typeof name !== 'string' || !name.trim()) return null
+  if (format === 'visualNovel') {
+    // Never use a serialized playthrough as prose or silently overwrite it.
+    if (content !== undefined && content !== '') return null
+    return { id, name, format, main, content: '' }
+  }
+  if ((format !== undefined && format !== 'manuscript') || typeof content !== 'string') return null
+  return format === undefined ? { id, name, main, content } : { id, name, format, main, content }
+}
+
 function readDrafts(scene: StructuralEntity): SceneDraft[] | null {
   const metadata = scene.sceneDrafts as DraftMetadata | undefined
   if (metadata !== undefined && (!metadata?.main || !Array.isArray(metadata.alternatives))) return null
-  const { id, name } = metadata?.main ?? original
-  const drafts = [{ id, name, content: scene.content ?? '', main: true }]
-  for (const draft of metadata?.alternatives ?? []) {
-    if (!draft || typeof draft.content !== 'string') return null
-    drafts.push({ id: draft.id, name: draft.name, content: draft.content, main: false })
-  }
-  const ids = new Set<string>()
-  for (const draft of drafts) {
-    if (typeof draft.id !== 'string' || !draft.id.trim() || ids.has(draft.id)
-      || typeof draft.name !== 'string' || !draft.name.trim()) return null
+  const main = readDraft(metadata?.main ?? original, scene.content ?? '', true)
+  if (!main) return null
+  const drafts = [main]
+  const ids = new Set([main.id])
+  for (const alternate of metadata?.alternatives ?? []) {
+    const draft = alternate && readDraft(alternate, alternate.content, false)
+    if (!draft || ids.has(draft.id)) return null
+    drafts.push(draft)
     ids.add(draft.id)
   }
   return drafts
@@ -38,7 +68,52 @@ function readDrafts(scene: StructuralEntity): SceneDraft[] | null {
 export function sceneDrafts(scene: StructuralEntity): SceneDraft[] {
   // A damaged backup must not make the manuscript inaccessible. Refuse to
   // overwrite unreadable draft metadata when a write is requested below.
-  return readDrafts(scene) ?? [{ ...original, content: scene.content ?? '', main: true }]
+  const drafts = readDrafts(scene)
+  if (drafts) return drafts
+  const format = (scene.sceneDrafts as DraftMetadata | undefined)?.main?.format
+  const prose = format === undefined || format === 'manuscript'
+  return [{ ...original, content: prose && typeof scene.content === 'string' ? scene.content : '', main: true }]
+}
+
+// A storage adapter supplies only the selected public history, never raw turns.
+export type TranscriptLine =
+  | { kind: 'narration' | 'response'; text: string }
+  | { kind: 'dialogue'; speakerLabel: string; text: string }
+export type PublicTranscript = DraftKey & (
+  | { status: 'ready'; lines: readonly TranscriptLine[] }
+  | { status: 'unfinished' | 'unavailable' }
+)
+export type TranscriptReader = (key: DraftKey) => Promise<PublicTranscript>
+export type SceneText =
+  | { status: 'ready'; key: DraftKey; format: DraftFormat; text: string }
+  | { status: 'unfinished'; key: DraftKey; format: 'visualNovel' }
+  | { status: 'unavailable'; key?: DraftKey; format?: 'visualNovel' }
+
+// Book consumers always read the main draft. An unavailable or unfinished
+// playthrough is a gap in story context, not an empty manuscript.
+export async function readSceneText(scene: StructuralEntity, readTranscript?: TranscriptReader): Promise<SceneText> {
+  const main = readDrafts(scene)?.[0]
+  if (scene.type !== 'scene' || !main) return { status: 'unavailable' }
+  const key = sceneDraftKey(scene, main.id)
+  if (main.format !== 'visualNovel') return { status: 'ready', key, format: 'manuscript', text: main.content }
+
+  const format = main.format
+  const unavailable = { status: 'unavailable', key, format } as const
+  const transcript = await readTranscript?.({ ...key })
+  if (!transcript || transcript.bookId !== key.bookId || transcript.sceneId !== key.sceneId
+    || transcript.draftId !== key.draftId) return unavailable
+  if (transcript.status === 'unfinished') return { status: 'unfinished', key, format }
+  if (transcript.status !== 'ready' || !Array.isArray(transcript.lines) || !transcript.lines.length) return unavailable
+
+  const lines: string[] = []
+  for (const line of transcript.lines) {
+    if (!line || typeof line.text !== 'string') return unavailable
+    if (line.kind === 'narration') lines.push(line.text)
+    else if (line.kind === 'response') lines.push(`Player: ${line.text}`)
+    else if (line.kind === 'dialogue' && typeof line.speakerLabel === 'string') lines.push(`${line.speakerLabel}: ${line.text}`)
+    else return unavailable
+  }
+  return { status: 'ready', key, format, text: lines.join('\n\n') }
 }
 
 export function sceneDraftPromotion(scene: StructuralEntity): number | undefined {
@@ -68,24 +143,34 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
     if (owner?.type !== 'book' || current?.type !== 'scene' || current.bookId !== bookId
       || current.worldId !== undefined || current.hiddenInBook || current.createdAt !== createdAt) conflict()
     const drafts = readDrafts(current)
-    if (!drafts || drafts[0].id !== baseline[0].id || sceneDraftPromotion(current) !== lastPromotion) conflict()
+    if (!drafts || drafts[0].id !== baseline[0].id || draftFormat(drafts[0]) !== draftFormat(baseline[0])
+      || sceneDraftPromotion(current) !== lastPromotion) conflict()
 
     // Compare the drafts this action uses. Other drafts may have been saved
     // independently since the sheet opened, so always merge into the live row.
     const checked = (draftId: string) => {
       const expected = baseline.find(draft => draft.id === draftId)
       const draft = drafts.find(item => item.id === draftId)
-      if (!draft || !expected || draft.content !== expected.content || draft.name !== expected.name) conflict()
+      if (!draft || !expected || draftFormat(draft) !== draftFormat(expected)
+        || draft.content !== expected.content || draft.name !== expected.name) conflict()
       return draft
     }
 
     let publish = false
     if (action.type === 'create') {
-      const content = action.fromId === undefined ? '' : checked(action.fromId).content
-      drafts.push({ id: crypto.randomUUID(), name: draftName(action.name), content, main: false })
+      const source = action.fromId === undefined ? undefined : checked(action.fromId)
+      if (action.format !== 'visualNovel' && source?.format === 'visualNovel') {
+        throw new Error('A Visual Novel cannot be copied into a manuscript. Create a fresh draft instead.')
+      }
+      const draft = readDraft({
+        id: crypto.randomUUID(), name: draftName(action.name), format: action.format,
+      }, action.format === 'visualNovel' ? '' : source?.content ?? '', false)
+      if (!draft || drafts.some(existing => existing.id === draft.id)) conflict()
+      drafts.push(draft)
     } else {
       const target = checked(action.id)
       if (action.type === 'save') {
+        if (target.format === 'visualNovel' || typeof action.content !== 'string') conflict()
         if (target.content === action.content) return current
         target.content = action.content
         publish = target.main
@@ -138,8 +223,11 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
     }
     if (publish && action.type === 'save') return saved
     const sceneDrafts: DraftMetadata = {
-      main: { id: main.id, name: main.name },
-      alternatives: others.map(({ id, name, content }) => ({ id, name, content })),
+      main: header(main),
+      alternatives: others.map(({ id, name, format, content }) => {
+        if (format === 'visualNovel') return { id, name, format }
+        return format === undefined ? { id, name, content } : { id, name, format, content }
+      }),
       ...(promotedAt === undefined ? {} : { promotedAt }),
     }
     await entities.update(id, { sceneDrafts })
