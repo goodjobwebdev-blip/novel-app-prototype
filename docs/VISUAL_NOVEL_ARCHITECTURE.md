@@ -52,7 +52,7 @@ Keep the current main manuscript text in `scene.content`. Add a format discrimin
 
 ### Proposed TypeScript contracts
 
-These proposed records describe the internal data required for the MVP. The model response has a separate, smaller protocol. Scripted fixtures can use the internal records before any live provider is connected. The application assigns permanent IDs, validates references and records provenance.
+These proposed records describe the internal data required for the MVP. The model response uses a [separate proposed turn protocol](VISUAL_NOVEL_TURN_PROTOCOL.md). Scripted fixtures can use the internal records before any live provider is connected. The application assigns permanent IDs, validates references and records provenance.
 
 ```ts
 type DraftKey = { bookId: string; sceneId: string; draftId: string }
@@ -98,6 +98,7 @@ type TurnChange =
   | { kind: 'situation'; value: Situation }
 
 type TurnRecord = DraftKey & {
+  schemaVersion: 1
   id: string
   parentTurnId: string | null
   contextId: string

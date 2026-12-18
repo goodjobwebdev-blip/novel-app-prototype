@@ -1,0 +1,156 @@
+# Visual Novel turn protocol
+
+Design proposal · v1 · [JSON Schema](visual-novel-turn.schema.json) · [Architecture](VISUAL_NOVEL_ARCHITECTURE.md) · [MVP tracker #520](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/520) · [Live generation #528](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/528)
+
+**One response describes a whole turn.** The player reads each element at their own pace. The next story request happens only after a player action. Artwork has its own queue and cannot hold up reading.
+
+## What goes on the wire
+
+At the start of this example, the frozen context identifies John as the player, Kate as a character and the café as their location. The alias map contains `john`, `kate` and `cafe`. John and Kate are present. The player has just typed “I show Kate my detective badge.”
+
+```json
+{
+  "schemaVersion": 1,
+  "elements": [
+    {
+      "speaker": "kate",
+      "text": "So that’s why you came back.",
+      "expression": "wary",
+      "pose": "Tilts her head toward the badge",
+      "shot": {
+        "focus": "kate",
+        "direction": "Across the café table, rain on the window behind Kate."
+      },
+      "changes": [
+        {
+          "kind": "progress",
+          "target": "kate",
+          "change": "Kate has learned that John is a detective."
+        }
+      ]
+    },
+    {
+      "speaker": "narrator",
+      "text": "A waitress sets a third cup between you.",
+      "changes": [
+        {
+          "kind": "introduce",
+          "alias": "emily",
+          "loreType": "character",
+          "title": "Emily",
+          "description": "A waitress who knows Kate.",
+          "appearance": "Short dark curls and a green canvas apron."
+        },
+        {
+          "kind": "situation",
+          "location": "cafe",
+          "present": ["john", "kate", "emily"]
+        }
+      ]
+    },
+    {
+      "speaker": "emily",
+      "text": "Your friend is already here.",
+      "shot": {
+        "focus": "emily",
+        "direction": "Emily stands beside the table with the empty tray under her arm."
+      }
+    }
+  ]
+}
+```
+
+In this example, Kate learns the secret on the first line. Emily becomes visible on the second. Her picture may be ready earlier, but the player first sees it on the third. Regenerating the turn starts from before the disclosure and the introduction.
+
+### Decisions proposed for the first playtest
+
+| Question | Default | Reason |
+|---|---|---|
+| May the model speak for the selected character? | No. It can narrate consequences of the player's explicit action. | The author retains control of choices and dialogue. |
+| Must every element request an image? | No. An omitted shot keeps the current picture. | Several lines can share one paid illustration. |
+| How are entrances and exits recorded? | Supply the entire updated cast only when it changes. | Replaying a turn has one unambiguous resulting cast. |
+| When does a change take effect? | Just before the element carrying it appears. | No spoilers from later lines or off-by-one turn indexes. |
+| Who finishes a scene? | The player chooses Finish after reading the last element. | Model text alone cannot publish consequences to the Book. |
+
+### Two responses to reject
+
+Both responses use the same starting situation as the example above.
+
+```json
+{"schemaVersion":1,"elements":[{"speaker":"kate","text":"Hello."},{"speaker":"narrator","text":"   "}]}
+```
+
+The schema rejects the blank second line. Do not save or show the first line.
+
+```json
+{"schemaVersion":1,"elements":[{"speaker":"emily","text":"Your friend is here."}]}
+```
+
+The shape is valid. The adapter rejects the unknown alias because Emily has yet to enter this history. A matching name on a discarded branch cannot satisfy this reference.
+
+## Responsibilities
+
+**The model** returns one JSON object. Aliases identify people, places or other lore in the supplied scene context. Use short aliases matching `^[a-z][a-z0-9_]*$`. Reserve `narrator` exclusively for the narrator. Display names and story text can use any language. The model never chooses a provider, submits image jobs, changes the player, writes a canonical entry or determines a database ID.
+
+**The adapter** parses once, rejects unknown keys and validates against the [companion schema](visual-novel-turn.schema.json). The schema defines the application contract. A provider with limited structured output support may need a simpler prompt or schema, followed by the same local checks. Require nonblank strings, apply the selected response budget and reject malformed or truncated data. Keep the original accepted JSON exactly as returned for subsequent requests. Resolve the structured elements and changes from that same response. Never accept a second independently supplied history from a caller.
+
+**The engine** validates the active draft, revision, references and story rules. It takes application-assigned IDs and returns a candidate next state. The storage adapter commits the turn, frame, player lock and initial reading position together after checking that the draft is still current. No partial response can lock the player, reveal a line or trigger a paid illustration.
+
+**The player** receives only revealed lines, previously read history, the current shot and the total element count. It must not infer the end of a turn from the length of the revealed prefix.
+
+### Mapping into the engine
+
+| Input | Internal representation and checks |
+|---|---|
+| `schemaVersion` | Accept 1. Reject unknown versions before applying changes. |
+| `speaker` | Resolve a present, non-player character or the reserved narrator. Derive and store the display label from the entry at this point in the story. |
+| `text`, `pose`, `expression` | Plain display text and optional presentation cues. Never interpret text as HTML, tool actions or commands. |
+| `shot` | Attach visual direction to this element. Default focus to the speaker when possible. A narrator shot needs explicit focus or a location. The application assembles the reference images within provider limits. |
+| `changes` | Flatten in element order to records with zero-based `atElement` and a typed value. Reject duplicate introductions and unresolved or forward references. |
+| `introduce` | Allocate a stable local ID for a fresh alias. Map `character`, `place`, `object`, `event`, `group` and `other` to their `lore-` type IDs. Derive a missing appearance from the description and keep the first suitable image reference. |
+| `situation` | Replace location and cast. Require a place or null and unique character aliases. Omitted time preserves the prior time. Keep cast membership independent from who is speaking. |
+| `progress` | Store the change against the resolved entry with its source turn. A progression applies to any lore type. Keep the authored baseline intact. |
+
+Resolve each element’s changes in listed order before validating the speaker and shot. An introduction may be followed by a situation change and speech in the same element. Use explicit lookups, reject aliases outside the current path, and never resolve by display name. Assign permanent IDs outside the prompt. After an import, update only the alias-to-ID map and typed references.
+
+For the example above the adapter emits three changes. The first is a progression at index 0. The introduction and the new situation both use index 1, in that order. Resolve `kate` to a Codex entry and `emily` to a local ID. Save enough information to rebuild this binding after reload. For example, pair the introduction aliases in the saved assistant JSON with their typed introductions in order. Never regenerate the local ID on resume.
+
+## Request order and revision
+
+1. Freeze the instructions, schema, opening situation, selected character, effective narration, visible lore and prior summaries in a stable order.
+2. For ordinary play, reuse the previous request messages and append the accepted assistant JSON exactly once, any newly needed reference material and the next player action. A tap on Next sends nothing. Keep job status, picture bytes, cursor changes and timestamps out of this history.
+3. For regeneration, use the same parent and action. Send additional direction once for that attempt. Exclude the replaced answer and prior direction. Preserve the old turn until its replacement validates and commits. A different suffix may reduce cache reuse on that request.
+4. For a long scene, compress older complete exchanges at a safe boundary. Keep recent turns and the situation at the boundary, including discoveries, progressions and unresolved promises. Retain the full local history. Discard frames that refer to a removed path.
+5. Fire optional image jobs only after acceptance. Bind each to the Book, scene, draft, turn version, element and request. Never apply a stale result or retry a paid job merely because the scene reopened.
+
+### Cache check
+
+For the café example, capture the ordinary request through “I show Kate my detective badge.” The next ordinary request must start with exactly those messages in order, followed by the exact assistant response above and the next action. Emily’s arrival already appears in that response. Do not rewrite the opening cast or duplicate her description. If the turn is replaced, rebuild from the parent, removing any previous attempt’s instructions. A one-time direction is omitted from subsequent ordinary requests, so the reusable prefix can be shorter immediately after regeneration. Report cache hits only when the provider supplies usage.
+
+## Handoff for the first playable scene
+
+| Issue | What must be true before integration |
+|---|---|
+| [#525 · Storage](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/525) | Check the selected draft key, expected head and revision in one transaction. Reject stale or deleted drafts. Lock identity with the first valid turn. Save the cursor independently of structural revisions. |
+| [#526 · Scene reader](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/526) | Convert the selected history into speaker labels, lines and public actions. Never export directions, raw JSON or private alternatives. Unfinished content is distinguishable from blank prose. |
+| [#527 · Integration](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/527) | Wire the setup callbacks to existing Book tools. Render only the revealed prefix. Pass the engine’s full element count separately. Acknowledge actions through a status or position change and restore the cursor without generating. |
+| [#528 · Live provider](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/528) | Adapt the wire schema into the same validated internal candidate used by scripted play. Keep provider credentials and model selection in existing profiles. |
+
+### Connecting the four initial changes
+
+1. Read the selected descriptor with `draftFormat` and build its key with `sceneDraftKey`. A playable alternate has no editable manuscript content. A Book reader uses `readSceneText` on the main draft only.
+2. Feed `VisualNovelSetup` the entries available when this scene begins. Normalize eligible legacy character categories to `lore-character` when creating the engine snapshot. Store the selected entry ID with this draft. Recheck eligibility just before requesting a turn. A player with a missing entry must still be able to read saved lines.
+3. For the offline demo, call `scriptedScene` with the draft key, the selected ID and a distinct friend. If the player chooses Kate, pass John as the friend. The scripted fixture supplies typed candidates for engine tests. Its synthetic assistant text is independent of the proposed live schema.
+4. Save `acceptTurn` results before showing them. Use `replay(story)` to derive a presentation snapshot. Map the last item in `history` to the current turn, pass the preceding items as history and copy `elementCount` from replay. Take the zero-based `elementIndex` from the saved cursor. Only project speaker labels, visible text and the player's explicit response into the reader.
+5. For Next, save just the single-step cursor transition after checking the expected position. Acknowledge every command with a pending, failed or changed position state. A failed reply keeps the text available for retry. Reload performs a read only.
+6. Include inactive descendants in the deletion count. Keep the corresponding preview's draft key, head, revision and target until confirmation. If any of these changed, refresh the preview and ask again. An idle tab must never confirm a larger deletion than the player saw.
+
+## Review cases
+
+- **No reveal ahead.** At the first line, the scene history contains no Emily. A prepared picture cannot disclose her.
+- **Wrong speaker.** A response that invents dialogue for John fails before persistence. The player can retry without losing their text.
+- **Earlier branch.** Regenerate without Emily. A late picture of the waitress cannot appear, and the next request contains no Emily.
+- **Resume.** Reload the second element. Display the correct picture and history, with exactly one element left, without provider calls.
+- **Carry forward.** Finish two different versions. Only the current finished main draft contributes to the next scene. Earlier prose remains untouched.
+
+The companion JSON Schema checks response structure. Character presence, player identity, visibility, cache order, turn ancestry and provider side effects require runtime checks. The protocol is a proposal for the live adapter. The first scripted implementation can use typed fixtures without making a network request.
