@@ -1,5 +1,4 @@
-import { proseEntities } from '../editor/document-projection.ts'
-import { listEntitiesByBook } from '../../data/persistence'
+import { playTables } from '../../data/visual-novel-tables.ts'
 import { loadAiSettings } from '../../shared/ai/ai-settings'
 import { database, getBookAiSettings, getEntity, getOrCreateSummary, isCodexEntryArchived, listSeries, saveBookAiSettings, saveSummaryContent, createSnapshot, type BookEntity, type SummaryEntity } from '../../data/persistence'
 import { entityAvailableInWorkspace as entityAvailableInBook, worldPromptValues, type WorkspaceOwner } from '../../app/workspace-owner'
@@ -35,7 +34,7 @@ export async function prepareSummaryGeneration(book: WorkspaceOwner, summary: Su
   assertPromptTemplateValid(composition.systemPrompt, 'summarize')
   composition.predefinedMessages.filter((message) => message.enabled).forEach((message) => assertPromptTemplateValid(message.template, 'summarize'))
   const db = await database()
-  const source = await db.transaction('r', db.table('entities'), async () => {
+  const source = await db.transaction('r', [db.table('entities'), ...playTables(db)], async () => {
     book = await summaryAccess(book.id, summary)
     return buildSummarySource(summary.sourceEntityId, book.id)
   })
@@ -43,11 +42,11 @@ export async function prepareSummaryGeneration(book: WorkspaceOwner, summary: Su
   const series = bookValues ? [] : await listSeries()
   const seriesTitle = series.find((item) => item.id === book.seriesId)?.title ?? ''
   const responseLength = settings.responseLengths.summary
-  const action = summary.content.trim() ? 'resummarize' : 'summarize'
+  const action = source.previousSummary?.trim() ? 'resummarize' : 'summarize'
   const normalizedRequest = assembleSummaryGenerationRequest({
     composition,
     book: { ...(bookValues ?? (book.type === 'world' ? worldPromptValues(book) : { title: book.title, series: seriesTitle, seriesOrder: seriesTitle ? book.seriesOrder ?? '' : '', overview: book.overview ?? '', genre: book.genre ?? '', style: book.writingStyle ?? '', pov: book.pointOfView ?? '', tense: book.tense ?? '', language: book.language ?? '' })), responseLength },
-    responseLength, summary: { id: summary.id, content: proseEntities(await listEntitiesByBook(book.id)).find((entity) => entity.id === summary.id)?.content ?? '' },
+    responseLength, summary: { id: summary.id, content: source.previousSummary ?? '' },
     target: { id: source.source.id, type: source.source.type, title: source.source.title, source: source.content },
     sourceDiagnostics: source.diagnostics, action,
   })
@@ -84,10 +83,10 @@ export async function regenerateEntitySummary(bookId: string, entityId: string, 
   await streamTextProviderCompletion({ provider: settings.provider, task: 'summary', thinkingEffort: settings.supportThinkingEffort, apiKey: settings.apiKey.trim(), baseUrl: settings.baseUrl, model: settings.supportModel, systemPrompt: '', userMessage: '', messages }, (chunk) => { generated += chunk }, signal)
   signal.throwIfAborted()
   if (!generated.trim()) throw new Error('The summary model returned no text. The previous summary was kept.')
-  return db.transaction('rw', db.table('entities'), db.table('snapshots'), async () => {
+  return db.transaction('rw', [db.table('entities'), db.table('snapshots'), ...playTables(db)], async () => {
     await summaryAccess(bookId, summary)
     const latestSource = await buildSummarySource(entityId, bookId)
-    if (latestSource.sourceRevision !== source.sourceRevision || isCodexEntryArchived(latestSource.source)) throw new Error('The source changed during generation. Regenerate its summary again.')
+    if (latestSource.sourceRevision !== source.sourceRevision || latestSource.content !== source.content || isCodexEntryArchived(latestSource.source)) throw new Error('The source changed during generation. Regenerate its summary again.')
     if (approval) {
       const message = await getEntity<ChatMessageEntity>(approval.messageId)
       if (message?.type !== 'chatMessage' || message.bookId !== bookId || !message.entityActions?.some(item => item.id === approval.proposalId && item.status === 'applying' && item.entityId === entityId && item.operation?.kind === 'summary')) throw new Error('The summary approval is no longer active. The previous summary was kept.')

@@ -1,4 +1,5 @@
 import type { ArcEntity, BookEntity } from '../../data/persistence'
+import { isPlayableMain } from '../scene-drafts/scene-format.ts'
 import { readingProse } from '../placeholders/placeholders.ts'
 
 export type AuthorGoal = { id: string; title: string; description: string; targetWords?: number; completed: boolean }
@@ -8,7 +9,7 @@ export type AuthorPlanOperation = { kind: 'author_plan'; target: 'goal' | 'task'
 export const taskStatusLabels = { todo: 'To do', doing: 'Doing', done: 'Done' }
 export const emptyAuthorPlanning = (): AuthorPlanning => ({ goals: [], tasks: [] })
 export function authorPlanning(book: BookEntity): AuthorPlanning { return structuredClone(book.authorPlanning as AuthorPlanning ?? emptyAuthorPlanning()) }
-export function manuscriptWords(entities: ArcEntity[], liveScene?: { id: string; content: string }) { return entities.filter(e => e.type === 'scene').reduce((sum, scene) => sum + (readingProse(liveScene?.id === scene.id ? liveScene.content : String(scene.content ?? '')).match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length ?? 0), 0) }
+export function manuscriptWords(entities: ArcEntity[], liveScene?: { id: string; content: string }) { return entities.filter(e => e.type === 'scene' && !isPlayableMain(e)).reduce((sum, scene) => sum + (readingProse(liveScene?.id === scene.id ? liveScene.content : String(scene.content ?? '')).match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length ?? 0), 0) }
 const text = (value: unknown, label: string, maximum: number, required = false) => { if (typeof value !== 'string' || value.length > maximum || (required && !value.trim())) throw new Error(`${label} must be ${required ? 'nonempty and ' : ''}at most ${maximum.toLocaleString()} characters.`); return value.trim() }
 export function validateAuthorPlanning(value: AuthorPlanning, bookId: string, entities: ArcEntity[], previous: AuthorPlanning = emptyAuthorPlanning()): AuthorPlanning {
   if (!value || !Array.isArray(value.goals) || !Array.isArray(value.tasks) || value.goals.length > 1000 || value.tasks.length > 5000) throw new Error('Provide a valid list of goals and tasks (up to 1,000 goals and 5,000 tasks).')

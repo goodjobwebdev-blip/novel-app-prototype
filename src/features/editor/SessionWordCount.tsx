@@ -5,6 +5,8 @@ import type { StructuralEntity } from '../../data/persistence'
 import Button, { IconButton } from '../../shared/ui/Button'
 import Disclosure from '../../shared/ui/Disclosure'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
+import { isPlayableMain } from '../scene-drafts/scene-format'
+import { usePlayableCounts } from './usePlayableCounts'
 import { dayKey, periodTotals, type DailyActivity } from './writing-history'
 import { countWords, expireAfter, pauseAfter, sessionWords, writingTime, type SessionTracker, type WritingSession } from './writing-session'
 import './writing-session.css'
@@ -114,11 +116,19 @@ function SessionSheet({ tracker, session, includeAI, sceneId, markdown, mainMark
   const [confirming, setConfirming] = useState(false)
   const [now, setNow] = useState(Date.now)
   const paused = session && now - session.lastEdit >= pauseAfter
-  const scene = useMemo(() => countWords(markdown), [markdown])
-  // Opening the sheet is the only time we scan the rest of the manuscript.
+  // Keep the live manuscript and any alternate out of the playable total.
+  const counts = usePlayableCounts(outline)
+  const playable = useMemo(() => outline.filter(isPlayableMain), [outline])
+  const playableMain = playable.some(item => item.id === sceneId)
+  const readingPlayable = playableMain && mainMarkdown === undefined
+  const sceneWords = useMemo(() => readingPlayable ? 0 : countWords(markdown), [readingPlayable, markdown])
+  const scene = readingPlayable ? counts.get(sceneId) : sceneWords
   const book = useMemo(() => outline.reduce((total, item) =>
-    item.type === 'scene' && item.id !== sceneId ? total + countWords(item.content ?? '') : total, mainMarkdown === undefined ? scene : countWords(mainMarkdown)),
-  [outline, sceneId, scene, mainMarkdown])
+    item.type === 'scene' && item.id !== sceneId && !isPlayableMain(item)
+      ? total + countWords(item.content ?? '') : total, playableMain ? 0 : mainMarkdown === undefined ? sceneWords : countWords(mainMarkdown)),
+  [outline, sceneId, playableMain, mainMarkdown, sceneWords])
+  const finished = Array.from(counts.values()).filter((value): value is number => typeof value === 'number')
+  const gaps = counts.size - finished.length
 
   useLayoutEffect(() => {
     const node = dialog.current!
@@ -147,9 +157,13 @@ function SessionSheet({ tracker, session, includeAI, sceneId, markdown, mainMark
         <dl>
           <div><dt>Words this session</dt><dd>{signed(sessionWords(session, includeAI))}</dd></div>
           <div><dt>Writing time{paused ? ' · Paused' : ''}</dt><dd>{duration(session ? writingTime(session, now) : 0)}</dd></div>
-          <div><dt>Current scene</dt><dd>{scene.toLocaleString()}</dd></div>
-          <div><dt>Entire book</dt><dd>{book.toLocaleString()}</dd></div>
+          <div><dt>{readingPlayable ? 'Current playable scene' : 'Current scene'}</dt><dd>{scene?.toLocaleString() ?? 'Loading…'}</dd></div>
+          <div><dt>{playable.length ? 'Manuscript words' : 'Entire book'}</dt><dd>{book.toLocaleString()}</dd></div>
+          {playable.length > 0 && <div><dt>Playable dialogue and narration</dt>
+            <dd>{counts.size === playable.length ? finished.reduce((sum, words) => sum + words, 0).toLocaleString() : 'Loading…'}</dd>
+          </div>}
         </dl>
+        {gaps > 0 && <p role="status">{gaps} unfinished or unavailable playable {gaps === 1 ? 'scene is' : 'scenes are'} excluded.</p>}
         <p>{includeAI ? 'Session count includes AI-generated words.' : 'Session count excludes AI-generated words.'} The timer pauses after 5 minutes of inactivity. A new session starts after 30 minutes.</p>
         {confirming && session ? <>
           <p role="status">Reset the count and timer? Your manuscript will stay unchanged.</p>

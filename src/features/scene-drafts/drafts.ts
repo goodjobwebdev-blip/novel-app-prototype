@@ -1,5 +1,5 @@
 import { clearPlayDraft, playTables } from '../../data/visual-novel-tables.ts'
-import { database, saveDocumentContent, type BookEntity, type StructuralEntity, type SummaryEntity } from '../../data/persistence.ts'
+import { database, saveDocumentContent, touchAncestors, type BookEntity, type StructuralEntity, type SummaryEntity } from '../../data/persistence.ts'
 
 export type DraftKey = { bookId: string; sceneId: string; draftId: string }
 export type DraftFormat = 'manuscript' | 'visualNovel'
@@ -213,18 +213,21 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
           }
         }
       }
-      if (updatedAt > current.updatedAt) await entities.update(id, { updatedAt })
-      // The nested document save shares this transaction, including ancestor
-      // updates. A failed promotion cannot leave a half-switched manuscript.
-      saved = await saveDocumentContent(id, main.content, {
-        bookId, updatedAt, content: baseline[0].content,
-      }) as StructuralEntity
-      if (action.type === 'promote') promotedAt = saved.updatedAt
-    }
-    if (!publish || saved.updatedAt <= owner.updatedAt) {
+      if (action.type === 'promote') {
+        // Only this transaction may replace a playable main with prose. Both
+        // identities and the promotion revision were checked under its lock.
+        promotedAt = Math.max(Date.now(), updatedAt + 1)
+        saved = { ...current, updatedAt: promotedAt, content: main.content }
+        await touchAncestors(db, current.parentId, promotedAt, true)
+      } else {
+        if (updatedAt > current.updatedAt) await entities.update(id, { updatedAt })
+        return await saveDocumentContent(id, main.content, {
+          bookId, updatedAt, content: baseline[0].content,
+        }) as StructuralEntity
+      }
+    } else {
       await entities.update(bookId, { updatedAt: Math.max(Date.now(), owner.updatedAt + 1) })
     }
-    if (publish && action.type === 'save') return saved
     const sceneDrafts: DraftMetadata = {
       main: header(main),
       alternatives: others.map(({ id, name, format, content }) => {
@@ -233,7 +236,9 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
       }),
       ...(promotedAt === undefined ? {} : { promotedAt }),
     }
-    await entities.update(id, { sceneDrafts })
+    await entities.update(id, action.type === 'promote'
+      ? { sceneDrafts, content: main.content, updatedAt: saved.updatedAt }
+      : { sceneDrafts })
     return { ...saved, sceneDrafts }
   })
 }

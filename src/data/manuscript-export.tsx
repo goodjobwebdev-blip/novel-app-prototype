@@ -3,22 +3,46 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { proseText } from '../features/editor/document-projection'
+import { readBookScene, sceneGap } from '../features/scene-drafts/scene-reader.ts'
 import { orderedBookOutline } from './outline-order'
 import { database, type ArcEntity, type BookEntity, type StructuralEntity } from './persistence'
 
 export type ManuscriptFormat = 'md' | 'html'
-type ManuscriptChapter = { title: string; scenes: string[] }
+type ManuscriptScene = { text: string; label?: string }
+type ManuscriptChapter = { title: string; scenes: ManuscriptScene[] }
 
 function markdownHeading(title: string) {
   // Escape ASCII punctuation so a literal title cannot introduce Markdown or HTML.
   return title.replace(/\s+/g, ' ').trim().replace(/[!-/:-@\[-`{-~]/g, '\\$&')
 }
 
+function markdownWord(word: string) {
+  // GFM detects links again after decoding character references. Inline code
+  // keeps addresses literal, even if they contain Markdown or backticks.
+  if (/:\/\/|www\.|@/i.test(word)) {
+    let fence = '`'
+    for (const run of word.match(/`+/g) ?? []) if (run.length >= fence.length) fence = run + '`'
+    return fence + ' ' + word + ' ' + fence
+  }
+  return word.replace(/[!-/;-@\[-`{-~]/g, c => c === '<' ? '&lt;' : c === '>' ? '&gt;' : c === '&' ? '&amp;' : '\\' + c)
+}
+
+function markdownScene({ label, text }: ManuscriptScene) {
+  if (!label) return text
+  // Player responses can contain editor comments, raw HTML, links and even
+  // closing fences. Escape every line, including indentation and hard breaks.
+  const literal = text.replace(/\r\n?/g, '\n')
+    .replace(/\S+/g, markdownWord)
+    .replace(/^[ \t]+/gm, spaces => spaces.replace(/ /g, '&#32;').replace(/\t/g, '&#9;'))
+    .replace(/([^\n])\n(?=[^\n])/g, '$1  \n')
+  return `### ${markdownHeading(label)}\n\n${literal}`
+}
+
 function renderMarkdown(title: string, chapters: ManuscriptChapter[], wholeBook: boolean) {
   const sections = [`# ${markdownHeading(title)}`]
   for (const chapter of chapters) {
     if (wholeBook) sections.push(`## ${markdownHeading(chapter.title)}`)
-    if (chapter.scenes.length) sections.push(chapter.scenes.join('\n\n* * *\n\n'))
+    if (chapter.scenes.length) sections.push(chapter.scenes.map(markdownScene).join('\n\n* * *\n\n'))
   }
   return sections.join('\n\n') + '\n'
 }
@@ -55,7 +79,9 @@ function renderHtml(title: string, chapters: ManuscriptChapter[], wholeBook: boo
           {wholeBook && <h2>{chapter.title}</h2>}
           {chapter.scenes.map((scene, index) => <Fragment key={index}>
             {index > 0 && <hr />}
-            <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>{scene}</ReactMarkdown>
+            {scene.label
+              ? <><h3>{scene.label}</h3><div style={{ whiteSpace: 'pre-wrap' }}>{scene.text}</div></>
+              : <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>{scene.text}</ReactMarkdown>}
           </Fragment>)}
         </section>)}
       </main>
@@ -78,14 +104,24 @@ export async function exportManuscript(bookId: string, chapterId: string, format
   const selected = ordered.filter(entity => entity.type === 'chapter' && (!chapterId || entity.id === chapterId))
   if (!selected.length) throw new Error(chapterId ? 'The selected chapter is no longer available.' : 'Add a chapter before exporting this manuscript.')
 
-  const scenesByChapter = new Map<string, string[]>()
+  const warnings: string[] = []
+  const scenesByChapter = new Map<string, ManuscriptScene[]>()
   const selectedIds = new Set(selected.map(chapter => chapter.id))
   for (const scene of ordered) {
     if (scene.type !== 'scene' || !selectedIds.has(scene.parentId)) continue
-    const text = proseText(scene.content ?? '').replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, '')
-    if (!text.trim()) continue
+    const body = await readBookScene(scene)
     const siblings = scenesByChapter.get(scene.parentId) ?? []
-    siblings.push(text)
+    if (body.status !== 'ready') {
+      const text = sceneGap(body.status)
+      warnings.push(`${scene.title} — ${text}`)
+      siblings.push({ label: `Visual Novel gap — ${scene.title}`, text })
+    } else if (body.format === 'visualNovel') {
+      siblings.push({ label: `Visual Novel transcript — ${scene.title}`, text: body.text })
+    } else {
+      const text = proseText(body.text).replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, '')
+      if (!text.trim()) continue
+      siblings.push({ text })
+    }
     scenesByChapter.set(scene.parentId, siblings)
   }
   const chapters = selected.map(chapter => ({ title: chapter.title, scenes: scenesByChapter.get(chapter.id) ?? [] }))
@@ -95,5 +131,5 @@ export async function exportManuscript(bookId: string, chapterId: string, format
     ? renderHtml(title, chapters, !chapterId)
     : renderMarkdown(title, chapters, !chapterId)
   const type = format === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8'
-  return { file: new Blob([text], { type }), filename: `${filename}.${format}` }
+  return { file: new Blob([text], { type }), filename: `${filename}.${format}`, warnings }
 }

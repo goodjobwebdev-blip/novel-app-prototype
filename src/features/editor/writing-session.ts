@@ -19,6 +19,11 @@ export function countWords(markdown: string) {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/<[^>]+>/g, ' ')
+  return countLiteralWords(text)
+}
+
+/** A public transcript is already plain text, including any markup-like dialogue. */
+export function countLiteralWords(text: string) {
   return text.match(/[\p{L}\p{N}]+(?:[’'-][\p{L}\p{N}]+)*/gu)?.length ?? 0
 }
 

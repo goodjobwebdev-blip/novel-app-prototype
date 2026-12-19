@@ -1,4 +1,6 @@
 import { database, isCodexEntryArchived, listEntitiesByBook, type CodexEntryEntity, type GenerationContextProfile } from '../../data/persistence'
+import { isPlayableMain, playableStatus, projectBookScenes } from '../scene-drafts/scene-reader'
+import { chatEntityText } from './chat-search'
 import { characterAdditionalSources } from './character-context'
 import { createChat, getChat, type ChatEntity, type ChatMessageEntity } from './chat-service'
 import { compareStoryPositions, resolveCodexState, timelineScenes, type StoryCutoff, type TimelineWorld } from '../codex/codex-timeline'
@@ -34,7 +36,7 @@ async function validateParticipants(bookId: string, participants: Array<{ entryI
 }
 function validCutoff(cutoff: StoryCutoff, world: TimelineWorld, bookId: string) {
   const scene = timelineScenes(world, bookId).find(scene => scene.id === cutoff.sceneId)
-  if (cutoff.bookId !== bookId || !scene || !Number.isInteger(cutoff.position) || cutoff.position! < 0 || cutoff.position! > String(scene.content ?? '').length) throw new Error('Choose an existing scene and a position within its current text.')
+  if (cutoff.bookId !== bookId || !scene || !Number.isInteger(cutoff.position) || cutoff.position! < 0 || cutoff.position! > (isPlayableMain(scene) ? 0 : String(scene.content ?? '').length)) throw new Error('Choose an existing scene and a position within its current text.')
 }
 export async function createCharacterChat(bookId: string, participants: Array<{ entryId: string; label: string }>, cutoff: StoryCutoff, composition?: PromptComposition, contextProfile?: GenerationContextProfile) {
   const validated = await validateParticipants(bookId, participants), world = await readTimelineWorld(bookId)
@@ -65,6 +67,15 @@ async function frameFor(config: CharacterChatConfig, entries: CodexEntryEntity[]
   const scenes = timelineScenes(world, config.cutoff.bookId), index = scenes.findIndex(scene => scene.id === config.cutoff.sceneId)
   const sources: CharacterSource[] = []
   for (const scene of scenes.slice(0, index + 1)) {
+    if (isPlayableMain(scene)) {
+      // A playable scene has no manuscript caret. Only preceding, finished
+      // transcripts can contribute automatically at its start.
+      const current = scene.id === config.cutoff.sceneId
+      if (current || playableStatus(scene) === 'ready') {
+        sources.push({ id: await opaqueCharacterId(scene.id), kind: 'scene', content: current ? '' : chatEntityText(scene) })
+      }
+      continue
+    }
     // Cutting raw Markdown can turn part of an image or private block into prose.
     // Map the editor caret only after the whole scene's protected ranges are known.
     const projection = projectProse(String(scene.content ?? ''))
@@ -96,7 +107,14 @@ export async function captureCharacterFrame(chat: ChatEntity, history: Array<Pic
   if (!chat.character) throw new Error('Character chat has no stored boundary.')
   const current = await getChat(chat.id)
   if (JSON.stringify(current?.character) !== JSON.stringify(chat.character)) throw new Error('The character chat position changed. Reload it before sending.')
-  const world = await readTimelineWorld(chat.bookId), entities = await listEntitiesByBook(chat.bookId), entries = entities.filter((entity): entity is CodexEntryEntity => entity.type === 'codexEntry')
+  const world = await readTimelineWorld(chat.bookId)
+  const entities = await projectBookScenes(await listEntitiesByBook(chat.bookId))
+  const entries = entities.filter((entity): entity is CodexEntryEntity => entity.type === 'codexEntry')
+  // Use the same main drafts and order for automatic history and explicit selections.
+  world.outline = [
+    ...world.outline.filter(row => row.bookId !== chat.bookId),
+    ...entities.filter(row => row.bookId === chat.bookId && ['act', 'chapter', 'scene'].includes(row.type)),
+  ]
   const frames = new Map<string, CharacterFrame>()
   const frame = await frameFor(chat.character, entries, world)
   frames.set(JSON.stringify(chat.character.cutoff), frame)

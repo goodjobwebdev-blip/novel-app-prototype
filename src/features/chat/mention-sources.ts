@@ -1,7 +1,8 @@
 import { recentMentionKey } from './chat-mentions'
 import { getOwner, isCodexEntryArchived, listEntitiesByBook } from '../../data/persistence'
 import { buildContextValues, tokenEstimate, type PreparedContextValues } from '../../shared/context/context-service'
-import { proseText } from '../editor/document-projection'
+import { isPlayableMain, playableStatus, projectBookScenes } from '../scene-drafts/scene-reader'
+import { chatEntityText } from './chat-search'
 import { entityAvailableInOwner } from '../worlds/world-service'
 import { captureCharacterFrame, opaqueCharacterId, type CharacterFrame } from './character-chat'
 import type { ChatEntity } from './chat-service'
@@ -12,6 +13,7 @@ export type MentionSource = {
   kind: 'codexEntry' | 'scene' | 'note'
   title: string
   subtitle: string
+  literal?: boolean
   content: string
   tokens: number
 }
@@ -57,7 +59,7 @@ async function availableSources(chat: ChatEntity, currentSceneId?: string | null
     || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
 
   const result: MentionSource[] = []
-  for (const entity of candidates) {
+  for (const entity of captured ? candidates : await projectBookScenes(candidates)) {
     const kind = entity.type as MentionSource['kind']
     const chapter = kind === 'scene' && chapters.get(entity.parentId ?? '')
     let title = (chapter ? chapter + ' — ' : '') + (entity.title?.trim() || 'Untitled')
@@ -76,10 +78,15 @@ async function availableSources(chat: ChatEntity, currentSceneId?: string | null
     } else {
       const current = kind === 'codexEntry' && temporal ? temporal.get(entity.id) : entity
       if (!current) continue
-      content = proseText(String(current.content ?? ''))
+      if (isPlayableMain(entity)) {
+        if (playableStatus(entity) !== 'ready') continue
+        subtitle = 'Playable scene transcript'
+      }
+      content = chatEntityText(current)
       if (kind === 'codexEntry' && current.category) subtitle += ' · ' + current.category
     }
-    result.push({ entityId: entity.id, sourceId, kind, title, subtitle, content, tokens: tokenEstimate(content) })
+    result.push({ entityId: entity.id, sourceId, kind, title, subtitle, content, tokens: tokenEstimate(content),
+      ...(isPlayableMain(entity) ? { literal: true } : {}) })
   }
   return result
 }

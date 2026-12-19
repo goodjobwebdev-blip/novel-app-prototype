@@ -2,9 +2,10 @@ import { BUILTIN_LORE_TYPES } from '../codex/lore-types'
 import { entityAvailableInWorkspace as entityAvailableInBook, type WorkspaceOwner } from '../../app/workspace-owner'
 import { requireLoreType } from '../codex/lore-types-service'
 import { sceneBeats } from '../writing/scene-beats'
-import { proseText, protectedRanges, rangeTouchesProtected } from '../editor/document-projection.ts'
+import { protectedRanges, rangeTouchesProtected } from '../editor/document-projection.ts'
 import type { ChatToolCall, ChatToolDefinition } from './chat-api'
-import { searchBookEntities } from './chat-search'
+import { isPlayableMain, projectBookScenes } from '../scene-drafts/scene-reader'
+import { chatEntityText, playableDetails, searchBookEntities } from './chat-search'
 import { entitySearchProperties } from './chat-management-tools'
 import { isActiveCodexTitleDuplicate } from './chat-codex-duplicate'
 import { loadProposalTargetOrMarkStale } from './chat-proposal-target'
@@ -54,7 +55,7 @@ export const chatWorkspaceTools: ChatToolDefinition[] = [
     type: 'function',
     function: {
       name: 'read_entity',
-      description: 'Read the current complete content and metadata of one Scene, Note, or Codex entry before proposing an edit.',
+      description: 'Read the current complete content and metadata of one Scene, Note, or Codex entry before proposing an edit. Playable scenes provide a read-only public transcript when available.',
       parameters: {
         type: 'object',
         properties: {
@@ -155,12 +156,18 @@ function titleFor(entity: ArcEntity) {
   return String(entity.title ?? 'Untitled')
 }
 
-async function editableEntity(bookId: string, entityId: string) {
+async function readableEntity(bookId: string, entityId: string) {
   const entity = await getEntity<ArcEntity>(entityId)
   const book = await getEntity<WorkspaceOwner>(bookId)
   if (!entity || !entityAvailableInBook(entity, book) || !editableTypeSet.has(entity.type) || isCodexEntryArchived(entity)) {
     throw new Error('That editable document was not found in the current book.')
   }
+  return entity
+}
+
+async function editableEntity(bookId: string, entityId: string) {
+  const entity = await readableEntity(bookId, entityId)
+  if (isPlayableMain(entity)) throw new Error('Playable scenes are read-only in Chat. Choose a manuscript scene to edit.')
   return entity
 }
 
@@ -206,12 +213,12 @@ export async function executeChatWorkspaceTool(bookId: string, call: ChatToolCal
   try {
     const args = parseArguments(call)
     if (call.function.name === 'search_entities') {
-      return { content: toolResult(searchBookEntities(await listEntitiesByBook(bookId), args)) }
+      return { content: toolResult(searchBookEntities(await projectBookScenes(await listEntitiesByBook(bookId)), args)) }
     }
 
     if (call.function.name === 'read_entity') {
       const entityId = typeof args.entity_id === 'string' ? args.entity_id : ''
-      const entity = await editableEntity(bookId, entityId)
+      const [entity] = await projectBookScenes([await readableEntity(bookId, entityId)])
       let dependencyMetadata: Record<string, unknown> = {}
       if (entity.type === 'codexEntry') {
         const [edges, codexEntries] = await Promise.all([
@@ -239,8 +246,9 @@ export async function executeChatWorkspaceTool(bookId: string, call: ChatToolCal
           category: entity.type === 'codexEntry' ? String(entity.category ?? 'Other') : undefined,
           typeId: entity.typeId,
           updatedAt: entity.updatedAt,
-          content: proseText(String(entity.content ?? '')),
-          planningBlocks: entity.type === 'scene' ? sceneBeats(String(entity.content ?? '')).map(({ block }) => ({ type: 'scene_beat', id: block.id, text: block.text || '' })) : [],
+          ...playableDetails(entity),
+          content: chatEntityText(entity),
+          planningBlocks: entity.type === 'scene' && !isPlayableMain(entity) ? sceneBeats(String(entity.content ?? '')).map(({ block }) => ({ type: 'scene_beat', id: block.id, text: block.text || '' })) : [],
           ...dependencyMetadata,
         },
       }) }

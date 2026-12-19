@@ -5,6 +5,7 @@ import { readTimelineWorld } from '../../features/codex/codex-timeline-service'
 import { textFingerprint } from '../text-fingerprint'
 import { sceneBeats } from '../../features/writing/scene-beats'
 import { sceneDraftPromotion } from '../../features/scene-drafts/drafts'
+import { playableStatus, playableSummary, projectBookScenes, sceneGap } from '../../features/scene-drafts/scene-reader.ts'
 import { proseText, proseEntities } from '../../features/editor/document-projection.ts'
 import { getOwner, getBookContextSettings, isCodexEntryArchived, listCodexDependencies, listEntitiesByBook, type ArcEntity, type CodexEntryEntity, type GenerationContextProfile, type GenerationContextType, type StructuralEntity, type SummaryEntity } from '../../data/persistence'
 import { automaticCodexCandidates, normalizeCodexTriggerList, triggerMatchesText, automaticCodexMatches, type CodexTriggerSceneMatch } from '../../features/codex/codex-trigger-service'
@@ -76,6 +77,17 @@ function summaryMap(entities: ArcEntity[], outline: StructuralEntity[], alternat
   const minimumRevision = new Map<string, number>()
   for (let i = outline.length - 1; i >= 0; i--) {
     const item = outline[i]
+    const status = playableStatus(item)
+    if (status) {
+      // Only a result for the selected finished history can stand for this scene.
+      // Retain a visible gap at its position when building earlier-story context.
+      summaries.set(item.id, {
+        id: item.id, sourceEntityId: item.id, parentId: item.id, bookId: item.bookId,
+        type: 'summary', sourceType: 'scene', title: `${item.title} — Visual Novel`,
+        content: status === 'ready' ? playableSummary(item) : sceneGap(status),
+        createdAt: item.createdAt, updatedAt: item.updatedAt, summarizedSourceRevision: item.updatedAt,
+      })
+    }
     const summary = summaries.get(item.id)
     const revision = item.type === 'scene'
       ? item.id === alternateSceneId ? Infinity : Math.max(item.updatedAt, sceneDraftPromotion(item) ?? 0)
@@ -158,16 +170,21 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
   const temporal = (options.type === 'scene' || options.profile.loreAtCurrentScene) && anchorSceneId
   const timeline = temporal ? await readTimelineWorld(options.bookId) : undefined
   const resolved = timeline && anchorSceneId ? resolveTimelineEntities(rawEntities, { bookId: options.bookId, sceneId: anchorSceneId }, timeline) : rawEntities
-  const entities = proseEntities(resolved)
+  // Project editor markup before adding literal dialogue and player responses.
+  const entities = await projectBookScenes(proseEntities(resolved))
   const outline = orderedBookOutline(options.bookId, entities)
   const scenes = outline.filter((item) => item.type === 'scene')
   const outlineIndex = new Map(outline.map((item, index) => [item.id, index]))
   const currentIndex = anchorSceneId ? scenes.findIndex((item) => item.id === anchorSceneId) : -1
   const currentScene = currentIndex >= 0 ? scenes[currentIndex] : undefined
   const previousScene = currentIndex > 0 ? scenes[currentIndex - 1] : undefined
-  const liveCurrentText = proseText(options.currentSceneText !== undefined && options.currentSceneId === anchorSceneId ? options.currentSceneText : String(currentScene?.content ?? ''))
+  const playable = currentScene && playableStatus(currentScene)
+  const editingAlternate = options.type === 'scene' && options.alternateDraft && options.currentSceneId === anchorSceneId
+  const liveCurrentText = playable && !editingAlternate
+    ? currentScene?.content ?? ''
+    : proseText(options.currentSceneText !== undefined && options.currentSceneId === anchorSceneId ? options.currentSceneText : String(currentScene?.content ?? ''))
   const storyAnchorEnabled = options.type === 'scene' || options.type === 'chat' || (options.type === 'codex' && options.profile.includeLastScene)
-  const previousSceneText = storyAnchorEnabled && options.profile.includePreviousSceneWhenEmpty && currentScene && !liveCurrentText.trim()
+  const previousSceneText = storyAnchorEnabled && options.profile.includePreviousSceneWhenEmpty && currentScene && (!playable || editingAlternate) && !liveCurrentText.trim()
     ? String(previousScene?.content ?? '')
     : ''
   const summaries = summaryMap(entities, outline, options.alternateDraft ? anchorSceneId : undefined)
@@ -175,15 +192,19 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
     outline, summaries, options.profile, anchorSceneId, storyAnchorEnabled, previousSceneText ? previousScene?.id : undefined,
   )
   const fullSections: AdditionalContextSection[] = scenes
-    .filter((scene) => fullSceneIds.has(scene.id) && String(scene.content ?? '').trim())
-    .map((scene) => ({
-      text: section(`Scene — ${scene.title}`, String(scene.content)),
-      id: scene.id,
-      updatedAt: scene.updatedAt,
-      stabilityRank: 0,
-      typeRank: 0,
-      outlineIndex: outlineIndex.get(scene.id) ?? Number.MAX_SAFE_INTEGER,
-    }))
+    .filter((scene) => fullSceneIds.has(scene.id) && (playableStatus(scene) || String(scene.content ?? '').trim()))
+    .map((scene) => {
+      const status = playableStatus(scene)
+      const body = status && status !== 'ready' ? sceneGap(status) : String(scene.content)
+      return {
+        text: section(`Scene — ${scene.title}`, body),
+        id: scene.id,
+        updatedAt: scene.updatedAt,
+        stabilityRank: 0,
+        typeRank: 0,
+        outlineIndex: outlineIndex.get(scene.id) ?? Number.MAX_SAFE_INTEGER,
+      }
+    })
 
   const summarySections: AdditionalContextSection[] = additional
     .map((summary) => ({
@@ -274,7 +295,7 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
     temporalCodex: temporal ? allCodexEntries.filter(entry => !isCodexEntryArchived(entry)) : undefined,
     temporalOrderFingerprint: options.type === 'chat' && options.profile.loreAtCurrentScene
       ? (timeline ? await textFingerprint(timelineOrderSignature(timeline)) : '') : undefined,
-    sceneBeats: options.type === 'chat' ? sceneBeats(String(rawEntities.find((entity) => entity.id === anchorSceneId)?.content ?? '')).map(({ block }) => ({ type: 'scene_beat', sceneId: anchorSceneId || '', id: block.id, text: block.text || '' })) : undefined,
+    sceneBeats: options.type === 'chat' ? playable ? [] : sceneBeats(String(rawEntities.find((entity) => entity.id === anchorSceneId)?.content ?? '')).map(({ block }) => ({ type: 'scene_beat', sceneId: anchorSceneId || '', id: block.id, text: block.text || '' })) : undefined,
     currentSceneId: currentScene?.id ?? '',
     currentSceneText: liveCurrentText,
     currentSceneTitle: currentScene?.title ?? '',

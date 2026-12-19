@@ -2,6 +2,7 @@ import { FileDown, FileUp } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { readBookArchive, type StructuralEntity } from './persistence'
 import { orderedBookChapters } from './outline-order'
+import { isPlayableMain } from '../features/scene-drafts/scene-format.ts'
 import { exportManuscript, type ManuscriptFormat } from './manuscript-export'
 import { encodeBookArchive } from './book-archive'
 import { importBookArchiveBlob } from './book-import'
@@ -84,7 +85,8 @@ export default function BookStorage({ bookId, title, outline, beforeExport, onIm
     setExportError('')
     try {
       await beforeExport()
-      const { file, filename } = await exportManuscript(bookId, chapterId, format)
+      const { file, filename, warnings } = await exportManuscript(bookId, chapterId, format)
+      if (warnings.length && !window.confirm(`${warnings.join('\n')}\n\nDownload the manuscript with these gaps marked?`)) return
       downloadBookFile(file, filename)
       setExportMessage(`Download started for ${filename}.`)
     } catch (error) { setExportError(error instanceof Error ? error.message : 'The manuscript could not be exported.') }
@@ -104,6 +106,8 @@ export default function BookStorage({ bookId, title, outline, beforeExport, onIm
         <option value="md">Markdown (.md)</option><option value="html">HTML (.html)</option>
       </Select>
     </div>
+    {outline.some(item => isPlayableMain(item) && (!chapterId || item.parentId === chapterId)) &&
+      <p className="illustration-help">Finished Visual Novels with published results appear as labeled transcripts. You'll see a warning before downloading a manuscript with gaps.</p>}
     <div className="book-storage-actions"><Button loading={exporting} disabled={busy || !chapters.length} onClick={() => { void manuscript() }}>Export manuscript</Button></div>
     {exportMessage && <p role="status" className="illustration-help">{exportMessage}</p>}
     {exportError && <p role="alert" className="illustration-error">{exportError}</p>}

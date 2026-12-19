@@ -230,7 +230,8 @@ export function MentionPreview({ chat, currentSceneId, mention, onClose, onRemov
         <IconButton aria-label="Close reference preview" onClick={onClose}><X /></IconButton>
       </header>
       <div className="chat-mention-content chat-markdown">
-        {source ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: MarkdownTable }}>{source.content}</ReactMarkdown>
+        {source?.literal ? <div style={{ whiteSpace: 'pre-wrap' }}>{source.content}</div>
+          : source ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: MarkdownTable }}>{source.content}</ReactMarkdown>
           : <p role="status">{source === null ? 'This reference is unavailable.' : 'Loading reference…'}</p>}
       </div>
       {onRemove && <Button variant="danger" onClick={onRemove}>Remove mention</Button>}
