@@ -48,9 +48,11 @@ location.reload()
 1. On the first line the header shows **Playing as John** without a discovery count. Choose **Next** and check for two discoveries. All four turn actions should fit below the line.
 2. Tap **Playing as John → Discoveries**. Change Ada’s name to Ada Lee and give her a red velvet cap. Apply changes. The speaker label updates. Clear **Save on finish** for Platform 9 and choose **Save now** for Ada Lee.
 3. Under **Profiles & prompts**, edit the turn prompt to include `{{player}}`. Save it and reload. The prompt, current line and unchecked place should survive. **Open Codex** opens the draft with the corrected name and appearance. **Return to Visual Novel** returns to the same line.
-4. To check a pre-upgrade Book use `createPlaytestBook('Legacy station', { legacy: true })`. Only this fixture should show Emily as a read-only discovery that follows the Café ending.
+4. To check a pre-upgrade Book use `fixture.createPlaytestBook('Legacy station', { legacy: true })`. Only this fixture should show Emily as a read-only discovery that follows the Café ending.
 
 **Observed in Chromium, 19 December 2026.** The scene began 102 CSS pixels from the top at both 360 × 800 and 1366 × 900. On the phone the player occupied 686 pixels vertically. The two discoveries appeared on the second line. Saving the character, clearing the place, reloading and returning from the editable Codex article retained the current line. The offline provider completed the scene. The Codex contained one Ada Lee and no Platform 9. Deleting the introducing turn left Ada Lee in the Codex. External requests were blocked.
+
+**Backup check.** In a second Book we selected the offline Visual Novel model profile, cleared Ada’s checkbox, renamed the location West Platform and finished with its checkbox selected. After exporting from desktop and importing into a fresh 390 × 844 browser context, the location was marked as saved to the Codex and Ada stayed in the scene. The selected model, custom turn prompt and first-shot setting survived the transfer. No image jobs were created.
 
 ## Automated checks
 
@@ -70,6 +72,8 @@ npm run build
 | 10 | [Round-trip](../tests/vn-archive-roundtrip.test.mjs) checks stale endings, a detached World and rollback. [Sync](../tests/vn-archive-sync.test.mjs) races a local reveal against a pull, checks the separate recovery copy and preserves a running illustration until retry. [Reader](../tests/vn-reader.test.mjs) restores a v4 manuscript, follows remapped profiles, edits and exports the copy. [Discovery](../tests/vn-discovery.test.mjs) checks search and word counts. |
 
 ## Results on 19 December 2026
+
+The original release and #550 observations below used the older read-only discoveries. For new playthroughs follow the [compact player checks](#compact-player-and-discoveries) above.
 
 Chromium 158 on [98ea23c](https://github.com/goodjobwebdev-blip/novel-app-prototype/commit/98ea23ce8e3899d376f8cae3717acf3f8c6dd9cb), with a phone backup created using the same sample data on [3977469](https://github.com/goodjobwebdev-blip/novel-app-prototype/commit/3977469423ece5a01acaeaf443f6827ed6504c17). The [focused CI step](https://github.com/goodjobwebdev-blip/novel-app-prototype/actions/runs/50483938876/job/155771795680) passed and the production build succeeded. The local guarded test command stopped before execution because the systemd user bus was unavailable. The PR records the final full-suite result.
 
