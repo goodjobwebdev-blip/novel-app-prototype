@@ -40,6 +40,8 @@ Implementation checklist · [Architecture and data model](VISUAL_NOVEL_ARCHITECT
 
 Illustrated History, choosing between image versions and a full-screen viewer remain open in #572.
 
+[Illustration references](VISUAL_NOVEL_ILLUSTRATION_REFERENCES.md) describes a proposed extension for Character sheets, Place environments and continuity between shots. The existing controls and generation behavior are unchanged.
+
 ## How the parts fit together
 
 The app already supports [alternate scene drafts](../src/features/scene-drafts/drafts.ts), [scene summaries](../src/features/writing/summary-service.ts), [Story Checkpoints](../src/features/codex/codex-timeline.ts) and an [image queue](../src/features/images/image-queue.ts). A playable draft stores its own history. Only a finished main draft with current story context can contribute consequences to later scenes.
