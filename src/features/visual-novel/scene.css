@@ -100,6 +100,7 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
 }
+.vn-play-options[hidden] { display: none; }
 .vn-play-identity, .vn-model {
   display: flex;
   align-items: center;

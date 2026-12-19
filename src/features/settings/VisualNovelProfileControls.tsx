@@ -62,7 +62,8 @@ function QuickSelectors({ bookId, onChange, disabled }: Props) {
     const { selections } = data
     void save(() => saveBookProfileSelections(bookId, { ...selections, [kind]: id }, { kind, previous: selections[kind] }))
   }
-  return <fieldset className="vn-profile-fields" disabled={busy || disabled}>
+  return <fieldset className="vn-profile-fields" disabled={busy || disabled}
+    data-unsaved={edit && edit.template !== edit.baseline.template || undefined}>
     {!data && !error && <span role="status">Loading profiles…</span>}
     {data && !edit && <>
       {visualNovelKinds.map(kind => <div className="vn-profile-row" key={kind}>

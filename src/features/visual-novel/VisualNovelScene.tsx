@@ -64,6 +64,7 @@ function PlayDraft(props: Props) {
   const request = useRef<AbortController | null>(null)
   const [stage, setStage] = useState<TurnStatus>()
   const [panelOpen, setPanelOpen] = useState(false)
+  const [panelConflict, setPanelConflict] = useState(false)
   const art = useIllustrationOptions(book.id, live && session?.state.phase !== 'finished', refresh)
   const [artError, setArtError] = useState<{ head: string | null; message: string }>()
   const { image } = useSceneArt(live ? session?.story ?? null : null)
@@ -94,6 +95,13 @@ function PlayDraft(props: Props) {
     })
     return () => { cancelled = true }
   }, [key, reload])
+
+  useLayoutEffect(() => {
+    if (panelOpen || !panelConflict) return
+    setPanelConflict(false)
+    setSession(undefined)
+    setReload(value => value + 1)
+  }, [panelOpen, panelConflict])
 
   // The identity locks, but availability and the current name can change in
   // another tab. Refresh these independently of the cursor and saved lines.
@@ -163,6 +171,13 @@ function PlayDraft(props: Props) {
       if (reason?.name === 'AbortError') {
         setError('Generation cancelled. The saved story is unchanged.')
       } else if (reason?.code === 'DOCUMENT_CONFLICT') {
+        if (panelOpen) {
+          // A reload could remove the edited discovery or finish this scene.
+          // Let the player copy unsaved text before replacing the session.
+          setPanelConflict(true)
+          setError('The draft changed elsewhere. Copy any discovery edits, then close play controls to reload.')
+          return false
+        }
         // Opening this same draft keeps the component mounted. Refresh from
         // storage now, without replaying a rejected command against a new head.
         const latest = await readPlay(key).catch(() => undefined)
@@ -277,23 +292,22 @@ function PlayDraft(props: Props) {
       activity={stage ?? (image?.status === 'pending' ? 'visualizing' : undefined)}
       hint={live && view && !finished ? modelError ? 'Set up AI' : art.enabled && art.error ? 'Art paused' : undefined : undefined}
       illustrated={!finished && art.enabled && !!art.model} discoveryCount={discoveries.length}
-      open={panelOpen} onChange={setPanelOpen}>
+      open={panelOpen} onChange={setPanelOpen}>{leave => <>
       {stage && <Button onClick={() => request.current?.abort()}>Cancel generation</Button>}
       {error && <span role="alert">{error}</span>}
       {view && <div className="vn-play-identity">
         <span>{live ? 'Live AI' : 'Scripted demo'}{narration && ' · ' + narration}</span>
-        <Button size="small" variant="ghost" disabled={busy} onClick={() => {
-          setPanelOpen(false)
-          onNewDraft()
-        }}>{review ? 'New draft' : 'Play as someone else'}</Button>
+        <Button size="small" variant="ghost" disabled={busy} onClick={() => leave(onNewDraft)}>
+          {review ? 'New draft' : 'Play as someone else'}
+        </Button>
       </div>}
       {finished && session.result && <details className="vn-result">
         <summary>Scene summary</summary>
         <p>{session.result.summary}</p>
         <small>Saved with this draft · Discoveries {session.result.discoveries.length} · Progressions {session.result.progressions.length}</small>
       </details>}
-      {live && view && <Discoveries session={session} discoveries={discoveries} disabled={busy} run={run}
-        onOpenCodex={id => { setPanelOpen(false); props.onOpenCodex(id) }} />}
+      {live && view && <Discoveries session={session} discoveries={discoveries} disabled={busy || panelConflict} run={run}
+        onOpenCodex={id => leave(() => props.onOpenCodex(id))} />}
       {live && !finished && <>
         <VisualNovelProfileControls bookId={book.id} disabled={busy || art.saving} onChange={refreshModels} />
         <IllustrationOptions options={art} busy={busy} />
@@ -304,7 +318,7 @@ function PlayDraft(props: Props) {
         </div>
         <small>Each turn may cost credits. Long scenes may use extra credits to summarize earlier turns. History keeps every line.</small>
       </>}
-    </PlayControls>}
+    </>}</PlayControls>}
     {live && !view && modelError && <p role="alert">{modelError}</p>}
     {live && !view && art.enabled && art.error && <p role="status">Illustrations paused. Check play settings.</p>}
     {artError && artError.head === state.headTurnId &&
