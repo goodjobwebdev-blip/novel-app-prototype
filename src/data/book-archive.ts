@@ -1,4 +1,7 @@
-import { assertTransferSupported } from './visual-novel-tables.ts'
+import { validateVisualNovelArchive } from './vn-archive-validation.ts'
+import { validateShotAssets } from './vn-archive-images.ts'
+import { remapVisualNovelArchive } from './vn-archive-remap.ts'
+import { rebaseVisualNovelArchive } from './vn-archive-continuity.ts'
 import { arcPresets } from '../features/writing/arc-presets.ts'
 import { ChangeSet } from '@codemirror/state'
 import { validateAuthorPlanning, type AuthorPlanning } from '../features/author-planning/author-planning'
@@ -13,7 +16,7 @@ import { locateCitedSourceRange, type CitedSourcePassage } from '../features/cha
 import { locateDiscussionPassage, type DiscussionPassage } from '../features/chat/discussion-passage.ts'
 import type { StoryCutoff } from '../features/codex/codex-timeline'
 import type { CodexEntryEntity, StructuralEntity } from './persistence'
-import { sceneDrafts } from '../features/scene-drafts/drafts.ts'
+import { sceneDrafts, type DraftMetadata } from '../features/scene-drafts/drafts.ts'
 import { documentBlocks, protectedRanges, remapDocumentBlocks } from '../features/editor/document-projection.ts'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
 import { buildLeonardoRequest } from '../features/images/leonardo-contracts'
@@ -30,9 +33,14 @@ const TYPES = new Set(['book', 'series', 'act', 'chapter', 'scene', 'note', 'cod
 const REF_KEYS = new Set(['versionSetId', 'parkedUnder', 'chatPromptPresetId', 'characterPromptPresetId', 'goalId', 'linkedEntityId', 'jobId', 'directUserMessageId', 'sceneId', 'anchorBookId', 'typeId', 'ownerId', 'bookId', 'entryId', 'parentId', 'seriesId', 'sourceEntityId', 'entityId', 'sourceId', 'targetId', 'primaryImageId', 'assetId', 'messageId', 'chatId', 'lastOpenedSceneId', 'sourceParentId', 'targetParentId', 'beforeId'])
 const REF_ARRAYS = new Set(['compatibleLoreTypeIds', 'skillNoteIds', 'structuralIds', 'noteIds', 'codexEntryIds', 'sourceIds', 'planCharacterIds', 'planDismissedCharacterIds'])
 
+export function validateBookGameplay(data: BookArchiveData) {
+  validateVisualNovelArchive(data)
+  validateShotAssets(data)
+}
+
 // Navigation is device-local, not portable Book content or settings.
 function portableBookData(data: BookArchiveData): BookArchiveData {
-  assertTransferSupported(data.entities)
+  validateBookGameplay(data)
   const navigationIds = new Set(data.entities.filter(entity => entity.type === 'settings' && entity.settingsType === 'workspace-owner').map(entity => entity.id))
   return { ...data, entities: data.entities.filter(entity => !navigationIds.has(entity.id)), snapshots: data.snapshots.filter(row => !navigationIds.has(row.entityId)) }
 }
@@ -60,6 +68,16 @@ export function referencedBookAssets(entities: ArcEntity[], snapshots: BookArchi
   const ids = new Set<string>()
   for (const { block } of archiveBlocks(entities, snapshots)) if (block.assetId) ids.add(block.assetId)
   return ids
+}
+
+// Draft IDs are local to each scene. A draft named "original" (or even one
+// sharing a global article ID) retains its identity in discussions and play.
+function remapDrafts(value: DraftMetadata, ids: Map<string, string>) {
+  return {
+    ...value, main: { ...value.main },
+    alternatives: value.alternatives.map(draft => typeof draft.content === 'string'
+      ? { ...draft, content: remapDocumentContent(draft.content, ids) } : { ...draft }),
+  }
 }
 
 function remapDocumentContent(content: string, ids: Map<string, string>): string {
@@ -166,7 +184,6 @@ function archiveChatPassages(entities: ArcEntity[], sourceBookId: string, ids: M
     const body = passage.draftId === undefined ? scene.content
       : sceneDrafts(scene as StructuralEntity).find(draft => draft.id === passage.draftId)?.content
     if (body === undefined) return // A deleted draft keeps its historical quotation.
-    if (passage.draftId && scene.sceneDrafts) target.draftId = ids.get(passage.draftId) ?? passage.draftId
     const source = body.replace(/\r\n?/g, '\n')
     const key = JSON.stringify([scene.id, passage.draftId])
     let transform = positions.get(key)
@@ -242,12 +259,14 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
   for (const row of data.snapshots) if (sharedIds.has(row.entityId)) ids.set(row.id, snapshotId(row.id))
   for (const row of data.dependencies) if (row.bookId !== bookId) ids.set(row.id, snapshotId(row.id))
   for (const row of [...data.illustrations, ...(data.galleryImages ?? [])]) if (row.bookId !== bookId) ids.set(row.id, snapshotId(row.id))
+  const visualNovel = data.visualNovel && remapVisualNovelArchive(data.visualNovel, ids)
   const copyPassages = archiveChatPassages(data.entities, bookId, ids)
   const localTriggers = new Set(data.entities.filter(entity => entity.type === 'codexEntry' && !entity.worldId).flatMap(entity => (entity.autoIncludeTriggers as string[] ?? []).map(trigger => trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase())))
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This snapshot contains excessively nested data.')
     // Thread IDs are local to the book, even when they match a World ID.
     if (key === 'plotThreads') return structuredClone(value)
+    if (key === 'sceneDrafts' && Array.isArray(value?.alternatives)) return remapDrafts(value, ids)
     // Hidden World entries are absent from this snapshot. Omit their private notes as well.
     if (key === 'characterEventNotes' && isEventNotes(value)) value = value.filter(note => entryIds.has(note.entryId))
     if (value instanceof Blob) return value
@@ -262,6 +281,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
   }
   return {
     ...data,
+    ...(visualNovel && { visualNovel }),
     entities: data.entities.filter(entity => entity.type !== 'world').map(entity => {
       const copy = remap(entity) as ArcEntity
       if (copy.type === 'chat' || copy.type === 'chatMessage') copyPassages(entity, copy)
@@ -274,7 +294,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     snapshots: data.snapshots.map(row => remap(row)),
     dependencies: data.dependencies.map(row => ({ ...remap(row), bookId })),
     illustrations: data.illustrations.map(row => ({ ...remap(row), bookId })),
-    galleryImages: data.galleryImages?.map(row => ({ ...remap(independentEditorImage(row)), bookId, kept: true })),
+    galleryImages: data.galleryImages?.map(row => ({ ...remap(independentEditorImage(row)), bookId })),
     imageJobs: data.imageJobs?.map(row => remap(row)),
   }
 }
@@ -287,9 +307,12 @@ export function encodeBookArchive(data: BookArchiveData): Blob {
   const gallery: StoredGalleryImage[] = (data.galleryImages ?? []).map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
   const entities = data.entities.map((entity) => entity.type === 'settings' ? withoutKeys(entity.settingsType === 'ai' ? { ...entity, value: sanitizeProfileSettings(entity.value as Parameters<typeof sanitizeProfileSettings>[0]) } : entity) : entity.type === 'chatMessage' && Array.isArray(entity.imageGenerations) ? { ...entity, imageGenerations: entity.imageGenerations.map((proposal: any) => ({ ...proposal, ...(proposal.draft ? { draft: { ...proposal.draft, sources: [] } } : {}) })) } : entity)
   const settingsProfiles = portableProfiles(entities, data.settingsProfiles)
-  const version = settingsProfiles ? 4 : (data.galleryImages ?? []).some((asset) => asset.kind === 'video') ? 3 : 2
+  const version = data.visualNovel ? 5 : settingsProfiles ? 4 : (data.galleryImages ?? []).some((asset) => asset.kind === 'video') ? 3 : 2
   const jobs = (data.imageJobs ?? []).map(({ sources: _sources, providerJobId: _providerJobId, owner: _owner, heartbeat: _heartbeat, ...job }) => job)
-  const manifest = new TextEncoder().encode(JSON.stringify(withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs })))
+  // A validated alias map may have a story alias such as "secret". Its
+  // typed values must survive the general settings credential filter.
+  const metadata = withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs })
+  const manifest = new TextEncoder().encode(JSON.stringify({ ...metadata, visualNovel: data.visualNovel }))
   if (manifest.length > MAX_MANIFEST) throw new Error('Book metadata is too large for this archive version.')
   const header = new Uint8Array(12)
   header.set(new TextEncoder().encode(MAGIC))
@@ -317,14 +340,16 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   valid(length > 0 && length <= MAX_MANIFEST && 12 + length <= file.size)
   let manifest: any
   try { manifest = JSON.parse(await file.slice(12, 12 + length).text()) } catch { throw new Error('This book backup could not be read. Nothing was imported.') }
-  valid(manifest?.format === 'arc-book' && [1, 2, 3, 4].includes(manifest.version))
+  valid(manifest?.format === 'arc-book' && [1, 2, 3, 4, 5].includes(manifest.version))
+  const visualNovel = manifest.visualNovel
+  valid(manifest.version === 5 ? visualNovel && typeof visualNovel === 'object' : visualNovel === undefined)
+  delete manifest.visualNovel
   for (const key of ['entities', 'snapshots', 'dependencies', 'illustrations']) valid(Array.isArray(manifest[key]))
   valid(manifest.entities.length <= 100_000 && manifest.illustrations.length <= 20_000)
   manifest = withoutKeys(manifest)
   const entities: ArcEntity[] = manifest.entities
   valid(entities.every(entity => entity && typeof entity === 'object' && typeof entity.id === 'string' && entity.id.length > 0 && TYPES.has(entity.type) && Number.isFinite(entity.createdAt) && Number.isFinite(entity.updatedAt)))
   for (const entity of entities) if (entity.type === 'settings' && entity.settingsType === 'ai') entity.value = sanitizeProfileSettings(entity.value as Parameters<typeof sanitizeProfileSettings>[0])
-  assertTransferSupported(entities)
   const settingsProfiles = portableProfiles(entities, manifest.settingsProfiles)
 
   const byId = new Map(entities.map((entity) => [entity.id, entity]))
@@ -403,7 +428,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     valid(record.provider === undefined || ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(record.provider))
     valid([record.model, record.modelAlias, record.bookTitle, record.requestedSize, record.revisedPrompt].every((value) => value === undefined || typeof value === 'string'))
     valid([record.seed, record.cost, record.durationMs].every((value) => value === undefined || Number.isFinite(value)))
-    valid(record.bookId === book.id && record.kept === true && typeof record.prompt === 'string' && record.prompt.length <= 32000 && Number.isFinite(record.createdAt))
+    valid(record.bookId === book.id && (record.kept === true || (visualNovel && record.kept === false)) && typeof record.prompt === 'string' && record.prompt.length <= 32000 && Number.isFinite(record.createdAt))
     valid(Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0 && record.width * record.height <= 40_000_000)
     const kind = record.kind ?? 'image'
     valid(kind === 'image' || (manifest.version >= 3 && kind === 'video'))
@@ -418,7 +443,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     const { imageSize: _i, imageType: _it, thumbnailSize: _t, thumbnailType: _tt, ...details } = record
     galleryImages.push({ ...details, image, thumbnail })
   }
-  const assetIds = new Set(galleryImages.map(asset => asset.id))
+  const assetIds = new Set(galleryImages.filter(asset => asset.kept).map(asset => asset.id))
   for (const id of referencedBookAssets(entities, manifest.snapshots)) {
     if (!assetIds.has(id)) throw new Error('This book backup references unavailable media. Nothing was imported.')
   }
@@ -436,7 +461,9 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   valid(offset === file.size)
   for (const entity of entities) if (entity.primaryImageId) valid(illustrations.some((image) => image.id === entity.primaryImageId && image.entryId === entity.id))
   for (const entity of entities) if (entity.type === 'book' && entity.authorPlanning) validateAuthorPlanning(entity.authorPlanning as AuthorPlanning, entity.id, entities, entity.authorPlanning as AuthorPlanning)
-  return { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations, galleryImages, imageJobs }
+  const data = { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations, galleryImages, imageJobs, ...(visualNovel && { visualNovel }) }
+  validateBookGameplay(data)
+  return data
 }
 
 // A memory signs its original ordered prefix, including message IDs. Rebuild
@@ -489,7 +516,23 @@ function copyChatMemories(source: ArcEntity[], copies: ArcEntity[]) {
 }
 
 /** Import as a new book; preserve prose while remapping structural and article references. */
-export function copyBookArchive(data: BookArchiveData, newId = () => crypto.randomUUID()): { data: BookArchiveData; bookId: string } {
+export async function prepareBookCopy(data: BookArchiveData, newId?: () => string) {
+  const copy = remapBook(data, newId)
+  await rebaseVisualNovelArchive(data, copy.data)
+  validateBookGameplay(copy.data)
+  return copy
+}
+
+// Synchronous API for existing manuscript callers. Live archives require the
+// asynchronous revision check in prepareBookCopy before they can be installed.
+export function copyBookArchive(data: BookArchiveData, newId?: () => string) {
+  if (data.visualNovel?.frames.some(frame => frame.continuityRevision)) {
+    throw new Error('Use prepareBookCopy to verify Visual Novel continuity on import.')
+  }
+  return remapBook(data, newId)
+}
+
+function remapBook(data: BookArchiveData, newId: () => string = () => crypto.randomUUID()): { data: BookArchiveData; bookId: string } {
   data = portableBookData(data)
   const ids = new Map<string, string>()
   const settingsProfiles = portableProfiles(data.entities.map(entity => ({ ...entity })), data.settingsProfiles)
@@ -527,11 +570,13 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
   for (const { block } of archiveBlocks(data.entities, data.snapshots)) {
     if (!ids.has(block.id)) ids.set(block.id, `block-${newId()}`)
   }
+  const visualNovel = data.visualNovel && remapVisualNovelArchive(data.visualNovel, ids, newId)
   const copyPassages = archiveChatPassages(data.entities, sourceBook.id, ids)
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This backup contains excessively nested data.')
     // Preserve the same local IDs as the copied scene links.
     if (key === 'plotThreads') return structuredClone(value)
+    if (key === 'sceneDrafts' && Array.isArray(value?.alternatives)) return remapDrafts(value, ids)
     if (key === 'characterEventNotes' && isEventNotes(value)) return value.flatMap(note => {
       const entryId = ids.get(note.entryId)
       const checkpointId = note.checkpointId && ids.get(note.checkpointId)
@@ -574,7 +619,7 @@ export function copyBookArchive(data: BookArchiveData, newId = () => crypto.rand
   book.title = `${book.title} (imported)`
   book.updatedAt = Date.now()
   return { bookId: book.id, data: {
-    entities,
+    entities, ...(visualNovel && { visualNovel }),
     settingsProfiles: settingsProfiles?.map(profile => remap(profile)),
     snapshots: data.snapshots.map((row) => ({ ...remap(row), id: `snapshot-${newId()}` })),
     dependencies: data.dependencies.map((row) => ({ ...remap(row), id: `dependency-${newId()}` })),

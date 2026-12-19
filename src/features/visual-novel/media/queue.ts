@@ -53,32 +53,38 @@ export async function readShotBindings(story: Story): Promise<ShotBinding[]> {
   })
 }
 
-async function currentJob(db: Dexie, shot: ShotBinding) {
-  const stored = await db.table<ShotBinding>('vnShots').get(shotKey(shot))
-  if (!stored?.jobId || stored.jobId !== shot.jobId || !await activeShot(db, shot, 'display')) return
-  const job = await db.table<ImageJob>('imageJobs').get(stored.jobId)
-  if (job?.bookId === shot.bookId && job.vnShot?.requestId === shot.requestId &&
-    job.assetId === stored.assetId) return job
-}
+type ShotMedia = { status: 'pending' | 'failed'; asset?: never } | { status: 'ready'; asset: GalleryImage }
 
-export async function readShotStatus(shot: ShotBinding): Promise<'pending' | 'ready' | 'failed'> {
+export async function readShotMedia(shot: ShotBinding): Promise<ShotMedia> {
   const db: Dexie = await database()
-  return db.transaction('r', [db.table('imageJobs'), ...shotTables(db)], async () => {
-    const job = await currentJob(db, shot)
-    if (job?.status === 'completed' && job.assetId) return 'ready' as const
-    if (job?.status === 'queued' || job?.status === 'running') return 'pending' as const
-    return 'failed' as const
+  const failed = { status: 'failed' } as const
+  return db.transaction('r', [db.table('imageJobs'), db.table('galleryImages'), ...shotTables(db)], async (): Promise<ShotMedia> => {
+    const stored = await db.table<ShotBinding>('vnShots').get(shotKey(shot))
+    if (!stored || stored.requestId !== shotRequestId(shot, shot.turnId, shot.elementIndex)
+      || stored.jobId !== shot.jobId || stored.assetId !== shot.assetId || !await activeShot(db, stored, 'display')) return failed
+
+    // Imported bindings have no device job. A local binding must still pass
+    // the original job checks, even if the caller omits its job ID.
+    if (stored.jobId !== undefined) {
+      const job = await db.table<ImageJob>('imageJobs').get(stored.jobId)
+      if (!job || job.bookId !== stored.bookId || job.vnShot?.requestId !== stored.requestId || job.assetId !== stored.assetId) return failed
+      if (job.status === 'queued' || job.status === 'running') return { status: 'pending' }
+      if (job.status !== 'completed') return failed
+    }
+    if (!stored.assetId) return failed
+    const asset = await db.table<GalleryImage>('galleryImages').get(stored.assetId)
+    if (!asset || asset.bookId !== stored.bookId || asset.kind === 'video') return failed
+    if (stored.jobId === undefined && asset.kept !== false) return failed
+    return { status: 'ready', asset }
   })
 }
 
-async function readAsset(shot: ShotBinding): Promise<GalleryImage | undefined> {
-  const db: Dexie = await database()
-  return db.transaction('r', [db.table('imageJobs'), db.table('galleryImages'), ...shotTables(db)], async () => {
-    const job = await currentJob(db, shot)
-    if (job?.status !== 'completed' || !job.assetId || job.assetId !== shot.assetId) return
-    const asset = await db.table<GalleryImage>('galleryImages').get(job.assetId)
-    if (asset?.bookId === shot.bookId && asset.kind !== 'video') return asset
-  })
+export async function readShotStatus(shot: ShotBinding) {
+  return (await readShotMedia(shot)).status
+}
+
+async function readAsset(shot: ShotBinding) {
+  return (await readShotMedia(shot)).asset
 }
 
 export async function readShotAsset(shot: ShotBinding): Promise<Blob | undefined> {

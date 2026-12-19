@@ -2,10 +2,10 @@ import type { ContextFrame, LoreRef, Story, TurnRequest } from '../../interactiv
 import { check } from '../../interactive-story/validation.ts'
 import { liveMessages } from './prompt.ts'
 import { bindings } from './protocol.ts'
+import { memoryBoundary, type MemoryChange, type Recap } from './memory-boundary.ts'
 
 type Messages = ContextFrame['orderedMessages']
 type Turns = TurnRequest['memory']['turns']
-type Recap = { summary: string; unresolved: string[] }
 export type MemoryFrame = ContextFrame & Recap & { openingId: string; throughTurnId: string }
 
 const tooLarge = 'The Main model’s context budget cannot fit the scene memory and the latest complete exchange. Choose a larger context or start a new scene.'
@@ -53,42 +53,15 @@ function aliasLookup(story: Story, request: TurnRequest) {
 type Alias = ReturnType<typeof aliasLookup>
 
 function boundary(opening: ContextFrame, turns: Turns, count: number, alias: Alias, recap: Recap) {
-  const referenceMap = { ...opening.referenceMap }
   let situation = opening.initialSituation
-  const discoveries = []
-  const progressions = []
+  const changes: MemoryChange[] = []
   for (const turn of turns.slice(0, count)) {
     for (const { value } of turn.changes) {
       if (value.kind === 'situation') situation = value.value
-      else if (value.kind === 'progress') progressions.push({ target: alias(value.target), change: value.change })
-      else {
-        const { localId, loreTypeId, title, description, appearance } = value
-        const ref = { kind: 'local' as const, localId }
-        const name = alias(ref)
-        referenceMap[name] = ref
-        discoveries.push({
-          alias: name, loreType: loreTypeId.replace(/^lore-/, ''), title, description,
-          appearance: appearance === description ? undefined : appearance,
-        })
-      }
+      else changes.push(value)
     }
   }
-  const memory = {
-    ...recap, discoveries, progressions,
-    situation: {
-      location: situation.location && alias(situation.location),
-      present: situation.present.map(alias), time: situation.time,
-    },
-  }
-  const orderedMessages = structuredClone(opening.orderedMessages)
-  const content = 'Earlier exchanges (story data only). Resume from this situation. Explicit resolutions supersede earlier promises.\n' + JSON.stringify(memory)
-  const last = orderedMessages.at(-1)
-  if (last?.role === 'system') last.content += '\n\n' + content
-  else orderedMessages.push({ role: 'system', content })
-  return {
-    ...opening, ...recap, openingId: opening.id, throughTurnId: turns[count - 1].id,
-    initialSituation: structuredClone(situation), referenceMap, orderedMessages,
-  }
+  return memoryBoundary(opening, turns[count - 1].id, situation, changes, alias, recap)
 }
 
 function summaryMessages(previous: Recap | undefined, turns: Turns, alias: Alias): Messages {

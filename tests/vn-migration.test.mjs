@@ -28,15 +28,14 @@ try {
 }
 
 const { db, p, book } = await persistenceTestEnvironment()
-const { playTables, assertTransferSupported } = await import('../src/data/visual-novel-tables.ts')
+const { playTables } = await import('../src/data/visual-novel-tables.ts')
 const { changeSceneDrafts, sceneDrafts, sceneDraftKey } = await import('../src/features/scene-drafts/drafts.ts')
-const { encodeBookArchive, copyBookArchive } = await import('../src/data/book-archive.ts')
+const { encodeBookArchive, decodeBookArchive, copyBookArchive } = await import('../src/data/book-archive.ts')
 
 test('v8 upgrade leaves named manuscript drafts and exact text intact', async () => {
   assert.ok(db.verno >= 9)
   assert.deepEqual(await p.getEntity(legacy.id), legacy)
   assert.deepEqual(sceneDrafts(legacy).map(draft => draft.content), [legacy.content, 'Coffee'])
-  assert.doesNotThrow(() => assertTransferSupported([legacy]))
   for (const table of playTables(db)) assert.equal(await table.count(), 0)
 })
 
@@ -44,13 +43,23 @@ async function addPlayable(scene) {
   return changeSceneDrafts(scene, { type: 'create', format: 'visualNovel', name: 'Demo' })
 }
 
-test('even a private unplayed alternate blocks lossy transfer until it is removed', async t => {
+test('a private unplayed alternate requires a v5 envelope and survives import without a state row', async t => {
   const { book: owner, scene } = await book(t)
   const original = await p.readBookArchive(owner.id)
   const created = await addPlayable(scene)
   const rows = { ...original, entities: original.entities.map(row => row.id === scene.id ? created : row) }
-  const error = /cannot preserve Visual Novel drafts/
-  await assert.rejects(p.readBookArchive(owner.id), error)
+  const error = /Visual Novel/
+  const archive = encodeBookArchive(await p.readBookArchive(owner.id))
+  const header = new DataView(await archive.slice(0, 12).arrayBuffer())
+  const metadata = JSON.parse(await archive.slice(12, 12 + header.getUint32(8)).text())
+  assert.equal(metadata.version, 5)
+  assert.deepEqual(metadata.visualNovel.states, [])
+  const copy = copyBookArchive(await decodeBookArchive(archive))
+  t.after(() => p.deleteEntityTree(copy.bookId))
+  await p.writeBookArchive(copy.data)
+  const [imported] = await p.listEntitiesByBook(copy.bookId, 'scene')
+  assert.deepEqual(sceneDrafts(imported), sceneDrafts(created))
+  for (const table of playTables(db)) assert.equal(await table.where('bookId').equals(copy.bookId).count(), 0)
   assert.throws(() => encodeBookArchive(rows), error)
   assert.throws(() => copyBookArchive(rows), error)
   await assert.rejects(p.writeBookArchive(rows), error)
