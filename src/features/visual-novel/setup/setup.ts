@@ -32,12 +32,12 @@ function repeated(values: string[]) {
   return duplicates
 }
 
-/** Recheck with the current snapshot before generation. A suggestion only
- * affects ordering, including when a previously selected entry disappears. */
 // A discovered player belongs to a prior result and has no editable Codex article.
 export const discoveryHelp = 'This character comes from an earlier scene. In that scene, choose Make main on the draft that introduced them.'
 export const isDiscoveryPlayer = (id?: string | null) => !!id?.startsWith('vn-')
 
+/** Recheck with the current snapshot before generation. A suggestion only
+ * affects ordering, including when a previously selected entry disappears. */
 export function resolveVisualNovelSetup(input: VisualNovelSetupInput) {
   const { book, scene, entries, previousPlayerEntryId, playerEntryId, playerLocked } = input
   const planned = new Set(scene.planCharacterIds)
