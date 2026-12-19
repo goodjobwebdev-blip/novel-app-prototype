@@ -25,9 +25,12 @@ export function remapVisualNovelArchive(
   const frame = internalIds(newId)
   const missing = internalIds(newId)
   const external = (id: string) => ids.get(id) ?? id
-  // Deleted articles can still have a frozen identity in an old opening.
-  // Never bind one of those to an unrelated article on the importing device.
-  const entry = (id: string) => ids.get(id) ?? missing(id)
+  // Deleted articles keep an isolated, frozen identity in old openings.
+  // A deleted discovery also needs the same ID in Character Chat.
+  function entry(id: string) {
+    if (newId && id.startsWith('vn-') && !ids.has(id)) ids.set(id, 'vn-missing-' + missing(id))
+    return ids.get(id) ?? missing(id)
+  }
   const key = ({ bookId, sceneId, draftId }: DraftKey) => ({
     bookId: external(bookId), sceneId: external(sceneId), draftId,
   })
@@ -54,14 +57,16 @@ export function remapVisualNovelArchive(
     return { local, ref, situation, change }
   }
 
-  // A published discovery has no article row. Reserve its new identity before
-  // copying any other result, later player, frozen opening, or Character Chat.
-  for (const result of vn.results) {
-    const { local } = bindings(result)
-    for (const item of result.discoveries) {
-      const id = discoveryEntryId(key(result), turn(item.sourceTurnId), local(item.localId))
-      if (ids.has(item.entryId) && ids.get(item.entryId) !== id) throw new Error('Conflicting Visual Novel discovery ID.')
-      ids.set(item.entryId, id)
+  // An introduction can outlive its result when a later turn is deleted.
+  // Reserve the identity from the retained turn so finishing it again can
+  // reconnect the same player, opening and Character Chat in the copy.
+  for (const row of vn.turns) {
+    for (const { value } of row.changes) {
+      if (value.kind !== 'introduce') continue
+      const original = discoveryEntryId(row, row.id, value.localId)
+      const id = discoveryEntryId(key(row), turn(row.id), bindings(row).local(value.localId))
+      if (ids.has(original) && ids.get(original) !== id) throw new Error('Conflicting Visual Novel discovery ID.')
+      ids.set(original, id)
     }
   }
 

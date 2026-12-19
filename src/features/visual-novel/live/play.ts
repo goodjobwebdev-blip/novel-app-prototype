@@ -1,5 +1,6 @@
 import { commitTurn, readMemoryFrames, readPlay } from '../../../data/visual-novel.ts'
 import type { PlayState } from '../../interactive-story/types.ts'
+import { draftContinuity } from '../../scene-drafts/continuity.ts'
 import { prepareTurn, readSceneSetup, type TurnAction } from '../session.ts'
 import { resolveVisualNovelSetup } from '../setup/setup.ts'
 import { createLiveOpening } from './prompt.ts'
@@ -16,6 +17,11 @@ export function playLiveTurn(
     const { state, story } = await readPlay(expected, { expected })
     if (story && !story.opening.inputRevision.startsWith('live-1:')) {
       throw new Error('Start a new draft for live generation.')
+    }
+    // Deletion keeps the frozen opening and player lock. Check the actual
+    // stored inputs again here, even if a different tab changed setup.
+    if (story && !state.headTurnId && (await draftContinuity(state)).staleRestart) {
+      throw new Error('The saved opening has changed. Restore the original Book inputs or start a new draft before generating.')
     }
     const opening = story ?? await createLiveOpening(state)
     const request = prepareTurn(opening, action)

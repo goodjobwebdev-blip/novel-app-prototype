@@ -5,12 +5,12 @@ import { playTables } from '../../data/visual-novel-tables.ts'
 import { textFingerprint } from '../../shared/text-fingerprint.ts'
 import { resolveTimelineEntities, timelineScenes, type TimelineWorld } from '../codex/codex-timeline.ts'
 import { readTimelineWorld } from '../codex/codex-timeline-service.ts'
-import { automaticCodexCandidates } from '../codex/codex-trigger-service.ts'
 import { proseText } from '../editor/document-projection.ts'
-import type { SceneResult } from '../interactive-story/types.ts'
+import type { ContextFrame, SceneResult } from '../interactive-story/types.ts'
 import { entityAvailableInBook } from '../worlds/world-service.ts'
 import { resolveSceneWriting } from '../writing/scene-writing.ts'
 import { applyContinuity } from './continuity-lore.ts'
+import { encodeRevision, legacyProgressionsMatch, openingLore } from './continuity-revision.ts'
 import { readDrafts, sceneDraftKey, type DraftKey, type PublicTranscript } from './drafts.ts'
 import { isPlayableMain } from './scene-format.ts'
 import { mapPublicTranscript } from './transcript.ts'
@@ -22,7 +22,8 @@ export type BookContinuity = {
   gaps: Set<string>
   sources: SceneResult[]
   transcripts: Map<string, PublicTranscript>
-  revision: (sceneId: string, playerId: string) => Promise<string>
+  previousPlayer: (sceneId: string) => string | undefined
+  revision: (sceneId: string, playerId: string, saved?: ContextFrame) => Promise<string>
 }
 
 function fingerprint(input: unknown) {
@@ -58,10 +59,10 @@ async function snapshot(bookId: string) {
 
 async function needsReview(play: PlaySession, revision: BookContinuity['revision']) {
   const opening = play.story?.opening
-  if (!opening || !opening.inputRevision.startsWith('live-1:') || !play.state.headTurnId) return false
+  if (!opening || !opening.inputRevision.startsWith('live-1:')) return false
   // Older openings have no reliable evidence of which prior ending they used.
   return !opening.continuityRevision || !play.state.playerEntryId
-    || opening.continuityRevision !== await revision(opening.sceneId, play.state.playerEntryId)
+    || opening.continuityRevision !== await revision(opening.sceneId, play.state.playerEntryId, opening)
 }
 
 /** One forward pass over the selected drafts. No prompt construction, model
@@ -76,6 +77,7 @@ export async function readBookContinuity(bookId: string): Promise<BookContinuity
 export async function resolveBookContinuity(
   { book, world, scenes, rows, sessions }: Awaited<ReturnType<typeof snapshot>>,
   beforeScene?: (sceneId: string, revision: BookContinuity['revision']) => Promise<void>,
+  stopBefore?: string,
 ): Promise<BookContinuity> {
   const bookId = book.id
   const sources: SceneResult[] = []
@@ -87,6 +89,9 @@ export async function resolveBookContinuity(
     .map(row => [row.sourceEntityId, row]))
   const rank = new Map(scenes.map((scene, index) => [scene.id, index]))
   const predecessors: unknown[] = []
+  const selected: string[] = []
+  const previous = new Map<string, string>()
+  let lastPlayer: string | undefined
 
   // A chapter or act summary can stand in for all its earlier scenes. Only
   // count it after its last scene. Aggregates with a playable descendant
@@ -107,32 +112,38 @@ export async function resolveBookContinuity(
       ? [{ last, id, title: row.title, content: proseText(row.content) }] : []
   })
 
-  async function revision(sceneId: string, playerId: string) {
+  async function revision(sceneId: string, playerId: string, saved?: ContextFrame) {
     const index = rank.get(sceneId)
     if (index === undefined) throw new Error('This scene has no position in the Book.')
     const scene = scenes[index]
-    const entries = resolveTimelineEntities(authored, { bookId, sceneId }, world) as CodexEntryEntity[]
-    const visible = automaticCodexCandidates(entries).filter(row => row.id !== playerId)
-    const player = entries.find(row => row.id === playerId && !row.archivedAt && !row.hiddenInBook)
-    if (player) visible.push(player)
-    const lore = visible.sort((a, b) => a.id.localeCompare(b.id)).map(row =>
-      [row.id, row.worldId, row.typeId || row.category, row.title, row.content])
+    const cutoff = { bookId, sceneId }
+    const entries = resolveTimelineEntities(authored, cutoff, world) as CodexEntryEntity[]
+    const prior = sources.filter(result => rank.get(result.sceneId)! < index)
+    // Use the same checkpoint and progression projection as the live prompt.
+    const effective = applyContinuity(entries, cutoff, world, prior, authored) as CodexEntryEntity[]
+    const legacy = saved?.continuityRevision && !saved.continuityRevision.startsWith('v2:')
+    if (legacy && !legacyProgressionsMatch(saved, effective, prior)) return ''
+    const lore = openingLore(legacy ? entries : effective, playerId)
     const writing = resolveSceneWriting({
       pov: book.pointOfView, tense: book.tense, style: book.writingStyle, language: book.language,
     }, scene)
     // Only the prefix counts. An alternate, an image job or a cursor update
     // must not change an earlier opening. Restoring the same facts is reversible.
-    return fingerprint({
+    const digest = await fingerprint({
       bookId, worldId: book.worldId, title: book.title, genre: book.genre, overview: book.overview,
       sceneId, name: scene.title, plan: scene.planDescription, cast: scene.planCharacterIds,
       narration: Object.values(writing).map(field => field.value), playerId, lore,
       before: predecessors.slice(0, index), summaries: aggregates.filter(group => group.last < index),
     })
+    return legacy ? digest : encodeRevision(digest, selected.slice(0, index))
   }
 
   for (const scene of scenes) {
+    if (scene.id === stopBefore) break
     if (beforeScene) await beforeScene(scene.id, revision)
     const main = readDrafts(scene)?.[0]
+    selected.push(main?.id ?? '')
+    if (lastPlayer) previous.set(scene.id, lastPlayer)
     const identity = [scene.id, scene.parentId, main?.id, scene.title]
     if (main?.format !== 'visualNovel') {
       const summary = summaries.get(scene.id)
@@ -142,6 +153,7 @@ export async function resolveBookContinuity(
     }
     const key = sceneDraftKey(scene, main.id)
     const play = sessions.get(scene.id)
+    lastPlayer = play?.state.playerLocked ? play.state.playerEntryId ?? undefined : undefined
     const unavailable = { ...key, status: 'unavailable' } as const
     let transcript: PublicTranscript = unavailable
     if (play) {
@@ -159,7 +171,7 @@ export async function resolveBookContinuity(
       predecessors.push([...identity, transcript.status])
     }
   }
-  return { bookId, world, sources, transcripts, gaps, review, revision }
+  return { bookId, world, sources, transcripts, gaps, review, revision, previousPlayer: id => previous.get(id) }
 }
 
 export async function draftContinuity(key: DraftKey) {
@@ -168,9 +180,11 @@ export async function draftContinuity(key: DraftKey) {
   const index = scenes.findIndex(scene => scene.id === key.sceneId)
   if (index < 0) throw new Error('This scene has no position in the Book.')
   const gaps = scenes.slice(0, index).filter(row => current.gaps.has(row.id) || current.review.has(row.id)).length
-  const review = current.transcripts.get(key.sceneId)?.draftId === key.draftId
-    ? current.review.has(key.sceneId) : await needsReview(await readPlay(key), current.revision)
-  return { review, gaps }
+  const main = current.transcripts.get(key.sceneId)?.draftId === key.draftId
+  if (main && !current.review.has(key.sceneId)) return { review: false, gaps, staleRestart: false }
+  const play = await readPlay(key)
+  const review = main || await needsReview(play, current.revision)
+  return { review, gaps, staleRestart: review && play.state.headTurnId === null && play.state.playerLocked }
 }
 
 /** Overlay only eligible results on the caller's visible rows. World workspaces
