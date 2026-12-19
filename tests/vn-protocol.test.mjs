@@ -2,7 +2,7 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { acceptTurn, continueStory, createStory, regenerate, replay, revealNext, start } from '../src/features/interactive-story/index.ts'
+import { acceptTurn, continueStory, createStory, editReply, regenerate, replay, respond, revealNext, start } from '../src/features/interactive-story/index.ts'
 import { parseTurn } from '../src/features/visual-novel/live/protocol.ts'
 
 const player = { kind: 'codex', entryId: 'john-id' }
@@ -83,7 +83,7 @@ test('malformed or unsupported wire fields reject the full response and leave se
   const request = start(story)
   for (const raw of [
     '', 'null', '[]', turn(), turn(line).slice(0, -1), turn(line) + turn(line),
-    JSON.stringify({ schemaVersion: 2, elements: [line] }),
+    JSON.stringify({ schemaVersion: 3, elements: [line] }),
     JSON.stringify({ schemaVersion: 1, elements: [line], playerEntryId: 'kate-id' }),
     turn(line, { ...line, text: '  \n' }), turn(line, { ...line, pose: null }),
     turn({ ...line, expression: '' }), turn({ ...line, speakerLabel: 'Fake' }),
@@ -115,4 +115,46 @@ test('references must be known, correctly typed and visible by the element that 
     turn({ ...line, changes: [{ ...empty, location: 'e1', present: ['e1'] }] }),
     turn({ speaker: 'narrator', text: 'Night.', changes: [empty], shot: { direction: 'Dark' } }),
   ]) assert.throws(() => parseTurn(raw, story, request), Error, raw)
+})
+
+test('v2 keeps the ordered player contribution separate from world events and preserves it on regeneration', () => {
+  const initial = opening()
+  const first = start(initial)
+  const story = acceptTurn(initial, first, 'legacy', parseTurn(turn(line), initial, first))
+  const parts = [{ kind: 'do', text: 'turn the envelope over' }, { kind: 'say', text: 'who else saw this' }]
+  const prefix = [{ speaker: 'narrator', text: 'You turn the envelope over.' }, { speaker: 'player', text: 'Who else has seen this?' }]
+  const world = [{ speaker: 'narrator', text: 'Kate folds the receipt into a tiny square.' },
+    { speaker: 'e1', text: 'The porter. He knew your name.', shot: { direction: 'Kate in profile' },
+      changes: [{ kind: 'progress', target: 'e1', change: 'Named the porter.' }] }]
+  const wire = (playerResponse, elements = world) => JSON.stringify({ schemaVersion: 2, playerResponse, elements })
+  const request = respond(story, parts)
+  const raw = wire(prefix)
+  const parsed = parseTurn(raw, story, request)
+  assert.deepEqual(parsed.elements.map(e => e.speakerLabel), ['Narrator', 'John', 'Narrator', 'Kate'])
+  assert.deepEqual(parsed.elements.map(e => e.text), [...prefix, ...world].map(e => e.text))
+  assert.equal(parsed.changes[0].atElement, 3)
+  assert.deepEqual(parsed.elements[3].shot.focus, kate)
+  const accepted = acceptTurn(story, request, 'reply', parsed)
+  assert.equal(replay(accepted).progressions.length, 0)
+  assert.equal(replay(accepted).history.at(-1).elements.length, 1)
+  const edit = editReply(accepted, parts.toReversed())
+  assert.equal(edit.parentTurnId, 'legacy')
+  assert.equal(edit.fixedResponse, undefined)
+  const reversed = parseTurn(wire(prefix.toReversed()), accepted, edit)
+  assert.equal(replay(acceptTurn(accepted, edit, 'edited', reversed)).currentElement.speakerLabel, 'John')
+  const complete = revealNext(revealNext(revealNext(accepted)))
+  assert.equal(replay(complete).progressions.length, 1)
+  const replace = regenerate(complete)
+  assert.deepEqual(replace.fixedResponse, prefix)
+  const changed = parseTurn(wire([prefix[0], { ...prefix[1], text: 'I promise.' }]), complete, replace)
+  assert.throws(() => acceptTurn(complete, replace, 'bad', changed), /changed your reply/)
+  assert.equal(replay(acceptTurn(complete, replace, 'again', parsed)).history.length, 2)
+  for (const invalid of [turn(line), wire(), wire([]), wire(prefix.slice(1)), wire(prefix.toReversed()),
+    wire([{ ...prefix[0], shot: { direction: 'Too early' } }, prefix[1]]),
+    wire([prefix[0], { ...prefix[1], speaker: 'e1' }]), wire(prefix, []), wire(prefix, [prefix[1]])]) {
+    assert.throws(() => parseTurn(invalid, story, request))
+  }
+  assert.throws(() => parseTurn(raw, story, continueStory(story)))
+  assert.throws(() => respond(story, [parts[0], parts[0]]))
+  assert.throws(() => respond(story, [{ kind: 'guide', text: 'Skip ahead.' }]))
 })

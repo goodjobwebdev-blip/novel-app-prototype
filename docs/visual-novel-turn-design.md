@@ -1,6 +1,6 @@
 # Visual Novel turns that include the player
 
-**Design proposal for novel-app-prototype** · Based on [main at 0b06e5b](https://github.com/goodjobwebdev-blip/novel-app-prototype/commit/0b06e5b9b5ec0a58e0df0e912b4bfaabe2702a78). The [v1 turn preset](visual-novel-turn-preset.txt) works with the [existing turn format](VISUAL_NOVEL_TURN_PROTOCOL.md). The compact reply controls, AI suggestions and v2 format below are proposed changes. The examples are illustrative and have not been evaluated against a live provider.
+**Implementation guide for [#574](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/574)** · See the [current protocol](VISUAL_NOVEL_TURN_PROTOCOL.md) for v2 behavior. The analysis below describes the earlier v1 implementation. The [v1 preset](visual-novel-turn-preset.txt) is for older clients only.
 
 ## What the player should see
 
@@ -15,13 +15,13 @@ The player chooses **Do**, types *turn the envelope over*, then taps **+ Add spe
 
 The player's action and question appear once. Kate's answer makes a new choice possible. The player can pursue the porter, press Kate or take another path. A generic “What do you do?” would add another tap without adding a choice.
 
-## What the app does now
+## Original v1 behavior
 
 - The [system instructions](https://github.com/goodjobwebdev-blip/novel-app-prototype/blob/0b06e5b9b5ec0a58e0df0e912b4bfaabe2702a78/src/features/visual-novel/live/prompt.ts#L25-L34) give the model a narrator-only example. The [parser](https://github.com/goodjobwebdev-blip/novel-app-prototype/blob/0b06e5b9b5ec0a58e0df0e912b4bfaabe2702a78/src/features/visual-novel/live/protocol.ts#L138-L157) checks who can speak and accepts arbitrary nonblank text. A narrator paragraph containing dialogue passes that check. The model also sees accepted replies again in later requests, so a formatting mistake can repeat.
 - The parser and the [story validator](https://github.com/goodjobwebdev-blip/novel-app-prototype/blob/0b06e5b9b5ec0a58e0df0e912b4bfaabe2702a78/src/features/interactive-story/validation.ts#L139-L154) both reject the player as a speaker. A change to the editable prompt alone cannot enable player dialogue.
 - The [reader](https://github.com/goodjobwebdev-blip/novel-app-prototype/blob/0b06e5b9b5ec0a58e0df0e912b4bfaabe2702a78/src/features/visual-novel/player/VisualNovelPlayer.tsx#L128-L137) displays one generated line at a time. [History](https://github.com/goodjobwebdev-blip/novel-app-prototype/blob/0b06e5b9b5ec0a58e0df0e912b4bfaabe2702a78/src/features/visual-novel/player/SceneHistory.tsx#L55-L67), the [finished transcript](https://github.com/goodjobwebdev-blip/novel-app-prototype/blob/0b06e5b9b5ec0a58e0df0e912b4bfaabe2702a78/src/features/scene-drafts/transcript.ts#L19-L30) and the [scene summary](https://github.com/goodjobwebdev-blip/novel-app-prototype/blob/0b06e5b9b5ec0a58e0df0e912b4bfaabe2702a78/src/features/visual-novel/live/summary.ts#L48-L55) separately include the original typed response. Simply adding a narrated copy risks duplicating it.
 
-## Try the v1 preset
+## Trying the preset on a legacy build
 
 Use the [plain-text preset](visual-novel-turn-preset.txt) as the editable Visual Novel turn prompt. This preset alone cannot add the split button or render player dialogue. It guides dialogue attribution, pacing and consequences while retaining the current schema. Try it on a fresh playthrough as well as a saved one. Existing messages remain in the model's history. For a useful comparison, use the same model, scene inputs, player action and length setting.
 
@@ -71,7 +71,7 @@ Offer two to four short, distinct replies for the player in the story language. 
 {"suggestions":[{"kind":"say","text":"How does he know my name?"},{"kind":"do","text":"Look for the porter on the platform."}]}
 ```
 
-## Proposed v2 request and response
+## V2 request and response
 
 One model request can render the player's contribution and the world's reaction together. For `respond`, send one or two ordered parts. The action below represents Do followed by Say.
 
@@ -79,13 +79,13 @@ One model request can render the player's contribution and the world's reaction 
 {"action":{"kind":"respond","parts":[{"kind":"do","text":"turn the envelope over"},{"kind":"say","text":"who else saw this"}]}}
 ```
 
-For Guide, send a one-time direction with a new Continue request. The current engine only attaches a direction to regeneration. Extend it to support this case, and exclude the instruction from subsequent exchanges, memory, transcript, export and scene summary. A direction is sent to the model. The guide stays out of the story even though the provider processes it.
+For Guide, send a one-time direction with a new Continue request. Exclude the instruction from subsequent exchanges, memory, transcript, export and scene summary. A direction is sent to the model. The guide stays out of the story even though the provider processes it.
 
 ```json
 {"action":{"kind":"continue"},"direction":"Let Kate slip up without explaining the whole secret."}
 ```
 
-The proposed system text below **replaces** the current fixed instructions. It must not be pasted into the current profile. Keep the same opening data, conditional corrections and memory mechanism. Apply length guidance only to the world’s response so a mixed reply leaves room for a reaction. Aim for 1–3 elements on Short, 3–6 on Standard and 6–10 on Long. Stop earlier when the next decision belongs to the player. Put the speaker and agency rules in the fixed instructions so a custom style preset cannot accidentally erase them.
+The following is a reference for the [fixed protocol instructions](../src/features/visual-novel/live/prompt.ts). Keep them out of the editable profile. Keep the same opening data, conditional corrections and memory mechanism. Apply length guidance only to the world’s response so a mixed reply leaves room for a reaction. Aim for 1–3 elements on Short, 3–6 on Standard and 6–10 on Long. Stop earlier when the next decision belongs to the player. Put the speaker and agency rules in the fixed instructions so a custom style preset cannot accidentally erase them.
 
 ```text
 Write one playable visual novel turn. Follow the story language, point of view, tense and style. Use the scene plan to guide pacing. Let the player's choices affect how the scene unfolds.
@@ -151,7 +151,7 @@ Formatting example only. Suppose the player enters do 'turn the envelope over' f
 1. **Validate the two parts separately.** In v2, require a nonempty `playerResponse` only for `respond`. Accept only `player` and `narrator` there and check the count, order and speaker against each input part. The normal `elements` array must contain a development or consequence and retain the current ban on player speech. Keep lore updates and shots in that array. Apply changes only once at the matching world element. Reject unsupported fields before saving.
 2. **Protect the player's meaning.** An automatic structural check cannot tell whether a polished line preserves meaning. Keep the original, let the player correct a misreading, and use the accepted rendering for subsequent play. Do not silently convert “I might” to “I will” or “I try” to success.
 3. **Use one reading order.** Reveal contribution first, then consequences. Derive the player's label from the selected character. Restore the exact position on reload, preserve the current shot during the contribution and keep unrevealed lines out of History. Never shift existing shot bindings by the number of player lines. Keep Edit reply accessible on the first player line.
-4. **Avoid duplication.** Use the accepted contribution once in History, published transcript, memory recaps and scene summaries. The raw action remains available for editing and replay. Keep the model's original exchange intact in the request history, with clear instructions that input and rendering represent one event. Carry forward only the accepted version.
+4. **Avoid duplication.** Use the accepted contribution once in History, published transcript, memory recaps and scene summaries. The raw action remains available for editing and replay. Keep the assistant JSON intact and omit the original typed parts from future exchanges. Carry forward only the accepted version.
 5. **Support existing stories.** Continue reading v1 turns, including their original responses. Retain the saved opening and old assistant JSON. Version the instructions for new requests so an old opening cannot reintroduce the v1 speaker restriction into v2. Cover both formats in save, restore, regeneration and import.
 6. **Check content as well as schema.** Flag likely dialogue in narration during evaluation. Include quotation marks, leading dialogue dashes and multiple languages. Avoid blanket rejection or automatic splitting by punctuation. A sign, a quoted word or a letter can legitimately appear in narration.
 

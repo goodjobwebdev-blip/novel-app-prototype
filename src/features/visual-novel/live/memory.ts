@@ -66,7 +66,8 @@ function boundary(opening: ContextFrame, turns: Turns, count: number, alias: Ali
 
 function summaryMessages(previous: Recap | undefined, turns: Turns, alias: Alias): Messages {
   const exchanges = turns.map(({ action, elements }) => ({
-    action,
+    // The spoken and narrated lines already include the accepted v2 reply.
+    action: action.kind === 'respond' && 'parts' in action ? { kind: 'respond' } : action,
     elements: elements.map(({ speaker, text, pose, expression }) => ({
       speaker: speaker === 'narrator' ? speaker : alias(speaker), text, pose, expression,
     })),

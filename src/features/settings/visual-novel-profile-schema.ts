@@ -15,6 +15,7 @@ export type VisualNovelModels = {
   imageAlias: string
   illustrationRatio?: string
   automaticIllustrations: boolean
+  aiSuggestedResponses?: boolean
   turnLength: 'standard' | 'short' | 'long'
   illustrationFrequency: 'all' | 'first'
 }
@@ -31,6 +32,7 @@ export function initialNovelFields(kind: VisualNovelKind) {
 
 export function validateNovelModels(value?: VisualNovelModels): VisualNovelModels {
   if (!value || typeof value.textModel !== 'string' || typeof value.imageAlias !== 'string'
+    || (value.aiSuggestedResponses !== undefined && typeof value.aiSuggestedResponses !== 'boolean')
     || typeof value.automaticIllustrations !== 'boolean'
     || !['standard', 'short', 'long'].includes(value.turnLength)
     || !['all', 'first'].includes(value.illustrationFrequency)) throw new Error('Invalid Visual Novel profile.')
@@ -44,6 +46,7 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
   return {
     textModel: textModel.trim(), ...(textModel.trim() && textModelContextLength ? { textModelContextLength } : {}),
     imageAlias: imageAlias.trim(), ...(illustrationRatio ? { illustrationRatio } : {}),
+    ...(value.aiSuggestedResponses && { aiSuggestedResponses: true }),
     automaticIllustrations, turnLength, illustrationFrequency,
   }
 }

@@ -6,8 +6,8 @@ import './action-menu.css'
 
 export type ActionMenuItem = { label: string; icon?: ReactNode; onSelect: () => void; disabled?: boolean; danger?: boolean }
 
-export default function ActionMenu({ title, open, onToggle, onClose, actions }: {
-  title: string; open: boolean; onToggle: () => void; onClose: () => void; actions: ActionMenuItem[]
+export default function ActionMenu({ title, open, onToggle, onClose, actions, triggerIcon, disabled, menuClassName }: {
+  title: string; triggerIcon?: ReactNode; menuClassName?: string; disabled?: boolean; open: boolean; onToggle: () => void; onClose: () => void; actions: ActionMenuItem[]
 }) {
   const id = useId(), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null)
   const closeAndFocus = () => { trigger.current?.focus(); onClose() }
@@ -52,10 +52,10 @@ export default function ActionMenu({ title, open, onToggle, onClose, actions }: 
     }
   }, [open, onClose])
   return <>
-    <IconButton ref={trigger} className="arc-action-menu__trigger" type="button" aria-label={`Actions for ${title}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle} onKeyDown={event => {
+    <IconButton disabled={disabled} ref={trigger} className="arc-action-menu__trigger" type="button" aria-label={`Actions for ${title}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle} onKeyDown={event => {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); if (!open) onToggle() }
-    }}><MoreHorizontal aria-hidden="true" /></IconButton>
-    {open && createPortal(<div ref={menu} id={id} className="arc-action-menu__popover" role="menu" tabIndex={-1} aria-label={`Actions for ${title}`} onKeyDown={event => {
+    }}>{triggerIcon ?? <MoreHorizontal aria-hidden="true" />}</IconButton>
+    {open && createPortal(<div ref={menu} id={id} className={`arc-action-menu__popover ${menuClassName ?? ''}`.trim()} role="menu" tabIndex={-1} aria-label={`Actions for ${title}`} onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeAndFocus(); return }
       if (event.key === 'Tab') { closeAndFocus(); return }
       const items = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])

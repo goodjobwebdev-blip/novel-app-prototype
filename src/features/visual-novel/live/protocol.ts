@@ -1,4 +1,4 @@
-import type { ElementRecord, LoreRef, Situation, Story, TurnCandidate, TurnChange, TurnRequest } from '../../interactive-story/types.ts'
+import type { ElementRecord, LoreRef, PlayerAction, Situation, Story, TurnCandidate, TurnChange, TurnRequest } from '../../interactive-story/types.ts'
 import { check, fields, nonEmpty } from '../../interactive-story/validation.ts'
 
 type Binding = { ref: LoreRef; loreTypeId: string; title: string }
@@ -23,18 +23,30 @@ function alias(value: unknown) {
   return value
 }
 
-function elements(raw: string) {
+function wireTurn(raw: string, action: PlayerAction) {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
     throw new Error('Expected a complete JSON turn.')
   }
-  const turn = object(parsed, 'schemaVersion', 'elements')
-  check(turn.schemaVersion === 1, 'Expected Visual Novel turn version 1.')
-  const items = list(turn.elements)
-  check(items.length, 'A turn needs at least one element.')
-  return items.map(item => object(item, 'speaker', 'text', 'expression', 'pose', 'shot', 'changes'))
+  const parts = action.kind === 'respond' && 'parts' in action ? action.parts : []
+  const turn = object(parsed, 'schemaVersion', 'elements', ...(parts.length ? ['playerResponse'] : []))
+  const version = turn.schemaVersion
+  check(version === 2 || (version === 1 && !parts.length), 'Unsupported Visual Novel turn version.')
+  const reaction = list(turn.elements)
+  check(reaction.length, 'A turn needs at least one world element.')
+  const prefix = parts.length ? list(turn.playerResponse) : []
+  check(prefix.length === parts.length, 'The model missed part of your reply.')
+  // Translate wire offsets once. All saved indexes (including introductions,
+  // history, artwork and the cursor) then refer to the same reading order.
+  const items = prefix.map((line, i) => {
+    const item = object(line, 'speaker', 'text')
+    check(item.speaker === (parts[i].kind === 'say' ? 'player' : 'narrator'), 'Wrong speaker for your reply.')
+    return item
+  })
+  for (const item of reaction) items.push(object(item, 'speaker', 'text', 'expression', 'pose', 'shot', 'changes'))
+  return { version, items, prefixLength: prefix.length } as const
 }
 
 export function openingBindings(story: Story) {
@@ -56,7 +68,7 @@ export function bindings(story: Story, request: TurnRequest) {
     const saved = turn.changes.filter(change => change.value.kind === 'introduce')
     if (!saved.length) continue
     let next = 0
-    for (const [index, item] of elements(turn.assistantJson).entries()) {
+    for (const [index, item] of wireTurn(turn.assistantJson, turn.action).items.entries()) {
       if (item.changes === undefined) continue
       for (const change of list(item.changes)) {
         if (!change || typeof change !== 'object' || !('kind' in change) || change.kind !== 'introduce') continue
@@ -79,17 +91,17 @@ function identity(ref: LoreRef) {
 
 /** Translate only the model's wire fields. The engine validates the resulting candidate again on commit. */
 export function parseTurn(raw: string, story: Story, request: TurnRequest): TurnCandidate {
-  return parseBoundTurn(raw, request.playerEntryId, request.memory.situation, bindings(story, request), () => crypto.randomUUID())
+  return parseBoundTurn(raw, request.playerEntryId, request.memory.situation, bindings(story, request), () => crypto.randomUUID(), request.action)
 }
 
 // Extend this branch's bindings in wire order. Import can replay the same
 // protocol with the recorded local identities instead of allocating new ones.
 export function parseBoundTurn(
   raw: string, playerEntryId: string, initialSituation: Situation,
-  known: Map<string, Binding>, allocate: (name: string) => string,
+  known: Map<string, Binding>, allocate: (name: string) => string, action: PlayerAction,
 ): TurnCandidate {
-  const items = elements(raw)
-  const candidate: TurnCandidate = { schemaVersion: 1, assistantJson: raw, elements: [], changes: [] }
+  const { version, items, prefixLength } = wireTurn(raw, action)
+  const candidate: TurnCandidate = { schemaVersion: version, assistantJson: raw, elements: [], changes: [] }
   let situation = initialSituation
 
   function resolve(value: unknown, type?: string) {
@@ -140,7 +152,8 @@ export function parseBoundTurn(
     }
     const speaker = item.speaker === 'narrator' ? null : resolve(item.speaker, 'lore-character')
     if (speaker) {
-      check(speaker.ref.kind !== 'codex' || speaker.ref.entryId !== playerEntryId, 'Cannot speak for the player.')
+      const isPlayer = speaker.ref.kind === 'codex' && speaker.ref.entryId === playerEntryId
+      check(isPlayer === (atElement < prefixLength), 'Cannot speak for the player.')
       check(situation.present.some(ref => identity(ref) === identity(speaker.ref)), 'The speaker is absent.')
     }
     const line: ElementRecord = {

@@ -19,7 +19,7 @@ export function playDemoTurn(session: PlaySession, input: Awaited<ReturnType<typ
   if (savedFriend && !friend) throw new Error('The other character is unavailable. Restore their Codex entry or start a new draft.')
 
   const rewrite = action.kind === 'regenerate'
-  const detective = action.kind === 'respond' && action.text === exampleReply
+  const detective = action.kind === 'respond' && 'text' in action && action.text === exampleReply
   const answered = rewrite
     ? story?.turns.find(turn => turn.id === state.headTurnId)?.action.kind === 'respond'
     : action.kind === 'respond'

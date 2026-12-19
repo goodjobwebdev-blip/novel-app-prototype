@@ -1,4 +1,4 @@
-.vn-stage {
+.vn-stage, .vn-reply-menu {
   --ink: #fff9f0;
   --soft: #e2e0dc;
   --line: #fff5df38;
@@ -10,6 +10,9 @@
   --icon-button-size: 44px;
   --vn-book: var(--serif, Georgia, serif);
   --vn-night: #0c111b;
+}
+.vn-reply-menu { --surface: var(--surface-2); --faint: var(--soft); }
+.vn-stage {
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -224,3 +227,25 @@
 @media (prefers-reduced-motion: reduce) {
   .vn-player button { transition: none; }
 }
+
+/* Same density as Continue. Only the adjoining edges lose their radius. */
+.vn-reply-controls { justify-content: flex-start; }
+.vn-reply-controls > .arc-icon-button { margin-inline-start: auto; }
+.vn-split { display: inline-flex; max-width: 100%; }
+.vn-player .vn-split > .arc-button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.vn-player .vn-split .arc-action-menu__trigger {
+  width: 44px;
+  padding: 0;
+  border-radius: 0 9px 9px 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+.vn-player .vn-split .arc-action-menu__trigger:hover:enabled { background: var(--accent-bright); }
+.vn-player .vn-split .arc-button:focus-visible { outline-color: var(--on-accent); }
+.vn-live-reply .vn-row label { flex: 1; }
+.vn-live-reply .arc-button--ghost { padding-inline: 8px; }
+.vn-suggestions small, .vn-original-reply { color: var(--soft); font-size: 13px; }
+.vn-suggestions > .arc-button { width: 100%; justify-content: flex-start; text-align: start; overflow-wrap: anywhere; }
+.vn-original-reply summary { padding-block: 10px; cursor: pointer; }
+.vn-original-reply div { white-space: pre-wrap; overflow-wrap: anywhere; }

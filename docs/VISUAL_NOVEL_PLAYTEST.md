@@ -128,3 +128,15 @@ Repeat these checks on disposable Books. The following results were observed on 
 | Delete Emily’s introduction, export and import. | Night watch offered recovery from a backup or a new draft. The broken Codex link was gone. |
 | Archive and restore John in another tab. | The open reader offered the archived article, then displayed John again without a reload. |
 | Open Casting on desktop and phone with Original main. | John ranked first with a Previous player badge. The selection remained empty. |
+
+## Player replies in Live AI
+
+Use a disposable Live AI draft and a controlled provider for the [envelope example](VISUAL_NOVEL_TURN_PROTOCOL.md#v2-example). Check both a narrow phone and a desktop. The scripted demo intentionally retains the original two-turn interaction.
+
+1. Open the chevron beside **Say**. Confirm that the menu stays inside the viewport above a low trigger. Dismiss with an outside tap or Escape. Use arrow keys to select **Do** and confirm focus enters the field.
+2. Enter *turn the envelope over*, add speech and enter *who else saw this*. Submit. Read Narrator → John · You → Narrator → Kate. Reopen midway, inspect **Original input** and verify that the previous artwork stays visible until a world shot. Check that the normal History and finished transcript show the accepted wording once.
+3. Edit John’s reply at the first line. Fail the generation once. Confirm the prior turn remains selected and the draft survives. Retry, then use **Regenerate reaction** to change the consequence without changing John’s wording.
+4. Save different Say and Guide drafts by switching modes. Apply Guide. Check that only this request contains the direction. Continue, finish and export. Verify that only the resulting events are carried forward.
+5. Turn **AI-suggested responses** on in the Book’s Visual Novel profile. Check the request count before and after **Suggest replies**. Select, undo and edit a suggestion. Cancel a request and switch the setting off while another is pending. No unsubmitted text should reach the story.
+
+The [reader tests](../tests/vn-player.test.mjs) exercise the interaction at 320 and 1366 CSS pixels with simulated DOM events. The [protocol tests](../tests/vn-protocol.test.mjs) verify the example’s four lines and event offsets. These checks do not measure real keyboard occlusion, physical target sizes or live model writing quality.
