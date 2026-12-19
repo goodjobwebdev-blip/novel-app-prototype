@@ -1,4 +1,4 @@
-import type { PlaySession } from '../../data/visual-novel.ts'
+import type { PlaySession } from '../../data/visual-novel-read.ts'
 import { replay } from '../interactive-story/engine.ts'
 import type { DraftKey, PublicTranscript, TranscriptLine } from './drafts.ts'
 

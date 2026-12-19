@@ -240,7 +240,11 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
     previousSceneCount: options.previousScenesForCodexTriggers ?? contextSettings.previousScenesForCodexTriggers,
     excludeEntryId: undefined,
   }) : []
-  const automaticMatches = automaticMatchesIncludingTarget.filter((match) => options.type !== 'codex' || match.entry.id !== options.currentDocumentId)
+  // Keep an explicitly selected discovery in the manual context even if
+  // its name also appears in the preceding transcript. Include it once.
+  const automaticMatches = automaticMatchesIncludingTarget.filter(({ entry }) =>
+    (options.type !== 'codex' || entry.id !== options.currentDocumentId)
+    && !(entry.vnDiscovery && options.profile.codexEntryIds.includes(entry.id)))
   const allCodexEntries = entities.filter((item): item is CodexEntryEntity => item.type === 'codexEntry')
   const cascadedDependencies = cascadeAutomaticCodexDependencies(
     automaticMatches.map((match) => match.entry),

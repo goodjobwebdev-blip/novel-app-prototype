@@ -33,7 +33,7 @@ export function useCodexDiscoveries(bookId: string | undefined, currentSceneId?:
   const [snapshot, setSnapshot] = useState<{ scope: typeof scope; data: typeof empty }>()
   useEffect(() => {
     if (!bookId) return
-    const sub = liveQuery(() => readDiscoveries(bookId, currentSceneId)).subscribe({
+    const sub = liveQuery(async () => await readDiscoveries(bookId, currentSceneId)).subscribe({
       next: data => setSnapshot({ scope, data }),
       error: () => setSnapshot({ scope, data: empty }),
     })

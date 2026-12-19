@@ -1,6 +1,6 @@
 import Dexie from 'dexie'
 import { database, getBook, type ArcEntity, type CodexEntryEntity, type SummaryEntity } from '../../data/persistence.ts'
-import { readPlay, type PlaySession } from '../../data/visual-novel.ts'
+import { loadPlay, readPlay, type PlaySession } from '../../data/visual-novel-read.ts'
 import { playTables } from '../../data/visual-novel-tables.ts'
 import { textFingerprint } from '../../shared/text-fingerprint.ts'
 import { resolveTimelineEntities, timelineScenes, type TimelineWorld } from '../codex/codex-timeline.ts'
@@ -12,6 +12,7 @@ import { entityAvailableInBook } from '../worlds/world-service.ts'
 import { resolveSceneWriting } from '../writing/scene-writing.ts'
 import { applyContinuity } from './continuity-lore.ts'
 import { readDrafts, sceneDraftKey, type DraftKey, type PublicTranscript } from './drafts.ts'
+import { isPlayableMain } from './scene-format.ts'
 import { mapPublicTranscript } from './transcript.ts'
 
 export type BookContinuity = {
@@ -45,7 +46,8 @@ async function snapshot(bookId: string) {
       const main = readDrafts(scene)?.[0]
       if (main?.format !== 'visualNovel') continue
       try {
-        sessions.set(scene.id, await readPlay(sceneDraftKey(scene, main.id), { mainOnly: true }))
+        const { session } = await loadPlay(db, sceneDraftKey(scene, main.id), true)
+        sessions.set(scene.id, session)
       } catch {
         // A broken recording is a gap. Do not select a different draft.
       }
@@ -76,6 +78,25 @@ export async function readBookContinuity(bookId: string): Promise<BookContinuity
   const rank = new Map(scenes.map((scene, index) => [scene.id, index]))
   const predecessors: unknown[] = []
 
+  // A chapter or act summary can stand in for all its earlier scenes. Only
+  // count it after its last scene. Aggregates with a playable descendant
+  // are already suppressed by the public Book reader.
+  const parents = new Map(world.outline.map(row => [row.id, row.parentId]))
+  const end = new Map<string, number>()
+  const mixed = new Set<string>()
+  for (const [index, scene] of scenes.entries()) {
+    for (const id of [scene.parentId, parents.get(scene.parentId)]) {
+      if (!id || id === bookId) continue
+      end.set(id, index)
+      if (isPlayableMain(scene)) mixed.add(id)
+    }
+  }
+  const aggregates = [...end].flatMap(([id, last]) => {
+    const row = summaries.get(id)
+    return row?.content.trim() && !mixed.has(id)
+      ? [{ last, id, title: row.title, content: proseText(row.content) }] : []
+  })
+
   async function revision(sceneId: string, playerId: string) {
     const index = rank.get(sceneId)
     if (index === undefined) throw new Error('This scene has no position in the Book.')
@@ -95,7 +116,7 @@ export async function readBookContinuity(bookId: string): Promise<BookContinuity
       bookId, worldId: book.worldId, title: book.title, genre: book.genre, overview: book.overview,
       sceneId, name: scene.title, plan: scene.planDescription, cast: scene.planCharacterIds,
       narration: Object.values(writing).map(field => field.value), playerId, lore,
-      before: predecessors.slice(0, index),
+      before: predecessors.slice(0, index), summaries: aggregates.filter(group => group.last < index),
     })
   }
 

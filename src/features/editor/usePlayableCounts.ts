@@ -23,7 +23,7 @@ export function usePlayableCounts(outline: StructuralEntity[]): Counts {
   const [snapshot, setSnapshot] = useState<{ scenes: StructuralEntity[]; counts: Counts }>()
   useEffect(() => {
     if (!scenes.length) return
-    const subscription = liveQuery(() => playableWordCounts(scenes)).subscribe({
+    const subscription = liveQuery(async () => await playableWordCounts(scenes)).subscribe({
       next: counts => setSnapshot({ scenes, counts }),
       error: () => setSnapshot({ scenes, counts: new Map(scenes.map(scene => [scene.id, 'unavailable'] as const)) }),
     })

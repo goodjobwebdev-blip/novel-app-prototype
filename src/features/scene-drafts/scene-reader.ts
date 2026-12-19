@@ -29,8 +29,8 @@ async function readMain(scene: StructuralEntity, snapshot?: BookContinuity) {
   return { body, summary, spoken, review }
 }
 
-export async function readBookScene(scene: StructuralEntity): Promise<SceneText> {
-  return (await readMain(scene)).body
+export async function readBookScene(scene: StructuralEntity, snapshot?: BookContinuity): Promise<SceneText> {
+  return (await readMain(scene, snapshot)).body
 }
 
 // Keep the projection out of serialized Book data. Only use these copies for

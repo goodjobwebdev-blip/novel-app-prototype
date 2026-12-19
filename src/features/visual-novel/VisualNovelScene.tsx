@@ -93,7 +93,7 @@ function PlayDraft(props: Props) {
   const watchPicker = !session?.state.playerLocked || entries === undefined
   useEffect(() => {
     if (!watchPicker) return
-    const subscription = liveQuery(() => readSceneSetup(key)).subscribe({
+    const subscription = liveQuery(async () => await readSceneSetup(key)).subscribe({
       next: setup => setEntries(setup.entries),
       error: () => setEntries(null),
     })
@@ -102,7 +102,7 @@ function PlayDraft(props: Props) {
 
   useEffect(() => {
     if (!live) return
-    const subscription = liveQuery(() => draftContinuity(key)).subscribe({
+    const subscription = liveQuery(async () => await draftContinuity(key)).subscribe({
       next: setContinuity,
       error: () => setContinuity(null),
     })
