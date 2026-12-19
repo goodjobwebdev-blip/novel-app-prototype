@@ -5,10 +5,17 @@ import { shotRequestId } from '../../interactive-story/result.ts'
 import type { DraftKey, LoreRef, ShotBinding, Story, TurnChange, TurnRecord } from '../../interactive-story/types.ts'
 import { validateStory } from '../../interactive-story/validation.ts'
 import { defaultImagePrompt, renderImagePrompt } from '../live/templates.ts'
+import { defaultReferences } from '../../settings/illustration-references.ts'
 
 export { shotRequestId }
 
-type Reference = { kind: 'codex'; entryId: string } | { kind: 'asset'; assetId: string }
+type Reference = {
+  role: 'focus' | 'previous' | 'location'
+  subject?: string
+} & (
+  | { kind: 'codex'; entryId: string; slot?: 'lore-character:character-sheet' | 'lore-place:environment' }
+  | { kind: 'asset'; assetId: string }
+)
 export type ShotPlan = ShotBinding & { prompt: string; references: Reference[] }
 
 function loreKey(ref: LoreRef | null) {
@@ -28,12 +35,12 @@ function byRequest(key: DraftKey, rows: ShotBinding[]) {
 // ancestry in order, never the database order or a discarded sibling path.
 export function planShots(
   story: Story, imagePrompt = defaultImagePrompt, fallbackFrequency?: TurnRecord['illustrationFrequency'],
-  targetTurnId = story.state.headTurnId,
+  targetTurnId = story.state.headTurnId, preferences = defaultReferences,
 ): ShotPlan[] {
   const { path } = validateStory(story)
   const { bookId, sceneId, draftId, headTurnId } = story.state
   const bindings = byRequest(story.state, story.shots)
-  const names = new Map(story.entries.map(entry => [entry.entryId, entry.title]))
+  const entries = new Map(story.entries.map(entry => [entry.entryId, entry]))
   const locals = new Map<string, Extract<TurnChange, { kind: 'introduce' }>>()
   const choices = discoveryChoices(story.state)
   const firstPicture = new Map<string, string>()
@@ -43,7 +50,7 @@ export function planShots(
 
   function describe(ref: LoreRef | null) {
     if (!ref) return
-    if (ref.kind === 'codex') return names.get(ref.entryId)
+    if (ref.kind === 'codex') return entries.get(ref.entryId)?.title
     const local = locals.get(ref.localId)
     if (local) return local.title + ' — ' + (local.appearance || local.description)
   }
@@ -69,20 +76,30 @@ export function planShots(
       const requestId = shotRequestId(story.state, turn.id, elementIndex)
       if (turn.id === targetTurnId) {
         const references: Reference[] = []
-        function addAsset(assetId?: string) {
+        function addAsset(role: Reference['role'], assetId?: string) {
           if (assetId && !references.some(ref => ref.kind === 'asset' && ref.assetId === assetId)) {
-            references.push({ kind: 'asset', assetId })
+            references.push({ kind: 'asset', assetId, role })
           }
         }
-        function addReference(ref: LoreRef | null) {
-          if (ref?.kind === 'codex') references.push(ref)
-          if (ref?.kind === 'local') addAsset(firstPicture.get(ref.localId))
+        function addReference(role: 'focus' | 'location', ref: LoreRef | null) {
+          if (!ref) return
+          if (ref.kind === 'local') return addAsset(role, firstPicture.get(ref.localId))
+          const entry = entries.get(ref.entryId)
+          const candidate: Reference = { ...ref, role }
+          if (entry?.title) candidate.subject = entry.title
+          if (entry?.loreTypeId === 'lore-place' && preferences.environment) {
+            candidate.slot = 'lore-place:environment'
+          } else if (role === 'focus' && preferences.characterSheet && entry?.loreTypeId === 'lore-character'
+            && situation.present.some(person => loreKey(person) === loreKey(ref))) {
+            candidate.slot = 'lore-character:character-sheet'
+          }
+          references.push(candidate)
         }
         // The queue resolves these in priority order, skipping missing images
         // before applying the selected model's reference limit.
-        addReference(focus)
-        addAsset(previous)
-        if (loreKey(location) !== loreKey(focus)) addReference(location)
+        if (preferences.focus) addReference('focus', focus)
+        if (preferences.previous) addAsset('previous', previous)
+        if (preferences.location && (!preferences.focus || loreKey(location) !== loreKey(focus))) addReference('location', location)
 
         const subject = describe(focus) ?? (element.speaker === 'narrator' ? undefined : element.speakerLabel)
         const setting = describe(location)

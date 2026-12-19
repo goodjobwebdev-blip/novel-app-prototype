@@ -1595,7 +1595,12 @@ test('Visual Novel model profiles and both prompt editors are accessible during 
   assert.doesNotMatch(ratio.textContent, /Landscape/)
   await change(ratio, '2:3')
   await change(field(editor.host, 'Illustration frequency'), 'first')
+  const sheet = field(editor.host, 'Prefer character sheets')
+  assert.equal(sheet.checked, false)
+  assert.equal(field(editor.host, 'Include previous illustration').checked, true)
+  await click(sheet)
   await click(button(editor.host, 'Save profile'))
+  assert.equal(profile(models.id).visualNovel.illustrationReferences.characterSheet, true)
   assert.equal(profile(models.id).visualNovel.textModel, 'custom/novel')
   assert.equal(profile(models.id).visualNovel.turnLength, 'short')
   assert.equal(profile(models.id).visualNovel.aiSuggestedResponses, true)
@@ -1692,6 +1697,9 @@ test('in-play edits default to a Book copy, support explicit shared saves and pr
   await click(art.host.querySelector('input'))
   assert.deepEqual(toggles, [[true, undefined], [true, 2]])
   assert.equal(scope.value, 'book', 'shared changes require a fresh choice')
+  await click(field(art.host, 'Prefer location environment'))
+  assert.equal(toggles[2][0].environment, true)
+  assert.equal(toggles[2][1], undefined)
 })
 
 test.beforeEach(t => {

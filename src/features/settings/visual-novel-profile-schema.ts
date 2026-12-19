@@ -1,4 +1,5 @@
 import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
+import { validateReferences, type IllustrationReferences } from './illustration-references'
 
 export const visualNovelKinds = ['visualNovel', 'vnPrompt', 'vnImagePrompt'] as const
 export type VisualNovelKind = typeof visualNovelKinds[number]
@@ -15,6 +16,7 @@ export type VisualNovelModels = {
   imageAlias: string
   illustrationRatio?: string
   automaticIllustrations: boolean
+  illustrationReferences?: IllustrationReferences
   aiSuggestedResponses?: boolean
   turnLength: 'standard' | 'short' | 'long'
   illustrationFrequency: 'all' | 'first'
@@ -37,6 +39,7 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
     || !['standard', 'short', 'long'].includes(value.turnLength)
     || !['all', 'first'].includes(value.illustrationFrequency)) throw new Error('Invalid Visual Novel profile.')
   const { textModel, textModelContextLength, imageAlias, illustrationRatio, automaticIllustrations, turnLength, illustrationFrequency } = value
+  const illustrationReferences = validateReferences(value.illustrationReferences)
   if (illustrationRatio !== undefined && (typeof illustrationRatio !== 'string' || !/^[1-9]\d{0,4}:[1-9]\d{0,4}$/.test(illustrationRatio))) {
     throw new Error('Invalid Visual Novel illustration aspect ratio.')
   }
@@ -47,6 +50,7 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
     textModel: textModel.trim(), ...(textModel.trim() && textModelContextLength ? { textModelContextLength } : {}),
     imageAlias: imageAlias.trim(), ...(illustrationRatio ? { illustrationRatio } : {}),
     ...(value.aiSuggestedResponses && { aiSuggestedResponses: true }),
+    ...(illustrationReferences && { illustrationReferences }),
     automaticIllustrations, turnLength, illustrationFrequency,
   }
 }

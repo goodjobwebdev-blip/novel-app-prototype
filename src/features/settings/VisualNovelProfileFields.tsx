@@ -8,9 +8,10 @@ import Input from '../../shared/ui/Input'
 import Checkbox from '../../shared/ui/Checkbox'
 import Button from '../../shared/ui/Button'
 import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
-import { illustrationModel, illustrationSizes } from '../visual-novel/media/illustrationSizes'
+import { illustrationModel, illustrationSizes, referenceCapacity, referenceLimit } from '../visual-novel/media/illustrationSizes'
 import { templateError, type VisualNovelModels, type VisualNovelPromptKind } from './visual-novel-profile-schema'
 import type { SettingsProfileLibrary } from './settings-profiles'
+import { IllustrationReferenceFields } from './IllustrationReferenceFields'
 import './visual-novel-profiles.css'
 
 function IllustrationRatioField({ library, value, onChange }: {
@@ -58,6 +59,10 @@ export function NovelModelFields({ library, connection, value, onChange }: {
   const aliases = [...new Set(library.profiles.filter(profile => profile.kind === 'image')
     .flatMap(profile => profile.media?.favorites.map(model => model.alias) ?? []))]
   if (value.imageAlias && !aliases.includes(value.imageAlias)) aliases.push(value.imageAlias)
+  const limits = new Set(library.profiles.flatMap(profile => {
+    const model = profile.kind === 'image' && profile.media && illustrationModel(profile.media, value.imageAlias)
+    return model ? [referenceLimit(model)] : []
+  }))
   function selectText(textModel: string) {
     const textModelContextLength = models.find(model => model.id === textModel)?.context_length
     onChange({ ...value, textModel, textModelContextLength })
@@ -90,6 +95,12 @@ export function NovelModelFields({ library, connection, value, onChange }: {
     <Checkbox label="Illustrate new turns automatically" checked={value.automaticIllustrations}
       description="Applies to all linked Books. A new turn may request multiple images. Each can cost credits."
       onChange={event => onChange({ ...value, automaticIllustrations: event.target.checked })} />
+    <details className="vn-quick-profiles">
+      <summary>Visual references</summary>
+      <small>{limits.size === 1 ? referenceCapacity([...limits][0]) : 'Check the active model and input limit in each Book’s Play settings.'}</small>
+      <IllustrationReferenceFields value={value.illustrationReferences}
+        onChange={illustrationReferences => onChange({ ...value, illustrationReferences })} />
+    </details>
   </section>
 }
 

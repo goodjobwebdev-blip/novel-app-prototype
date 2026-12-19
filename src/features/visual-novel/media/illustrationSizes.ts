@@ -1,5 +1,14 @@
 import { imageRatio } from '../../images/image-settings'
-import type { FavoriteImageModel, ImageSettings, ImageSize } from '../../images/image-generation-types'
+import { modelTasks, type FavoriteImageModel, type ImageSettings, type ImageSize } from '../../images/image-generation-types'
+
+export function referenceLimit(model: FavoriteImageModel) {
+  return modelTasks(model).includes('image-to-image') ? model.maxSourceImages ?? 0 : 0
+}
+
+export function referenceCapacity(limit: number) {
+  if (!limit) return 'This model cannot use reference images.'
+  return limit === 1 ? 'Up to 1 reference image' : 'Up to ' + limit + ' reference images'
+}
 
 export function illustrationModel(settings: Omit<ImageSettings, 'keys'>, override: string) {
   const alias = override || settings.defaultAliases?.['text-to-image'] || settings.defaultAliases?.['image-to-image'] || settings.defaultAlias
