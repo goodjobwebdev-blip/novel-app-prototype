@@ -61,14 +61,18 @@ export async function rebaseVisualNovelArchive(source: BookArchiveData, copy: Bo
   for (const [index, frame] of original.frames.entries()) {
     if (frame.throughTurnId !== null || !frame.continuityRevision || !frame.inputRevision.startsWith('live-1:')) continue
     const player = players.get(frame.id)
+    const next = target.frames[index]
     if (player && frame.continuityRevision === await current.revision(frame.sceneId, player)) {
-      verified.add(target.frames[index].id)
+      verified.add(next.id)
+    } else {
+      // Detaching an empty World can recreate the exact inputs of an older
+      // draft. Its old digest must not make a stale ending public on import.
+      delete next.continuityRevision
     }
   }
-  if (!verified.size) return
   const byScene = group(target.frames, row => row.sceneId)
   const revisions = new Map<string, string>()
-  await resolveBookContinuity(snapshot(copy), async (sceneId, revision) => {
+  if (verified.size) await resolveBookContinuity(snapshot(copy), async (sceneId, revision) => {
     for (const frame of byScene.get(sceneId) ?? []) {
       if (!verified.has(frame.id)) continue
       frame.continuityRevision = await revision(sceneId, nextPlayers.get(frame.id)!)
@@ -76,6 +80,9 @@ export async function rebaseVisualNovelArchive(source: BookArchiveData, copy: Bo
     }
   })
   for (const frame of target.frames) {
-    if ('openingId' in frame && revisions.has(frame.openingId)) frame.continuityRevision = revisions.get(frame.openingId)
+    if (!('openingId' in frame)) continue
+    const signature = revisions.get(frame.openingId)
+    if (signature) frame.continuityRevision = signature
+    else delete frame.continuityRevision
   }
 }
