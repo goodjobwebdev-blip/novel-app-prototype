@@ -160,7 +160,11 @@ test('deletion and regeneration resume from a valid ancestor and discard replace
   }, replace)
   story = add(add(story, 'another', line('Rain.')), 'last', line('Sun.'))
   const rebuilt = await prepareMemory(story, continueStory(story), frames, twoRecent, async messages => {
-    assert.doesNotMatch(JSON.stringify(messages), /Mira|promise|ticket|PRIVATE_/)
+    assert.deepEqual(messages.map(message => message.role), ['system', 'user'])
+    assert.doesNotMatch(messages[0].content, /Mira|promise to return|ticket|PRIVATE_/)
+    assert.deepEqual(JSON.parse(messages[1].content), {
+      exchanges: [{ action: { kind: 'start' }, elements: [{ speaker: 'guest', text: 'Welcome.' }] }],
+    })
     return JSON.stringify({ summary: 'Tina arrived.', unresolved: [] })
   })
   assert.notEqual(rebuilt.frame.referenceMap.guest.localId, early.frame.referenceMap.guest.localId)
