@@ -23,7 +23,7 @@ Implementation checklist · [Architecture and data model](VISUAL_NOVEL_ARCHITECT
 
 ## Post-MVP · Mobile reading
 
-[Issue #564](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/564) · [Playtest steps](VISUAL_NOVEL_PLAYTEST.md#mobile-reading)
+[Issue #564](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/564) · [PR #565](https://github.com/goodjobwebdev-blip/novel-app-prototype/pull/565) · [Playtest steps](VISUAL_NOVEL_PLAYTEST.md#mobile-reading)
 
 - [x] Under **Book settings → Profiles → Visual Novel**, choose an illustration aspect ratio for new shots. Portrait options depend on the enabled sizes in **Images**. The default keeps the model’s preferred size.
 - [x] Anchor the artwork to the player while a passage scrolls or advances with **More**. Preserve the crop when switching between short and long lines.

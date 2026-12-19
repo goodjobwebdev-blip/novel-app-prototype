@@ -63,6 +63,14 @@ Use a disposable Book and intercept provider calls. Check 360 × 640, 390 × 844
 3. Advance from a short line to a long line with the same illustration. Scroll and use **More**. Compare the image bounds and crop at each step. Try keyboard navigation and text selection.
 4. Reload, then export the Book and import it in a fresh browser session. Check the reading position, illustration, typography and ratio. No new generation should start. Reset Visual Novel typography to check automatic sizing.
 
+### Observations · 19 December 2026
+
+On the phone, **2:3** sent a single 1024 × 1536 image request to the local stub. The Images profile retained its 1024 × 1024 default. Disabling the matching size displayed **Art paused**, kept the current picture and sent no further request.
+
+At 360 × 640 the picture stayed in the same 526 px high frame as the reader scrolled 386 px with **More**. At 390 × 844 it stayed fixed during manual scrolling. Reload preserved line 2 of 3, its illustration and the selected Literata style at 25 px. History used the same font. Reset restored automatic sizing.
+
+A fresh 1366 × 900 session imported the phone backup with the same line, image, ratio and font and zero queued jobs. At 1024 × 535, **ArrowRight** scrolled the text 183 px while the picture stayed in place. Double-clicking selected a word without advancing. **Next** revealed the final line and reply controls.
+
 ## Automated checks
 
 Follow [AGENTS.md](../AGENTS.md). Run each command to completion in a supported environment. The full suite uses the same guard as the focused checks.
