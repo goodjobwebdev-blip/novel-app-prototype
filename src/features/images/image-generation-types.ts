@@ -1,3 +1,4 @@
+import type { ShotBinding } from '../interactive-story/types'
 import type { LeonardoOptions } from './leonardo-contracts'
 export type ImageProvider = 'nanogpt' | 'openai' | 'pruna' | 'leonardo'
 export const IMAGE_QUEUE_CONCURRENCY = 3
@@ -88,6 +89,7 @@ export type ChatImageProposal = {
   status: 'proposed' | 'accepted' | 'rejected' | 'stale'; createdAt: number
 }
 export type ImageJob = ImageGenerationSpec & {
+  vnShot?: ShotBinding
   directUserMessageId?: string
   id: string; bookId?: string; bookTitle?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string
   status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled'

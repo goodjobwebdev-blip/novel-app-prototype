@@ -1,0 +1,140 @@
+import type Dexie from 'dexie'
+import { database, type BookEntity, type CodexEntryEntity, type Illustration } from '../../../data/persistence'
+import { readPlay } from '../../../data/visual-novel'
+import { entityAvailableInBook } from '../../worlds/world-service'
+import { loadBookImageSettings } from '../../images/book-image-settings'
+import { captureImageCredentials } from '../../images/image-connection'
+import {
+  modelTasks, type FavoriteImageModel, type GalleryImage, type GenerationSource,
+  type ImageJob, type ImageSettings,
+} from '../../images/image-generation-types'
+import { resolveImageSpec } from '../../images/image-settings'
+import { enqueueImageJob } from '../../images/image-store'
+import { replay, type ShotBinding, type Story } from '../../interactive-story/index'
+import { activeShot, shotKey, shotTables } from './bindings'
+import { planShots, type ShotPlan } from './shots'
+
+function selectedModel(settings: ImageSettings) {
+  const alias = settings.defaultAliases?.['text-to-image'] || settings.defaultAliases?.['image-to-image'] || settings.defaultAlias
+  const model = settings.favorites.find(item => item.alias === alias)
+  if (!model || !modelTasks(model).some(task => task.endsWith('-image'))) {
+    throw new Error('Choose an image model in the Book’s image profile to enable illustrations.')
+  }
+  const credentials = captureImageCredentials(model.provider)
+  if (!(typeof credentials === 'string' ? credentials : credentials.key && credentials.gatewayUrl)) {
+    throw new Error('Set up the ' + model.provider + ' connection in Settings to enable illustrations.')
+  }
+  return model
+}
+
+function label(model: FavoriteImageModel) {
+  const options = [model.provider, model.id, model.defaultSize, model.quality].filter(Boolean).join(' · ')
+  return model.alias + ' (' + options + ')'
+}
+
+export async function imageModelLabel(bookId: string) {
+  return label(selectedModel(await loadBookImageSettings(bookId)))
+}
+
+export async function readShotBindings(story: Story): Promise<ShotBinding[]> {
+  const db: Dexie = await database()
+  const { bookId, sceneId, draftId, headTurnId, contextId } = story.state
+  const key = [bookId, sceneId, draftId]
+  return db.transaction('r', db.table('vnStates'), db.table('vnShots'), async () => {
+    const current = await db.table<Story['state']>('vnStates').get(key)
+    if (!current?.cursor || current.headTurnId !== headTurnId || current.contextId !== contextId) return []
+    const shots = await db.table<ShotBinding>('vnShots').where('[bookId+sceneId+draftId]').equals(key).toArray()
+    // Never reveal a future binding even if another tab has already read ahead.
+    return replay({ ...story, shots }).shots.filter(shot =>
+      shot.turnId !== headTurnId || shot.elementIndex <= current.cursor!.elementIndex)
+  })
+}
+
+async function currentJob(db: Dexie, shot: ShotBinding) {
+  const stored = await db.table<ShotBinding>('vnShots').get(shotKey(shot))
+  if (!stored?.jobId || stored.jobId !== shot.jobId || !await activeShot(db, shot, 'display')) return
+  const job = await db.table<ImageJob>('imageJobs').get(stored.jobId)
+  if (job?.bookId === shot.bookId && job.vnShot?.requestId === shot.requestId &&
+    job.assetId === stored.assetId) return job
+}
+
+export async function readShotStatus(shot: ShotBinding): Promise<'pending' | 'ready' | 'failed'> {
+  const db: Dexie = await database()
+  return db.transaction('r', [db.table('imageJobs'), ...shotTables(db)], async () => {
+    const job = await currentJob(db, shot)
+    if (job?.status === 'completed' && job.assetId) return 'ready' as const
+    if (job?.status === 'queued' || job?.status === 'running') return 'pending' as const
+    return 'failed' as const
+  })
+}
+
+async function readAsset(shot: ShotBinding): Promise<GalleryImage | undefined> {
+  const db: Dexie = await database()
+  return db.transaction('r', [db.table('imageJobs'), db.table('galleryImages'), ...shotTables(db)], async () => {
+    const job = await currentJob(db, shot)
+    if (job?.status !== 'completed' || !job.assetId || job.assetId !== shot.assetId) return
+    const asset = await db.table<GalleryImage>('galleryImages').get(job.assetId)
+    if (asset?.bookId === shot.bookId && asset.kind !== 'video') return asset
+  })
+}
+
+export async function readShotAsset(shot: ShotBinding): Promise<Blob | undefined> {
+  return (await readAsset(shot))?.image
+}
+
+async function references(plan: ShotPlan, story: Story, model: FavoriteImageModel) {
+  const limit = modelTasks(model).includes('image-to-image') ? model.maxSourceImages ?? 0 : 0
+  const sources: GenerationSource[] = []
+  if (!limit) return sources
+  const db: Dexie = await database()
+  const book = await db.table<BookEntity>('entities').get(plan.bookId)
+  for (const ref of plan.references) {
+    if (sources.length >= limit) break
+    let row: Illustration | GalleryImage | undefined
+    if (ref.kind === 'codex') {
+      const entry = await db.table<CodexEntryEntity>('entities').get(ref.entryId)
+      if (entry?.type !== 'codexEntry' || entry.hiddenInBook || entry.archivedAt || !entityAvailableInBook(entry, book) || !entry.primaryImageId) continue
+      row = await db.table<Illustration>('illustrations').get(entry.primaryImageId)
+      if (row?.entryId !== entry.id || row.bookId !== entry.bookId) continue
+    } else {
+      const binding = story.shots.find(shot => shot.assetId === ref.assetId)
+      row = binding && await readAsset(binding)
+      if (!row) continue
+    }
+    const { id, image, width, height } = row
+    const mime = image.type
+    if (!image.size || (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') || sources.some(source => source.id === id)) continue
+    sources.push({ id, mime, width, height, data: image })
+  }
+  return sources
+}
+
+// Only the new-turn commit path calls this. Reopening and advancing use the
+// read functions above and never submit, resume or retry an image request.
+export async function queueTurnShots(accepted: Story, approvedModel: string | null): Promise<void> {
+  if (!approvedModel || !accepted.state.headTurnId || accepted.opening.inputRevision === 'script-1') return
+  const { story } = await readPlay(accepted.state)
+  if (!story || story.state.headTurnId !== accepted.state.headTurnId || story.state.contextId !== accepted.state.contextId ||
+      story.state.phase !== 'playing' || story.opening.inputRevision === 'script-1') return
+  const plans = planShots(story).filter(plan => !story.shots.some(shot => shot.requestId === plan.requestId))
+  if (!plans.length) return
+  const settings = await loadBookImageSettings(story.state.bookId)
+  const model = selectedModel(settings)
+  if (approvedModel !== label(model)) throw new Error('The image model changed. Review it before enabling illustrations again.')
+  // Resolve one set of reference images at a time. The shared queue handles
+  // provider concurrency independently, without blocking the next line.
+  let failure: unknown
+  for (const plan of plans) {
+    try {
+      const sources = await references(plan, story, model)
+      const spec = resolveImageSpec(plan.prompt, model.alias, model.defaultSize, undefined, settings,
+        sources.length ? 'image-to-image' : 'text-to-image', sources)
+      const { bookId, sceneId, draftId, turnId, elementIndex, requestId } = plan
+      await enqueueImageJob(spec, { bookId, submissionId: requestId, vnShot: { bookId, sceneId, draftId, turnId, elementIndex, requestId } })
+    } catch (reason) {
+      // A missing reference for one shot need not suppress later shots.
+      failure ??= reason
+    }
+  }
+  if (failure) throw failure
+}

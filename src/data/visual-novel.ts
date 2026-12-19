@@ -8,7 +8,7 @@ import {
 import { readDrafts } from '../features/scene-drafts/drafts.ts'
 import { entityAvailableInBook } from '../features/worlds/world-service.ts'
 import { database, type BookEntity, type CodexEntryEntity, type StructuralEntity } from './persistence.ts'
-import { playTables } from './visual-novel-tables.ts'
+import { clearShotJobs, playCleanupTables, playTables } from './visual-novel-tables.ts'
 
 export type PlaySession = { state: PlayState; story: Story | null; result?: SceneResult }
 
@@ -85,7 +85,8 @@ async function writePlay(
 ): Promise<PlaySession> {
   const db: Dexie = await database()
   const entities = db.table('entities')
-  return db.transaction('rw', [entities, ...playTables(db)], async () => {
+  const tables = 'revision' in expected ? playTables(db) : playCleanupTables(db)
+  return db.transaction('rw', [entities, ...tables], async () => {
     const { session, book } = await load(db, expected)
     const { state } = session
     if ('revision' in expected) checkState(state, expected)
@@ -169,6 +170,7 @@ export function removeTurns(preview: DeletionPreview & { confirmed: true }): Pro
     await db.table('vnTurns').bulkDelete([...removed])
     await db.table<ShotBinding>('vnShots').where(draftIndex).equals(key)
       .filter(shot => removed.has(shot.turnId)).delete()
+    await clearShotJobs(db, story.shots.filter(shot => removed.has(shot.turnId)))
     await db.table<SceneResult>('vnResults').where(draftIndex).equals(key)
       .filter(result => removed.has(result.headTurnId)).delete()
     await db.table<ContextFrame>('vnFrames').where(draftIndex).equals(key)

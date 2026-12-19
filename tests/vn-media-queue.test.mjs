@@ -1,0 +1,151 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
+import { previewDeletion, regenerate, replay, respond, start } from '../src/features/interactive-story/index.ts'
+import { scriptedScene } from '../src/features/interactive-story/scripted.ts'
+
+const { book, db, p } = await persistenceTestEnvironment()
+const { imageModelLabel, queueTurnShots, readShotAsset, readShotBindings, readShotStatus } =
+  await import('../src/features/visual-novel/media/queue.ts')
+const { advancePlay, choosePlayer, commitTurn, readPlay, removeTurns } = await import('../src/data/visual-novel.ts')
+const { capturePlayVersions, changeSceneDrafts, sceneDraftKey } = await import('../src/features/scene-drafts/drafts.ts')
+const { IMAGE_SETTINGS_KEY, imageFavorite, documentedImageModels } = await import('../src/features/images/image-settings.ts')
+const { loadSettingsProfiles, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
+const { runImageQueue } = await import('../src/features/images/image-queue.ts')
+const store = await import('../src/features/images/image-store.ts')
+
+const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')], { type: 'image/png' })
+const output = { image: png, thumbnail: png, width: 1, height: 1 }
+const fake = generate => ({ key: async () => 'fake-key', generate, prepare: async () => output })
+function configure(limit = 4) {
+  const model = imageFavorite(documentedImageModels.find(row => row.id === 'gpt-image-1'), [])
+  const media = { defaultAlias: model.alias, favorites: [{ ...model, maxSourceImages: limit }] }
+  localStorage.setItem(IMAGE_SETTINGS_KEY, JSON.stringify({ ...media, keys: { openai: 'fake-key' } }))
+  const library = loadSettingsProfiles()
+  saveSettingsProfile({ ...library.profiles.find(row => row.id === library.defaults.image), media })
+}
+async function fixture(t, { demo = false, limit } = {}) {
+  configure(limit)
+  const { book: owner, scene } = await book(t)
+  const bookId = owner.id
+  await db.table('entities').update(bookId, { overview: 'The station café.' })
+  const john = await p.createCodexEntry(bookId, 'John')
+  const kate = await p.createCodexEntry(bookId, 'Kate')
+  const alternate = await changeSceneDrafts(scene, { type: 'create', format: 'visualNovel', name: 'Station' })
+  const key = sceneDraftKey(scene, alternate.sceneDrafts.alternatives[0].id)
+  const { state } = await choosePlayer((await readPlay(key)).state, john.id)
+  const script = scriptedScene(key, john.id, { entryId: kate.id, name: kate.title })
+  const opening = structuredClone(script.story)
+  opening.state.revision = state.revision
+  if (!demo) opening.opening.inputRevision = 'live-fixture'
+  const { story } = await commitTurn(state, opening, start(opening), crypto.randomUUID(), script.first)
+  const label = await imageModelLabel(bookId)
+  const jobs = () => db.table('imageJobs').where('bookId').equals(bookId).toArray()
+  return { story, label, jobs, key, script, kate, alternate }
+}
+
+async function finishReading(story) {
+  while (replay(story).canReveal) story = (await advancePlay(story.state)).story
+  return story
+}
+
+test('opt-in is scoped to the chosen model, and even an opted-in demo queues nothing', async t => {
+  const demo = await fixture(t, { demo: true })
+  await queueTurnShots(demo.story, demo.label)
+  assert.equal((await demo.jobs()).length, 0)
+  const { story, label, jobs } = await fixture(t)
+  await queueTurnShots(story, null)
+  await assert.rejects(queueTurnShots(story, label + ' other'), /model changed/)
+  assert.equal((await jobs()).length, 0)
+})
+
+test('two tabs share one private job, early delivery waits for the shot and reload never submits again', async t => {
+  const { story, label, jobs, key, kate } = await fixture(t)
+  const illustration = await p.saveIllustration(kate.id, output, { caption: 'Kate', alt: '', cropX: 50, cropY: 50 })
+  await Promise.all([queueTurnShots(story, label), queueTurnShots(story, label)])
+  const [job] = await jobs()
+  assert.equal((await jobs()).length, 1)
+  assert.equal(job.hiddenInQueue, true)
+  assert.equal(job.task, 'image-to-image')
+  assert.equal(job.sources[0].id, illustration.id)
+  let calls = 0
+  await runImageQueue('openai', fake(async () => { calls++; return { image: png } }))
+  assert.equal(calls, 1)
+  assert.equal((await readShotBindings(story)).length, 0)
+  const early = (await readPlay(key)).story.shots[0]
+  assert.ok(early.assetId)
+  assert.equal(await readShotAsset(early), undefined)
+  assert.equal((await store.listGalleryImages(key.bookId)).some(asset => asset.id === early.assetId), false)
+  const { story: next } = await advancePlay(story.state)
+  const [visible] = await readShotBindings(next)
+  assert.equal(await readShotStatus(visible), 'ready')
+  assert.equal((await readShotAsset(visible)).size, png.size)
+  assert.equal(await readShotAsset({ ...visible, draftId: 'original' }), undefined)
+  const resumed = await readPlay(key)
+  assert.equal((await readShotBindings(resumed.story))[0].assetId, visible.assetId)
+  assert.equal(resumed.state.revision, story.state.revision)
+  assert.equal(resumed.story.turns[0].assistantJson, story.turns[0].assistantJson)
+  await queueTurnShots(resumed.story, label)
+  await runImageQueue('openai', fake(async () => { calls++; return { image: png } }))
+  assert.equal(calls, 1)
+  await removeTurns({ ...previewDeletion(resumed.story, visible.turnId), confirmed: true })
+  assert.equal((await jobs()).length, 0)
+  assert.equal(await store.getGalleryImage(visible.assetId), undefined)
+})
+
+for (const limit of [1, 2]) {
+  test('the character sheet precedes the previous still with a model limit of ' + limit, async t => {
+    const { story, label, jobs, key, kate, script } = await fixture(t, { limit })
+    await queueTurnShots(story, label)
+    assert.equal((await jobs())[0].task, 'text-to-image')
+    await runImageQueue('openai', fake(async () => ({ image: png })))
+    const prior = await finishReading((await readPlay(key)).story)
+    const sheet = await p.saveIllustration(kate.id, output, { caption: 'Kate', alt: '', cropX: 50, cropY: 50 })
+    const candidate = structuredClone(script.second)
+    candidate.elements[0].shot = { direction: 'Kate looks outside.' }
+    const next = await commitTurn(prior.state, prior, respond(prior, 'I work as a detective.'), crypto.randomUUID(), candidate)
+    await queueTurnShots(next.story, label)
+    const frame = (await jobs()).find(job => job.vnShot.turnId === next.state.headTurnId && job.vnShot.elementIndex === 0)
+    assert.deepEqual(frame.sources.map(source => source.id), [sheet.id, prior.shots[0].assetId].slice(0, limit))
+  })
+}
+
+test('a replaced shot cannot receive a late provider image or trigger a new paid request', async t => {
+  const { story, label, jobs, key, script } = await fixture(t)
+  await queueTurnShots(story, label)
+  const claimed = await store.claimImageJob('openai', 'worker')
+  const prior = await finishReading(story)
+  const next = await commitTurn(prior.state, prior, regenerate(prior), crypto.randomUUID(), script.first)
+  await store.completeImageJob(claimed, output)
+  assert.equal((await jobs())[0].status, 'cancelled')
+  assert.equal((await jobs())[0].assetId, undefined)
+  await queueTurnShots(prior, label)
+  assert.equal((await jobs()).length, 1)
+  await queueTurnShots(next.story, label)
+  const current = await finishReading(next.story)
+  await commitTurn(current.state, current, regenerate(current), crypto.randomUUID(), script.first)
+  let calls = 0
+  await runImageQueue('openai', fake(async () => { calls++; return { image: png } }))
+  assert.equal(calls, 0)
+  assert.equal((await readShotBindings((await readPlay(key)).story)).length, 0)
+})
+
+test('provider failure remains local, never automatically retries, and deleting the draft cleans up the job', async t => {
+  const { story, label, jobs, key, alternate } = await fixture(t)
+  await queueTurnShots(story, label)
+  let calls = 0
+  const deps = fake(async () => { calls++; throw new Error('Unavailable') })
+  await runImageQueue('openai', deps)
+  const { story: visible } = await advancePlay(story.state)
+  const [shot] = await readShotBindings(visible)
+  assert.equal(await readShotStatus(shot), 'failed')
+  await queueTurnShots(visible, label)
+  await runImageQueue('openai', deps)
+  assert.equal(calls, 1)
+  const versions = await capturePlayVersions(alternate)
+  await changeSceneDrafts(alternate, { type: 'delete', id: key.draftId, expectedPlay: versions.get(key.draftId) })
+  assert.equal((await jobs()).length, 0)
+  assert.equal(await readShotAsset(shot), undefined)
+})

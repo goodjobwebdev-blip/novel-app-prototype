@@ -1,3 +1,4 @@
+import { activeShot, ownsShot, shotKey, shotTables } from '../visual-novel/media/bindings'
 import { assertAreaEdit } from './area-pixels'
 import { assignImageRequestNumbers } from './image-request-numbers'
 import { selectedMediaPrompt } from './media-prompt'
@@ -28,7 +29,7 @@ export async function listGalleryImages(bookId?: string): Promise<GalleryImage[]
   return [...generated.filter((a) => a.kept).map(({ entryId: _entryId, illustrationId: _illustrationId, ...asset }) => asset), ...uploads.map((a): GalleryImage => ({ id: `codex:${a.id}`, entryId: a.entryId, illustrationId: a.id, bookId: a.bookId, prompt: a.caption, image: a.image, thumbnail: a.thumbnail, width: a.width, height: a.height, createdAt: a.createdAt, kept: true }))]
     .filter((a) => !bookId || a.bookId === bookId).sort((a, b) => b.createdAt - a.createdAt)
 }
-export type ImageJobOrigin = { bookId?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string }
+export type ImageJobOrigin = { vnShot?: ImageJob['vnShot']; bookId?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string }
 function assertUnchangedMediaModel(displayed: ImageGenerationSpec, current: ImageGenerationSpec) {
   if (displayed.provider !== current.provider || displayed.model !== current.model) throw new Error('The selected media model changed. Review the model in global Settings before generating.')
   if (displayed.quality !== current.quality || displayed.moderation !== current.moderation || JSON.stringify(displayed.video) !== JSON.stringify(current.video) || JSON.stringify(displayed.leonardoOptions) !== JSON.stringify(current.leonardoOptions) || displayed.leonardoContractVersion !== current.leonardoContractVersion) throw new Error('The selected media model options changed. Review the options before generating.')
@@ -73,7 +74,8 @@ async function queueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin, 
   // Digest before opening IndexedDB: Web Crypto must not suspend its transaction.
   const localConnectionFingerprint = await imageConnectionFingerprint(clean.provider, captureImageCredentials(clean.provider))
   const db = await database()
-  const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), async () => {
+  const shot = origin.vnShot
+  const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), ...(shot ? shotTables(db) : []), async () => {
     const book = origin.bookId ? await db.table('entities').get(origin.bookId) : undefined
     if (origin.bookId && book?.type !== 'book') throw new Error('This book no longer exists.')
     let approval: { id: string; imageGenerations: ChatImageProposal[] } | undefined
@@ -106,12 +108,30 @@ async function queueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin, 
         approval = { id: message.id, imageGenerations: message.imageGenerations.map((item: ChatImageProposal) => item.id === proposal!.id ? next : item) }
       }
     } else if (origin.chatId || origin.proposalId) throw new Error('This image proposal is no longer available.')
-    if (origin.submissionId) {
+    if (shot) {
+      // The binding and queue entry share a transaction. A second tab cannot
+      // enqueue this shot twice, even if the first request already failed.
+      if (shot.bookId !== origin.bookId || shot.requestId !== origin.submissionId || !await activeShot(db, shot, 'enqueue')) {
+        throw new Error('The Visual Novel turn changed before illustration could start.')
+      }
+      const saved = await db.table('vnShots').get(shotKey(shot))
+      if (saved) {
+        const previous = saved.jobId && await db.table('imageJobs').get(saved.jobId)
+        if (!previous || previous.submissionId !== shot.requestId) throw new Error('The previous illustration job is unavailable.')
+        return previous as ImageJob
+      }
+    } else if (origin.submissionId) {
       const existing = (await db.table('imageJobs').toArray()).find((job: ImageJob) => job.submissionId === origin.submissionId && job.messageId === origin.messageId && job.bookId === origin.bookId)
       if (existing) return existing as ImageJob
     }
     if (approval) await db.table('entities').update(approval.id, { imageGenerations: approval.imageGenerations, updatedAt: Date.now() })
     const record: ImageJob = { ...clean, ...origin, ...(directRetry ? { directUserMessageId: directRetry.directUserMessageId } : {}), localConnectionFingerprint, id: imageId('image-job'), bookTitle: book?.title, status: 'queued', createdAt: Date.now() }
+    if (shot) {
+      // Unrevealed images and directions must not appear in the general queue.
+      record.hiddenInQueue = true
+      record.hiddenInChat = true
+      await db.table('vnShots').add({ ...shot, jobId: record.id })
+    }
     await db.table('imageJobs').add(record)
     await assignImageRequestNumbers([record.id])
     return record
@@ -133,9 +153,14 @@ export async function claimImageJob(provider: ImageProvider, owner: string): Pro
 }
 export async function patchOwnedImageJob(id: string, owner: string, patch: Partial<ImageJob>) {
   const db = await database()
-  const changed = await db.transaction('rw', db.table('imageJobs'), async () => {
+  const changed = await db.transaction('rw', db.table('imageJobs'), ...shotTables(db), async () => {
     const current = await db.table('imageJobs').get(id)
     if (current?.status !== 'running' || current.owner !== owner) return false
+    // Checked before the first paid submission and again on each heartbeat.
+    if (current.vnShot && !await ownsShot(db, current)) {
+      await db.table('imageJobs').update(id, { status: 'cancelled', completedAt: Date.now(), sources: undefined })
+      return false
+    }
     await db.table('imageJobs').update(id, patch)
     return true
   })
@@ -144,11 +169,16 @@ export async function patchOwnedImageJob(id: string, owner: string, patch: Parti
 }
 export async function completeImageJob(job: ImageJob, output: ImageOutput) {
   const db = await database()
-  await db.transaction('rw', db.table('imageJobs'), db.table('galleryImages'), async () => {
+  await db.transaction('rw', db.table('imageJobs'), db.table('galleryImages'), ...(job.vnShot ? shotTables(db) : []), async () => {
     const current: ImageJob | undefined = await db.table('imageJobs').get(job.id)
     if (current?.status !== 'running' || current.owner !== job.owner) return
+    if (current.vnShot && !await ownsShot(db, current)) {
+      await db.table('imageJobs').update(job.id, { status: 'cancelled', completedAt: Date.now(), sources: undefined })
+      return
+    }
     const asset: GalleryImage = { ...output, kind: output.kind ?? outputKind(job), task: generationTask(job), sourceIds: job.sources?.map((source) => source.id), id: imageId('generated'), kept: false, bookId: job.bookId, bookTitle: job.bookTitle, prompt: job.prompt, provider: job.provider, model: job.model, modelAlias: job.modelAlias, requestedSize: job.size.value, createdAt: Date.now(), durationMs: Date.now() - (job.startedAt ?? job.createdAt) }
     await db.table('galleryImages').add(asset)
+    if (current.vnShot) await db.table('vnShots').update(shotKey(current.vnShot), { assetId: asset.id })
     await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id, sources: undefined, editMask: undefined })
   })
   notifyImageStore()
@@ -157,7 +187,7 @@ export async function decideImageJob(id: string, keep: boolean) {
   const db = await database()
   await db.transaction('rw', db.table('imageJobs'), db.table('galleryImages'), async () => {
     const job: ImageJob | undefined = await db.table('imageJobs').get(id)
-    if (!job?.assetId || job.status !== 'completed' || job.decision) return
+    if (job?.vnShot || !job?.assetId || job.status !== 'completed' || job.decision) return
     const asset = await db.table('galleryImages').get(job.assetId)
     if (!asset) throw new Error('This image is no longer available.')
     if (keep) await db.table('galleryImages').update(asset.id, { kept: true })
@@ -214,7 +244,8 @@ export async function clearImageQueue(ids: string[]) {
 }
 export async function deleteGalleryImage(id: string) {
   const db = await database()
-  await db.transaction('rw', db.table('galleryImages'), db.table('imageJobs'), db.table('entities'), db.table('snapshots'), async () => {
+  await db.transaction('rw', db.table('galleryImages'), db.table('imageJobs'), db.table('entities'), db.table('snapshots'), db.table('vnShots'), async () => {
+    if (await db.table('vnShots').filter((shot: { assetId?: string }) => shot.assetId === id).first()) throw new Error('This image belongs to a Visual Novel draft.')
     // Check durable references under the same lock as deletion, including history.
     // Use the backup inventory so alternate scene drafts also protect their images.
     const entity = await db.table('entities').filter((entry: ArcEntity) => referencedBookAssets([entry], []).has(id)).first()
@@ -238,7 +269,7 @@ export async function recoverImageJobs(provider: ImageProvider, staleBefore?: nu
 export async function retryImageJob(id: string) {
   const db = await database()
   const job: ImageJob | undefined = await db.table('imageJobs').get(id)
-  if (!job || !['failed', 'interrupted', 'cancelled'].includes(job.status)) throw new Error('This job cannot be retried.')
+  if (!job || job.vnShot || !['failed', 'interrupted', 'cancelled'].includes(job.status)) throw new Error('This job cannot be retried.')
   if (job.providerJobId) {
     const fingerprint = await imageConnectionFingerprint(job.provider, captureImageCredentials(job.provider))
     assertImageJobConnection(job, fingerprint)

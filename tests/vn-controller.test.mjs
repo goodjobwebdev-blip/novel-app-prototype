@@ -27,7 +27,10 @@ buildSync({
     export { readSceneSetup } from './features/visual-novel/session'
     export { playDemoTurn } from './features/visual-novel/scripted-demo'
     export { changeSceneDrafts, sceneDraftKey, sceneDrafts } from './features/scene-drafts/drafts'
-    export { createBook, database } from './data/persistence'
+    export { createBook, database, getBookProfileSelections, saveBookProfileSelections } from './data/persistence'
+    export { initialAiSettings, saveAiSettings } from './shared/ai/ai-settings'
+    export { createSettingsProfile, saveSettingsProfile } from './features/settings/settings-profiles'
+    export { IMAGE_SETTINGS_KEY, imageFavorite, documentedImageModels } from './features/images/image-settings'
     export { advancePlay, readPlay } from './data/visual-novel'
     export { replay } from './features/interactive-story'
   ` },
@@ -225,4 +228,46 @@ test('phone play uses a local friend, keeps cursor saves bound to their draft an
   assert.equal(complete.state.phase, 'finished')
   assert.equal(complete.result, undefined)
   assert.equal(complete.story.turns.length, 2)
+})
+
+test('live mode resumes from the saved source and illustration opt-in ends on close', async t => {
+  const { key, read, click, select, render } = await mount(t, 1000)
+  app.saveAiSettings({ ...app.initialAiSettings, provider: 'fake', mainModel: 'fake/test' })
+  const model = app.imageFavorite(app.documentedImageModels.find(row => row.id === 'gpt-image-1'), [])
+  const media = { defaultAlias: model.alias, favorites: [model] }
+  localStorage.setItem(app.IMAGE_SETTINGS_KEY, JSON.stringify({ ...media, keys: { openai: 'fake-key' } }))
+  const profiles = await app.getBookProfileSelections(key.bookId)
+  const textProfile = app.createSettingsProfile('text', 'Offline story', profiles.text)
+  const imageProfile = app.createSettingsProfile('image', 'Test scene art', profiles.image)
+  app.saveSettingsProfile({ ...textProfile, settings: { ...textProfile.settings, mainModel: 'fake/test' } })
+  app.saveSettingsProfile({ ...imageProfile, media })
+  await app.saveBookProfileSelections(key.bookId, { ...profiles, text: textProfile.id, image: imageProfile.id })
+  async function ready() {
+    for (let i = 0; i < 150; i++) {
+      if (find('.vn-model')?.textContent.includes('offline') && find('.vn-art-options input')) return
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+    }
+    assert.fail('The selected model and illustration switch should be available')
+  }
+  await select('John')
+  assert.ok(!find('.vn-art-options'))
+  await click('Live AI')
+  await ready()
+  const toggle = find('.vn-art-options input')
+  assert.equal(toggle.checked, false)
+  await act(async () => toggle.click())
+  assert.equal(toggle.checked, true)
+  await click('Generate')
+  const first = await read()
+  assert.match(first.story.opening.inputRevision, /^live-1:/)
+  assert.equal(first.story.turns.length, 1)
+  assert.ok(button('Continue') && !button('Finish scene'))
+  assert.equal(await db.table('imageJobs').count(), 0, 'No image request for narration without a shot')
+  await render(null)
+  await render()
+  await ready()
+  assert.equal(find('.vn-art-options input').checked, false)
+  assert.equal((await read()).state.headTurnId, first.state.headTurnId)
+  await click('Continue')
+  assert.equal((await read()).story.turns.length, 2)
 })
