@@ -164,10 +164,9 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
   if (!story || story.state.headTurnId !== accepted.state.headTurnId || story.state.contextId !== accepted.state.contextId ||
       story.state.phase !== 'playing' || story.opening.inputRevision === 'script-1') return
   const visual = await loadVisualNovelSettings(story.state.bookId)
-  // Apply the cap before deduplication so a second tab cannot start the
-  // second shot after finding the first one already queued.
-  const requested = planShots(story, visual.imagePrompt)
-  const plans = (visual.illustrationFrequency === 'first' ? requested.slice(0, 1) : requested)
+  // The committed cap takes precedence over later profile edits. Plan before
+  // deduplication so a second tab cannot start a skipped direction.
+  const plans = planShots(story, visual.imagePrompt, visual.illustrationFrequency)
     .filter(plan => !story.shots.some(shot => shot.requestId === plan.requestId))
   if (!plans.length) return
   const settings = await loadBookImageSettings(story.state.bookId)

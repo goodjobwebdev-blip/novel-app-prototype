@@ -23,5 +23,9 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
+      - name: Check focused regressions for 553
+        run: npm test -- tests/vn-media-queue.test.mjs tests/vn-shots.test.mjs tests/vn-controller.test.mjs tests/vn-live-play.test.mjs tests/vn-archive-validation.test.mjs tests/vn-archive-roundtrip.test.mjs
+      - name: Check production build
+        run: npm run build
       - name: Run sequential tests in a memory-limited cgroup
         run: npm test

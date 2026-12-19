@@ -1,7 +1,8 @@
 import { replay } from '../../interactive-story/engine.ts'
 import { applyDiscoveryChoice, discoveryChoices } from '../../interactive-story/discoveries.ts'
+import { lastShotIndex } from '../../interactive-story/illustrations.ts'
 import { shotRequestId } from '../../interactive-story/result.ts'
-import type { DraftKey, LoreRef, ShotBinding, Story, TurnChange } from '../../interactive-story/types.ts'
+import type { DraftKey, LoreRef, ShotBinding, Story, TurnChange, TurnRecord } from '../../interactive-story/types.ts'
 import { validateStory } from '../../interactive-story/validation.ts'
 import { defaultImagePrompt, renderImagePrompt } from '../live/templates.ts'
 
@@ -25,7 +26,9 @@ function byRequest(key: DraftKey, rows: ShotBinding[]) {
 
 // Queue planning may see the whole accepted turn. It walks the selected
 // ancestry in order, never the database order or a discarded sibling path.
-export function planShots(story: Story, imagePrompt = defaultImagePrompt): ShotPlan[] {
+export function planShots(
+  story: Story, imagePrompt = defaultImagePrompt, fallbackFrequency?: TurnRecord['illustrationFrequency'],
+): ShotPlan[] {
   const { path } = validateStory(story)
   const { bookId, sceneId, draftId, headTurnId } = story.state
   const bindings = byRequest(story.state, story.shots)
@@ -45,6 +48,7 @@ export function planShots(story: Story, imagePrompt = defaultImagePrompt): ShotP
   }
 
   for (const turn of path) {
+    const limit = lastShotIndex(turn, turn.id === headTurnId ? fallbackFrequency : undefined)
     let next = 0
     for (const [elementIndex, element] of turn.elements.entries()) {
       while (turn.changes[next]?.atElement === elementIndex) {
@@ -58,7 +62,7 @@ export function planShots(story: Story, imagePrompt = defaultImagePrompt): ShotP
           situation = value.value
         }
       }
-      if (!element.shot) continue
+      if (!element.shot || elementIndex > limit) continue
       const { location, time } = situation
       const focus = element.shot.focus ?? (element.speaker === 'narrator' ? location : element.speaker)
       const requestId = shotRequestId(story.state, turn.id, elementIndex)
@@ -110,7 +114,9 @@ export function visibleShot(story: Story) {
   let target: string | undefined
   let fallback: ShotBinding | undefined
   for (const turn of history) {
+    const limit = lastShotIndex(turn)
     for (const [index, line] of turn.elements.entries()) {
+      if (index > limit) break
       if (!line.shot) continue
       const prior = target && snapshot.get(target)
       if (prior && prior.assetId) fallback = prior

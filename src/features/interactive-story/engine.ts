@@ -81,8 +81,9 @@ export function replay(story: Story): Replay {
   const ready = phase === 'playing' && !canReveal
   const view = structuredClone({
     ...facts(story, path, cursor?.elementIndex),
-    history: path.map(({ id, action, elements }) => ({
+    history: path.map(({ id, action, elements, illustrationFrequency }) => ({
       id, action, elements: id === cursor?.turnId ? elements.slice(0, cursor.elementIndex + 1) : elements,
+      ...(illustrationFrequency && { illustrationFrequency }),
     })),
     currentElement: head && cursor ? head.elements[cursor.elementIndex] : null,
     elementCount, canReveal, canRespond: ready, canContinue: ready, canRegenerate: ready, canFinish: ready,
@@ -142,7 +143,7 @@ function prepare(story: Story, intent: Intent): TurnRequest {
   validateAction(action, !path.length)
   // Directions guide a single generation. Keep them on the immutable record
   // for provenance, but out of later requests.
-  const turns = path.map(({ direction: _direction, ...turn }) => turn)
+  const turns = path.map(({ direction: _direction, illustrationFrequency: _frequency, ...turn }) => turn)
   return structuredClone({
     ...version(story), mode: intent.mode, contextId: story.opening.id, playerEntryId,
     parentTurnId: path.at(-1)?.id ?? null, action,
@@ -167,7 +168,10 @@ export function regenerate(story: Story, direction?: string) {
   return prepare(story, { mode: 'replace', direction })
 }
 
-export function acceptTurn(story: Story, request: TurnRequest, turnId: string, candidate: unknown): Story {
+export function acceptTurn(
+  story: Story, request: TurnRequest, turnId: string, candidate: unknown,
+  illustrationFrequency?: TurnRecord['illustrationFrequency'],
+): Story {
   checkVersion(story, request)
   // Re-derive the parent and action from the saved story. In particular,
   // never use the request's memory or a replacement's supplied reply as state.
@@ -183,6 +187,7 @@ export function acceptTurn(story: Story, request: TurnRequest, turnId: string, c
     ...candidate as TurnCandidate, ...key(story.state), id: turnId,
     parentTurnId: source.parentTurnId, contextId: source.contextId, action: source.action,
     ...(source.direction === undefined ? {} : { direction: source.direction }),
+    ...(illustrationFrequency === undefined ? {} : { illustrationFrequency }),
   })
   const next: Story = {
     ...story,

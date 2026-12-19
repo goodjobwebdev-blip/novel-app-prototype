@@ -5,6 +5,7 @@ import test from 'node:test'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 import { previewDeletion, regenerate, replay, respond, start } from '../src/features/interactive-story/index.ts'
 import { scriptedScene } from '../src/features/interactive-story/scripted.ts'
+import { planShots, visibleBindings, visibleShot } from '../src/features/visual-novel/media/shots.ts'
 
 const { book, db, p } = await persistenceTestEnvironment()
 const { imageModelLabel, queueTurnShots, readShotAsset, readShotBindings, readShotStatus } =
@@ -12,7 +13,7 @@ const { imageModelLabel, queueTurnShots, readShotAsset, readShotBindings, readSh
 const { advancePlay, choosePlayer, commitTurn, readPlay, removeTurns } = await import('../src/data/visual-novel.ts')
 const { capturePlayVersions, changeSceneDrafts, sceneDraftKey } = await import('../src/features/scene-drafts/drafts.ts')
 const { IMAGE_SETTINGS_KEY, imageFavorite, documentedImageModels } = await import('../src/features/images/image-settings.ts')
-const { loadSettingsProfiles, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
+const { createSettingsProfile, loadSettingsProfiles, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
 const { runImageQueue } = await import('../src/features/images/image-queue.ts')
 const store = await import('../src/features/images/image-store.ts')
 const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
@@ -64,7 +65,6 @@ test('opt-in is scoped to the chosen model, and even an opted-in demo queues not
 })
 
 test('the Visual Novel profile selects an image alias, applies its template and caps new work at one shot per turn', async t => {
-  const { createSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
   const { story, label, jobs, key, script } = await fixture(t)
   const selections = await p.getBookProfileSelections(key.bookId)
   const image = createSettingsProfile('image', 'Book favorites', selections.image)
@@ -93,6 +93,67 @@ test('the Visual Novel profile selects an image alias, applies its template and 
   assert.equal(queued[0].modelAlias, 'paint')
   assert.match(queued[0].prompt, /^Watercolor of Station café.*Kate waits\./)
 })
+
+for (const frequency of ['first', 'all']) {
+  test('live turns keep the ' + frequency + ' shot setting through profile edits, reload and import', async t => {
+    configure()
+    const { book: { id }, chapter } = await book(t)
+    await db.table('entities').update(id, { overview: 'The station café.' })
+    const john = await p.createCodexEntry(id, 'John')
+    const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Last train', 'visualNovel')
+    const key = sceneDraftKey(scene, 'original')
+    const { state } = await choosePlayer((await readPlay(key)).state, john.id)
+    const selections = await p.getBookProfileSelections(id)
+    const profile = createSettingsProfile('visualNovel', 'Shots ' + frequency)
+    const select = illustrationFrequency => saveSettingsProfile({
+      ...profile, visualNovel: { ...profile.visualNovel, illustrationFrequency, automaticIllustrations: true },
+    })
+    select(frequency)
+    await p.saveBookProfileSelections(id, { ...selections, visualNovel: profile.id })
+    const approved = await imageModelLabel(id)
+    const elements = ['John waits.', 'John boards.'].map(text => ({
+      speaker: 'narrator', text, shot: { direction: text, focus: 'player' },
+    }))
+    const raw = JSON.stringify({ schemaVersion: 1, elements })
+    const { saved } = await playLiveTurn(state, { kind: 'start' }, new AbortController().signal, {
+      fits: () => true, summarize: async () => assert.fail('Unexpected summary'),
+      generate: async () => {
+        select(frequency === 'first' ? 'all' : 'first')
+        return { raw }
+      },
+    })
+    const count = frequency === 'first' ? 1 : 2
+    assert.equal(planShots(saved.story).length, count)
+    await queueTurnShots(saved.story, approved)
+    const next = await advancePlay(saved.state)
+    async function check(story, status) {
+      const bindings = await readShotBindings(story)
+      const { current } = visibleBindings(story, visibleShot(story), bindings)
+      assert.equal(bindings.length, count)
+      assert.equal(current?.elementIndex, count - 1)
+      assert.equal(await readShotStatus(current), status)
+      assert.equal(story.turns[0].assistantJson, raw)
+    }
+    await check(next.story, 'pending')
+    let calls = 0
+    const provider = fake(async () => { calls++; return { image: png } })
+    await runImageQueue('openai', provider)
+    await check(next.story, 'ready')
+    const reopened = (await readPlay(key)).story
+    await check(reopened, 'ready')
+    await queueTurnShots(reopened, approved)
+    await runImageQueue('openai', provider)
+    assert.equal(calls, count)
+    assert.equal(await db.table('imageJobs').where('bookId').equals(id).count(), count)
+    const { decodeBookArchive, encodeBookArchive, prepareBookCopy } = await import('../src/data/book-archive.ts')
+    const file = encodeBookArchive(await p.readBookArchive(id))
+    const { bookId, data } = await prepareBookCopy(await decodeBookArchive(file))
+    await p.writeBookArchive(data)
+    t.after(() => p.deleteEntityTree(bookId))
+    await check((await readPlay(data.visualNovel.states[0])).story, 'ready')
+    assert.equal(await db.table('imageJobs').where('bookId').equals(bookId).count(), 0)
+  })
+}
 
 test('two tabs share one private job, early delivery waits for the shot and reload never submits again', async t => {
   const { story, label, jobs, key, kate } = await fixture(t)
