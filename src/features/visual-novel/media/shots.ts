@@ -5,7 +5,7 @@ import { shotRequestId } from '../../interactive-story/result.ts'
 import type { DraftKey, LoreRef, ShotBinding, Story, TurnChange, TurnRecord } from '../../interactive-story/types.ts'
 import { validateStory } from '../../interactive-story/validation.ts'
 import { defaultImagePrompt, renderImagePrompt } from '../live/templates.ts'
-import { defaultReferences } from '../../settings/illustration-references.ts'
+import { defaultReferences, type IllustrationReferences } from '../../settings/illustration-references.ts'
 
 export { shotRequestId }
 
@@ -31,11 +31,17 @@ function byRequest(key: DraftKey, rows: ShotBinding[]) {
   return result
 }
 
+type PlanOptions = {
+  fallbackFrequency?: TurnRecord['illustrationFrequency']
+  targetTurnId?: string
+  preferences?: IllustrationReferences
+}
+
 // Queue planning may see the whole accepted turn. It walks the selected
 // ancestry in order, never the database order or a discarded sibling path.
 export function planShots(
-  story: Story, imagePrompt = defaultImagePrompt, fallbackFrequency?: TurnRecord['illustrationFrequency'],
-  targetTurnId = story.state.headTurnId, preferences = defaultReferences,
+  story: Story, imagePrompt = defaultImagePrompt,
+  { fallbackFrequency, targetTurnId, preferences = defaultReferences }: PlanOptions = {},
 ): ShotPlan[] {
   const { path } = validateStory(story)
   const { bookId, sceneId, draftId, headTurnId } = story.state
@@ -74,7 +80,7 @@ export function planShots(
       const { location, time } = situation
       const focus = element.shot.focus ?? (element.speaker === 'narrator' ? location : element.speaker)
       const requestId = shotRequestId(story.state, turn.id, elementIndex)
-      if (turn.id === targetTurnId) {
+      if (turn.id === (targetTurnId ?? headTurnId)) {
         const references: Reference[] = []
         function addAsset(role: Reference['role'], assetId?: string) {
           if (assetId && !references.some(ref => ref.kind === 'asset' && ref.assetId === assetId)) {

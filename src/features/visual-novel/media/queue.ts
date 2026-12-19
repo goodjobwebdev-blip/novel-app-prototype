@@ -126,14 +126,22 @@ async function discoveryPicture(db: Dexie, { bookId, sceneId }: ShotPlan, entryI
   })
 }
 
-async function prepareShot(plan: ShotPlan, story: Story, model: FavoriteImageModel) {
+async function prepareShot(plan: ShotPlan, story: Story, model: FavoriteImageModel, visual: Awaited<ReturnType<typeof loadVisualNovelSettings>>) {
   const inputs = await resolveReferences(plan, referenceLimit(model), async ref => {
     if (ref.kind === 'codex') return discoveryPicture(await database(), plan, ref.entryId)
     const binding = story.shots.find(shot => shot.assetId === ref.assetId)
     return binding && readAsset(binding)
   })
+  if (inputs.usesSlots) {
+    const latest = await loadVisualNovelSettings(plan.bookId)
+    if (JSON.stringify(latest.illustrationReferences) !== JSON.stringify(visual.illustrationReferences)
+      || latest.imageAlias !== visual.imageAlias || latest.illustrationRatio !== visual.illustrationRatio
+      || latest.automaticIllustrations !== visual.automaticIllustrations) {
+      throw new Error('Illustration settings changed while preparing the references. Review them before generating.')
+    }
+  }
   if (!inputs.sources.length && !modelTasks(model).includes('text-to-image')) {
-    throw new Error('This model requires a reference image. Add an eligible picture or choose a text-to-image model in Play settings.')
+    throw new Error('This model requires a reference image. Add an eligible picture or choose a model that supports text-to-image in the Visual Novel profile.')
   }
   return inputs
 }
@@ -148,8 +156,9 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
   const visual = await loadVisualNovelSettings(story.state.bookId)
   // The committed cap takes precedence over later profile edits. Plan before
   // deduplication so a second tab cannot start a skipped direction.
-  const plans = planShots(story, visual.imagePrompt, visual.illustrationFrequency, undefined, visual.illustrationReferences)
-    .filter(plan => !story.shots.some(shot => shot.requestId === plan.requestId))
+  const plans = planShots(story, visual.imagePrompt, {
+    fallbackFrequency: visual.illustrationFrequency, preferences: visual.illustrationReferences,
+  }).filter(plan => !story.shots.some(shot => shot.requestId === plan.requestId))
   if (!plans.length) return
   const settings = await loadBookImageSettings(story.state.bookId)
   const { model, size, label } = selectedModel(settings, visual.imageAlias, visual.illustrationRatio)
@@ -159,7 +168,7 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
   let failure: unknown
   for (const plan of plans) {
     try {
-      const { sources, prompt } = await prepareShot(plan, story, model)
+      const { sources, prompt } = await prepareShot(plan, story, model, visual)
       const spec = resolveImageSpec(prompt, model.alias, size, undefined, settings,
         sources.length ? 'image-to-image' : 'text-to-image', sources)
       const { bookId, sceneId, draftId, turnId, elementIndex, requestId } = plan
@@ -181,9 +190,11 @@ async function prepareRegeneration(shot: ShotBinding, approvedModel?: string) {
   const [settings, visual] = await Promise.all([loadBookImageSettings(shot.bookId), loadVisualNovelSettings(shot.bookId)])
   const { model, size, label } = selectedModel(settings, visual.imageAlias, visual.illustrationRatio)
   if (approvedModel !== undefined && approvedModel !== label) throw new Error('The image model or size changed. Review it before regenerating.')
-  const plan = planShots(story, visual.imagePrompt, undefined, shot.turnId, visual.illustrationReferences).find(row => row.requestId === shot.requestId)
+  const plan = planShots(story, visual.imagePrompt, {
+    targetTurnId: shot.turnId, preferences: visual.illustrationReferences,
+  }).find(row => row.requestId === shot.requestId)
   if (!plan) throw new Error('This shot is no longer available.')
-  const inputs = await prepareShot(plan, story, model)
+  const inputs = await prepareShot(plan, story, model, visual)
   return { settings, model, size, label, inputs }
 }
 

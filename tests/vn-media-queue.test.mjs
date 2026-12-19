@@ -638,11 +638,89 @@ test('dedicated references require consent, visibility and a matching type, with
   await p.updateCodexCategory(character.id, 'Character')
   const moved = await moveEntryToWorld(id, character.id)
   const shared = { ...preferred, entryId: moved.id }
-  assert.equal((await resolve([shared])).sources.length, 1)
-  await setWorldEntryHidden(id, moved.id, true)
+  const sharedOnly = await resolve([shared])
+  assert.match(sharedOnly.prompt, /Match the face/)
+  await assert.rejects(resolveReferences({
+    bookId: id, prompt: 'At the window.', references: [shared, { kind: 'asset', role: 'previous', assetId: 'earlier' }],
+  }, 2, async () => {
+    await setWorldEntryHidden(id, moved.id, true)
+    return undefined
+  }), /reference images changed/)
   assert.equal((await resolve([shared])).sources.length, 0)
   const { book: other } = await book(t)
   const foreign = await p.createCodexEntry(other.id, 'Alice')
   await addDefault(other.id, foreign.id, sheetSlot)
   assert.equal((await resolve([{ ...preferred, entryId: foreign.id }])).sources.length, 0)
+})
+
+test('play references follow Book-only and shared edits without enabling automation or starting jobs', async t => {
+  const { book: a } = await book(t)
+  const { book: b } = await book(t)
+  const profile = createSettingsProfile('visualNovel', 'Shared pictures')
+  for (const owner of [a, b]) {
+    const current = await p.getBookProfileSelections(owner.id)
+    await p.saveBookProfileSelections(owner.id, { ...current, visualNovel: profile.id })
+  }
+  const get = async owner => (await readNovelProfiles(owner.id)).selected('visualNovel')
+  const baseline = await get(a)
+  assert.equal(baseline.visualNovel.illustrationReferences, undefined)
+  await setIllustrationReferences(a.id, options, baseline, await p.novelProfileLinks(baseline))
+  assert.deepEqual((await get(b)).visualNovel.illustrationReferences, options)
+  await assert.rejects(setIllustrationReferences(a.id, defaultReferences, baseline), /changed in another editor/)
+  await setIllustrationReferences(a.id, { ...options, previous: false }, await get(a))
+  assert.notEqual((await get(a)).id, (await get(b)).id)
+  assert.equal((await get(a)).visualNovel.illustrationReferences.previous, false)
+  assert.equal((await get(b)).visualNovel.illustrationReferences.previous, true)
+  assert.equal((await get(a)).visualNovel.automaticIllustrations, false)
+  assert.equal(await db.table('imageJobs').where('bookId').anyOf([a.id, b.id]).count(), 0)
+})
+
+test('model limits count only resolved inputs and renumber guidance when the focus is missing', async t => {
+  const decoded = mockImageEncoding(t)
+  const { book: { id } } = await book(t)
+  const cafe = await p.createCodexEntry(id, 'Café', 'Place')
+  const environment = await addDefault(id, cafe.id, environmentSlot)
+  const plan = { bookId: id, prompt: 'At dusk.', references: [
+    { role: 'focus', kind: 'codex', entryId: 'missing', slot: sheetSlot },
+    { role: 'previous', kind: 'asset', assetId: 'prior' },
+    { role: 'location', kind: 'codex', entryId: cafe.id, subject: 'Café', slot: environmentSlot },
+  ] }
+  const prior = async () => ({ ...output, id: 'prior', createdAt: 1 })
+  const one = await resolveReferences(plan, 1, prior)
+  assert.deepEqual(one.sources.map(row => row.id), ['prior'])
+  assert.equal(one.prompt, plan.prompt)
+  assert.equal(decoded(), 0)
+  const two = await resolveReferences(plan, 2, prior)
+  assert.deepEqual(two.sources.map(row => row.id), ['prior', environment])
+  assert.match(two.prompt, /Image 1: Keep the earlier scene[\s\S]*Image 2: Use the architecture/)
+  const pending = await resolveReferences(plan, 2, async () => undefined)
+  assert.deepEqual(pending.sources.map(row => row.id), [environment])
+  assert.match(pending.prompt, /Image 1: Use the architecture/)
+  assert.doesNotMatch(pending.prompt, /Image 2/)
+})
+
+test('a text-only model skips all images and a source-required model never queues a blind retry', async t => {
+  const { story, kate, key, jobs } = await fixture(t)
+  const decoded = mockImageEncoding(t)
+  const slot = await addDefault(key.bookId, kate.id, sheetSlot)
+  const visual = (await readNovelProfiles(key.bookId)).selected('visualNovel')
+  await setIllustrationReferences(key.bookId, options, visual)
+  const selections = await p.getBookProfileSelections(key.bookId)
+  const image = loadSettingsProfiles().profiles.find(row => row.id === selections.image)
+  const favorite = image.media.favorites[0]
+  const setTask = task => saveSettingsProfile({ ...image, media: { ...image.media, favorites: [{ ...favorite, tasks: [task] }] } })
+  setTask('text-to-image')
+  const label = await imageModelLabel(key.bookId)
+  assert.match(label, /cannot use reference images/)
+  await queueTurnShots(story, label)
+  assert.equal(decoded(), 0)
+  assert.equal((await jobs())[0].task, 'text-to-image')
+  assert.equal((await jobs())[0].sources.length, 0)
+  await runImageQueue('openai', fake(async () => ({ image: png })))
+  const revealed = await finishReading((await readPlay(key)).story)
+  await changeReferences(await readReferences(key.bookId, kate.id), { action: 'remove', id: slot })
+  setTask('image-to-image')
+  await assert.rejects(reviewIllustration(revealed.shots[0]), /requires a reference image/)
+  assert.equal((await jobs()).length, 1)
+  assert.equal(await readShotStatus(revealed.shots[0]), 'ready')
 })

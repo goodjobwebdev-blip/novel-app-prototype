@@ -69,7 +69,7 @@ function PlayDraft(props: Props) {
   const [stage, setStage] = useState<TurnStatus>()
   const [panelOpen, setPanelOpen] = useState(false)
   const [panelConflict, setPanelConflict] = useState(false)
-  const art = useIllustrationOptions(book.id, live && session?.state.phase !== 'finished', refresh)
+  const art = useIllustrationOptions(book.id, live, refresh)
   const [artError, setArtError] = useState<{ head: string | null; message: string }>()
   const { image } = useSceneArt(live ? session?.story ?? null : null)
   const active = useRef(false)
@@ -325,9 +325,9 @@ function PlayDraft(props: Props) {
       </details>}
       {live && view && <Discoveries session={session} discoveries={discoveries} disabled={busy || panelConflict} run={run}
         onOpenCodex={id => leave(() => props.onOpenCodex(id))} />}
+      {live && !finished && <VisualNovelProfileControls bookId={book.id} disabled={busy || art.saving} onChange={refreshModels} />}
+      {live && <IllustrationOptions options={art} busy={busy} finished={finished} />}
       {live && !finished && <>
-        <VisualNovelProfileControls bookId={book.id} disabled={busy || art.saving} onChange={refreshModels} />
-        <IllustrationOptions options={art} busy={busy} />
         <div className="vn-model">
           <span role="status">{model || modelError || 'Reading the Book’s Text profile…'}</span>
           {cached && cached.head === state.headTurnId && <span>{cached.tokens.toLocaleString()} cached tokens</span>}

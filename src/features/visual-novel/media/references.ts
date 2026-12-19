@@ -10,13 +10,13 @@ import type { ShotPlan } from './shots'
 type Candidate = ShotPlan['references'][number]
 type EntryCandidate = Extract<Candidate, { kind: 'codex' }>
 type Picture = Pick<Illustration, 'id' | 'image' | 'width' | 'height'>
-type Input = { source: GenerationSource; version: number; label: string; instruction: string; dedicated: boolean }
+type Input = { source: GenerationSource; version: number; label: string; instruction: string; dedicated?: EntryCandidate }
 
 function subjectLabel(candidate: Candidate) {
   return candidate.subject || (candidate.role === 'location' ? 'the location' : 'the subject')
 }
 
-function input(picture: Picture, version: number, label: string, instruction: string, dedicated = false): Input | undefined {
+function input(picture: Picture, version: number, label: string, instruction: string, dedicated?: EntryCandidate): Input | undefined {
   const { id, image, width, height } = picture
   const mime = image.type
   if (!image.size || (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp')) return
@@ -71,7 +71,7 @@ async function dedicatedInput(ref: EntryCandidate, row: VisualReference) {
   const instruction = sheet
     ? 'Match the face, hair and proportions of ' + subject + '. Use the requested pose and expression. Omit sheet panels, labels and alternate views.'
     : 'Use the architecture and surroundings of ' + subject + '. Adapt the view and lighting to the scene.'
-  return input({ id: row.id, ...pixels }, row.updatedAt, label, instruction, true)
+  return input({ id: row.id, ...pixels }, row.updatedAt, label, instruction, ref)
 }
 
 export async function resolveReferences(plan: ShotPlan, limit: number,
@@ -84,13 +84,7 @@ export async function resolveReferences(plan: ShotPlan, limit: number,
       const db = await database()
       const current = await entryImages(db, plan.bookId, candidate)
       if (!current) continue
-      if (current.preferred) {
-        result = await dedicatedInput(candidate, current.preferred)
-        // Decoding yields to other tabs. Never submit an image if the entry
-        // was hidden or its selected file changed in the meantime.
-        const after = await entryImages(db, plan.bookId, candidate)
-        if (after?.preferred?.id !== current.preferred.id || after.preferred.updatedAt !== current.preferred.updatedAt) continue
-      }
+      if (current.preferred) result = await dedicatedInput(candidate, current.preferred)
       if (!result && current.cover) result = ordinary(candidate, current.cover)
       if (!result && !current.discovery) continue
     }
@@ -101,12 +95,23 @@ export async function resolveReferences(plan: ShotPlan, limit: number,
     if (result && !selected.some(item => item.source.id === result.source.id)) selected.push(result)
   }
 
+  // Decoding a later image may have given another tab time to hide a
+  // character or replace its sheet. Recheck after all encoding is complete.
+  for (const item of selected) {
+    if (!item.dedicated) continue
+    const after = await entryImages(await database(), plan.bookId, item.dedicated)
+    if (after?.preferred?.id !== item.source.id || after.preferred.updatedAt !== item.version) {
+      throw new Error('The reference images changed during preparation. Review them before generating.')
+    }
+  }
+
   // Only after fallbacks, deduplication and capacity checks is the image
   // numbering known. Legacy requests keep their exact prompt.
   const instructions = selected.some(item => item.dedicated)
     ? selected.map((item, index) => 'Image ' + (index + 1) + ': ' + item.instruction)
     : []
   return {
+    usesSlots: instructions.length > 0,
     prompt: [plan.prompt, ...instructions].join('\n'),
     sources: selected.map(({ source }, index) => ({ ...source, name: 'reference-' + (index + 1) })),
     labels: selected.map(item => item.label),

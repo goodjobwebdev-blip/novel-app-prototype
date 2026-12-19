@@ -26,7 +26,7 @@ Shot 3 uses Bob because the shot on Alice’s line names him as the focus. Alice
 
 ## Author controls
 
-Find **Visual references** in the Visual Novel profile beside the illustration settings, or expand the same section in Play settings. You can change these preferences with automatic illustrations off.
+Find **Visual references** in the Visual Novel profile beside the illustration settings, or expand the same section in Play settings. You can change these preferences with automatic illustrations off. In a finished live scene, Play settings still offers the reference controls for manual regeneration.
 
 | Control | Default | Effect |
 | --- | --- | --- |
@@ -36,15 +36,13 @@ Find **Visual references** in the Visual Novel profile beside the illustration s
 | Include current location reference | On | Consider the Place as setting after the previous illustration. |
 | Prefer location environment references when available | Off | Try the default Environment before the Place cover, whether the Place is subject or setting. |
 
-The three **On** defaults preserve the current candidate order. The two **Off** defaults prevent the app from sending dedicated Codex artwork to the image provider until the author opts in. Apply these defaults to missing fields in older profiles, including imported profiles. Preserve the existing automatic illustration switch, which starts off for new profiles. Changing a reference preference never starts a job.
+The three **On** defaults preserve the current candidate order. The two **Off** defaults prevent the app from sending dedicated Codex artwork to the image provider until the author opts in. Older profiles, including imported profiles, use these defaults for any missing fields. The separate **Illustrate new turns automatically** switch starts off for new profiles. Changing a reference preference never starts a job.
 
 Each inclusion switch governs a role. If the current Place is also the focus, turning off the setting role still allows it as the subject. Turning off focus still allows it in the setting role. With both off, neither role supplies the Place. A preference can only change the choice within an enabled role.
 
-Use the existing profile scope selector in play. Default to **This Book only** when a shared profile needs a private copy. Show the affected Books and Worlds before an author chooses **All linked Books**. Both settings surfaces read the same saved profile. Validate the selected model against each Book’s Images profile.
+In Play settings, editing a shared profile defaults to **This Book only**. The first change makes a private copy. Check the number of linked Books and Worlds before choosing **All linked Books** for an edit. Both settings surfaces read the same saved profile. Each Book uses the model configured in its Images profile.
 
-Show the active model, its input limit and a short explanation beside the switches. Here is an example for a two-input model.
-
-> This model accepts two images. The subject and previous illustration take priority over the location. Selected images are sent to your image provider. Generating a picture may cost credits.
+Play settings shows the active model and its input limit. For example, with two inputs the subject and previous illustration take priority over the location. Selected images go to the configured image provider. Generating a picture may cost credits.
 
 ## How to choose the inputs
 
@@ -113,7 +111,7 @@ Use the approved illustration model and size. With one or more accepted sources,
 
 **Changing locations.** Clear the previous picture whenever the location identity changes, including entering or leaving an unknown location. A return to the café after visiting the street begins a new sequence. A different speaker, pose or camera angle alone keeps continuity. Exclude future shots, discarded branches and other drafts from the previous-picture search.
 
-**Scene gallery.** On **Regenerate image**, reconstruct the target’s focus, cast and location at that point in the saved story. Apply the current profile and the latest default images. For shot 3, the latest possible previous picture is shot 2, even if the reader has reached shot 5. Exclude the image being replaced. Show the model, size, selected references and cost warning before submission. Keep one-time directions scoped to that attempt. On failure retain the original. On success leave later shots and independent Gallery copies untouched.
+**Scene gallery.** On **Regenerate image**, reconstruct the target’s focus, cast and location at that point in the saved story. Apply the current profile and the latest default images. For shot 3, the latest possible previous picture is shot 2, even if the reader has reached shot 5. Exclude the image being replaced. Review the model, size, ordered reference list and cost warning before submission. If a selected file changes, cancel and reopen **Regenerate image** to review the new selection. Keep one-time directions scoped to that attempt. On failure retain the original. On success leave later shots and independent Gallery copies untouched.
 
 **Existing jobs.** Capture the final sources with the submitted job. Changing a default affects future requests, including explicit regeneration. It leaves queued and completed pictures intact. Opening a draft, advancing a line, browsing the gallery, changing a setting or restoring a backup must never initiate generation. Recheck the active path and model approval before enqueueing.
 
@@ -125,11 +123,11 @@ Keep the author’s image prompt template, shot direction, pose, expression, tim
 
 If a role drops out, renumber the remaining images and remove its instructions. A previous frame can guide composition without forcing an earlier character to appear again. Respect explicit changes in the new direction, such as a removed coat.
 
-Prepare a provider-compatible still from the selected artwork, preserving orientation and stripping embedded file metadata. Keep the original Codex file unchanged. Send only the needed image pixels and prompt to the approved image provider. Exclude reference filenames, tags, descriptions and database IDs from the provider prompt. Keep those details and image bytes out of the storytelling model’s history. Do not copy reference artwork into the Book’s Gallery or the transcript.
+For a Character sheet or Environment, the app redraws the full image with its correct orientation and strips embedded file metadata. It fits the copy to a maximum of 1,600 pixels on the longest edge without upscaling. The original Codex file stays unchanged. Send only the needed image pixels and prompt to the approved image provider. Exclude reference filenames, tags, descriptions and database IDs from the provider prompt. Keep those details and image bytes out of the storytelling model’s history. Do not copy reference artwork into the Book’s Gallery or the transcript.
 
 ## Implementation and review
 
-Use one selection path for automatic jobs and explicit regeneration. The [shot planner](../src/features/visual-novel/media/shots.ts) retains the role and identity of each candidate. The [illustration queue](../src/features/visual-novel/media/queue.ts) resolves artwork, applies the model limit and builds the final prompt. The [Codex slot definitions](../src/features/codex/visual-references.ts) and [Visual Novel profile schema](../src/features/settings/visual-novel-profile-schema.ts) define the lookup keys and defaults.
+Use one selection path for automatic jobs and explicit regeneration. The [shot planner](../src/features/visual-novel/media/shots.ts) retains the role and identity of each candidate. The [illustration queue](../src/features/visual-novel/media/queue.ts) resolves artwork, applies the model limit and builds the final prompt. The [Codex slot definitions](../src/features/codex/visual-references.ts) supply the lookup keys. The [profile schema](../src/features/settings/visual-novel-profile-schema.ts) validates the [reference preferences and defaults](../src/features/settings/illustration-references.ts).
 
 <a id="acceptance-checks-for-a-future-implementation"></a>
 

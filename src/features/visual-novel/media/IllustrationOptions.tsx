@@ -59,20 +59,21 @@ export function useIllustrationOptions(bookId: string, active: boolean, revision
 type Props = {
   options: ReturnType<typeof useIllustrationOptions>
   busy: boolean
+  finished?: boolean
 }
 
-export function IllustrationOptions({ options, busy }: Props) {
+export function IllustrationOptions({ options, busy, finished }: Props) {
   const { model, enabled, error, saving, toggle, profile } = options
   const [shared, setShared] = useState<{ profile: SettingsProfile; links: NovelProfileLinks }>()
   const scope = shared?.profile === profile ? shared?.links : undefined
   const [expanded, setExpanded] = useState(false)
   return <div className="vn-art-options">
-    {profile && (model || enabled) && <>
+    {profile && (model || enabled || error) && <>
       <NovelProfileScope profile={profile} shared={scope} disabled={busy || saving}
         onChange={links => setShared(links && { profile, links })} />
-      <Checkbox label="Illustrate new turns automatically" checked={enabled} disabled={busy || saving}
+      {!finished && <Checkbox label="Illustrate new turns automatically" checked={enabled} disabled={busy || saving || (!model && !enabled)}
         description="One turn can request multiple images. Each may cost credits."
-        onChange={event => { void toggle(event.target.checked, scope); setShared(undefined) }} />
+        onChange={event => { void toggle(event.target.checked, scope); setShared(undefined) }} />}
       <details className="vn-quick-profiles" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
         <summary>Visual references</summary>
         <IllustrationReferenceFields value={profile.visualNovel?.illustrationReferences} disabled={busy || saving}

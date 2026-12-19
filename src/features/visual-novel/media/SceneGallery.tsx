@@ -79,10 +79,11 @@ function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
           placeholder="For example, move the train farther back."
           onChange={event => setDirection(event.target.value)} />
       </label>
+      {!review && !error && <small role="status">Checking model and reference images…</small>}
       {review && <>
         <small>{review.label}</small>
         <small>{review.references.length
-          ? 'Sent to the image provider in order — ' + review.references.join(' → ')
+          ? 'The image provider will receive these pictures in order — ' + review.references.join(' → ')
           : 'Text only. No reference images will be sent.'}</small>
       </>}
       <span>Generating one image may cost credits.{item.asset && ' This replaces the current image only if generation succeeds.'}</span>
