@@ -10,6 +10,7 @@ const { previewDeletion } = await import('../src/features/interactive-story/engi
 const { readBookContinuity } = await import('../src/features/scene-drafts/continuity.ts')
 const { changeSceneDrafts, sceneDraftKey, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
 const { playableSummary, projectBookScenes } = await import('../src/features/scene-drafts/scene-reader.ts')
+const { legacyEnding } = await import('../scripts/vn-playtest.mjs')
 const { finishLiveScene } = await import('../src/features/visual-novel/live/finish.ts')
 const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
 const { createLiveOpening } = await import('../src/features/visual-novel/live/prompt.ts')
@@ -55,6 +56,7 @@ async function finish(state, text, summary, changes = []) {
     summarize: async () => JSON.stringify({ summary }),
   }
   const { saved } = await playLiveTurn(state, { kind: 'start' }, signal, client)
+  if (changes.some(change => change.kind === 'introduce')) return legacyEnding(saved, summary)
   return finishLiveScene(saved.state, signal, client)
 }
 
@@ -71,7 +73,7 @@ async function meet({ meeting, john, kate }) {
   ])
 }
 
-test('only the selected ending feeds later prose, the character picker and live openings', async t => {
+test('only the selected legacy ending feeds later prose, the character picker and live openings', async t => {
   const data = await fixture(t)
   const { meeting, prose, next, john, kate, id } = data
   const draft = await p.createCodexEntry(id, 'Private notes')

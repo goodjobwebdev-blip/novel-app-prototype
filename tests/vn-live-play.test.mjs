@@ -70,6 +70,55 @@ test('live generation commits a whole turn once and restores local speakers with
   assert.equal((await p.listEntitiesByBook(state.bookId, 'codexEntry')).length, 1)
 })
 
+test('prompt changes and discovery edits reach new turns and shots without rewriting history or leaking into regeneration', async t => {
+  const { createSettingsProfile, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
+  const { updateDiscovery } = await import('../src/data/visual-novel.ts')
+  const { planShots } = await import('../src/features/visual-novel/media/shots.ts')
+  const { regenerate } = await import('../src/features/interactive-story/engine.ts')
+  const { liveMessages } = await import('../src/features/visual-novel/live/prompt.ts')
+  const state = await fixture(t)
+  const first = await play(state, start, async () => ({ raw: opening }))
+  const revealed = await advancePlay(first.saved.state)
+  const localId = revealed.story.turns[0].changes[0].value.localId
+  const edits = { title: 'Sam', description: 'The station chief.', appearance: 'A green cap' }
+  const edited = await updateDiscovery(revealed.state, { localId, sourceTurnId: revealed.state.headTurnId, ...edits })
+  const retry = liveMessages(edited.story, regenerate(edited.story))
+  assert.doesNotMatch(JSON.stringify(retry), /Sam|green cap|discoveryCorrections/)
+
+  const selections = await p.getBookProfileSelections(state.bookId)
+  const visual = createSettingsProfile('visualNovel', 'Short turns')
+  const style = createSettingsProfile('vnPrompt', 'Noir')
+  saveSettingsProfile({ ...visual, visualNovel: { ...visual.visualNovel, turnLength: 'short' } })
+  saveSettingsProfile({ ...style, template: 'Noir for {{player}} in {{scene}}.' })
+  await p.saveBookProfileSelections(state.bookId, { ...selections, visualNovel: visual.id, vnPrompt: style.id })
+  const pictured = JSON.stringify({ schemaVersion: 1, elements: [
+    { speaker: 'ada', text: 'Follow me.', shot: { direction: 'At the platform.' } },
+  ] })
+  const follow = await play(edited.state, next, async (_, history) => {
+    assert.match(history[0].content, /^Noir for John in Midnight\./)
+    assert.match(history[0].content, /one to three short elements/)
+    assert.match(history[0].content, /Return exactly one JSON object/)
+    assert.equal(history.at(-2).content, opening)
+    assert.deepEqual(JSON.parse(history.at(-1).content).discoveryCorrections, [{ alias: 'ada', ...edits }])
+    return { raw: pictured }
+  })
+  const [shot] = planShots(follow.saved.story, 'Ink drawing of {{focus}}')
+  assert.equal(shot.prompt, 'Ink drawing of Sam — A green cap\nAt the platform.')
+  assert.equal(readingView(follow.saved.story).turn.elements[0].speakerLabel, 'Sam')
+
+  saveSettingsProfile({ ...style, template: 'Change to past tense.' })
+  const later = await play(follow.saved.state, next, async (_, history) => {
+    assert.match(history[0].content, /^Change to past tense\./)
+    assert.match(history[0].content, /Earlier exchanges/)
+    assert.doesNotMatch(history[0].content, /Noir/)
+    assert.equal(history.at(-2).content, pictured)
+    assert.deepEqual(JSON.parse(history.at(-1).content).discoveryCorrections, [{ alias: 'ada', ...edits }])
+    return { raw: second }
+  }, undefined, { fits: history => history.length <= 4, summarize: async () => '{"summary":"A train arrived.","unresolved":[]}' })
+  assert.deepEqual(later.saved.story.opening, first.saved.story.opening)
+  assert.doesNotMatch((await readMemoryFrames(state))[0].orderedMessages[0].content, /Noir|Change to past tense/)
+})
+
 test('failure, cancellation and competing tabs never lock an uncommitted opening', async t => {
   const state = await fixture(t)
   await assert.rejects(play(state, start, async () => { throw new Error('Offline') }), /Offline/)

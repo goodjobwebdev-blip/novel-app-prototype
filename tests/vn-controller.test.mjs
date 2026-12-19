@@ -155,6 +155,11 @@ test('desktop play saves only valid turns, resumes exactly, and asks again after
     Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(textarea, reply)
     textarea.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  await perform(() => find('.vn-play-toggle').click())
+  assert.ok(find('dialog.vn-play-panel[open]'))
+  assert.ok(button('Play as someone else') && !find('.vn-art-options'), 'The demo has no paid controls')
+  await perform(() => find('.vn-play-panel').dispatchEvent(new Event('cancel', { cancelable: true })))
+  assert.equal(find('textarea').value, reply, 'Dismissing the panel preserves the reply')
   fail = true
   await click('Send reply', false)
   assert.equal(find('textarea').value, reply)
@@ -250,8 +255,15 @@ test('the live picker warns about missing earlier endings and tracks main draft 
   await waitFor(() => !find('.vn-continuity'), 'Returning to prose closes the gap without remounting')
 })
 
-test('live mode resumes from the saved source and illustration opt-in ends on close', async t => {
-  const { key, read, click, select, render, props } = await mount(t, 1000)
+test('compact live controls persist illustration opt-in without submitting on resume and support cancellation', async t => {
+  const { key, read, click, select, render, props, perform, flush } = await mount(t, 1000)
+  const openControls = async () => {
+    assert.equal(find('.vn-play-toggle').getAttribute('aria-expanded'), 'false')
+    assert.ok(!find('.vn-model') && !find('.vn-art-options') && !button('Play as someone else'))
+    await perform(() => find('.vn-play-toggle').click())
+    assert.equal(find('.vn-play-toggle').getAttribute('aria-expanded'), 'true')
+    assert.ok(find('dialog.vn-play-panel[open]'))
+  }
   app.saveAiSettings({ ...app.initialAiSettings, provider: 'fake', mainModel: 'fake/test' })
   const model = app.imageFavorite(app.documentedImageModels.find(row => row.id === 'gpt-image-1'), [])
   const media = { defaultAlias: model.alias, favorites: [model] }
@@ -267,11 +279,14 @@ test('live mode resumes from the saved source and illustration opt-in ends on cl
   await select('John')
   assert.ok(!find('.vn-art-options'))
   await click('Live AI')
+  await openControls()
   await ready()
   const toggle = find('.vn-art-options input')
   assert.equal(toggle.checked, false)
   await act(async () => toggle.click())
-  assert.equal(toggle.checked, true)
+  await waitFor(() => find('.vn-art-options input')?.checked && find('.vn-model')?.textContent.includes('offline')
+    && find('.vn-art-options')?.textContent.includes(model.alias), 'Illustrations approved for the active profile')
+  await click('Close play controls')
   await click('Generate')
   const first = await read()
   assert.match(first.story.opening.inputRevision, /^live-1:/)
@@ -294,8 +309,40 @@ test('live mode resumes from the saved source and illustration opt-in ends on cl
   assert.equal(await db.table('imageJobs').count(), 0, 'No image request for narration without a shot')
   await render(null)
   await render()
+  await openControls()
   await ready()
-  assert.equal(find('.vn-art-options input').checked, false)
+  assert.equal(find('.vn-art-options input').checked, true)
+  assert.equal(await db.table('imageJobs').count(), 0, 'Reopening play does not request illustrations')
+  await perform(() => find('.vn-quick-profiles summary').click())
+  await waitFor(() => button('Edit turn prompt') && button('Edit image prompt'), 'Both prompt editors are available in play')
+  await click('Close play controls')
+  assert.equal((await read()).state.headTurnId, first.state.headTurnId)
+
+  // Hold the first durable read, then cancel from the play sheet.
+  const transaction = db.transaction
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  t.after(release)
+  const hold = t.mock.method(db, 'transaction', function (...args) {
+    return args[0] === 'r' && Array.isArray(args[1]) && args[1].some(row => row.name === 'vnStates')
+      ? gate.then(() => transaction.apply(this, args)) : transaction.apply(this, args)
+  })
+  let pending
+  await act(async () => {
+    button('Continue').click()
+    pending = flush()
+  })
+  assert.match(find('.vn-play-toggle').textContent, /Thinking [0-9]+s/)
+  await act(async () => find('.vn-play-toggle').click())
+  await act(async () => {
+    button('Cancel generation').click()
+    release()
+    assert.equal(await pending, false)
+  })
+  hold.mock.restore()
+  assert.match(find('.vn-play-panel').textContent, /Generation cancelled/)
+  await click('Close play controls')
+  assert.ok(!find('.vn-activity'))
   assert.equal((await read()).state.headTurnId, first.state.headTurnId)
   await click('Continue')
   assert.equal((await read()).story.turns.length, 2)
@@ -309,6 +356,7 @@ test('live mode resumes from the saved source and illustration opt-in ends on cl
   const done = await read()
   assert.equal(done.state.phase, 'finished')
   assert.equal(done.result.headTurnId, done.state.headTurnId)
+  await openControls()
   assert.ok(find('.vn-result')?.textContent.includes(done.result.summary))
   assert.ok(!button('Continue') && !button('Finish scene'))
   assert.equal(await db.table('vnResults').where('bookId').equals(key.bookId).count(), 1)
@@ -318,6 +366,7 @@ test('live mode resumes from the saved source and illustration opt-in ends on cl
   await overview('A different meeting.')
   await waitFor(() => find('.vn-continuity')?.textContent.includes('Needs review'), 'Show a review warning')
   assert.ok(button('New draft') && button('History'))
+  await click('Close play controls')
   await click('History')
   assert.equal(find('.vn-history').querySelectorAll('li').length, 2)
   await click('Close history')
@@ -328,7 +377,9 @@ test('live mode resumes from the saved source and illustration opt-in ends on cl
   await click('History')
   await click('Delete from here, turn 1')
   await click('Delete 2 turns')
+  await openControls()
   await ready()
+  await click('Close play controls')
   await overview('An airport instead of a station.')
   await waitFor(() => find('.vn-continuity')?.textContent.includes('original opening'), 'Warn before restarting a stale opening')
   assert.ok(button('Generate').disabled && button('New draft'))

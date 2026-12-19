@@ -923,7 +923,12 @@ async function readBookProfileSelectionsEntity(bookId: string): Promise<BookProf
           changed = true
           return installed
         }
-        return { ...existing, value: validateBookProfileSelections(existing.value) }
+        const upgraded = { ...existing, value: validateBookProfileSelections(existing.value) }
+        if (!existing.value.visualNovel) {
+          await db.table('entities').put(upgraded)
+          changed = true
+        }
+        return upgraded
       }
       const legacy = await db.table('entities').get(aiSettingsId(bookId)) as BookAiSettingsEntity | undefined
       const value = defaultBookProfileSelections()
@@ -1187,7 +1192,9 @@ export async function getWorldProfileSelections(ownerId: string): Promise<BookPr
         await db.table('entities').put({ ...local, value })
         return value
       }
-      return validateBookProfileSelections(existing.value)
+      const value = validateBookProfileSelections(existing.value)
+      if (!existing.value.visualNovel) await db.table('entities').put({ ...existing, value })
+      return value
     }
     const value = defaultBookProfileSelections()
     await db.table('entities').put({ ...makeBookProfileSelectionsEntity(ownerId, value), worldId: ownerId, settingsType: 'profiles-world' })

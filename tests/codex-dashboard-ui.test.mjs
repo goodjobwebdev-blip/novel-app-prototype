@@ -212,7 +212,7 @@ test('Codex Actions stays within a narrow viewport and flips above low triggers'
   }
 })
 
-test('Book Codex search shows read-only discoveries only after the selected scene and within the protected cutoff', async t => {
+async function discoveryBook() {
   const { book, chapter } = await p.createBook(ai.initialAiSettings, 'Crossing')
   const scene = await p.createStructuralEntity('scene', book.id, chapter.id, 'Midnight café', 'visualNovel')
   const later = await p.createStructuralEntity('scene', book.id, chapter.id, 'Back home')
@@ -221,7 +221,6 @@ test('Book Codex search shows read-only discoveries only after the selected scen
   await db.table('entities').update(book.id, { overview: 'A meeting at the café.' })
   const { choosePlayer, readPlay } = await moduleAt('data/visual-novel')
   const { playLiveTurn } = await moduleAt('features/visual-novel/live/play')
-  const { finishLiveScene } = await moduleAt('features/visual-novel/live/finish')
   const key = { bookId: book.id, sceneId: scene.id, draftId: 'original' }
   const { state } = await choosePlayer((await readPlay(key)).state, player.id)
   const signal = new AbortController().signal
@@ -235,7 +234,40 @@ test('Book Codex search shows read-only discoveries only after the selected scen
     summarize: async () => JSON.stringify({ summary: 'John met Emily.' }),
   }
   const { saved } = await playLiveTurn(state, { kind: 'start' }, signal, client)
-  await finishLiveScene(saved.state, signal, client)
+  return { book, scene, later, player, db, saved, signal, client }
+}
+
+test('a finished discovery opens as a single editable Book draft at either cutoff', async t => {
+  const { book, scene, later, saved, signal, client } = await discoveryBook()
+  const { finishLiveScene } = await moduleAt('features/visual-novel/live/finish')
+  const finished = await finishLiveScene(saved.state, signal, client)
+  const entries = await p.listEntitiesByBook(book.id, 'codexEntry')
+  const guestId = finished.state.discoveryChoices[0].entryId
+  assert.equal(entries.find(row => row.id === guestId).codexStatus, 'draft')
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const opened = []
+  for (const currentSceneId of [later.id, scene.id]) {
+    await act(async () => root.render(h(Dashboard, {
+      bookId: book.id, currentSceneId, entries, summaryStates: {}, onOpen: id => opened.push(id),
+    })))
+    const guests = [...document.querySelectorAll('.codex-dashboard-entry')].filter(row => row.textContent.includes('Emily'))
+    assert.equal(guests.length, 1)
+    assert.match(guests[0].textContent, /Book-only · Draft/)
+    assert.equal(document.querySelectorAll('.codex-discovery').length, 0)
+    await act(async () => guests[0].querySelector('.arc-resource-row__open').click())
+  }
+  assert.deepEqual(opened, [guestId, guestId])
+})
+
+test('legacy read-only discoveries appear only after the selected scene and within the protected cutoff', async t => {
+  const { book, scene, later, player, db, saved } = await discoveryBook()
+  // Earlier Book archives have a result and no saved article or discovery choices.
+  const { buildSceneResult } = await moduleAt('features/interactive-story/result')
+  const finished = { ...saved.state, phase: 'finished', revision: saved.state.revision + 1 }
+  delete finished.discoveryChoices
+  await db.table('vnStates').put(finished)
+  await db.table('vnResults').add(buildSceneResult(saved.story, 'John met Emily.'))
 
   const root = createRoot(document.getElementById('root'))
   t.after(async () => { await act(async () => root.unmount()) })

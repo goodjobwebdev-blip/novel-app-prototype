@@ -7,7 +7,7 @@ import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 const { book, db, p } = await persistenceTestEnvironment()
 const { choosePlayer, readPlay } = await import('../src/data/visual-novel.ts')
 const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
-const { finishLiveScene } = await import('../src/features/visual-novel/live/finish.ts')
+const { legacyEnding } = await import('../scripts/vn-playtest.mjs')
 const { changeSceneDrafts, sceneDraftKey, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
 const { projectBookLore } = await import('../src/features/scene-drafts/continuity.ts')
 const { executeChatManagementTool } = await import('../src/features/chat/chat-management-tools.ts')
@@ -42,12 +42,12 @@ async function fixture(t) {
   }
   const signal = new AbortController().signal
   const { saved } = await playLiveTurn(selected.state, { kind: 'start' }, signal, client)
-  const { result } = await finishLiveScene(saved.state, signal, client)
+  const { result } = await legacyEnding(saved, 'The train arrived.')
   const guest = result.discoveries[0].entryId
   return { id, scene, later, guest, player, promoteProse: () => changeSceneDrafts(main, { type: 'promote', id: 'original' }) }
 }
 
-test('Chat search, list, reads and mentions share the active ending and reject stale discoveries', async t => {
+test('Legacy discoveries in Chat search, list, reads and mentions share the active ending and reject stale discoveries', async t => {
   const { id, scene, later, guest, player, promoteProse } = await fixture(t)
   const execute = async (scene, name, args) => {
     const tool = ['list_entities', 'read_summary'].includes(name) ? executeChatManagementTool : executeChatWorkspaceTool

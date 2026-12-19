@@ -3408,7 +3408,9 @@ export default function Workspace() {
             focus.enter?.()
           }}><Focus /></IconButton>}
         </div>
-        {playable && !saveWarning && screen === 'editor' ? <span aria-hidden="true" /> : <span inert={focus.active && !focusMode.keepSaveIndicator && !saveWarning} role={saveWarning ? 'alert' : undefined} className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`} title={syncStatus.message || (saveState === 'error' ? 'Local save failed; your current editor text remains in memory.' : undefined)}><i /> {saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? 'Save failed' : 'Saved'}{syncStatus.label ? ` · ${syncStatus.label}` : ''}</span>}
+        {playable && !saveWarning && screen === 'editor'
+          ? <div className="vn-draft-menu" inert={leftOpen || rightOpen || Boolean(drafts.sheet)}>{drafts.selector}</div>
+          : <span inert={focus.active && !focusMode.keepSaveIndicator && !saveWarning} role={saveWarning ? 'alert' : undefined} className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`} title={syncStatus.message || (saveState === 'error' ? 'Local save failed; your current editor text remains in memory.' : undefined)}><i /> {saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? 'Save failed' : 'Saved'}{syncStatus.label ? ` · ${syncStatus.label}` : ''}</span>}
         {manuscriptId && writingSession && uiSettings.showSessionWordCount !== false && (!focus.active || focusMode.keepWordCount) && !saveWarning &&
           <SessionWordCount key={manuscriptId} tracker={writingSession} includeAI={uiSettings.includeAIWords === true}
             sceneId={manuscriptId} markdown={storyMarkdown} mainMarkdown={drafts.alternate ? activeDocument?.content ?? '' : undefined} outline={outlineEntities} />}
@@ -3461,7 +3463,7 @@ export default function Workspace() {
 
       {screen === 'editor' && currentBook?.type === 'book' && activeDocument?.type === 'scene' && playable ?
         <section className="vn-workspace" aria-label="Visual Novel" inert={leftOpen || rightOpen || Boolean(drafts.sheet)}>
-          {drafts.selector}
+          {saveWarning && drafts.selector}
           <VisualNovelScene key={JSON.stringify([sceneDraftKey(activeDocument, playable.id), playerImportRevision])}
             book={currentBook} scene={activeDocument} draftId={playable.id} registerFlush={registerPlayerSave}
             onOpenBookSettings={() => { setRightTab('book'); setRightOpen(true) }}

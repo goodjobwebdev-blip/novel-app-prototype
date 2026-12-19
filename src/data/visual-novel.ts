@@ -1,10 +1,13 @@
 import Dexie from 'dexie'
 import { isPlannerCharacter } from '../features/book-plan/plan-character.ts'
+import { BUILTIN_LORE_TYPES } from '../features/codex/lore-types.ts'
+import { proseText } from '../features/editor/document-projection.ts'
 import {
   acceptTurn, deleteFrom, replay, revealNext,
-  type ContextFrame, type DeletionPreview, type DraftKey, type PlayState, type SceneResult,
+  type ContextFrame, type DeletionPreview, type DiscoveryChoice, type DraftKey, type PlayState, type SceneResult,
   type ShotBinding, type Story, type TurnCandidate, type TurnRecord, type TurnRequest,
 } from '../features/interactive-story/index.ts'
+import { discoveryChoices } from '../features/interactive-story/discoveries.ts'
 import { buildSceneResult } from '../features/interactive-story/result.ts'
 import { validateStory } from '../features/interactive-story/validation.ts'
 import type { MemoryFrame } from '../features/visual-novel/live/memory.ts'
@@ -148,6 +151,65 @@ export function removeTurns(preview: DeletionPreview & { confirmed: true }): Pro
   })
 }
 
+type Discovery = Omit<SceneResult['discoveries'][number], 'entryId' | 'assetId'>
+
+// Keep ordinary draft articles independent of the scene and its private
+// gallery. The caller saves the receipts in the same transaction.
+async function saveDiscoveries(db: Dexie, state: PlayState, items: Discovery[]) {
+  const { bookId } = state
+  const choices = discoveryChoices(state)
+  const entries: CodexEntryEntity[] = []
+  const now = Date.now()
+  for (const item of items) {
+    const { sourceTurnId, localId } = item
+    const choice = choices.get(localId)
+    if (choice?.entryId) continue
+    const type = BUILTIN_LORE_TYPES.find(type => type.id === item.loreTypeId)
+    const title = proseText(item.title).trim()
+    if (!type || !title) throw new Error('Review the discovery name and type before saving it to the Codex.')
+    const description = proseText(item.description).trim()
+    const appearance = proseText(item.appearance ?? '').trim()
+    const content = appearance && appearance !== description
+      ? [description, '## Appearance', appearance].join('\n\n') : description
+    const id = 'codex-' + crypto.randomUUID()
+    entries.push({
+      id, type: 'codexEntry', bookId, parentId: bookId, codexStatus: 'draft',
+      title, content, typeId: type.id, category: type.name, autoIncludeTriggers: [],
+      preferSummaryForContext: false, sourceRevision: now, createdAt: now, updatedAt: now,
+    })
+    choices.set(localId, { ...choice, sourceTurnId, localId, entryId: id })
+  }
+  if (entries.length) await db.table<CodexEntryEntity>('entities').bulkAdd(entries)
+  return [...choices.values()]
+}
+
+export function updateDiscovery(expected: PlayState, change: DiscoveryChoice, saveNow = false): Promise<PlaySession> {
+  return writePlay(expected, async ({ story, state }, db) => {
+    if (!story || state.phase !== 'playing' || !story.opening.inputRevision.startsWith('live-1:')) {
+      throw new Error('Discoveries can only be edited while playing a live scene.')
+    }
+    const { sourceTurnId, localId, title, description, appearance, saveOnFinish } = change
+    const choices = discoveryChoices(state)
+    const previous = choices.get(localId)
+    if (previous?.entryId) throw new Error('This discovery has already been saved. Edit it in the Codex.')
+    choices.set(localId, {
+      ...previous, sourceTurnId, localId,
+      ...(title !== undefined && { title: title.trim() }),
+      ...(description !== undefined && { description: description.trim() }),
+      ...(appearance !== undefined && { appearance: appearance.trim() }),
+      ...(saveOnFinish !== undefined && { saveOnFinish }),
+    })
+    const next = { ...state, revision: state.revision + 1, discoveryChoices: [...choices.values()] }
+    // Validate the new values and their place in the revealed prefix before
+    // storing either the play state or any article.
+    const edited = { ...story, state: next }
+    const item = replay(edited).discoveries.find(row => row.localId === localId && row.sourceTurnId === sourceTurnId)
+    if (!item) conflict()
+    if (saveNow) next.discoveryChoices = await saveDiscoveries(db, next, [item])
+    return { state: next, story: edited }
+  })
+}
+
 export function finishPlay(expected: PlayState): Promise<PlaySession> {
   return writePlay(expected, async ({ story, state }) => {
     if (!story || !replay(story).canFinish) throw new Error('Read the whole turn before finishing.')
@@ -164,7 +226,12 @@ export function commitLiveResult(expected: PlayState, summary: string, signal: A
     // Rebuild from the current validated path and any art that became ready
     // during the summary request. No provider-supplied changes enter the result.
     const result = buildSceneResult(story, summary)
-    const finished: PlayState = { ...state, phase: 'finished', revision: state.revision + 1 }
+    const choices = discoveryChoices(state)
+    const selected = result.discoveries.filter(item => choices.get(item.localId)?.saveOnFinish !== false)
+    const finished: PlayState = {
+      ...state, phase: 'finished', revision: state.revision + 1,
+      discoveryChoices: await saveDiscoveries(db, state, selected),
+    }
     await db.table<SceneResult>('vnResults').add(result)
     return { state: finished, story: { ...story, state: finished }, result }
   }, signal)

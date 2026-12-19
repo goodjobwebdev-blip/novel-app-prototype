@@ -29,7 +29,7 @@ test('seed all kinds, import legacy presets, strip credentials and preserve corr
   storage.set('arc-prompt-composition-presets-v1', JSON.stringify({ version: 1, presets: [{ id: 'legacy-user-preset', kind: 'user', scope: 'story', name: 'User story', systemPrompt: 'Custom story.', predefinedMessages: [] }] }))
   const library = profiles.loadSettingsProfiles()
   assert.equal(library.version, 1)
-  assert.equal(Object.keys(library.defaults).length, 11)
+  assert.equal(Object.keys(library.defaults).length, 14)
   assert.equal(byId('legacy-user-preset').settings.promptCompositions.story.systemPrompt, 'Custom story.')
   safe(library)
   const saved = storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY)
@@ -517,4 +517,65 @@ test('sync direct-entity replacement installs isolated profiles lazily without c
   assert.deepEqual(await p.getBookProfileSelections(book.id), installed)
   assert.equal(profiles.loadSettingsProfiles().profiles.length, count)
   assert.deepEqual(await archive.encodeBookArchive(await p.readBookArchive(book.id)).arrayBuffer(), firstExport)
+})
+
+test('legacy libraries and Book backups acquire all three Visual Novel roles together with automatic illustration off', async () => {
+  const { loadVisualNovelSettings } = await import('../src/features/settings/visual-novel-profiles.ts')
+  const original = storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY)
+  const kinds = ['visualNovel', 'vnPrompt', 'vnImagePrompt']
+  try {
+    const old = JSON.parse(original)
+    old.profiles = old.profiles.filter(item => !kinds.includes(item.kind))
+    for (const kind of kinds) delete old.defaults[kind]
+    storage.set(profiles.SETTINGS_PROFILES_STORAGE_KEY, JSON.stringify(old))
+    const { book } = await p.createBook(ai.initialAiSettings, 'Pre-profile scene')
+    const data = await p.readBookArchive(book.id)
+    data.settingsProfiles = data.settingsProfiles.filter(item => !kinds.includes(item.kind))
+    const entity = data.entities.find(item => item.settingsType === 'profiles-book')
+    entity.definitions = data.settingsProfiles
+    delete entity.value.visualNovel
+    assert.throws(() => archive.encodeBookArchive(data), /invalid/)
+    for (const kind of kinds) delete entity.value[kind]
+    const copy = archive.copyBookArchive(await archive.decodeBookArchive(archive.encodeBookArchive(data)))
+    await p.writeBookArchive(copy.data)
+    const settings = await loadVisualNovelSettings(copy.bookId)
+    assert.equal(settings.automaticIllustrations, false)
+    assert.equal(settings.imageAlias, '')
+    assert.equal(settings.textModel, '')
+    assert.ok(settings.turnPrompt && settings.imagePrompt)
+    assert.equal((await p.getBookProfileSelections(copy.bookId)).text, copy.data.entities.find(item => item.settingsType === 'profiles-book').value.text)
+    await p.deleteEntityTree(copy.bookId)
+    await p.deleteEntityTree(book.id)
+  } finally { storage.set(profiles.SETTINGS_PROFILES_STORAGE_KEY, original) }
+})
+
+test('Visual Novel profiles resolve independently, reject stale prompt edits and round-trip without credentials', async () => {
+  const { loadVisualNovelSettings, setAutomaticIllustrations, saveNovelPrompt } = await import('../src/features/settings/visual-novel-profiles.ts')
+  const { book } = await p.createBook(ai.initialAiSettings, 'Night train')
+  const before = await p.getBookProfileSelections(book.id)
+  const models = profiles.createSettingsProfile('visualNovel', 'Night palette')
+  const turn = profiles.createSettingsProfile('vnPrompt', 'Noir')
+  const image = profiles.createSettingsProfile('vnImagePrompt', 'Monochrome')
+  const overrides = { textModel: 'test/novel', textModelContextLength: 64000, imageAlias: 'Night', turnLength: 'long', illustrationFrequency: 'first', automaticIllustrations: false }
+  profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, apiKey: 'IMAGE_SECRET' } })
+  profiles.saveSettingsProfile({ ...image, template: 'Monochrome {{direction}}' })
+  await p.saveBookProfileSelections(book.id, { ...before, visualNovel: models.id, vnPrompt: turn.id, vnImagePrompt: image.id })
+  await setAutomaticIllustrations(book.id, true)
+  await saveNovelPrompt(book.id, turn, 'Play as {{player}}.')
+  await assert.rejects(saveNovelPrompt(book.id, turn, 'Stale edit'), /changed in another editor/)
+  assert.throws(() => profiles.saveSettingsProfile({ ...turn, template: '{{direction}}' }), /Unknown prompt variable/)
+  assert.throws(() => profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, automaticIllustrations: 'yes' } }), /Invalid Visual Novel profile/)
+  assert.throws(() => profiles.saveSettingsProfile({ ...image, template: '   ' }), /Enter a prompt/)
+  const expected = { ...overrides, automaticIllustrations: true, turnPrompt: 'Play as {{player}}.', imagePrompt: 'Monochrome {{direction}}' }
+  assert.deepEqual(await loadVisualNovelSettings(book.id), expected)
+  assert.equal((await p.getBookProfileSelections(book.id)).text, before.text)
+  assert.equal(byId(before.visualNovel).visualNovel.automaticIllustrations, false)
+  const decoded = await archive.decodeBookArchive(archive.encodeBookArchive(await p.readBookArchive(book.id)))
+  safe(decoded)
+  const copy = archive.copyBookArchive(decoded)
+  await p.writeBookArchive(copy.data)
+  assert.deepEqual(await loadVisualNovelSettings(copy.bookId), expected)
+  await setAutomaticIllustrations(copy.bookId, false)
+  assert.equal((await loadVisualNovelSettings(book.id)).automaticIllustrations, true)
+  assert.equal((await loadVisualNovelSettings(copy.bookId)).automaticIllustrations, false)
 })

@@ -144,3 +144,20 @@ test('scripted scenes retain the demo wire format and reject additional provider
     vn.turns[0].assistantJson = JSON.stringify(wire)
   }])
 })
+
+test('discovery preferences belong to revealed introductions and ordinary Book articles', async () => {
+  const data = await archive()
+  const { localId, sourceTurnId } = data.visualNovel.results[0].discoveries[0]
+  data.visualNovel.states[0].discoveryChoices = [{ localId, sourceTurnId, saveOnFinish: false }]
+  const choice = vn => vn.states[0].discoveryChoices[0]
+  rejectChanges(data, [
+    vn => { choice(vn).sourceTurnId = 'unused' },
+    vn => { choice(vn).saveOnFinish = 'yes' },
+    vn => { choice(vn).saveOnFinish = true },
+    vn => { choice(vn).entryId = 'scene' },
+    vn => { choice(vn).entryId = vn.results[0].discoveries[0].entryId },
+    vn => { choice(vn).title = 'A forged result' },
+    vn => { choice(vn).provider = 'secret' },
+    vn => { vn.states[0].discoveryChoices.push(choice(vn)) },
+  ])
+})

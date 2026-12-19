@@ -10,6 +10,18 @@ export type Situation = {
   time?: string
 }
 
+// Keep corrections outside immutable assistant turns. A saved entryId is a
+// receipt, even if the user later removes that article from the Book.
+export type DiscoveryChoice = {
+  sourceTurnId: string
+  localId: string
+  title?: string
+  description?: string
+  appearance?: string
+  saveOnFinish?: boolean
+  entryId?: string
+}
+
 export type PlayState = DraftKey & {
   schemaVersion: 1
   revision: number
@@ -19,6 +31,7 @@ export type PlayState = DraftKey & {
   contextId: string | null
   headTurnId: string | null
   cursor: { turnId: string; elementIndex: number } | null
+  discoveryChoices?: DiscoveryChoice[]
 }
 
 export type ElementRecord = {

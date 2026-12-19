@@ -24,7 +24,7 @@ import type { ArcEntity, BookArchiveData, Illustration } from './persistence'
 import { assertImageFile } from '../features/images/illustration-image'
 import { validateArchiveChats } from './archive-chat.ts'
 import { independentEditorImage } from './archive-images.ts'
-import { BOOK_PROFILE_KINDS, sanitizeProfileSettings, sanitizeSettingsProfile, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
+import { portableProfileKinds, sanitizeProfileSettings, sanitizeSettingsProfile, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
 const MAGIC = 'ARCBK001'
 const MAX_MANIFEST = 64 * 1024 * 1024
@@ -235,7 +235,7 @@ function portableProfiles(entities: ArcEntity[], definitions?: SettingsProfile[]
   const clean = profiles.map(sanitizeSettingsProfile), byId = new Map(clean.map(profile => [profile.id, profile]))
   valid(byId.size === clean.length)
   const value = selections[0].value as BookProfileSelections
-  for (const kind of BOOK_PROFILE_KINDS) valid(typeof value?.[kind] === 'string' && byId.get(value[kind])?.kind === kind)
+  for (const kind of portableProfileKinds(value)) valid(typeof value?.[kind] === 'string' && byId.get(value[kind])?.kind === kind)
   for (const profile of clean.filter(profile => profile.kind === 'text')) {
     valid(byId.get(profile.settings.chatPromptPresetId ?? '')?.kind === 'chat')
     valid(byId.get(profile.settings.characterPromptPresetId ?? '')?.kind === 'character')
@@ -599,7 +599,7 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
   }
   const entities = data.entities.map((entity) => {
     const copy = remap(entity) as ArcEntity
-    if (copy.type === 'settings' && copy.settingsType === 'profiles-book') copy.value = Object.fromEntries(BOOK_PROFILE_KINDS.map(kind => [kind, ids.get((entity.value as BookProfileSelections)[kind])]))
+    if (copy.type === 'settings' && copy.settingsType === 'profiles-book') copy.value = Object.fromEntries(portableProfileKinds(entity.value as BookProfileSelections).map(kind => [kind, ids.get((entity.value as BookProfileSelections)[kind])]))
     if (copy.type === 'codexEntry') { delete copy.timelineSummaries; if (Array.isArray(copy.checkpoints)) copy.checkpoints = copy.checkpoints.map(point => ({ ...point, sceneId: point.sceneId || 'missing-scene', anchorBookId: point.anchorBookId || 'missing-book' })) }
     if (copy.type === 'chat' || copy.type === 'chatMessage') copyPassages(entity, copy)
     if (copy.type === 'chatMessage') {

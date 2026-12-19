@@ -3,7 +3,23 @@ import type { ArcEntity, CodexEntryEntity, StructuralEntity } from '../../data/p
 import type { TimelineWorld } from '../codex/codex-timeline.ts'
 import { BUILTIN_LORE_TYPES } from '../codex/lore-types.ts'
 import { proseText } from '../editor/document-projection.ts'
-import type { SceneResult } from '../interactive-story/types.ts'
+import type { PlayState, SceneResult } from '../interactive-story/types.ts'
+
+// Old recordings only have virtual articles. For new recordings, resolve
+// the selected ending's progressions and stills against real Codex IDs.
+// The private result retains the replay snapshot, including opted-out items.
+type PublishedResult = SceneResult & { savedDiscoveries?: true }
+
+export function publishedResult(result: SceneResult, state: PlayState): PublishedResult {
+  if (!state.discoveryChoices) return result
+  const saved = new Map(state.discoveryChoices.map(choice => [choice.localId, choice]))
+  const discoveries = result.discoveries.flatMap(item => {
+    const choice = saved.get(item.localId)
+    if (!choice?.entryId || choice.sourceTurnId !== item.sourceTurnId) return []
+    return [{ ...item, entryId: choice.entryId }]
+  })
+  return { ...result, discoveries, savedDiscoveries: true }
+}
 
 function discovery(scene: StructuralEntity, result: SceneResult, item: SceneResult['discoveries'][number]): CodexEntryEntity {
   const { entryId, title, description, loreTypeId, sourceTurnId, localId, assetId } = item
@@ -23,7 +39,7 @@ function discovery(scene: StructuralEntity, result: SceneResult, item: SceneResu
  * Its unprojected inputs supply checkpoint positions, never alternate text. */
 export function applyContinuity(
   rows: ArcEntity[], cutoff: { bookId: string; sceneId?: string | null }, world: TimelineWorld,
-  sources: SceneResult[], originals: ArcEntity[] = rows,
+  sources: PublishedResult[], originals: ArcEntity[] = rows,
 ): ArcEntity[] {
   const { bookId, sceneId } = cutoff
   const book = world.books.find(item => item.id === bookId)
@@ -65,6 +81,11 @@ export function applyContinuity(
     // previous discovery by its reserved Book entry ID.
     const local = new Map<string, string>()
     for (const item of result.discoveries) {
+      if (result.savedDiscoveries) {
+        // Never reconstruct an edited, deleted, hidden or archived article.
+        if (entries.has(item.entryId)) local.set(item.localId, item.entryId)
+        continue
+      }
       if (occupied.has(item.entryId)) continue
       occupied.add(item.entryId)
       entries.add(item.entryId)

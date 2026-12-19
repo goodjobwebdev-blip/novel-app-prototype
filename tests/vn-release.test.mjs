@@ -5,9 +5,9 @@ import test from 'node:test'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { db, p } = await persistenceTestEnvironment()
-const { createPlaytestBook } = await import('../scripts/vn-playtest.mjs')
+const { addDiscoveryDraft, createPlaytestBook } = await import('../scripts/vn-playtest.mjs')
 const { decodeBookArchive, encodeBookArchive, prepareBookCopy } = await import('../src/data/book-archive.ts')
-const { advancePlay, choosePlayer, readPlay, readMemoryFrames, removeTurns } = await import('../src/data/visual-novel.ts')
+const { advancePlay, choosePlayer, commitLiveResult, readPlay, readMemoryFrames, removeTurns, updateDiscovery } = await import('../src/data/visual-novel.ts')
 const { captureCharacterFrame, listCharacterCandidates } = await import('../src/features/chat/character-chat.ts')
 const { listGalleryImages } = await import('../src/features/images/image-store.ts')
 const { draftContinuity } = await import('../src/features/scene-drafts/continuity.ts')
@@ -45,8 +45,10 @@ async function checkEndings(id) {
   const watch = key(later, 'Night watch')
   const main = await readPlay(key(meeting, 'Original'))
   const quiet = await readPlay(key(meeting, 'Quiet'))
-  const [emily] = main.result.discoveries
-  assert.ok(emily.assetId)
+  const [emily] = main.state.discoveryChoices
+  assert.ok(main.result.discoveries[0].assetId)
+  assert.equal(find('Emily').id, emily.entryId)
+  assert.equal(find('Emily').codexStatus, 'draft')
   assert.equal(quiet.result.summary, main.result.summary)
   assert.equal(quiet.state.playerEntryId, find('Kate').id)
   assert.equal(main.state.playerEntryId, find('John').id)
@@ -78,15 +80,12 @@ async function checkEndings(id) {
     }
     const picker = await readSceneSetup(key(later, 'Casting'))
     for (const entries of [picker.entries, await listCharacterCandidates(id, later.id)]) {
-      assert.deepEqual(entries.filter(row => row.title === 'Emily').map(row => row.id), active ? [emily.entryId] : [])
+      assert.deepEqual(entries.filter(row => row.title === 'Emily').map(row => row.id), [emily.entryId])
     }
-    if (active) {
-      const frame = await captureCharacterFrame(chat, [])
-      assert.match(frame.context.automaticCodexContext, /Saw the badge/)
-      assert.match(frame.context.summaryContext, /I am a detective/)
-    } else {
-      await assert.rejects(captureCharacterFrame(chat, []), /participant is unavailable/)
-    }
+    const frame = await captureCharacterFrame(chat, [])
+    assert.match(frame.context.automaticCodexContext, /station waitress/)
+    assert.equal(frame.context.automaticCodexContext.includes('Saw the badge'), active)
+    assert.equal(frame.context.summaryContext.includes('I am a detective'), active)
     assert.equal((await draftContinuity(watch)).review, !active)
     assert.equal(readingView((await readPlay(watch)).story).turn.elements.at(-1).text, 'The porter waved.')
   }
@@ -112,8 +111,8 @@ test('the same three-scene Book switches endings before and after independent im
   assert.equal(network.mock.callCount(), 0)
 })
 
-test('a deleted introduction stays distinct from a recoverable alternate across backup and import', async t => {
-  const id = await createPlaytestBook(t.name)
+test('a deleted legacy introduction stays distinct from a recoverable alternate across backup and import', async t => {
+  const id = await createPlaytestBook(t.name, { legacy: true })
   t.after(() => p.deleteEntityTree(id))
   const scenes = await p.listEntitiesByBook(id, 'scene')
   const cafe = scenes.find(row => row.title === 'Café')
@@ -198,7 +197,7 @@ test('the imported third line, compressed prefix, player and private still survi
 
 test('a v5 backup with an older digest recovers a private compressed opening after the prior ending returns', async t => {
   const { readBookContinuity } = await import('../src/features/scene-drafts/continuity.ts')
-  const id = await createPlaytestBook(t.name)
+  const id = await createPlaytestBook(t.name, { legacy: true })
   t.after(() => p.deleteEntityTree(id))
   const scenes = await p.listEntitiesByBook(id, 'scene')
   const cafe = scenes.find(row => row.title === 'Café')
@@ -225,5 +224,35 @@ test('a v5 backup with an older digest recovers a private compressed opening aft
   const [memory] = await readMemoryFrames(copy)
   assert.equal(memory.continuityRevision, restored.story.opening.continuityRevision)
   assert.match(memory.continuityRevision, /^v2:/)
+  await decodeBookArchive(await archive(bookId))
+})
+
+test('a copied in-progress discovery keeps its edits, opt-out and link to a saved Codex draft', async t => {
+  const id = await createPlaytestBook(t.name)
+  t.after(() => p.deleteEntityTree(id))
+  const draft = await addDiscoveryDraft(id)
+  const current = await advancePlay((await readPlay(draft)).state)
+  const [person, place] = current.story.turns[0].changes.map(item => item.value)
+  const sourceTurnId = current.state.headTurnId
+  const edited = await updateDiscovery(current.state, {
+    sourceTurnId, localId: person.localId, title: 'Ada Lee', appearance: 'Yellow coat.',
+  }, true)
+  const originalId = edited.state.discoveryChoices[0].entryId
+  await updateDiscovery(edited.state, { sourceTurnId, localId: place.localId, saveOnFinish: false })
+  const { bookId, data } = await prepareBookCopy(await decodeBookArchive(await archive(id)))
+  await p.writeBookArchive(data)
+  t.after(() => p.deleteEntityTree(bookId))
+  const copy = key(data.entities.find(row => row.title === 'Platform'), 'Last train')
+  const restored = await readPlay(copy)
+  const [ada, platform] = restored.state.discoveryChoices
+  assert.notEqual(ada.entryId, originalId)
+  assert.equal(ada.sourceTurnId, restored.state.headTurnId)
+  assert.equal(platform.saveOnFinish, false)
+  assert.equal(readingView(restored.story).turn.elements[1].speakerLabel, 'Ada Lee')
+  assert.match((await p.getEntity(ada.entryId)).content, /Yellow coat/)
+  await commitLiveResult(restored.state, 'The last train arrived.', signal)
+  const articles = await p.listEntitiesByBook(bookId, 'codexEntry')
+  assert.deepEqual(articles.filter(row => row.title === 'Ada Lee').map(row => row.id), [ada.entryId])
+  assert.ok(!articles.some(row => row.title === 'Platform 9'))
   await decodeBookArchive(await archive(bookId))
 })

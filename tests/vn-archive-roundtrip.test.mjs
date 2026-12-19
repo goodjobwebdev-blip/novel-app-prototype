@@ -89,7 +89,7 @@ test('a detached World player, private ending and later discovery player survive
   }])
   const image = await retainPicture(original)
   const main = await finish(original, 'Kate had coffee.')
-  const guest = main.result.discoveries[0]
+  const guest = main.state.discoveryChoices[0]
   const both = await changeSceneDrafts(meeting, { type: 'create', format: 'visualNovel', name: 'Alone' })
   const alt = sceneDrafts(both).at(-1).id
   const alternate = await play(await select(both, kate.id, alt), start, [narration('Nobody arrives.')])
@@ -114,17 +114,23 @@ test('a detached World player, private ending and later discovery player survive
   assert.equal(privatePlay.result.summary, main.result.summary)
   assert.equal(privatePlay.story.turns[0].assistantJson, alternate.story.turns[0].assistantJson)
 
-  const emily = restored.result.discoveries[0]
+  const emily = restored.state.discoveryChoices[0]
+  const { assetId } = restored.result.discoveries[0]
   assert.notEqual(emily.entryId, guest.entryId)
-  assert.notEqual(emily.assetId, guest.assetId)
-  assert.equal(await p.getEntity(emily.entryId), undefined)
+  assert.notEqual(assetId, main.result.discoveries[0].assetId)
+  assert.notEqual(emily.localId, guest.localId)
+  assert.equal(emily.sourceTurnId, restored.state.headTurnId)
+  assert.equal(emily.localId, restored.result.discoveries[0].localId)
+  assert.equal((await p.getEntity(emily.entryId)).codexStatus, 'draft')
   const picture = await readShotAsset(restored.story.shots[0])
   assert.deepEqual(await picture.arrayBuffer(), await image.arrayBuffer())
-  assert.equal((await db.table('galleryImages').get(emily.assetId)).kept, false)
+  assert.equal((await db.table('galleryImages').get(assetId)).kept, false)
   assert.equal(await db.table('imageJobs').where('bookId').equals(copy.bookId).count(), 0)
   const entries = await roles(second)
   const discovery = entries.find(row => row.id === emily.entryId)
-  assert.equal(discovery.vnDiscovery.assetId, emily.assetId)
+  assert.equal(discovery.vnDiscovery, undefined)
+  assert.equal(entries.filter(row => row.title === 'Emily').length, 1)
+  assert.equal((await readBookContinuity(copy.bookId)).sources[0].discoveries[0].assetId, assetId)
   assert.match(discovery.content, /Recognizes Kate/)
   assert.match(entries.find(row => row.id === player.id).content, /Has a ticket/)
   const followup = await readPlay(key(second))
@@ -134,7 +140,7 @@ test('a detached World player, private ending and later discovery player survive
   assert.equal(await summary(second), await summary(later))
   const switched = await promote(first, privatePlay.state.draftId)
   assert.equal(await summary(switched), main.result.summary)
-  assert.ok(!(await roles(second)).some(row => row.id === emily.entryId))
+  assert.doesNotMatch((await roles(second)).find(row => row.id === emily.entryId).content, /Recognizes Kate/)
   assert.ok((await readBookContinuity(copy.bookId)).review.has(second.id))
   assert.equal(await summary(second), '')
   assert.equal(await summary(later), 'Emily left the station.')

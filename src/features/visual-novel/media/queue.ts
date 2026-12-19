@@ -4,6 +4,8 @@ import { readPlay } from '../../../data/visual-novel'
 import { playCleanupTables } from '../../../data/visual-novel-tables'
 import { timelineScenes } from '../../codex/codex-timeline'
 import { readBookContinuity } from '../../scene-drafts/continuity'
+import { publishedResult } from '../../scene-drafts/continuity-lore'
+import { loadVisualNovelSettings } from '../../settings/visual-novel-profiles'
 import { entityAvailableInBook } from '../../worlds/world-service'
 import { loadBookImageSettings } from '../../images/book-image-settings'
 import { captureImageCredentials } from '../../images/image-connection'
@@ -17,10 +19,11 @@ import { replay, type ShotBinding, type Story } from '../../interactive-story/in
 import { activeShot, shotKey, shotTables } from './bindings'
 import { planShots, shotRequestId, type ShotPlan } from './shots'
 
-function selectedModel(settings: ImageSettings) {
-  const alias = settings.defaultAliases?.['text-to-image'] || settings.defaultAliases?.['image-to-image'] || settings.defaultAlias
+function selectedModel(settings: ImageSettings, override: string) {
+  const alias = override || settings.defaultAliases?.['text-to-image'] || settings.defaultAliases?.['image-to-image'] || settings.defaultAlias
   const model = settings.favorites.find(item => item.alias === alias)
   if (!model || !modelTasks(model).some(task => task.endsWith('-image'))) {
+    if (override) throw new Error('The Visual Novel image model is missing from this Book’s image profile. Check the selected alias in Settings.')
     throw new Error('Choose an image model in the Book’s image profile to enable illustrations.')
   }
   const credentials = captureImageCredentials(model.provider)
@@ -36,7 +39,8 @@ function label(model: FavoriteImageModel) {
 }
 
 export async function imageModelLabel(bookId: string) {
-  return label(selectedModel(await loadBookImageSettings(bookId)))
+  const [settings, visual] = await Promise.all([loadBookImageSettings(bookId), loadVisualNovelSettings(bookId)])
+  return label(selectedModel(settings, visual.imageAlias))
 }
 
 export async function readShotBindings(story: Story): Promise<ShotBinding[]> {
@@ -91,7 +95,7 @@ export async function readShotAsset(shot: ShotBinding): Promise<Blob | undefined
   return (await readAsset(shot))?.image
 }
 
-// A discovered character or place has a reserved Book ID, but its picture
+// A discovered character or place can be saved to the Codex, but its picture
 // remains a private scene still. A frozen opening alone cannot authorize it.
 async function discoveryPicture(db: Dexie, { bookId, sceneId }: ShotPlan, entryId: string) {
   const { world, sources } = await readBookContinuity(bookId)
@@ -111,7 +115,7 @@ async function discoveryPicture(db: Dexie, { bookId, sceneId }: ShotPlan, entryI
   return db.transaction('r', [db.table('entities'), ...playCleanupTables(db)], async () => {
     const { story, result } = await readPlay(source, { mainOnly: true })
     if (!story || !result || result.headTurnId !== source.headTurnId || result.inputRevision !== source.inputRevision
-      || !result.discoveries.some(item => item.entryId === entryId && item.assetId === assetId)) return
+      || !publishedResult(result, story.state).discoveries.some(item => item.entryId === entryId && item.assetId === assetId)) return
     const shot = story.shots.find(row => row.assetId === assetId
       && row.requestId === shotRequestId(source, row.turnId, row.elementIndex))
     return shot && readAsset(shot)
@@ -132,12 +136,12 @@ async function references(plan: ShotPlan, story: Story, model: FavoriteImageMode
     let row: Illustration | GalleryImage | undefined
     if (ref.kind === 'codex') {
       const entry = await db.table<CodexEntryEntity>('entities').get(ref.entryId)
-      if (!entry && ref.entryId.startsWith('vn-')) {
-        row = await discoveryPicture(db, plan, ref.entryId)
-      } else {
-        if (entry?.type !== 'codexEntry' || entry.hiddenInBook || entry.archivedAt || !entityAvailableInBook(entry, book) || !entry.primaryImageId) continue
+      if (entry && (entry.type !== 'codexEntry' || entry.hiddenInBook || entry.archivedAt || !entityAvailableInBook(entry, book))) continue
+      if (entry?.primaryImageId) {
         row = await db.table<Illustration>('illustrations').get(entry.primaryImageId)
         if (row?.entryId !== entry.id || row.bookId !== entry.bookId) continue
+      } else if (entry || ref.entryId.startsWith('vn-')) {
+        row = await discoveryPicture(db, plan, ref.entryId)
       }
     } else {
       const binding = story.shots.find(shot => shot.assetId === ref.assetId)
@@ -159,10 +163,15 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
   const { story } = await readPlay(accepted.state)
   if (!story || story.state.headTurnId !== accepted.state.headTurnId || story.state.contextId !== accepted.state.contextId ||
       story.state.phase !== 'playing' || story.opening.inputRevision === 'script-1') return
-  const plans = planShots(story).filter(plan => !story.shots.some(shot => shot.requestId === plan.requestId))
+  const visual = await loadVisualNovelSettings(story.state.bookId)
+  // Apply the cap before deduplication so a second tab cannot start the
+  // second shot after finding the first one already queued.
+  const requested = planShots(story, visual.imagePrompt)
+  const plans = (visual.illustrationFrequency === 'first' ? requested.slice(0, 1) : requested)
+    .filter(plan => !story.shots.some(shot => shot.requestId === plan.requestId))
   if (!plans.length) return
   const settings = await loadBookImageSettings(story.state.bookId)
-  const model = selectedModel(settings)
+  const model = selectedModel(settings, visual.imageAlias)
   if (approvedModel !== label(model)) throw new Error('The image model changed. Review it before enabling illustrations again.')
   // Resolve one set of reference images at a time. The shared queue handles
   // provider concurrency independently, without blocking the next line.

@@ -198,6 +198,34 @@ function validateShots({ state, shots }: Story, byId: Map<string, TurnRecord>) {
   }
 }
 
+function validateChoices({ state, opening }: Story, path: TurnRecord[]) {
+  const choices = state.discoveryChoices
+  if (choices === undefined) return // Includes legacy endings with virtual discoveries.
+  check(opening.inputRevision.startsWith('live-1:') && Array.isArray(choices), 'Invalid discovery choices')
+  const visible = new Map<string, string>()
+  for (const turn of path) {
+    for (const { value, atElement } of turn.changes) {
+      if (turn.id === state.cursor?.turnId && atElement > state.cursor.elementIndex) break
+      if (value.kind === 'introduce') visible.set(value.localId, turn.id)
+    }
+  }
+  const saved = new Set<string>()
+  for (const row of choices) {
+    fields(row, 'sourceTurnId', 'localId', 'title', 'description', 'appearance', 'saveOnFinish', 'entryId')
+    check(visible.get(row.localId) === row.sourceTurnId && visible.delete(row.localId), 'Unknown or duplicate discovery')
+    if (row.title !== undefined) nonEmpty(row.title)
+    if (row.description !== undefined) nonEmpty(row.description)
+    if (row.appearance !== undefined && row.appearance !== '') nonEmpty(row.appearance)
+    if (row.saveOnFinish !== undefined) check(typeof row.saveOnFinish === 'boolean', 'Invalid discovery selection')
+    if (row.entryId !== undefined) {
+      nonEmpty(row.entryId)
+      check(!saved.has(row.entryId), 'Duplicate saved discovery')
+      saved.add(row.entryId)
+    } else if (state.phase === 'finished') check(row.saveOnFinish === false, 'Unsaved discovery')
+  }
+  if (state.phase === 'finished') check(!visible.size, 'Missing discovery choices')
+}
+
 // Traverse all versions, including inactive ones, without relying on database
 // order or recursion depth. Undo local introductions when leaving a branch.
 export function validateStory(story: Story) {
@@ -238,6 +266,7 @@ export function validateStory(story: Story) {
   const { headTurnId, cursor, phase } = state
   if (headTurnId === null) {
     check(cursor === null && phase === 'setup', 'Invalid empty history')
+    validateChoices(story, [])
     return { path: [], children }
   }
   const head = byId.get(headTurnId)
@@ -248,5 +277,7 @@ export function validateStory(story: Story) {
   for (let turn: TurnRecord | undefined = head; turn; turn = turn.parentTurnId === null ? undefined : byId.get(turn.parentTurnId)) {
     path.push(turn)
   }
-  return { path: path.reverse(), children }
+  path.reverse()
+  validateChoices(story, path)
+  return { path, children }
 }

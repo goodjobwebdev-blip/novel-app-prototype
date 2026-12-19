@@ -1,0 +1,98 @@
+import { useState } from 'react'
+import { updateDiscovery, type PlaySession } from '../../data/visual-novel'
+import Button from '../../shared/ui/Button'
+import Checkbox from '../../shared/ui/Checkbox'
+import Disclosure from '../../shared/ui/Disclosure'
+import Input from '../../shared/ui/Input'
+import { BUILTIN_LORE_TYPES } from '../codex/lore-types'
+import type { DiscoveryChoice, listDiscoveries } from '../interactive-story/index'
+import './discoveries.css'
+
+type Props = {
+  session: PlaySession
+  discoveries: ReturnType<typeof listDiscoveries>
+  disabled: boolean
+  run: (command: () => Promise<PlaySession>) => Promise<boolean>
+  onOpenCodex: (entryId: string) => void
+}
+
+type RowProps = Omit<Props, 'discoveries'> & { item: Props['discoveries'][number] }
+type Edits = Pick<DiscoveryChoice, 'title' | 'description' | 'appearance'>
+
+function DiscoveryRow({ item, session, disabled, run, onOpenCodex }: RowProps) {
+  const [edits, setEdits] = useState<Edits | null>(null)
+  const { sourceTurnId, localId, title, description, appearance, entryId } = item
+  const type = BUILTIN_LORE_TYPES.find(type => type.id === item.loreTypeId)?.name ?? 'Other'
+  const editable = session.state.phase === 'playing' && !entryId
+  const editing = editable && edits !== null
+  const invalid = !(edits?.title ?? title).trim() || !(edits?.description ?? description).trim()
+
+  function update(patch: Edits & Pick<DiscoveryChoice, 'saveOnFinish'>, saveNow = false) {
+    return run(() => updateDiscovery(session.state, { sourceTurnId, localId, ...patch }, saveNow))
+  }
+
+  async function apply(saveNow: boolean) {
+    if (disabled || invalid) return
+    if (await update(edits ?? {}, saveNow)) setEdits(null)
+  }
+
+  return <article className="vn-discovery" aria-label={title}>
+    {editing ? <form onSubmit={event => {
+      event.preventDefault()
+      void apply(false)
+    }} onKeyDown={event => {
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing && !disabled) {
+        event.preventDefault()
+        event.stopPropagation()
+        setEdits(null)
+      }
+    }}>
+      <Input label="Name" autoFocus required value={edits.title ?? title} disabled={disabled}
+        onChange={event => setEdits({ ...edits, title: event.target.value })} />
+      <label className="arc-field">
+        <span className="arc-field__label">Description</span>
+        <textarea className="arc-input" rows={3} required value={edits.description ?? description} disabled={disabled}
+          onChange={event => setEdits({ ...edits, description: event.target.value })} />
+      </label>
+      <label className="arc-field">
+        <span className="arc-field__label">Appearance (optional)</span>
+        <textarea className="arc-input" rows={2} value={edits.appearance ?? appearance ?? ''} disabled={disabled}
+          onChange={event => setEdits({ ...edits, appearance: event.target.value })} />
+      </label>
+      {invalid && <span role="alert">Enter a name and description.</span>}
+      <div className="vn-discovery-actions">
+        <Button size="small" variant="ghost" disabled={disabled} onClick={() => setEdits(null)}>Cancel</Button>
+        <Button size="small" type="submit" variant="primary" disabled={disabled || invalid}>Apply changes</Button>
+      </div>
+    </form> : <div className="vn-discovery-actions">
+      <details>
+        <summary><strong>{title}</strong> · {type}</summary>
+        <p>{description}</p>
+        {appearance && appearance !== description && <p><strong>Appearance</strong> · {appearance}</p>}
+      </details>
+      {editable && <Button size="small" variant="ghost" aria-label={'Edit ' + title}
+        disabled={disabled} onClick={() => setEdits({})}>Edit</Button>}
+    </div>}
+    {editable ? <div className="vn-discovery-actions">
+      <Checkbox label="Save on finish" aria-label={'Save on finish · ' + title}
+        checked={item.saveOnFinish} disabled={disabled}
+        onChange={event => { void update({ saveOnFinish: event.target.checked }) }} />
+      <Button size="small" aria-label={'Save now · ' + title} disabled={disabled || invalid}
+        onClick={() => { void apply(true) }}>Save now</Button>
+    </div> : entryId ? <div className="vn-discovery-actions">
+      <span role="status">Saved to Codex</span>
+      <Button size="small" disabled={disabled} aria-label={'Open Codex · ' + title}
+        onClick={() => onOpenCodex(entryId)}>Open Codex</Button>
+    </div> : session.state.discoveryChoices && <span>Kept in this scene</span>}
+  </article>
+}
+
+export function Discoveries({ discoveries, ...props }: Props) {
+  if (!discoveries.length) return null
+  return <Disclosure className="vn-discoveries" title={'Discoveries · ' + discoveries.length}>
+    {props.session.state.phase === 'playing' && discoveries.some(item => !item.entryId) &&
+      <p>Checked discoveries become Codex drafts when you finish the scene. Saved entries stay in the Codex even if you delete a turn.</p>}
+    {discoveries.map(item => <DiscoveryRow key={JSON.stringify([item.sourceTurnId, item.localId])}
+      {...props} item={item} />)}
+  </Disclosure>
+}

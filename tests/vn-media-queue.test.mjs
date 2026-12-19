@@ -63,6 +63,37 @@ test('opt-in is scoped to the chosen model, and even an opted-in demo queues not
   assert.equal((await jobs()).length, 0)
 })
 
+test('the Visual Novel profile selects an image alias, applies its template and caps new work at one shot per turn', async t => {
+  const { createSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
+  const { story, label, jobs, key, script } = await fixture(t)
+  const selections = await p.getBookProfileSelections(key.bookId)
+  const image = createSettingsProfile('image', 'Book favorites', selections.image)
+  image.media.favorites.push({ ...image.media.favorites[0], alias: 'paint' })
+  saveSettingsProfile(image)
+  const visual = createSettingsProfile('visualNovel', 'One picture')
+  saveSettingsProfile({ ...visual, visualNovel: {
+    ...visual.visualNovel, imageAlias: 'paint', illustrationFrequency: 'first', automaticIllustrations: true,
+  } })
+  const style = createSettingsProfile('vnImagePrompt', 'Watercolor')
+  saveSettingsProfile({ ...style, template: 'Watercolor of {{setting}}. {{direction}}' })
+  await p.saveBookProfileSelections(key.bookId, {
+    ...selections, image: image.id, visualNovel: visual.id, vnImagePrompt: style.id,
+  })
+  const prior = await finishReading(story)
+  const candidate = structuredClone(script.second)
+  candidate.elements[0].shot = { direction: 'Kate waits.' }
+  const accepted = await commitTurn(prior.state, prior, respond(prior, 'I work as a detective.'), crypto.randomUUID(), candidate)
+  await assert.rejects(queueTurnShots(accepted.story, label), /model changed/)
+  const approved = await imageModelLabel(key.bookId)
+  assert.match(approved, /^paint /)
+  await queueTurnShots(accepted.story, approved)
+  await queueTurnShots(accepted.story, approved)
+  const queued = await jobs()
+  assert.equal(queued.length, 1)
+  assert.equal(queued[0].modelAlias, 'paint')
+  assert.match(queued[0].prompt, /^Watercolor of Station café.*Kate waits\./)
+})
+
 test('two tabs share one private job, early delivery waits for the shot and reload never submits again', async t => {
   const { story, label, jobs, key, kate } = await fixture(t)
   const illustration = await p.saveIllustration(kate.id, output, { caption: 'Kate', alt: '', cropX: 50, cropY: 50 })
@@ -184,7 +215,9 @@ for (const variant of ['main', 'replaced', 'moved later']) {
     })
     const [guest] = finished.result.discoveries
     assert.ok(guest.assetId)
-    const next = await open(target, guest.entryId, {
+    const savedId = finished.state.discoveryChoices[0].entryId
+    assert.equal((await p.getEntity(savedId)).title, 'Emily')
+    const next = await open(target, savedId, {
       speaker: 'narrator', text: 'You arrive at work.', shot: { focus: 'player', direction: 'Emily enters the café.' },
     })
     if (variant === 'replaced') {

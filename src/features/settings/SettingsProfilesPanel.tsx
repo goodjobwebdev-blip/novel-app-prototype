@@ -24,16 +24,19 @@ import { promptTemplateDiagnostics } from '../../shared/ai/prompt-template'
 import type { PromptCompositionScope } from '../../shared/ai/prompt-composition'
 import { clearFakeProviderTrace, getFakeProviderTrace, subscribeFakeProviderTrace } from '../../shared/ai/fake-provider'
 import Disclosure from '../../shared/ui/Disclosure'
+import { visualNovelLabels } from './visual-novel-profile-schema'
+import { NovelModelFields, NovelPromptFields } from './VisualNovelProfileFields'
 import './settings-profiles.css'
 
-export const bookProfileKinds = ['text', 'story', 'codex', 'summary', 'tts', 'stt', 'image', 'video', 'ui'] as const
+export const bookProfileKinds = ['text', 'story', 'codex', 'summary', 'tts', 'stt', 'image', 'video', 'ui', 'visualNovel', 'vnPrompt', 'vnImagePrompt'] as const
 export const profileLabels: Record<ProfileKind, string> = {
   text: 'Text models', story: 'Story prompt', codex: 'Codex prompt', summary: 'Summary prompt',
   tts: 'Text to speech', stt: 'Speech to text', image: 'Images', video: 'Video', ui: 'UI',
+  ...visualNovelLabels,
   chat: 'Chat prompt', character: 'Character chat prompt',
 }
-const modelKinds = ['text', 'tts', 'stt', 'image', 'video'] as const
-const promptKinds = ['story', 'codex', 'summary', 'chat', 'character'] as const
+const modelKinds = ['text', 'tts', 'stt', 'image', 'video', 'visualNovel'] as const
+const promptKinds = ['story', 'codex', 'summary', 'chat', 'character', 'vnPrompt', 'vnImagePrompt'] as const
 const providers: Record<AiProvider, string> = { openrouter: 'OpenRouter', nanogpt: 'NanoGPT', openai: 'OpenAI', litellm: 'LiteLLM', compatible: 'OpenAI-compatible', fake: 'Fake (testing)' }
 type ConnectionProvider = AiProvider | 'leonardo'
 const connectionProviders: Record<ConnectionProvider, string> = { ...providers, leonardo: 'Leonardo.AI' }
@@ -62,6 +65,7 @@ function profileSummary(profile?: SettingsProfile) {
     const autocomplete = normalizeAutocompleteSettings(settings.autocomplete)
     return `Main: ${settings.mainModel || 'not selected'} · Support: ${settings.supportModel || 'not selected'} · Codex: ${settings.codexModel || 'Main'} · Chat: ${settings.chatModel || 'Main'} · Character: ${settings.characterModel || 'Main'} · Autocomplete: ${autocomplete.enabled ? 'On' : 'Off'} · ${autocomplete.model || 'model not selected'}`
   }
+  if (profile.kind === 'visualNovel') return `${profile.visualNovel!.textModel || 'Main model'} · ${profile.visualNovel!.imageAlias || 'Default image model'} · Automatic illustrations ${profile.visualNovel!.automaticIllustrations ? 'on' : 'off'}`
   if (profile.kind === 'tts') return `${settings.speech.model} · ${settings.speech.voice}`
   if (profile.kind === 'stt') return settings.speech.transcriptionModel
   if (profile.kind === 'image' || profile.kind === 'video') return `${profile.media?.favorites.length ?? 0} favorite models`
@@ -483,6 +487,8 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
             onRevealSpeedChange: generationWordDelayMs => changeDraft({ ...draft, settings: { ...draft.settings, generationWordDelayMs } }),
           }}
         />
+          : draft.kind === 'visualNovel' ? <NovelModelFields library={library} connection={connection} value={draft.visualNovel!} onChange={visualNovel => changeDraft({ ...draft, visualNovel })} />
+          : draft.kind === 'vnPrompt' || draft.kind === 'vnImagePrompt' ? <section className="settings-card"><NovelPromptFields kind={draft.kind} value={draft.template!} onChange={template => changeDraft({ ...draft, template })} /></section>
           : draft.kind === 'image' || draft.kind === 'video' ? <ImageSettingsPanel ai={connection} value={{ ...(draft.media ?? { favorites: [], defaultAlias: '', defaultAliases: {} }), keys: imageKeys }} hideCredentials mediaKind={draft.kind} onChange={value => { const { keys: _keys, ...media } = value; changeDraft({ ...draft, media }) }} />
           : renderEditor({ kind: draft.kind, settings: effective, library, onChange: settings => changeDraft({ ...draft, settings: withoutProfileCredentials(settings) }), textProviderControl: draft.kind === 'text' ? <Select label="Active text provider" description="Global setting for all text profiles and roles, including existing chats. Configure API keys and endpoints in Connections. Save to apply; role model IDs are not changed." value={connection.provider} disabled={busy} onChange={event => selectActiveTextProvider(event.target.value as AiProvider)}>{Object.entries(providers).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</Select> : undefined })}
       </fieldset>
