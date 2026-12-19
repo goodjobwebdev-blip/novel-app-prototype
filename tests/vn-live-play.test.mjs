@@ -5,7 +5,7 @@ import test from 'node:test'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { book, db, p } = await persistenceTestEnvironment()
-const { advancePlay, choosePlayer, readPlay } = await import('../src/data/visual-novel.ts')
+const { advancePlay, choosePlayer, readMemoryFrames, readPlay, removeTurns } = await import('../src/data/visual-novel.ts')
 const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
 const { readingView } = await import('../src/features/visual-novel/session.ts')
 
@@ -27,7 +27,13 @@ const opening = '  ' + JSON.stringify({ schemaVersion: 1, elements: [
   ] },
 ] }) + '\n'
 const second = JSON.stringify({ schemaVersion: 1, elements: [{ speaker: 'ada', text: 'Follow me.' }] })
-const play = (state, action, send) => playLiveTurn(state, action, new AbortController().signal, send)
+const play = (state, action, send, signal = new AbortController().signal, memory = {}) =>
+  playLiveTurn(state, action, signal, {
+    fits: () => true,
+    summarize: async () => assert.fail('Unexpected summary request'),
+    generate: history => send(state.bookId, history, signal),
+    ...memory,
+  })
 
 test('live generation commits a whole turn once and restores local speakers without involving Chat', async t => {
   const state = await fixture(t)
@@ -69,10 +75,10 @@ test('failure, cancellation and competing tabs never lock an uncommitted opening
   await assert.rejects(play(state, start, async () => { throw new Error('Offline') }), /Offline/)
   await assert.rejects(play(state, start, async () => ({ raw: second })), /alias/)
   const controller = new AbortController()
-  await assert.rejects(playLiveTurn(state, start, controller.signal, async () => {
+  await assert.rejects(play(state, start, async () => {
     controller.abort()
     return { raw: opening }
-  }), { name: 'AbortError' })
+  }, controller.signal), { name: 'AbortError' })
   assert.equal((await readPlay(state)).story, null)
   const other = await p.createCodexEntry(state.bookId, 'Maria')
   await assert.rejects(play(state, start, async () => {
@@ -87,4 +93,52 @@ test('failure, cancellation and competing tabs never lock an uncommitted opening
   assert.equal(current.story, null)
   await db.table('entities').update(state.bookId, { overview: '  ' })
   await assert.rejects(play(current.state, start, never), /Overview/)
+})
+
+test('compaction and the next turn commit together, with one active request and a reusable prefix after reopening', async t => {
+  const { previewDeletion } = await import('../src/features/interactive-story/engine.ts')
+  const state = await fixture(t)
+  const first = await play(state, start, async () => ({ raw: opening }))
+  const revealed = await advancePlay(first.saved.state)
+  const follow = await play(revealed.state, next, async () => ({ raw: second }))
+  const parent = follow.saved.state
+  const fits = messages => messages.length <= 4
+  const summary = JSON.stringify({ summary: 'A train arrived.', unresolved: ['Find Ada'] })
+  const never = async () => assert.fail('Unexpected provider request')
+  const controller = new AbortController()
+  await assert.rejects(play(parent, next, never, controller.signal, {
+    fits, summarize: async () => { controller.abort(); return summary },
+  }), { name: 'AbortError' })
+  await assert.rejects(play(parent, next, async () => { throw new Error('Offline') }, undefined, {
+    fits, summarize: async () => summary,
+  }), /Offline/)
+  assert.equal((await readMemoryFrames(state)).length, 0)
+  assert.deepEqual((await readPlay(state)).state, parent)
+
+  let prefix
+  const { saved } = await play(parent, next, async (_, history) => {
+    prefix = history
+    assert.match(history[0].content, /Find Ada/)
+    assert.equal(history.at(-2).content, second)
+    return { raw: second }
+  }, undefined, {
+    fits,
+    summarize: async () => {
+      await assert.rejects(play(parent, next, never), /already in progress/)
+      return summary
+    },
+  })
+  const [frame] = await readMemoryFrames(state)
+  assert.equal(frame.throughTurnId, first.saved.state.headTurnId)
+  assert.equal(frame.openingId, first.saved.state.contextId)
+  const reopened = await readPlay(state)
+  assert.equal(reopened.story.turns.length, 3)
+  assert.equal(reopened.state.headTurnId, saved.state.headTurnId)
+  const later = await play(reopened.state, next, async (_, history) => {
+    assert.deepEqual(history.slice(0, -2), prefix)
+    return { raw: second }
+  })
+  await removeTurns({ ...previewDeletion(later.saved.story, frame.throughTurnId), confirmed: true })
+  assert.equal((await readMemoryFrames(state)).length, 0)
+  assert.equal((await readPlay(state)).story.turns.length, 0)
 })

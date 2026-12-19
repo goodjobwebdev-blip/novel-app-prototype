@@ -7,8 +7,10 @@ import type { ContextFrame } from '../../interactive-story/types'
 
 type Messages = ContextFrame['orderedMessages']
 type TurnResponse = { raw: string; cachedTokens?: number }
+type NarrativePurpose = 'memory' | 'finish'
+type ModelBudget = Pick<Awaited<ReturnType<typeof connection>>, 'model' | 'limit' | 'mainEffectiveContextLimit'>
 
-async function connection(bookId: string) {
+async function connection(bookId: string, approvedModel?: string) {
   const settings = await getBookAiSettings(bookId, loadAiSettings().favorites)
   const { provider, mainThinkingEffort, mainEffectiveContextLimit } = settings
   const model = settings.mainModel.trim()
@@ -18,10 +20,14 @@ async function connection(bookId: string) {
   const baseUrl = settings.baseUrl.trim() || (provider === 'nanogpt' ? initialAiSettings.baseUrl : '')
   if (provider !== 'fake' && !/^https?:\/\//i.test(baseUrl)) throw new Error('Check the text connection URL in Settings.')
   const limit = provider === 'fake' ? FAKE_PROVIDER_MODEL.context_length : settings.mainModelContextLength
-  return { provider, model, baseUrl, apiKey: settings.apiKey.trim(), mainThinkingEffort, limit, mainEffectiveContextLimit }
+  const current = { provider, model, baseUrl, apiKey: settings.apiKey.trim(), mainThinkingEffort, limit, mainEffectiveContextLimit }
+  if (approvedModel !== undefined && approvedModel !== modelLabel(current)) {
+    throw new Error('The Book’s model changed. Refresh the model and submit the turn again.')
+  }
+  return current
 }
 
-function modelLabel({ provider, model }: Awaited<ReturnType<typeof connection>>) {
+function modelLabel({ provider, model }: { provider: string; model: string }) {
   if (provider === 'fake') return `Fake · ${model} (offline)`
   return `${provider === 'nanogpt' ? 'NanoGPT' : 'LiteLLM'} · ${model}`
 }
@@ -30,8 +36,7 @@ export async function liveModelLabel(bookId: string) {
   return modelLabel(await connection(bookId))
 }
 
-export async function requestLiveJson(bookId: string, messages: Messages, signal: AbortSignal, approvedModel?: string): Promise<TurnResponse> {
-  signal.throwIfAborted()
+function orderedText(messages: Messages) {
   // Only ordered text enters the transport, even if a restored object has extra fields.
   const ordered = messages.map(({ role, content }) => {
     if (!['system', 'assistant', 'user'].includes(role) || typeof content !== 'string' || !content.trim()) {
@@ -40,26 +45,56 @@ export async function requestLiveJson(bookId: string, messages: Messages, signal
     return { role, content }
   })
   if (!ordered.length) throw new Error('This turn has no messages.')
-  const current = await connection(bookId)
-  if (approvedModel !== undefined && approvedModel !== modelLabel(current)) {
-    throw new Error('The Book’s model changed. Refresh the model and submit the turn again.')
-  }
-  const { provider, model, baseUrl, apiKey, mainThinkingEffort, limit, mainEffectiveContextLimit } = current
-  signal.throwIfAborted()
+  return ordered
+}
 
+function measure({ model, limit, mainEffectiveContextLimit }: ModelBudget, ordered: Messages) {
   // Use the Book's saved catalog metadata and cap. Preparing a turn never
   // starts a model lookup, edits settings or silently trims accepted history.
   const budget = generationContextDiagnostics(model, limit, mainEffectiveContextLimit, JSON.stringify({ messages: ordered }))
   if (!budget.limitValid) throw new Error(budget.limitError)
-  if (!budget.fits || (limit !== undefined && limit < budget.requestTokens + budget.responseReserveTokens)) {
+  const exceedsModel = limit !== undefined && limit < budget.requestTokens + budget.responseReserveTokens
+  return { fits: budget.fits && !exceedsModel, maxTokens: budget.responseReserveTokens }
+}
+
+export async function liveBudget(bookId: string, approvedModel?: string) {
+  const { provider, model, limit, mainEffectiveContextLimit } = await connection(bookId, approvedModel)
+  const budget = { model, limit, mainEffectiveContextLimit }
+  return {
+    model: modelLabel({ provider, model }),
+    fits: (messages: Messages) => measure(budget, orderedText(messages)).fits,
+  }
+}
+
+export async function requestLiveJson(bookId: string, messages: Messages, signal: AbortSignal, approvedModel?: string): Promise<TurnResponse> {
+  return requestJson(bookId, messages, signal, approvedModel, 'turn')
+}
+
+export async function requestNarrativeJson(
+  bookId: string, messages: Messages, signal: AbortSignal, approvedModel?: string, purpose: NarrativePurpose = 'memory',
+): Promise<string> {
+  return (await requestJson(bookId, messages, signal, approvedModel, purpose)).raw
+}
+
+async function requestJson(
+  bookId: string, messages: Messages, signal: AbortSignal, approvedModel: string | undefined, purpose: 'turn' | NarrativePurpose,
+): Promise<TurnResponse> {
+  signal.throwIfAborted()
+  const ordered = orderedText(messages)
+  const current = await connection(bookId, approvedModel)
+  signal.throwIfAborted()
+  const { provider, model, baseUrl, apiKey, mainThinkingEffort } = current
+  const { fits, maxTokens } = measure(current, ordered)
+  if (!fits) {
     throw new Error('The turn exceeds the Main model’s context budget. Choose a larger context or start a new scene.')
   }
   if (provider === 'fake') {
+    if (purpose === 'memory') return { raw: JSON.stringify({ summary: 'A sound broke the silence.', unresolved: [] }) }
+    if (purpose === 'finish') return { raw: JSON.stringify({ summary: 'A sound broke the silence.' }) }
     return { raw: JSON.stringify({ schemaVersion: 1, elements: [{ speaker: 'narrator', text: 'A new sound breaks the silence.' }] }) }
   }
 
   let raw = ''
-  const maxTokens = budget.responseReserveTokens
   // Reuse only the OpenAI-compatible SSE transport. No Chat thread, tools,
   // history compression or Chat usage notifications participate in gameplay.
   const result = await streamChatCompletion({

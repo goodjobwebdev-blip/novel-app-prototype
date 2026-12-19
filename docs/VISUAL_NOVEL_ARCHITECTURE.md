@@ -118,6 +118,13 @@ type ContextFrame = DraftKey & {
   referenceMap: Record<string, LoreRef>
 }
 
+type MemoryFrame = ContextFrame & {
+  openingId: string
+  throughTurnId: string
+  summary: string
+  unresolved: string[]
+}
+
 type SceneResult = DraftKey & {
   headTurnId: string
   inputRevision: string
@@ -174,6 +181,8 @@ Save changes to the draft and its Book revision together so backup and sync noti
 Freeze stable instructions, model-facing character aliases, scene setup, effective lore and prior summaries. Append the original accepted assistant JSON, late lore lookups and each new action in order. Keep image completion status and UI position outside this history. A new character is usable immediately by its local ID. Reuse its first suitable image as a reference.
 
 When space runs low, create a new frame covering an older complete sequence of turns. Keep recent exchanges verbatim and preserve the situation, discoveries, unresolved promises and progressions at the boundary. Reserve room for a response. Keep the original turns locally. Use a frame only if its covered history still belongs to the active path. Changing an old turn invalidates dependent frames.
+
+The original opening remains the draft’s `contextId`. Each compacted frame records its `openingId`, the opening’s input revision and the last covered turn. Reconstruct the frozen prefix from validated changes and the saved recap before reuse. Prefer the newest matching prefix that fits. An older frame with more verbatim turns can be shorter than a newer recap. Commit a new frame only with the next accepted turn. A cancelled request leaves both the previous frame and the selected turn intact.
 
 ## 5. What the rest of the Book sees
 

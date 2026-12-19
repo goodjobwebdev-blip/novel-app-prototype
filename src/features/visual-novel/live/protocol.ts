@@ -39,7 +39,7 @@ function elements(raw: string) {
 
 // On reload, pair each original introduction alias with its saved local ID.
 // The request contains only ancestors of this attempt, excluding a replaced turn.
-function bindings(story: Story, request: TurnRequest) {
+export function bindings(story: Story, request: TurnRequest) {
   const known = new Map<string, Binding>()
   const entries = new Map(story.entries.map(entry => [entry.entryId, entry]))
   for (const [name, ref] of Object.entries(story.opening.referenceMap)) {
