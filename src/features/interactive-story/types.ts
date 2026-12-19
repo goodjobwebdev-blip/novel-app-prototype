@@ -63,6 +63,7 @@ export type TurnRecord = DraftKey & TurnCandidate & {
 export type ContextFrame = DraftKey & {
   id: string
   throughTurnId: string | null
+  continuityRevision?: string
   inputRevision: string
   orderedMessages: { role: 'system' | 'user' | 'assistant'; content: string }[]
   initialSituation: Situation

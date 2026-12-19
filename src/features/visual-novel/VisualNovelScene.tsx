@@ -1,8 +1,10 @@
+import { liveQuery } from 'dexie'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sceneDisplayTitle } from '../../data/outline-order'
 import type { BookEntity, CodexEntryEntity, StructuralEntity } from '../../data/persistence'
 import { advancePlay, choosePlayer, finishPlay, readPlay, removeTurns, type PlaySession } from '../../data/visual-novel'
 import Button from '../../shared/ui/Button'
+import { draftContinuity } from '../scene-drafts/continuity'
 import { sceneDraftKey } from '../scene-drafts/drafts'
 import { VisualNovelPlayer } from './player/index'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
@@ -40,7 +42,8 @@ function PlayDraft(props: Props) {
   const { book, scene, draftId, registerFlush, onNewDraft } = props
   const [key] = useState(() => sceneDraftKey(scene, draftId))
   const [session, setSession] = useState<PlaySession>()
-  const [entries, setEntries] = useState<CodexEntryEntity[]>()
+  const [entries, setEntries] = useState<CodexEntryEntity[] | null>()
+  const [continuity, setContinuity] = useState<Awaited<ReturnType<typeof draftContinuity>> | null>()
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -77,16 +80,34 @@ function PlayDraft(props: Props) {
   useEffect(() => {
     let cancelled = false
     setError('')
-    Promise.all([readPlay(key), readSceneSetup(key).catch(() => null)]).then(([saved, setup]) => {
-      if (cancelled) return
-      setSession(saved)
-      if (setup) setEntries(setup.entries)
-      else setError('Could not load the characters for this scene. You can still read saved lines.')
+    readPlay(key).then(saved => {
+      if (!cancelled) setSession(saved)
     }).catch(() => {
       if (!cancelled) setError('Could not open this Visual Novel draft. Check that the draft still exists.')
     })
     return () => { cancelled = true }
   }, [key, reload])
+
+  // A promotion in another tab can change who is available while the picker
+  // is open. Never move a saved reading position when refreshing that list.
+  const watchPicker = !session?.state.playerLocked || entries === undefined
+  useEffect(() => {
+    if (!watchPicker) return
+    const subscription = liveQuery(() => readSceneSetup(key)).subscribe({
+      next: setup => setEntries(setup.entries),
+      error: () => setEntries(null),
+    })
+    return () => subscription.unsubscribe()
+  }, [key, watchPicker, reload])
+
+  useEffect(() => {
+    if (!live) return
+    const subscription = liveQuery(() => draftContinuity(key)).subscribe({
+      next: setContinuity,
+      error: () => setContinuity(null),
+    })
+    return () => subscription.unsubscribe()
+  }, [key, live, reload])
 
   useEffect(() => {
     if (!live) return
@@ -183,7 +204,7 @@ function PlayDraft(props: Props) {
     })
   }
 
-  if (!session) return error ? <div role="alert">
+  if (!session || entries === undefined) return error ? <div role="alert">
     {error} <Button onClick={() => setReload(value => value + 1)}>Retry</Button>
   </div> : <p role="status">Opening Visual Novel…</p>
 
@@ -194,12 +215,23 @@ function PlayDraft(props: Props) {
   const title = sceneDisplayTitle(scene)
   const finished = state.phase === 'finished'
   const first = view?.history.length === 0
+  const review = live && continuity?.review
+  const gaps = live ? continuity?.gaps ?? 0 : 0
 
   return <div className="vn-demo">
     <div className="vn-demo-bar">
       <span><strong>{live ? 'Live AI' : 'Scripted demo'}</strong> · {view ? 'Playing as ' + (selected?.title ?? 'unavailable character') : title}</span>
-      {view && <Button size="small" variant="ghost" disabled={busy} onClick={onNewDraft}>Play as someone else</Button>}
+      {view && <Button size="small" variant="ghost" disabled={busy} onClick={onNewDraft}>{review ? 'New draft' : 'Play as someone else'}</Button>}
     </div>
+    {review ? <p className="vn-continuity" role="status">
+      <strong>Needs review.</strong> The Book changed since this draft began. You can still read History.
+      Later scenes exclude this outcome. Start a new draft to use the current story.
+    </p> : gaps > 0 ? <p className="vn-continuity" role="status">
+      <strong>{gaps === 1 ? 'One earlier scene has' : gaps + ' earlier scenes have'} no current ending.</strong>
+      {' '}Check the Outline before continuing. The model skips these missing events.
+    </p> : live && continuity === null && <p className="vn-continuity" role="status">
+      Could not check earlier scenes. Review the Outline before continuing.
+    </p>}
     {!playerLocked && <div className="vn-mode">
       <SegmentedControl label="Turn source" value={mode} disabled={busy} fullWidth
         options={[{ value: 'demo', label: 'Scripted demo' }, { value: 'live', label: 'Live AI' }]}
@@ -219,6 +251,7 @@ function PlayDraft(props: Props) {
     {live && !finished && <IllustrationOptions bookId={book.id} busy={busy} onApproval={approveArt} />}
     {artError && artError.head === state.headTurnId &&
       <p role="status">Text saved. {artError.message}</p>}
+    {!entries && <p role="alert">Could not load the characters. You can still read saved lines.</p>}
     {!entries && <Button disabled={busy} onClick={() => run(async () => {
       const current = await readSceneSetup(key)
       if (active.current) setEntries(current.entries)
@@ -226,7 +259,7 @@ function PlayDraft(props: Props) {
     })}>Reload characters</Button>}
     {!view ? <>
       <p className="vn-intro">{live
-        ? 'Generate sends the scene, visible lore and player actions to the selected model. Each turn may cost credits. Progress stays in this draft.'
+        ? 'Generate sends the scene, visible lore and player actions to the selected model. Each turn may cost credits. Only a finished main draft affects later scenes.'
         : 'Two scripted turns. No AI calls or changes to the Book’s story.'}</p>
       <VisualNovelSetup {...setup} generating={busy} generationBlocked={live && !model} generationError={error}
         onPlayerChange={(_, id) => run(() => choosePlayer(state, id))}

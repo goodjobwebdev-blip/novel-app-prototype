@@ -4,6 +4,8 @@ import { requireLoreType } from '../codex/lore-types-service'
 import { sceneBeats } from '../writing/scene-beats'
 import { protectedRanges, rangeTouchesProtected } from '../editor/document-projection.ts'
 import type { ChatToolCall, ChatToolDefinition } from './chat-api'
+import { chatReadRows, isStoryLore } from './chat-lore'
+import { projectBookLore } from '../scene-drafts/continuity'
 import { isPlayableMain, projectBookScenes } from '../scene-drafts/scene-reader'
 import { chatEntityText, playableDetails, searchBookEntities } from './chat-search'
 import { entitySearchProperties } from './chat-management-tools'
@@ -156,17 +158,23 @@ function titleFor(entity: ArcEntity) {
   return String(entity.title ?? 'Untitled')
 }
 
-async function readableEntity(bookId: string, entityId: string) {
-  const entity = await getEntity<ArcEntity>(entityId)
+async function readableEntity(bookId: string, entityId: string, context?: { currentSceneId?: string }) {
+  let entity = await getEntity<ArcEntity>(entityId)
   const book = await getEntity<WorkspaceOwner>(bookId)
+  if (context && book?.type === 'book' && (!entity || entity.type === 'codexEntry')
+    && (await listEntitiesByBook(bookId, 'scene')).some(isPlayableMain)) {
+    const entries = await projectBookLore(await listEntitiesByBook(bookId, 'codexEntry'), bookId, context.currentSceneId || undefined)
+    entity = entries.find(entry => entry.id === entityId)
+  }
   if (!entity || !entityAvailableInBook(entity, book) || !editableTypeSet.has(entity.type) || isCodexEntryArchived(entity)) {
     throw new Error('That editable document was not found in the current book.')
   }
   return entity
 }
 
-async function editableEntity(bookId: string, entityId: string) {
-  const entity = await readableEntity(bookId, entityId)
+async function editableEntity(bookId: string, entityId: string, context?: { currentSceneId?: string }) {
+  const entity = await readableEntity(bookId, entityId, context)
+  if (isStoryLore(entity)) throw new Error('Generated Book lore is read-only. Edit the authored baseline or add a Story Checkpoint in the Codex.')
   if (isPlayableMain(entity)) throw new Error('Playable scenes are read-only in Chat. Choose a manuscript scene to edit.')
   return entity
 }
@@ -209,16 +217,16 @@ function normalizeReplacements(value: unknown): ChatTextReplacement[] {
   })
 }
 
-export async function executeChatWorkspaceTool(bookId: string, call: ChatToolCall): Promise<{ content: string; proposal?: ChatDocumentEditProposal; codexCreation?: ChatCodexCreationProposal }> {
+export async function executeChatWorkspaceTool(bookId: string, call: ChatToolCall, context: { currentSceneId?: string } = {}): Promise<{ content: string; proposal?: ChatDocumentEditProposal; codexCreation?: ChatCodexCreationProposal }> {
   try {
     const args = parseArguments(call)
     if (call.function.name === 'search_entities') {
-      return { content: toolResult(searchBookEntities(await projectBookScenes(await listEntitiesByBook(bookId)), args)) }
+      return { content: toolResult(searchBookEntities(await chatReadRows(bookId, context.currentSceneId), args)) }
     }
 
     if (call.function.name === 'read_entity') {
       const entityId = typeof args.entity_id === 'string' ? args.entity_id : ''
-      const [entity] = await projectBookScenes([await readableEntity(bookId, entityId)])
+      const [entity] = await projectBookScenes([await readableEntity(bookId, entityId, context)])
       let dependencyMetadata: Record<string, unknown> = {}
       if (entity.type === 'codexEntry') {
         const [edges, codexEntries] = await Promise.all([
@@ -280,7 +288,7 @@ export async function executeChatWorkspaceTool(bookId: string, call: ChatToolCal
 
     if (call.function.name === 'propose_document_edit') {
       const entityId = typeof args.entity_id === 'string' ? args.entity_id : ''
-      const entity = await editableEntity(bookId, entityId)
+      const entity = await editableEntity(bookId, entityId, context)
       const expectedUpdatedAt = Number(args.expected_updated_at)
       if (!Number.isFinite(expectedUpdatedAt) || expectedUpdatedAt !== entity.updatedAt) {
         return { content: toolResult({ ok: false, error: 'The document changed since it was read. Read it again and retry with the new updatedAt value.', currentUpdatedAt: entity.updatedAt }) }
@@ -304,7 +312,7 @@ export async function executeChatWorkspaceTool(bookId: string, call: ChatToolCal
 
     if (call.function.name === 'propose_document_replacement') {
       const entityId = typeof args.entity_id === 'string' ? args.entity_id : ''
-      const entity = await editableEntity(bookId, entityId)
+      const entity = await editableEntity(bookId, entityId, context)
       const expectedUpdatedAt = Number(args.expected_updated_at)
       if (!Number.isFinite(expectedUpdatedAt) || expectedUpdatedAt !== entity.updatedAt) {
         return { content: toolResult({ ok: false, error: 'The document changed since it was read. Read it again and retry with the new updatedAt value.', currentUpdatedAt: entity.updatedAt }) }

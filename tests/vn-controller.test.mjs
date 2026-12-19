@@ -27,7 +27,7 @@ buildSync({
     export { readSceneSetup } from './features/visual-novel/session'
     export { playDemoTurn } from './features/visual-novel/scripted-demo'
     export { changeSceneDrafts, sceneDraftKey, sceneDrafts } from './features/scene-drafts/drafts'
-    export { createBook, database, getBookProfileSelections, saveBookProfileSelections } from './data/persistence'
+    export { createBook, createStructuralEntity, database, getBookProfileSelections, saveBookProfileSelections } from './data/persistence'
     export { initialAiSettings, saveAiSettings } from './shared/ai/ai-settings'
     export { createSettingsProfile, saveSettingsProfile } from './features/settings/settings-profiles'
     export { IMAGE_SETTINGS_KEY, imageFavorite, documentedImageModels } from './features/images/image-settings'
@@ -48,6 +48,14 @@ const button = label => [...document.querySelectorAll('button')]
 const line = () => find('.vn-copy p').textContent
 const trigger = () => find('[aria-haspopup="listbox"]')
 const createDraft = scene => app.changeSceneDrafts(scene, { type: 'create', format: 'visualNovel', name: 'Play' })
+
+async function waitFor(predicate, message) {
+  for (let i = 0; i < 150; i++) {
+    if (predicate()) return
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+  }
+  assert.fail(message)
+}
 
 async function mount(t, width) {
   const mobile = width < 720
@@ -230,8 +238,20 @@ test('phone play uses a local friend, keeps cursor saves bound to their draft an
   assert.equal(complete.story.turns.length, 2)
 })
 
+test('the live picker warns about missing earlier endings and tracks main draft changes', async t => {
+  const { key, props, click, render } = await mount(t, 990)
+  const first = await app.changeSceneDrafts(props.scene, { type: 'promote', id: key.draftId })
+  const later = await app.createStructuralEntity('scene', key.bookId, first.parentId, 'Afterwards', 'visualNovel')
+  await render({ ...props, scene: later, draftId: 'original' })
+  assert.ok(!find('.vn-continuity'), 'The demo ignores live continuity')
+  await click('Live AI')
+  await waitFor(() => find('.vn-continuity')?.textContent.includes('One earlier scene'), 'Show the earlier gap')
+  await act(async () => { await app.changeSceneDrafts(first, { type: 'promote', id: 'original' }) })
+  await waitFor(() => !find('.vn-continuity'), 'Returning to prose closes the gap without remounting')
+})
+
 test('live mode resumes from the saved source and illustration opt-in ends on close', async t => {
-  const { key, read, click, select, render } = await mount(t, 1000)
+  const { key, read, click, select, render, props } = await mount(t, 1000)
   app.saveAiSettings({ ...app.initialAiSettings, provider: 'fake', mainModel: 'fake/test' })
   const model = app.imageFavorite(app.documentedImageModels.find(row => row.id === 'gpt-image-1'), [])
   const media = { defaultAlias: model.alias, favorites: [model] }
@@ -242,13 +262,8 @@ test('live mode resumes from the saved source and illustration opt-in ends on cl
   app.saveSettingsProfile({ ...textProfile, settings: { ...textProfile.settings, mainModel: 'fake/test' } })
   app.saveSettingsProfile({ ...imageProfile, media })
   await app.saveBookProfileSelections(key.bookId, { ...profiles, text: textProfile.id, image: imageProfile.id })
-  async function ready() {
-    for (let i = 0; i < 150; i++) {
-      if (find('.vn-model')?.textContent.includes('offline') && find('.vn-art-options input')) return
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
-    }
-    assert.fail('The selected model and illustration switch should be available')
-  }
+  const ready = () => waitFor(() => find('.vn-model')?.textContent.includes('offline') && find('.vn-art-options input'),
+    'The selected model and illustration switch should be available')
   await select('John')
   assert.ok(!find('.vn-art-options'))
   await click('Live AI')
@@ -283,4 +298,16 @@ test('live mode resumes from the saved source and illustration opt-in ends on cl
   assert.ok(find('.vn-result')?.textContent.includes(done.result.summary))
   assert.ok(!button('Continue') && !button('Finish scene'))
   assert.equal(await db.table('vnResults').where('bookId').equals(key.bookId).count(), 1)
+
+  // A sibling tab changes the Book. The private ending remains readable.
+  const overview = async value => act(async () => { await db.table('entities').update(key.bookId, { overview: value }) })
+  await overview('A different meeting.')
+  await waitFor(() => find('.vn-continuity')?.textContent.includes('Needs review'), 'Show a review warning')
+  assert.ok(button('New draft') && button('History'))
+  await click('History')
+  assert.equal(find('.vn-history').querySelectorAll('li').length, 2)
+  await click('Close history')
+  await overview(props.book.overview)
+  await waitFor(() => !find('.vn-continuity'), 'Restoring the original overview clears the warning')
+  assert.deepEqual((await read()).result, done.result)
 })

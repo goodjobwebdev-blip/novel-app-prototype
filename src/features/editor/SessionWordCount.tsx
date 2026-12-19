@@ -163,7 +163,7 @@ function SessionSheet({ tracker, session, includeAI, sceneId, markdown, mainMark
             <dd>{counts.size === playable.length ? finished.reduce((sum, words) => sum + words, 0).toLocaleString() : 'Loading…'}</dd>
           </div>}
         </dl>
-        {gaps > 0 && <p role="status">{gaps} unfinished or unavailable playable {gaps === 1 ? 'scene is' : 'scenes are'} excluded.</p>}
+        {gaps > 0 && <p role="status">{gaps} playable {gaps === 1 ? 'scene has' : 'scenes have'} no current word count. Check the Outline for details.</p>}
         <p>{includeAI ? 'Session count includes AI-generated words.' : 'Session count excludes AI-generated words.'} The timer pauses after 5 minutes of inactivity. A new session starts after 30 minutes.</p>
         {confirming && session ? <>
           <p role="status">Reset the count and timer? Your manuscript will stay unchanged.</p>

@@ -35,6 +35,14 @@
 .vn-demo-bar strong { color: var(--accent-bright); }
 .vn-demo > p { margin: 0; text-align: center; }
 .vn-demo > [role="alert"] { color: var(--danger); }
+.vn-demo > .vn-continuity {
+  border-inline-start: 3px solid var(--accent);
+  background: var(--surface);
+  text-align: start;
+  padding: var(--space-2) var(--space-3);
+  font-size: 13px;
+}
+.vn-continuity strong { color: var(--accent-bright); }
 .vn-demo > .vn-player { flex: 1; min-height: min(22rem, 55dvh); border-radius: var(--radius); }
 @media (max-width: 720px) {
   .vn-demo-bar .arc-button, .vn-workspace > .scene-draft-selector { min-height: 44px; }

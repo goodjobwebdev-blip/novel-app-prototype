@@ -15,6 +15,8 @@ const { IMAGE_SETTINGS_KEY, imageFavorite, documentedImageModels } = await impor
 const { loadSettingsProfiles, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
 const { runImageQueue } = await import('../src/features/images/image-queue.ts')
 const store = await import('../src/features/images/image-store.ts')
+const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
+const { finishLiveScene } = await import('../src/features/visual-novel/live/finish.ts')
 
 const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')], { type: 'image/png' })
 const output = { image: png, thumbnail: png, width: 1, height: 1 }
@@ -149,3 +151,52 @@ test('provider failure remains local, never automatically retries, and deleting 
   assert.equal((await jobs()).length, 0)
   assert.equal(await readShotAsset(shot), undefined)
 })
+
+for (const variant of ['main', 'replaced', 'moved later']) {
+  test('discovery image references when the earlier ending is ' + variant, async t => {
+    configure()
+    const { book: { id }, chapter } = await book(t)
+    await db.table('entities').update(id, { overview: 'The station café.' })
+    const john = await p.createCodexEntry(id, 'John')
+    const source = await p.createStructuralEntity('scene', id, chapter.id, 'Meeting', 'visualNovel')
+    const target = await p.createStructuralEntity('scene', id, chapter.id, 'Return', 'visualNovel')
+    const label = await imageModelLabel(id)
+    const signal = new AbortController().signal
+    async function open(scene, player, line) {
+      const { state } = await choosePlayer((await readPlay(sceneDraftKey(scene, 'original'))).state, player)
+      const raw = JSON.stringify({ schemaVersion: 1, elements: [line] })
+      return (await playLiveTurn(state, { kind: 'start' }, signal, {
+        fits: () => true, generate: async () => ({ raw }), summarize: async () => assert.fail('Unexpected summary'),
+      })).saved
+    }
+
+    const first = await open(source, john.id, {
+      speaker: 'guest', text: 'Call me Emily.', shot: { direction: 'A waitress carrying tea.' },
+      changes: [
+        { kind: 'introduce', alias: 'guest', loreType: 'character', title: 'Emily', description: 'A waitress.' },
+        { kind: 'situation', location: null, present: ['player', 'guest'] },
+      ],
+    })
+    await queueTurnShots(first.story, label)
+    await runImageQueue('openai', fake(async () => ({ image: png })))
+    const finished = await finishLiveScene(first.state, signal, {
+      fits: () => true, generate: async () => assert.fail('Unexpected turn'), summarize: async () => '{"summary":"John met Emily."}',
+    })
+    const [guest] = finished.result.discoveries
+    assert.ok(guest.assetId)
+    const next = await open(target, guest.entryId, {
+      speaker: 'narrator', text: 'You arrive at work.', shot: { focus: 'player', direction: 'Emily enters the café.' },
+    })
+    if (variant === 'replaced') {
+      const both = await changeSceneDrafts(source, { type: 'create', name: 'No meeting', format: 'manuscript' })
+      await changeSceneDrafts(both, { type: 'promote', id: both.sceneDrafts.alternatives.at(-1).id })
+    } else if (variant === 'moved later') {
+      await db.table('entities').update(source.id, { order: target.order + 1 })
+    }
+    await queueTurnShots(next.story, label)
+    const jobs = await db.table('imageJobs').where('bookId').equals(id).toArray()
+    const job = jobs.find(row => row.vnShot.sceneId === target.id)
+    assert.equal(job.task, variant === 'main' ? 'image-to-image' : 'text-to-image')
+    assert.deepEqual(job.sources.map(row => row.id), variant === 'main' ? [guest.assetId] : [])
+  })
+}

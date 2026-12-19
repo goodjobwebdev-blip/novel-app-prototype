@@ -8,6 +8,8 @@ import {
 import { buildSceneResult } from '../features/interactive-story/result.ts'
 import { validateStory } from '../features/interactive-story/validation.ts'
 import type { MemoryFrame } from '../features/visual-novel/live/memory.ts'
+import { readBookContinuity } from '../features/scene-drafts/continuity.ts'
+import { applyContinuity } from '../features/scene-drafts/continuity-lore.ts'
 import { readDrafts } from '../features/scene-drafts/drafts.ts'
 import { entityAvailableInBook } from '../features/worlds/world-service.ts'
 import { database, type BookEntity, type CodexEntryEntity, type StructuralEntity } from './persistence.ts'
@@ -119,8 +121,15 @@ async function writePlay(
   }).finally(() => detach?.())
 }
 
-async function requirePlayer(db: Dexie, book: BookEntity, entryId: string | null) {
-  const entry = entryId && entryId.trim() && await db.table<CodexEntryEntity>('entities').get(entryId)
+async function requirePlayer(db: Dexie, book: BookEntity, key: DraftKey, entryId: string | null) {
+  let entry = entryId && entryId.trim() && await db.table<CodexEntryEntity>('entities').get(entryId)
+  if (!entry && entryId?.startsWith('vn-')) {
+    // Recheck the virtual row inside the write transaction. A promotion or
+    // reorder between opening the picker and saving can remove this player.
+    const { world, sources } = await readBookContinuity(key.bookId)
+    entry = applyContinuity([], key, world, sources).find((row): row is CodexEntryEntity =>
+      row.type === 'codexEntry' && row.id === entryId)
+  }
   if (!entry || entry.type !== 'codexEntry' || !isPlannerCharacter(entry) || !entityAvailableInBook(entry, book)) {
     throw new Error('The selected character is unavailable in this Book.')
   }
@@ -129,7 +138,7 @@ async function requirePlayer(db: Dexie, book: BookEntity, entryId: string | null
 export function choosePlayer(expected: PlayState, entryId: string): Promise<PlaySession> {
   return writePlay(expected, async ({ state }, db, book) => {
     if (state.playerLocked) throw new Error('The player is locked for this draft.')
-    await requirePlayer(db, book, entryId)
+    await requirePlayer(db, book, state, entryId)
     return { state: { ...state, playerEntryId: entryId, revision: state.revision + 1 }, story: null }
   })
 }
@@ -146,7 +155,7 @@ export function commitTurn(
 ): Promise<PlaySession> {
   return writePlay(expected, async ({ state, story }, db, book) => {
     if (!book.overview?.trim()) throw new Error('Add a Book Overview before generating a turn.')
-    await requirePlayer(db, book, state.playerEntryId)
+    await requirePlayer(db, book, state, state.playerEntryId)
     if (!story) {
       // Only the first accepted turn may introduce a context. The caller
       // supplies a frozen opening, never prior turns, shots or a new identity.

@@ -1,0 +1,219 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
+
+const { book, db, p } = await persistenceTestEnvironment()
+const { choosePlayer, readPlay, removeTurns } = await import('../src/data/visual-novel.ts')
+const { previewDeletion } = await import('../src/features/interactive-story/engine.ts')
+const { readBookContinuity } = await import('../src/features/scene-drafts/continuity.ts')
+const { changeSceneDrafts, sceneDraftKey, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
+const { playableSummary, projectBookScenes } = await import('../src/features/scene-drafts/scene-reader.ts')
+const { finishLiveScene } = await import('../src/features/visual-novel/live/finish.ts')
+const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
+const { createLiveOpening } = await import('../src/features/visual-novel/live/prompt.ts')
+const { readSceneSetup } = await import('../src/features/visual-novel/session.ts')
+const { createWorld, deleteWorld, setBookWorld } = await import('../src/features/worlds/world-service.ts')
+const { buildContextValues } = await import('../src/shared/context/context-service.ts')
+const entities = db.table('entities')
+
+const key = (scene, draftId = 'original') => sceneDraftKey(scene, draftId)
+const roles = async scene => (await readSceneSetup(key(scene))).entries
+const select = async (scene, id, draftId) => (await choosePlayer((await readPlay(key(scene, draftId))).state, id)).state
+const promote = (scene, id) => changeSceneDrafts(scene, { type: 'promote', id })
+const context = (scene, ids = []) => buildContextValues({
+  type: 'scene', bookId: scene.bookId, currentSceneId: scene.id, currentSceneText: '',
+  profile: { ...p.defaultGenerationContextProfile, codexEntryIds: ids },
+})
+const summary = async scene => playableSummary((await projectBookScenes([scene]))[0])
+const meetingSummary = 'Two old friends had coffee.'
+const revealed = 'Kate knows John is a detective.'
+const followUp = 'Kate sent a coded message.'
+
+async function fixture(t, worldId) {
+  const { book: { id }, chapter } = await book(t)
+  if (worldId) await setBookWorld(id, worldId)
+  await entities.update(id, { overview: 'A reunion at the station.' })
+  const john = await p.createCodexEntry(id, 'John')
+  const kate = await p.createCodexEntry(worldId ?? id, 'Kate')
+  await entities.update(kate.id, { content: 'Kate is a journalist.' })
+  const meeting = await p.createStructuralEntity('scene', id, chapter.id, 'Café', 'visualNovel')
+  const prose = await p.createStructuralEntity('scene', id, chapter.id, 'The platform')
+  const next = await p.createStructuralEntity('scene', id, chapter.id, 'Afterwards', 'visualNovel')
+  return { id, meeting, prose, next, john, kate }
+}
+
+// Exercise the full request, validation and transaction paths with only the
+// provider replaced. Each scene is one fully revealed turn.
+async function finish(state, text, summary, changes = []) {
+  const signal = new AbortController().signal
+  const raw = JSON.stringify({ schemaVersion: 1, elements: [{ speaker: 'narrator', text, changes }] })
+  const client = {
+    fits: () => true,
+    generate: async () => ({ raw }),
+    summarize: async () => JSON.stringify({ summary }),
+  }
+  const { saved } = await playLiveTurn(state, { kind: 'start' }, signal, client)
+  return finishLiveScene(saved.state, signal, client)
+}
+
+async function meet({ meeting, john, kate }) {
+  const state = await select(meeting, john.id)
+  const { opening } = await createLiveOpening(state)
+  const alias = Object.keys(opening.referenceMap).find(name => opening.referenceMap[name].entryId === kate.id)
+  assert.ok(alias)
+  return finish(state, 'John shows Kate his badge while Emily serves coffee.', meetingSummary, [
+    { kind: 'introduce', alias: 'waitress', loreType: 'character', title: 'Emily', description: 'Works at the café.' },
+    { kind: 'situation', location: null, present: ['player', alias, 'waitress'] },
+    { kind: 'progress', target: alias, change: revealed },
+    { kind: 'progress', target: 'waitress', change: 'Has seen the badge.' },
+  ])
+}
+
+test('only the selected ending feeds later prose, the character picker and live openings', async t => {
+  const data = await fixture(t)
+  const { meeting, prose, next, john, kate, id } = data
+  const draft = await p.createCodexEntry(id, 'Private notes')
+  await entities.update(draft.id, { codexStatus: 'draft' })
+  const { result } = await meet(data)
+  const emily = result.discoveries[0].entryId
+  assert.equal(await entities.get(emily), undefined)
+  assert.equal((await p.getEntity(kate.id)).content, 'Kate is a journalist.')
+  const before = await roles(meeting)
+  assert.ok(!before.some(entry => entry.id === emily))
+  assert.doesNotMatch(before.find(entry => entry.id === kate.id).content, /detective/)
+  const after = await context(prose, [emily, kate.id])
+  assert.match(after.manualAdditionalContext, /detective/)
+  assert.match(after.manualAdditionalContext, /Has seen the badge/)
+  const byName = await buildContextValues({
+    type: 'scene', bookId: id, currentSceneId: prose.id, currentSceneText: 'Emily waits.',
+    profile: p.defaultGenerationContextProfile, previousScenesForCodexTriggers: 0,
+  })
+  assert.match(byName.automaticCodexContext, /Has seen the badge/)
+  const visible = after.temporalCodex.find(entry => entry.id === emily)
+  assert.equal(visible.codexStatus, 'draft')
+  assert.equal(visible.bookId, id)
+  assert.equal(visible.vnDiscovery.sourceTurnId, result.headTurnId)
+  assert.deepEqual((await roles(next)).filter(entry => entry.title === 'Emily').map(entry => entry.id), [emily])
+
+  const selected = await select(next, john.id)
+  const prompt = async () => (await createLiveOpening(selected)).opening.orderedMessages[0].content
+  const initial = await prompt()
+  assert.match(initial, /Emily/)
+  assert.match(initial, /detective/)
+  assert.doesNotMatch(initial, /Private notes/)
+  const both = await changeSceneDrafts(meeting, { type: 'create', format: 'visualNovel', name: 'No disclosure' })
+  const alternateId = sceneDrafts(both).at(-1).id
+  const alternate = await select(both, john.id, alternateId)
+  const alternateOpening = await createLiveOpening(alternate)
+  assert.doesNotMatch(alternateOpening.opening.orderedMessages[0].content, /Emily|detective/)
+  await finish(alternate, 'The badge stays in a pocket.', meetingSummary)
+  assert.equal(await prompt(), initial)
+
+  const switched = await promote(both, alternateId)
+  assert.equal(await summary(switched), meetingSummary)
+  assert.doesNotMatch(await prompt(), /Emily|detective/)
+  assert.ok(!(await roles(next)).some(entry => entry.id === emily))
+  assert.doesNotMatch((await context(prose, [emily, kate.id])).manualAdditionalContext, /Emily|detective/)
+  const restored = await promote(switched, 'original')
+  assert.equal(await prompt(), initial)
+  assert.deepEqual((await roles(next)).filter(entry => entry.title === 'Emily').map(entry => entry.id), [emily])
+  const withProse = await changeSceneDrafts(restored, { type: 'create', name: 'Manuscript' })
+  await promote(withProse, sceneDrafts(withProse).at(-1).id)
+  assert.doesNotMatch(await prompt(), /Emily|detective/)
+  assert.ok(!(await roles(next)).some(entry => entry.id === emily))
+})
+
+test('same-summary alternatives invalidate dependent results without erasing their history', async t => {
+  const data = await fixture(t)
+  const { id, meeting, next, john } = data
+  const main = await meet(data)
+  const both = await changeSceneDrafts(meeting, { type: 'create', format: 'visualNovel', name: 'Other meeting' })
+  const alternateId = sceneDrafts(both).at(-1).id
+  const alternate = await finish(await select(both, john.id, alternateId), 'They talk about trains.', meetingSummary)
+  assert.equal(main.result.summary, alternate.result.summary)
+  const later = await finish(await select(next, john.id), 'A radio clicks.', followUp)
+  assert.equal(await summary(next), followUp)
+  const other = await promote(both, alternateId)
+  const changed = await readBookContinuity(id)
+  assert.ok(changed.review.has(next.id))
+  assert.ok(!changed.sources.some(source => source.sceneId === next.id))
+  assert.equal(await summary(next), '')
+  assert.deepEqual((await readPlay(key(next))).story.turns, later.story.turns)
+  await promote(other, 'original')
+  assert.ok(!(await readBookContinuity(id)).review.has(next.id))
+  assert.equal(await summary(next), followUp)
+
+  await removeTurns({ ...previewDeletion(main.story, main.state.headTurnId), confirmed: true })
+  const removed = await readBookContinuity(id)
+  assert.ok(removed.gaps.has(meeting.id))
+  assert.ok(removed.review.has(next.id))
+  assert.equal(await summary(next), '')
+  assert.ok(!(await roles(next)).some(entry => entry.title === 'Emily'))
+  assert.doesNotMatch(JSON.stringify((await context(next)).temporalCodex), /Emily|detective/)
+})
+
+test('a later player can be a discovery, but moving that scene before its source hides its outcome', async t => {
+  const data = await fixture(t)
+  const { next, meeting, id } = data
+  const main = await meet(data)
+  const emily = main.result.discoveries[0].entryId
+  const later = await finish(await select(next, emily), 'She closes the café.', 'The café closed.')
+  assert.equal(later.state.playerEntryId, emily)
+  assert.equal(await summary(next), 'The café closed.')
+  await p.placeStructuralEntity(next.id, meeting.parentId, meeting.id)
+  assert.ok(!(await roles(next)).some(entry => entry.id === emily))
+  assert.ok((await readBookContinuity(id)).review.has(next.id))
+  assert.equal(await summary(next), '')
+  assert.equal((await readPlay(key(next))).state.playerEntryId, emily)
+  assert.doesNotMatch(JSON.stringify((await context(next)).temporalCodex), /Emily|detective/)
+})
+
+test('a shared World character only learns a fact in the source Book, and hiding her invalidates that outcome', async t => {
+  const world = await createWorld('Stations')
+  const data = await fixture(t, world.id)
+  const { kate, id, meeting, prose } = data
+  t.after(async () => {
+    await p.deleteEntityTree(kate.id)
+    await deleteWorld(world.id)
+  })
+  const other = await book(t)
+  await setBookWorld(other.book.id, world.id)
+  await meet(data)
+  assert.match((await context(prose, [kate.id])).manualAdditionalContext, /detective/)
+  const separate = await context(other.scene, [kate.id])
+  assert.match(separate.manualAdditionalContext, /journalist/)
+  assert.doesNotMatch(JSON.stringify(separate.temporalCodex), /Emily|detective/)
+  assert.equal((await p.getEntity(kate.id)).content, 'Kate is a journalist.')
+
+  await entities.update(id, { hiddenWorldEntryIds: [kate.id] })
+  assert.ok((await readBookContinuity(id)).review.has(meeting.id))
+  assert.equal(await summary(meeting), '')
+  assert.doesNotMatch(JSON.stringify((await context(prose)).temporalCodex), /Emily|detective|journalist/)
+  assert.equal((await readPlay(key(meeting))).result.summary, meetingSummary)
+})
+
+test('automatic Codex context uses the consequence until the start of an authored checkpoint', async t => {
+  const data = await fixture(t)
+  const { id, kate, meeting, prose, next } = data
+  await entities.update(kate.id, {
+    autoIncludeTriggers: ['Kate'],
+    checkpoints: [{
+      id: 'later', label: 'New evidence', anchorBookId: id, sceneId: next.id,
+      content: 'Kate now doubts the badge.', revision: 1,
+    }],
+  })
+  await meet(data)
+  const automatic = async scene => (await buildContextValues({
+    type: 'scene', bookId: id, currentSceneId: scene.id, currentSceneText: 'Kate waits.',
+    alternateDraft: true, profile: p.defaultGenerationContextProfile, previousScenesForCodexTriggers: 0,
+  })).automaticCodexContext
+  const source = await automatic(meeting)
+  assert.match(source, /journalist/)
+  assert.doesNotMatch(source, /detective|doubts/)
+  assert.match(await automatic(prose), /detective/)
+  const authored = await automatic(next)
+  assert.match(authored, /doubts the badge/)
+  assert.doesNotMatch(authored, /detective/)
+})

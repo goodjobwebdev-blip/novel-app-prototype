@@ -166,8 +166,10 @@ export function automaticCodexMatches({
     scene,
     text: scene.id === anchorSceneId && anchorSceneText !== undefined ? anchorSceneText : String(scene.content ?? ''),
   }))
-  const activeEntries = automaticCodexCandidates(entities
-    .filter((entity): entity is CodexEntryEntity => entity.type === 'codexEntry'))
+  const entries = entities.filter((entity): entity is CodexEntryEntity => entity.type === 'codexEntry')
+  // Only an eligible discovery supplied by the Book projection may match
+  // as a draft. It never suppresses a World article with the same trigger.
+  const activeEntries = [...automaticCodexCandidates(entries), ...entries.filter(entry => entry.vnDiscovery)]
     .filter((entity) => entity.id !== excludeEntryId && entryTriggers(entity).length > 0)
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
 

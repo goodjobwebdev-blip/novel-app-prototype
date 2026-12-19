@@ -4,6 +4,9 @@ import { resolveTimelineEntities, timelineOrderSignature } from '../../features/
 import { readTimelineWorld } from '../../features/codex/codex-timeline-service'
 import { textFingerprint } from '../text-fingerprint'
 import { sceneBeats } from '../../features/writing/scene-beats'
+import { applyContinuity } from '../../features/scene-drafts/continuity-lore.ts'
+import { readBookContinuity, type BookContinuity } from '../../features/scene-drafts/continuity.ts'
+import { isPlayableMain } from '../../features/scene-drafts/scene-format.ts'
 import { sceneDraftPromotion } from '../../features/scene-drafts/drafts'
 import { playableStatus, playableSummary, projectBookScenes, sceneGap } from '../../features/scene-drafts/scene-reader.ts'
 import { proseText, proseEntities } from '../../features/editor/document-projection.ts'
@@ -55,7 +58,7 @@ export type ContextDiagnostics = {
   limitError?: string
   wasClamped: boolean
 }
-type BuildOptions = { bookId: string; type: GenerationContextType; currentSceneId?: string | null; currentSceneText?: string; alternateDraft?: boolean; currentDocumentId?: string; previousScenesForCodexTriggers?: number; profile: GenerationContextProfile }
+type BuildOptions = { continuity?: BookContinuity; bookId: string; type: GenerationContextType; currentSceneId?: string | null; currentSceneText?: string; alternateDraft?: boolean; currentDocumentId?: string; previousScenesForCodexTriggers?: number; profile: GenerationContextProfile }
 type AdditionalContextSection = {
   text: string
   id: string
@@ -168,10 +171,15 @@ export async function buildContextValues(options: BuildOptions): Promise<Prepare
   // A resumed Book Chat can have an explicitly empty scene anchor.
   const anchorSceneId = options.currentSceneId === null ? undefined : options.currentSceneId || contextSettings.lastOpenedSceneId || undefined
   const temporal = (options.type === 'scene' || options.profile.loreAtCurrentScene) && anchorSceneId
-  const timeline = temporal ? await readTimelineWorld(options.bookId) : undefined
+  const continuity = world ? undefined : options.continuity?.bookId === options.bookId ? options.continuity
+    : rawEntities.some(isPlayableMain) ? await readBookContinuity(options.bookId) : undefined
+  const timeline = temporal ? continuity?.world ?? await readTimelineWorld(options.bookId) : undefined
   const resolved = timeline && anchorSceneId ? resolveTimelineEntities(rawEntities, { bookId: options.bookId, sceneId: anchorSceneId }, timeline) : rawEntities
   // Project editor markup before adding literal dialogue and player responses.
-  const entities = await projectBookScenes(proseEntities(resolved))
+  const effective = continuity
+    ? applyContinuity(resolved, { bookId: options.bookId, sceneId: anchorSceneId }, continuity.world, continuity.sources, rawEntities)
+    : resolved
+  const entities = await projectBookScenes(proseEntities(effective), continuity)
   const outline = orderedBookOutline(options.bookId, entities)
   const scenes = outline.filter((item) => item.type === 'scene')
   const outlineIndex = new Map(outline.map((item, index) => [item.id, index]))
