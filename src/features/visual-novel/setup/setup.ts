@@ -13,6 +13,7 @@ export type VisualNovelSetupInput = {
    * and resolves checkpoint content before supplying Book and World entries. */
   entries: readonly (CodexEntryEntity & { aliases?: readonly string[] })[]
   previousPlayerEntryId?: string | null
+  playerRecovery?: 'article' | 'inactive' | 'missing'
   playerEntryId: string | null
   playerLocked: boolean
 }
@@ -32,9 +33,11 @@ function repeated(values: string[]) {
   return duplicates
 }
 
-// A discovered player belongs to a prior result and has no editable Codex article.
-export const discoveryHelp = 'This character comes from an earlier scene. In that scene, choose Make main on the draft that introduced them.'
-export const isDiscoveryPlayer = (id?: string | null) => !!id?.startsWith('vn-')
+const recoveryHelp = {
+  article: 'Restore the original Codex entry to generate more with this character.',
+  inactive: 'This character comes from an earlier ending. Check the scene order and choose Make main on the draft that introduced them.',
+  missing: 'The source for this character is unavailable. Restore an earlier backup or start a new draft.',
+}
 
 /** Recheck with the current snapshot before generation. A suggestion only
  * affects ordering, including when a previously selected entry disappears. */
@@ -74,11 +77,15 @@ export function resolveVisualNovelSetup(input: VisualNovelSetupInput) {
   const selected = options.find(option => option.value === playerEntryId)
   const missingOverview = !book.overview?.trim()
   const unavailable = !selected && (playerLocked || !!playerEntryId)
+  // An opaque imported ID alone proves neither an editable article nor a
+  // recoverable ending. Only offer actions verified by the setup reader.
+  const recovery = unavailable ? input.playerRecovery ?? 'missing' : undefined
   return {
     draft: { bookId: book.id, sceneId: scene.id, draftId: input.draftId },
     narration: resolveSceneWriting({ pov: book.pointOfView }, scene).pov.value,
     options, selected, missingOverview, unavailable,
-    missingDiscovery: unavailable && isDiscoveryPlayer(playerEntryId),
+    recoveryHelp: recovery && recoveryHelp[recovery],
+    canRestoreArticle: recovery === 'article',
     canGenerate: !missingOverview && !!selected,
   }
 }

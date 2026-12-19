@@ -142,3 +142,26 @@ test('compaction and the next turn commit together, with one active request and 
   assert.equal((await readMemoryFrames(state)).length, 0)
   assert.equal((await readPlay(state)).story.turns.length, 0)
 })
+
+test('a locked restart rejects a stale opening before sending and resumes after its inputs return', async t => {
+  const { draftContinuity } = await import('../src/features/scene-drafts/continuity.ts')
+  const state = await fixture(t)
+  const { saved } = await play(state, start, async () => ({ raw: opening }))
+  const preview = readingView(saved.story).previews.get(saved.state.headTurnId)
+  const empty = await removeTurns({ ...preview, confirmed: true })
+  assert.equal(empty.state.playerLocked, true)
+  assert.equal((await draftContinuity(state)).staleRestart, false)
+  await db.table('entities').update(state.bookId, { overview: 'The airport is crowded.' })
+  assert.equal((await draftContinuity(state)).staleRestart, true)
+  let calls = 0
+  const send = async () => { calls++; return { raw: opening } }
+  await assert.rejects(play(empty.state, start, send), /new draft/)
+  assert.equal(calls, 0)
+  assert.deepEqual((await readPlay(state)).state, empty.state)
+  await db.table('entities').update(state.bookId, { overview: 'The station is deserted.' })
+  assert.equal((await draftContinuity(state)).staleRestart, false)
+  const again = await play(empty.state, start, send)
+  assert.equal(calls, 1)
+  assert.equal(again.saved.state.playerEntryId, state.playerEntryId)
+  assert.equal(again.saved.state.contextId, saved.state.contextId)
+})

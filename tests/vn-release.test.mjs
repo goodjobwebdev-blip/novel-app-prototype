@@ -112,6 +112,37 @@ test('the same three-scene Book switches endings before and after independent im
   assert.equal(network.mock.callCount(), 0)
 })
 
+test('a deleted introduction stays distinct from a recoverable alternate across backup and import', async t => {
+  const id = await createPlaytestBook(t.name)
+  t.after(() => p.deleteEntityTree(id))
+  const scenes = await p.listEntitiesByBook(id, 'scene')
+  const cafe = scenes.find(row => row.title === 'Café')
+  const watch = key(scenes.find(row => row.title === 'Platform'), 'Night watch')
+  const original = await readPlay(key(cafe, 'Original'))
+  const emily = (await readPlay(watch)).state.playerEntryId
+  const quiet = await changeSceneDrafts(cafe, { type: 'promote', id: key(cafe, 'Quiet').draftId })
+  assert.equal((await readSceneSetup(watch, emily)).playerRecovery, 'inactive')
+  await changeSceneDrafts(quiet, { type: 'promote', id: key(cafe, 'Original').draftId })
+  assert.equal((await readSceneSetup(watch, emily)).playerRecovery, undefined)
+  const preview = readingView(original.story).previews.get(original.state.headTurnId)
+  await removeTurns({ ...preview, confirmed: true })
+  assert.equal((await readSceneSetup(watch, emily)).playerRecovery, 'missing')
+
+  const { bookId, data } = await prepareBookCopy(await decodeBookArchive(await archive(id)))
+  await p.writeBookArchive(data)
+  t.after(() => p.deleteEntityTree(bookId))
+  const platform = data.entities.find(row => row.title === 'Platform')
+  const { state, story } = await readPlay(key(platform, 'Night watch'))
+  assert.notEqual(state.playerEntryId, emily)
+  assert.match(state.playerEntryId, /^vn-missing-/)
+  assert.equal(story.opening.referenceMap.player.entryId, state.playerEntryId)
+  const chat = data.entities.find(row => row.character?.participants)
+  assert.equal(chat.character.participants[0].entryId, state.playerEntryId)
+  assert.equal((await readSceneSetup(state, state.playerEntryId)).playerRecovery, 'missing')
+  assert.equal(readingView(story).turn.elements.at(-1).text, 'The porter waved.')
+  await decodeBookArchive(await archive(bookId))
+})
+
 test('the imported third line, compressed prefix, player and private still survive failure and revision', async t => {
   const { id, bookId, network } = await fixture(t)
   async function resume(owner) {

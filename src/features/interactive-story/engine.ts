@@ -191,6 +191,25 @@ export function previewDeletion(story: Story, turnId: string): DeletionPreview {
   return { ...version(story), turnId, count: removed.size }
 }
 
+// Count each version once, including inactive descendants of selected turns.
+// The database can return turns in ID order, so build a parent-first traversal
+// before accumulating subtree sizes. Confirmation still rechecks the full plan.
+export function previewDeletions(story: Story): Map<string, DeletionPreview> {
+  const { path, children } = validateStory(story)
+  const order = [...(children.get(null) ?? [])]
+  for (const turn of order) {
+    for (const child of children.get(turn.id) ?? []) order.push(child)
+  }
+  const counts = new Map<string, number>()
+  for (const turn of order.reverse()) {
+    let count = 1
+    for (const child of children.get(turn.id) ?? []) count += counts.get(child.id)!
+    counts.set(turn.id, count)
+  }
+  const expected = version(story)
+  return new Map(path.map(({ id }) => [id, { ...expected, turnId: id, count: counts.get(id)! }]))
+}
+
 export function deleteFrom(story: Story, preview: DeletionPreview & { confirmed: true }): Story {
   check(preview.confirmed === true, 'Deletion needs confirmation')
   checkVersion(story, preview)

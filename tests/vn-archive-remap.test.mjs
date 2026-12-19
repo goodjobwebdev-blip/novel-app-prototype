@@ -7,6 +7,7 @@ import {
   acceptTurn, continueStory, createStory, replay, revealNext, start,
 } from '../src/features/interactive-story/engine.ts'
 import { scriptedScene } from '../src/features/interactive-story/scripted.ts'
+import { discoveryEntryId } from '../src/features/interactive-story/result.ts'
 import { parseTurn } from '../src/features/visual-novel/live/protocol.ts'
 
 function archive({ state, turns, opening, entries, shots }) {
@@ -56,6 +57,10 @@ test('detaching and importing keep wire aliases distinct from Book, entry, frame
   assert.deepEqual(opening.orderedMessages, story.opening.orderedMessages)
   assert.deepEqual(opening.referenceMap.player, { kind: 'codex', entryId: 'new-player' })
   const guest = replay(copy).currentElement.speaker
+  // Deleting a later turn can remove the published result while retaining
+  // this introduction and references to its generated character.
+  const sourceId = discoveryEntryId(active.state, 'original', active.turns[0].elements[0].speaker.localId)
+  assert.equal(ids.get(sourceId), discoveryEntryId(state, state.headTurnId, guest.localId))
   assert.notDeepEqual(guest, active.turns[0].elements[0].speaker)
   assert.deepEqual(turns[0].elements[0].shot.focus, guest)
   const followup = '{"schemaVersion":1,"elements":[{"speaker":"original","text":"Hello again!"}]}'
