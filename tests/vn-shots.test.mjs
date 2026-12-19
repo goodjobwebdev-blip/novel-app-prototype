@@ -118,7 +118,7 @@ test('speaker, previous still and location are prioritized, and moving drops the
   }))
   const kate = cue(friend, 'Kate', 'A wry smile.')
   const scene = acceptTurn(story, start(story), 'scene', candidate([kate, kate, kate], changes))
-  scene.shots.push(picture(planShots(scene)[0], 'previous'))
+  scene.shots = [picture(planShots(scene)[0], 'previous')]
   const [, same, moved] = planShots(scene)
   const place = (ref, subject) => ({ ...ref, role: 'location', subject })
   assert.deepEqual(same.references, [{ ...friend, role: 'focus' }, { kind: 'asset', role: 'previous', assetId: 'previous' }, place(cafe, 'The café')])
