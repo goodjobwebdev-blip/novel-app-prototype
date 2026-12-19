@@ -10,7 +10,7 @@ import { isPlayableMain } from '../../features/scene-drafts/scene-format.ts'
 import { sceneDraftPromotion } from '../../features/scene-drafts/drafts'
 import { playableStatus, playableSummary, projectBookScenes, sceneGap } from '../../features/scene-drafts/scene-reader.ts'
 import { proseText, proseEntities } from '../../features/editor/document-projection.ts'
-import { getOwner, getBookContextSettings, isCodexEntryArchived, listCodexDependencies, listEntitiesByBook, type ArcEntity, type CodexEntryEntity, type GenerationContextProfile, type GenerationContextType, type StructuralEntity, type SummaryEntity } from '../../data/persistence'
+import { getOwner, getBookContextSettings, isCodexEntryArchived, listCodexDependencies, listEntitiesByBook, type ArcEntity, type BookContextSettings, type CodexEntryEntity, type GenerationContextProfile, type GenerationContextType, type StructuralEntity, type SummaryEntity } from '../../data/persistence'
 import { automaticCodexCandidates, normalizeCodexTriggerList, triggerMatchesText, automaticCodexMatches, type CodexTriggerSceneMatch } from '../../features/codex/codex-trigger-service'
 import { cascadeAutomaticCodexDependencies } from '../../features/codex/codex-dependency-cascade'
 import { codexContextRepresentation, type CodexContextRepresentation } from '../../features/writing/summary-service'
@@ -58,7 +58,18 @@ export type ContextDiagnostics = {
   limitError?: string
   wasClamped: boolean
 }
-type BuildOptions = { continuity?: BookContinuity; bookId: string; type: GenerationContextType; currentSceneId?: string | null; currentSceneText?: string; alternateDraft?: boolean; currentDocumentId?: string; previousScenesForCodexTriggers?: number; profile: GenerationContextProfile }
+type BuildOptions = {
+  contextSettings?: BookContextSettings
+  continuity?: BookContinuity
+  bookId: string
+  type: GenerationContextType
+  currentSceneId?: string | null
+  currentSceneText?: string
+  alternateDraft?: boolean
+  currentDocumentId?: string
+  previousScenesForCodexTriggers?: number
+  profile: GenerationContextProfile
+}
 type AdditionalContextSection = {
   text: string
   id: string
@@ -159,7 +170,10 @@ function additionalContextOrder(a: AdditionalContextSection, b: AdditionalContex
 }
 
 export async function buildContextValues(options: BuildOptions): Promise<PreparedContextValues> {
-  const [owner, loadedEntities, loadedSettings, loadedEdges] = await Promise.all([getOwner(options.bookId), listEntitiesByBook(options.bookId), getBookContextSettings(options.bookId), listCodexDependencies(options.bookId)])
+  const [owner, loadedEntities, loadedSettings, loadedEdges] = await Promise.all([
+    getOwner(options.bookId), listEntitiesByBook(options.bookId),
+    options.contextSettings ?? getBookContextSettings(options.bookId), listCodexDependencies(options.bookId),
+  ])
   const world = owner?.type === 'world'
   const rawEntities = world ? loadedEntities.filter(entity => ['codexEntry', 'summary', 'note'].includes(entity.type) && entityAvailableInOwner(entity, owner)) : loadedEntities
   const ids = new Set(rawEntities.map(entity => entity.id))

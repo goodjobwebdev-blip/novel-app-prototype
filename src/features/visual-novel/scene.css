@@ -130,6 +130,22 @@
   font-size: 13px;
 }
 .vn-continuity strong { color: var(--accent-bright); }
+.vn-demo > .vn-review-notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  padding: 0 var(--space-1) 0 var(--space-3);
+  --icon-button-size: 44px;
+}
+.vn-review-notice > span { padding-block: var(--space-1); }
+.vn-review-notice > .arc-button { min-height: 44px; }
+.vn-review-details { overflow-wrap: anywhere; }
+.vn-review-details summary { padding-block: var(--space-2); cursor: pointer; }
+.vn-change { border-top: 1px solid var(--line); }
+.vn-change summary { color: var(--ink); font-weight: 600; }
+.vn-change dl { margin: 0 0 var(--space-2); }
+.vn-change dt { color: var(--accent-bright); font-size: 12px; }
+.vn-change dd { margin: 0 0 var(--space-2); white-space: pre-wrap; color: var(--ink); }
 .vn-demo > .vn-stage { flex: 1; min-height: min(22rem, 55dvh); border-radius: var(--radius); }
 @media (max-width: 720px) {
   .vn-demo-bar .arc-button, .vn-workspace > .scene-draft-selector { min-height: 44px; }
@@ -144,11 +160,11 @@
   width: min(100%, 560px);
   margin-inline: auto;
 }
-.vn-result {
+.vn-result, .vn-review-details {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
   padding: var(--space-2);
 }
-.vn-result > summary { color: var(--accent-bright); cursor: pointer; }
+.vn-result > summary, .vn-review-details > summary { color: var(--accent-bright); cursor: pointer; }
 .vn-result > p { white-space: pre-wrap; color: var(--ink); }

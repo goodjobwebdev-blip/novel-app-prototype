@@ -181,10 +181,15 @@ export async function draftContinuity(key: DraftKey) {
   if (index < 0) throw new Error('This scene has no position in the Book.')
   const gaps = scenes.slice(0, index).filter(row => current.gaps.has(row.id) || current.review.has(row.id)).length
   const main = current.transcripts.get(key.sceneId)?.draftId === key.draftId
-  if (main && !current.review.has(key.sceneId)) return { review: false, gaps, staleRestart: false }
+  if (main && !current.review.has(key.sceneId)) return { review: false, gaps, staleRestart: false, noticeId: undefined }
   const play = await readPlay(key)
   const review = main || await needsReview(play, current.revision)
-  return { review, gaps, staleRestart: review && play.state.headTurnId === null && play.state.playerLocked }
+  // Use today's full projection even for legacy openings with no comparable
+  // revision. More turns, cursor moves and image jobs keep the same notice.
+  const noticeId = review ? await fingerprint([
+    play.state.contextId, await current.revision(key.sceneId, play.state.playerEntryId ?? ''),
+  ]) : undefined
+  return { review, gaps, noticeId, staleRestart: review && play.state.headTurnId === null && play.state.playerLocked }
 }
 
 /** Overlay only eligible results on the caller's visible rows. World workspaces
