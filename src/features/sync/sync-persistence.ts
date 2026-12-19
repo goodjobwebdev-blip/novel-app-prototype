@@ -129,7 +129,7 @@ async function assertNoTableCollisions(table: any, rows: Array<{ id: string }>, 
 }
 
 function archiveTables(db: Dexie) {
-  return [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)]
+  return [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('visualReferences'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)]
 }
 
 async function addArchiveRows(db: Dexie, data: BookArchiveData, entities: ArcEntity[]) {
@@ -145,6 +145,10 @@ async function addArchiveRows(db: Dexie, data: BookArchiveData, entities: ArcEnt
   await db.table('snapshots').bulkAdd(data.snapshots)
   await db.table('codexDependencies').bulkAdd(data.dependencies)
   await db.table('illustrations').bulkAdd(data.illustrations)
+  if (data.visualReferences?.length) {
+    await assertNoTableCollisions(db.table('visualReferences'), data.visualReferences, 'visual references')
+    await db.table('visualReferences').bulkAdd(data.visualReferences)
+  }
   await installVisualNovelArchive(db, data)
 }
 
@@ -286,6 +290,7 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
     const ids = new Set([bookId, ...currentEntities.map(entity => entity.id)])
     await db.table('snapshots').where('entityId').anyOf([...ids]).delete()
     await db.table('codexDependencies').where('bookId').equals(bookId).delete()
+    await db.table('visualReferences').where('bookId').equals(bookId).delete()
     await db.table('illustrations').where('bookId').equals(bookId).delete()
     await db.table('illustrationUndo').where('bookId').equals(bookId).delete()
     // Imported stills can be private assets without any queue record. Retire

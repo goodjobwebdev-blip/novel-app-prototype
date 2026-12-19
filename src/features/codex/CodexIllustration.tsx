@@ -74,7 +74,7 @@ function CropEditor({ image, src, busy, error, onClose, onSave }: {
   </IllustrationModal>
 }
 
-export function FullImage({ image, title, onClose }: { image: Illustration; title: string; onClose: () => void }) {
+export function FullImage({ image, title, onClose }: { image: Pick<Illustration, 'image' | 'width' | 'height' | 'caption' | 'alt'>; title: string; onClose: () => void }) {
   const src = useBlobUrl(image.image)
   const [view, setView] = useState<ImageView>({ ...centeredImageView })
   return <IllustrationModal title={title} onClose={onClose} fullScreen>

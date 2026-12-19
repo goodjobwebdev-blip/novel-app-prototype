@@ -1,3 +1,4 @@
+import { hasVisualReferences, validateVisualReferences, type VisualReference } from '../features/codex/visual-references.ts'
 import Dexie from 'dexie'
 import { guardChatReplacement } from './chat-replacement'
 import { database, type ArcEntity, type BookEntity, type WorldEntity, type DocumentSnapshot, type CodexDependencyEdge, type Illustration } from './persistence'
@@ -13,8 +14,9 @@ import { portableProfileKinds, importSettingsProfiles, sanitizeProfileSettings, 
 
 /** Same binary transport envelope as Book; a distinct canonical manifest contract. */
 export type WorldArchiveData = {
-  format: 'arc-world'; version: 1; worldId: string
+  format: 'arc-world'; version: 1 | 2; worldId: string
   entities: ArcEntity[]; snapshots: DocumentSnapshot[]; dependencies: CodexDependencyEdge[]
+  visualReferences?: VisualReference[]
   illustrations: Illustration[]; galleryImages: GalleryImage[]; imageJobs: ImageJob[]
   bookReferences: string[]
   settingsProfiles?: SettingsProfile[]
@@ -29,7 +31,7 @@ export type WorldArchiveConflict = {
 export const WORLD_ARCHIVE_CHANGED = 'arc-world-sync-changed'
 const MAX_ARCHIVE = 2_000_000_000, MAX_MANIFEST = 64 * 1024 * 1024
 const types = new Set(['codexEntry', 'note', 'chat', 'chatMessage', 'summary', 'settings'])
-export const worldArchiveTables = ['entities', 'snapshots', 'codexDependencies', 'illustrations', 'illustrationUndo', 'galleryImages', 'imageJobs', 'meta']
+export const worldArchiveTables = ['entities', 'snapshots', 'codexDependencies', 'illustrations', 'visualReferences', 'illustrationUndo', 'galleryImages', 'imageJobs', 'meta']
 const key = (kind: string, worldId: string) => `world-archive:${kind}:${worldId}`
 function valid(condition: unknown): asserts condition { if (!condition) throw new Error('This World archive is incomplete or invalid. Nothing was imported.') }
 function unique(rows: Array<{ id: string }>) { valid(rows.every(row => row && typeof row.id === 'string' && row.id.length > 0)); valid(new Set(rows.map(row => row.id)).size === rows.length) }
@@ -82,9 +84,11 @@ function portableWorldProfiles(source: WorldArchiveData): WorldArchiveData {
   return { ...source, entities, settingsProfiles: clean }
 }
 export function validateWorldArchive(data: WorldArchiveData): void {
-  valid(data?.format === 'arc-world' && data.version === 1 && typeof data.worldId === 'string' && data.worldId.length > 0)
+  valid(data?.format === 'arc-world' && (data.version === 1 || data.version === 2) && typeof data.worldId === 'string' && data.worldId.length > 0)
   for (const name of ['entities', 'snapshots', 'dependencies', 'illustrations', 'galleryImages', 'imageJobs', 'bookReferences'] as const) valid(Array.isArray(data[name]) && data[name].length <= 100_000)
   for (const rows of [data.entities, data.snapshots, data.dependencies, data.illustrations, data.galleryImages, data.imageJobs]) unique(rows)
+  validateVisualReferences(data.entities, data.visualReferences)
+  valid(data.version === 2 ? Array.isArray(data.visualReferences) : !hasVisualReferences(data.entities, data.visualReferences))
   valid(data.bookReferences.every(id => typeof id === 'string' && id.length > 0 && id !== data.worldId) && new Set(data.bookReferences).size === data.bookReferences.length)
   portableWorldProfiles(data)
   if (data.tombstone) {
@@ -135,12 +139,12 @@ export function encodeWorldArchive(source: WorldArchiveData): Blob {
   validateWorldArchive(source)
   const data = portable(portableWorldProfiles(source)) as WorldArchiveData
   const sorted = <T extends { id: string }>(rows: T[]) => [...rows].sort((a, b) => a.id.localeCompare(b.id))
-  const media = [...sorted(data.illustrations), ...sorted(data.galleryImages)]
-  const storeMedia = (row: Illustration | GalleryImage) => {
+  const media = [...sorted(data.illustrations), ...sorted(data.galleryImages), ...sorted(data.visualReferences ?? [])]
+  const storeMedia = (row: Illustration | GalleryImage | VisualReference) => {
     const { image, thumbnail, ...rest } = row
     return { ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }
   }
-  const manifest = new TextEncoder().encode(JSON.stringify(canonical({ ...data, entities: sorted(data.entities), snapshots: sorted(data.snapshots), dependencies: sorted(data.dependencies), imageJobs: sorted(data.imageJobs), illustrations: sorted(data.illustrations).map(storeMedia), galleryImages: sorted(data.galleryImages).map(storeMedia), bookReferences: [...data.bookReferences].sort() })))
+  const manifest = new TextEncoder().encode(JSON.stringify(canonical({ ...data, entities: sorted(data.entities), snapshots: sorted(data.snapshots), dependencies: sorted(data.dependencies), imageJobs: sorted(data.imageJobs), illustrations: sorted(data.illustrations).map(storeMedia), galleryImages: sorted(data.galleryImages).map(storeMedia), visualReferences: data.visualReferences && sorted(data.visualReferences).map(storeMedia), bookReferences: [...data.bookReferences].sort() })))
   valid(manifest.length > 0 && manifest.length <= MAX_MANIFEST)
   const header = new Uint8Array(12); header.set(new TextEncoder().encode('ARCBK001')); new DataView(header.buffer).setUint32(8, manifest.length)
   const result = new Blob([header, manifest, ...media.flatMap(row => [row.image, row.thumbnail])], { type: 'application/octet-stream' })
@@ -154,8 +158,9 @@ export async function decodeWorldArchive(file: Blob): Promise<WorldArchiveData> 
   let data: WorldArchiveData
   try { data = portable(JSON.parse(await file.slice(12, 12 + length).text())) } catch { throw new Error('This World archive could not be read. Nothing was imported.') }
   valid(Array.isArray(data.illustrations) && Array.isArray(data.galleryImages))
+  valid(data.visualReferences === undefined || (data.version === 2 && Array.isArray(data.visualReferences) && data.visualReferences.length <= 20_000))
   let offset = 12 + length
-  for (const row of [...data.illustrations, ...data.galleryImages] as any[]) {
+  for (const row of [...data.illustrations, ...data.galleryImages, ...(data.visualReferences ?? [])] as any[]) {
     for (const size of [row.imageSize, row.thumbnailSize]) valid(Number.isSafeInteger(size) && size > 0 && size <= 200 * 1024 * 1024)
     valid(offset + row.imageSize + row.thumbnailSize <= file.size)
     const video = row.kind === 'video'
@@ -192,7 +197,8 @@ async function capture(db: any, worldId: string): Promise<WorldArchiveData | und
   const imageJobs = (await db.table('imageJobs').where('bookId').equals(worldId).toArray() as ImageJob[]).filter(row => row.status === 'completed' && row.decision === 'kept' && assetIds.has(row.assetId ?? ''))
   const members = (await db.table('entities').where('worldId').equals(worldId).toArray() as ArcEntity[]).filter(row => row.type === 'book').map(row => row.id)
   const pending = (await db.table('meta').get(key('references', worldId)))?.value ?? []
-  return { ...empty(worldId), settingsProfiles, entities, snapshots, dependencies: await db.table('codexDependencies').where('bookId').equals(worldId).toArray(), illustrations: await db.table('illustrations').where('bookId').equals(worldId).toArray(), galleryImages, imageJobs, bookReferences: [...new Set<string>([...members, ...pending])] }
+  const visualReferences = await db.table('visualReferences').where('bookId').equals(worldId).toArray() as VisualReference[]
+  return { ...empty(worldId), ...(hasVisualReferences(entities, visualReferences) && { version: 2 as const, visualReferences }), settingsProfiles, entities, snapshots, dependencies: await db.table('codexDependencies').where('bookId').equals(worldId).toArray(), illustrations: await db.table('illustrations').where('bookId').equals(worldId).toArray(), galleryImages, imageJobs, bookReferences: [...new Set<string>([...members, ...pending])] }
 }
 export async function readWorldArchive(worldId: string): Promise<WorldArchiveData> {
   const db = await database()
@@ -228,7 +234,7 @@ async function apply(db: any, data: WorldArchiveData) {
   if (existing && existing.type !== 'world') throw new Error('The World identity collides with another owner.')
   const oldEntities = await db.table('entities').where('bookId').equals(worldId).toArray() as ArcEntity[]
   const ids = new Set([worldId, ...oldEntities.map(row => row.id)])
-  const rows = [['entities', data.entities], ['snapshots', data.snapshots], ['codexDependencies', data.dependencies], ['illustrations', data.illustrations], ['galleryImages', data.galleryImages], ['imageJobs', data.imageJobs]] as const
+  const rows = [['entities', data.entities], ['snapshots', data.snapshots], ['codexDependencies', data.dependencies], ['illustrations', data.illustrations], ['visualReferences', data.visualReferences ?? []], ['galleryImages', data.galleryImages], ['imageJobs', data.imageJobs]] as const
   for (const [table, incoming] of rows) {
     const current = await db.table(table).bulkGet(incoming.map(row => row.id))
     for (const row of current.filter(Boolean)) {
@@ -257,7 +263,7 @@ async function apply(db: any, data: WorldArchiveData) {
   for (const book of members) if (!wanted.has(book.id)) await setBookWorld(book.id, '')
   // Replace this owner's rows, never delete or import any Book manuscript.
   await db.table('snapshots').where('entityId').anyOf([...ids]).delete()
-  for (const table of ['codexDependencies', 'illustrations', 'galleryImages', 'imageJobs', 'illustrationUndo']) await db.table(table).where('bookId').equals(worldId).delete()
+  for (const table of ['codexDependencies', 'illustrations', 'visualReferences', 'galleryImages', 'imageJobs', 'illustrationUndo']) await db.table(table).where('bookId').equals(worldId).delete()
   await db.table('entities').bulkDelete([...ids].filter(id => id !== worldId))
   // Root first: DBCore validates canonical owners during child insertion.
   await db.table('entities').put(data.entities.find(row => row.id === worldId))
