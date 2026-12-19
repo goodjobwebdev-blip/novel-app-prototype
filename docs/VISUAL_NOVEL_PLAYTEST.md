@@ -74,6 +74,15 @@ At 360 × 640 the picture stayed in the same 526 px high frame as the reader scr
 
 A fresh 1366 × 900 session imported the phone backup with the same line, image, ratio and font and zero queued jobs. At 1024 × 535, **ArrowRight** scrolled the text 183 px while the picture stayed in place. Double-clicking selected a word without advancing. **Next** revealed the final line and reply controls.
 
+## Scene gallery
+
+1. In a disposable live draft, request shots on the first and third lines. Intercept the provider calls. Open **Scene gallery** before reading the third line. Only the first picture should appear.
+2. Save the first picture to the Book’s Gallery. Open **Regenerate image**, add a direction and cancel. Confirm no request. Try again and approve. Fail one request and confirm the original stays. Return a different color on the next attempt.
+3. Save the replacement, finish reading the turn, then switch between thumbnails. Check the reading position on close. Reopen after reload.
+4. Export the Book and restore in a fresh session. Check the saved indicators, images and absence of new jobs. Delete the illustrated turn in the restored copy. Open **Images → Gallery** to check that both saved copies remain.
+
+**Observed in Chromium.** The 360 × 640 layout showed only line 1 until line 3 was reached. The original survived an error, and a successful replacement updated the player without another story request. The gallery fit at 320 × 568. A backup from 390 × 844 opened on desktop at 1366 × 900 with two full-resolution Gallery copies, the private scene pictures and zero queued jobs. Deleting the turn removed its private images and left both 1024 × 1536 copies in Gallery. Provider responses were simulated.
+
 ## Automated checks
 
 Follow [AGENTS.md](../AGENTS.md). Run each command to completion in a supported environment. The full suite uses the same guard as the focused checks.

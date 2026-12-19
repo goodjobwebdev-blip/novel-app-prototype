@@ -14,13 +14,14 @@ type Props = {
   activity?: keyof typeof stages
   hint?: string
   illustrated: boolean
+  gallery?: ReactNode
   discoveryCount: number
   open: boolean
   onChange: (open: boolean) => void
   children: (leave: (next: () => void) => void) => ReactNode
 }
 
-export function PlayControls({ label, activity, hint, illustrated, discoveryCount, open, onChange, children }: Props) {
+export function PlayControls({ label, activity, hint, illustrated, gallery, discoveryCount, open, onChange, children }: Props) {
   const panelId = useId()
   const heading = useId()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -94,6 +95,7 @@ export function PlayControls({ label, activity, hint, illustrated, discoveryCoun
       </span>}
       <ChevronDown size={18} aria-hidden="true" />
     </button>
+    {gallery}
     {open && <dialog id={panelId} className="vn-play-panel" ref={dialog} aria-labelledby={heading}
       onFocusCapture={event => {
         if (event.target.matches('input:not([type=checkbox]), textarea')) lastField.current = event.target

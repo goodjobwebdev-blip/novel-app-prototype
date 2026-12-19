@@ -1,0 +1,163 @@
+import { liveQuery } from 'dexie'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Check, Images, ImageOff, LoaderCircle, Plus, RotateCcw, X } from 'lucide-react'
+import Button, { IconButton } from '../../../shared/ui/Button'
+import { useImageUrl } from '../../images/image-hooks'
+import type { Story } from '../../interactive-story/types'
+import { readSceneGallery, saveToGallery, type ScenePicture } from './gallery'
+import { imageModelLabel, regenerateIllustration } from './queue'
+import './gallery.css'
+
+function caption(item: ScenePicture) {
+  return `Turn ${item.turn} · Line ${item.line}`
+}
+
+function Thumbnail({ item, selected, select }: { item: ScenePicture; selected: boolean; select: () => void }) {
+  const url = useImageUrl(item.asset?.thumbnail)
+  return <button type="button" className="vn-gallery-thumb" aria-pressed={selected} onClick={select}>
+    <span>
+      {url ? <img alt="" src={url} loading="lazy" /> : <ImageOff aria-hidden="true" />}
+      {item.pending && <LoaderCircle aria-label="Generating" />}
+      {item.saved && <Check aria-label="Saved" />}
+    </span>
+    {caption(item)}
+  </button>
+}
+
+function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
+  const [editing, setEditing] = useState(false)
+  const [model, setModel] = useState('')
+  const [direction, setDirection] = useState('')
+  const [error, setError] = useState('')
+  const [working, setWorking] = useState(false)
+  const locked = useRef(false)
+  const disabled = working || busy
+
+  useEffect(() => {
+    if (!editing) return
+    let current = true
+    imageModelLabel(item.shot.bookId).then(name => {
+      if (current) setModel(name)
+    }).catch(reason => {
+      if (current) setError(reason instanceof Error ? reason.message : 'Check your Images profile.')
+    })
+    return () => { current = false }
+  }, [editing, item.shot.bookId])
+
+  async function run(action: 'save' | 'regenerate') {
+    if (locked.current || disabled) return
+    locked.current = true
+    setWorking(true)
+    setError('')
+    try {
+      if (action === 'save') await saveToGallery(item.shot)
+      else {
+        await regenerateIllustration(item.shot, model, direction)
+        setEditing(false)
+        setDirection('')
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not update this illustration.')
+    } finally {
+      locked.current = false
+      setWorking(false)
+    }
+  }
+
+  return <div className="vn-gallery-actions">
+    <div className="vn-gallery-meta">
+      <strong>{caption(item)}</strong>
+      {item.asset && <span>{item.asset.width} × {item.asset.height}</span>}
+    </div>
+    {item.pending && <span role="status">{item.asset ? 'Regenerating image…' : 'Generating image…'}</span>}
+    {item.error && <span role="status">{item.asset && 'Your original is safe. '}{item.error}</span>}
+    {error && <span role="alert">{error}</span>}
+    {editing && !item.pending ? <>
+      <label>One-time instructions (optional)
+        <textarea autoFocus rows={2} maxLength={2000} value={direction} disabled={working}
+          placeholder="For example, move the train farther back."
+          onChange={event => setDirection(event.target.value)} />
+      </label>
+      {model && <small>{model}</small>}
+      <span>Generating one image may cost credits.{item.asset && ' This replaces the current image only if generation succeeds.'}</span>
+      {item.asset && !item.saved && <small>To keep the original, cancel and choose Save to Gallery first.</small>}
+      <div className="vn-gallery-buttons">
+        <Button disabled={working} onClick={() => { setEditing(false); setError(''); setDirection('') }}>Cancel</Button>
+        <Button variant="primary" disabled={disabled || !model} onClick={() => void run('regenerate')}>Generate image</Button>
+      </div>
+    </> : <div className="vn-gallery-buttons">
+      {item.asset && <Button leadingIcon={item.saved ? <Check /> : <Plus />} disabled={disabled || item.saved}
+        onClick={() => void run('save')}>{item.saved ? 'Saved to Gallery' : 'Save to Gallery'}</Button>}
+      {!item.pending && <Button leadingIcon={<RotateCcw />} disabled={disabled}
+        onClick={() => { setError(''); setModel(''); setEditing(true) }}>Regenerate image</Button>}
+    </div>}
+  </div>
+}
+
+type Props = { story: Story; busy: boolean }
+
+function GalleryDialog({ story, busy, onClose }: Props & { onClose: () => void }) {
+  const title = useId()
+  const ref = useRef<HTMLDialogElement>(null)
+  const [rows, setRows] = useState<ScenePicture[]>()
+  const [failed, setFailed] = useState(false)
+  const [selected, setSelected] = useState<string>()
+  const item = rows?.find(row => row.shot.requestId === selected) ?? rows?.at(-1)
+  const url = useImageUrl(item?.asset?.image)
+
+  useLayoutEffect(() => {
+    const node = ref.current!
+    node.showModal()
+    return () => node.close()
+  }, [])
+
+  useEffect(() => {
+    const sub = liveQuery(async () => await readSceneGallery(story)).subscribe({
+      next: next => setRows(previous => {
+        // Queue heartbeats should never flicker a preview or decode it again.
+        const assets = new Map(previous?.map(row => [row.asset?.id, row.asset]))
+        return next.map(row => {
+          const prior = assets.get(row.asset?.id)
+          return prior && prior.createdAt === row.asset?.createdAt ? { ...row, asset: prior } : row
+        })
+      }),
+      error: () => setFailed(true),
+    })
+    return () => sub.unsubscribe()
+  }, [story])
+
+  return <dialog className="vn-gallery" ref={ref} aria-labelledby={title}
+    onCancel={event => { event.preventDefault(); onClose() }}>
+    <header>
+      <h2 id={title}>Scene gallery</h2>
+      <IconButton aria-label="Close scene gallery" onClick={onClose}><X /></IconButton>
+    </header>
+    {failed ? <p role="alert">Could not load this draft’s illustrations. Reopen the scene to try again.</p>
+      : !rows ? <p role="status">Loading illustrations…</p>
+      : !item ? <p>Illustrations will appear here as you reach them in this draft.</p>
+      : <div className="vn-gallery-content">
+        <div className="vn-gallery-preview">
+          {url ? <img src={url} alt={`Illustration for turn ${item.turn}, line ${item.line}`} />
+            : item.pending ? <LoaderCircle aria-hidden="true" /> : <ImageOff aria-hidden="true" />}
+        </div>
+        <PictureActions key={JSON.stringify([item.shot.requestId, item.shot.jobId, item.shot.replacementJobId])}
+          item={item} busy={busy} />
+        <div className="vn-gallery-grid" role="group" aria-label="Revealed illustrations">
+          {rows.map(row => <Thumbnail key={row.shot.requestId} item={row} selected={row === item}
+            select={() => {
+              setSelected(row.shot.requestId)
+              if (ref.current) ref.current.scrollTop = 0
+            }} />)}
+        </div>
+      </div>}
+  </dialog>
+}
+
+export function SceneGallery({ story, busy }: Props) {
+  const [open, setOpen] = useState(false)
+  return <>
+    <IconButton className="vn-gallery-toggle" aria-label="Scene gallery" aria-haspopup="dialog"
+      onClick={() => setOpen(true)}><Images /></IconButton>
+    {open && <GalleryDialog story={story} busy={busy} onClose={() => setOpen(false)} />}
+  </>
+}

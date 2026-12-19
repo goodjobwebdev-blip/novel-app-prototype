@@ -28,6 +28,7 @@ function byRequest(key: DraftKey, rows: ShotBinding[]) {
 // ancestry in order, never the database order or a discarded sibling path.
 export function planShots(
   story: Story, imagePrompt = defaultImagePrompt, fallbackFrequency?: TurnRecord['illustrationFrequency'],
+  targetTurnId = story.state.headTurnId,
 ): ShotPlan[] {
   const { path } = validateStory(story)
   const { bookId, sceneId, draftId, headTurnId } = story.state
@@ -66,7 +67,7 @@ export function planShots(
       const { location, time } = situation
       const focus = element.shot.focus ?? (element.speaker === 'narrator' ? location : element.speaker)
       const requestId = shotRequestId(story.state, turn.id, elementIndex)
-      if (turn.id === headTurnId) {
+      if (turn.id === targetTurnId) {
         const references: Reference[] = []
         function addAsset(assetId?: string) {
           if (assetId && !references.some(ref => ref.kind === 'asset' && ref.assetId === assetId)) {

@@ -26,7 +26,10 @@ export function playCleanupTables(db: Dexie) {
 // media owned by those requests is disposable. Keep shared or retained assets.
 export async function clearShotJobs(db: Dexie, removed: ShotBinding[]) {
   if (!removed.length) return
-  const withJobs = removed.filter(shot => shot.jobId)
+  const withJobs = removed.flatMap(shot => [
+    ...(shot.jobId ? [shot] : []),
+    ...(shot.replacementJobId ? [{ ...shot, jobId: shot.replacementJobId, assetId: undefined }] : []),
+  ])
   const queue = db.table<ImageJob>('imageJobs')
   const jobs = await queue.bulkGet(withJobs.map(shot => shot.jobId!))
   // Imported stills have a durable binding but no device job. Track ownership

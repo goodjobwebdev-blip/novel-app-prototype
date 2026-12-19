@@ -1,6 +1,6 @@
 import { hasVisualReferences, validateVisualReferences, type VisualReference } from '../features/codex/visual-references.ts'
 import { validateVisualNovelArchive } from './vn-archive-validation.ts'
-import { validateShotAssets } from './vn-archive-images.ts'
+import { galleryCopyId, validateShotAssets } from './vn-archive-images.ts'
 import { remapVisualNovelArchive } from './vn-archive-remap.ts'
 import { rebaseVisualNovelArchive } from './vn-archive-continuity.ts'
 import { arcPresets } from '../features/writing/arc-presets.ts'
@@ -589,6 +589,13 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
   for (const entity of data.entities) if (Array.isArray(entity.loreTypes)) for (const type of entity.loreTypes) if (type && typeof type.id === 'string' && !ids.has(type.id)) ids.set(type.id, `lore-${newId()}`)
   for (const entity of data.entities) if (entity.type === 'book' && entity.authorPlanning) { const planning = entity.authorPlanning as AuthorPlanning; for (const item of [...planning.goals, ...planning.tasks]) ids.set(item.id, `planning-${newId()}`) }
   for (const asset of data.galleryImages ?? []) ids.set(asset.id, `generated-${newId()}`)
+  // Keep the Saved to Gallery indicator after importing a Book under new IDs.
+  const keptIds = new Set(data.galleryImages?.filter(asset => asset.kept).map(asset => asset.id))
+  for (const asset of data.galleryImages ?? []) {
+    if (asset.kept) continue
+    const copy = galleryCopyId(asset.id, asset.createdAt)
+    if (keptIds.has(copy)) ids.set(copy, galleryCopyId(ids.get(asset.id)!, asset.createdAt))
+  }
   for (const job of data.imageJobs ?? []) ids.set(job.id, `image-job-${newId()}`)
   for (const image of data.illustrations) ids.set(image.id, `image-${newId()}`)
   for (const entity of data.entities) if (Array.isArray(entity.checkpoints)) {

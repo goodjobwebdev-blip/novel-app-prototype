@@ -3,6 +3,12 @@ import type { ShotBinding } from '../features/interactive-story/types.ts'
 import { check, fields } from '../features/interactive-story/validation.ts'
 import type { BookArchiveData } from './persistence.ts'
 
+// A private image keeps its ID when regenerated. Identify the independent
+// Gallery copy of this delivery so repeated saves in two tabs create one copy.
+export function galleryCopyId(id: string, createdAt: number) {
+  return `generated-copy-${id}-${createdAt}`
+}
+
 // A binding without a completed image remains unavailable on the destination.
 // Keep its request key so opening the archive can never retry a paid request.
 export function portableShots(shots: ShotBinding[]): ShotBinding[] {

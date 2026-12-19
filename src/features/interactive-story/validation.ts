@@ -192,6 +192,7 @@ function validateShots({ state, shots }: Story, byId: Map<string, TurnRecord>) {
     nonEmpty(shot.requestId)
     if (shot.assetId !== undefined) nonEmpty(shot.assetId)
     if (shot.jobId !== undefined) nonEmpty(shot.jobId)
+    if (shot.replacementJobId !== undefined) nonEmpty(shot.replacementJobId)
     const turn = byId.get(shot.turnId)
     check(turn, 'Unknown shot turn')
     indexWithin(shot.elementIndex, turn.elements.length)

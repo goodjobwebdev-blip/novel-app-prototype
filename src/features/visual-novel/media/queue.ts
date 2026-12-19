@@ -57,6 +57,19 @@ export async function readShotBindings(story: Story): Promise<ShotBinding[]> {
 
 type ShotMedia = { status: 'pending' | 'failed'; asset?: never } | { status: 'ready'; asset: GalleryImage }
 
+// A restored shot has no device job. Local images must match their original job.
+export function boundMedia(shot: ShotBinding, job?: ImageJob, asset?: GalleryImage): ShotMedia {
+  const failed = { status: 'failed' } as const
+  if (shot.jobId !== undefined) {
+    if (!job || job.id !== shot.jobId || job.bookId !== shot.bookId || job.vnShot?.requestId !== shot.requestId
+      || job.assetId !== shot.assetId) return failed
+    if (job.status === 'queued' || job.status === 'running') return { status: 'pending' }
+    if (job.status !== 'completed') return failed
+  } else if (asset?.kept !== false) return failed
+  if (!asset || asset.id !== shot.assetId || asset.bookId !== shot.bookId || asset.kind === 'video' || asset.kept) return failed
+  return { status: 'ready', asset }
+}
+
 export async function readShotMedia(shot: ShotBinding): Promise<ShotMedia> {
   const db: Dexie = await database()
   const failed = { status: 'failed' } as const
@@ -65,19 +78,9 @@ export async function readShotMedia(shot: ShotBinding): Promise<ShotMedia> {
     if (!stored || stored.requestId !== shotRequestId(shot, shot.turnId, shot.elementIndex)
       || stored.jobId !== shot.jobId || stored.assetId !== shot.assetId || !await activeShot(db, stored, 'display')) return failed
 
-    // Imported bindings have no device job. A local binding must still pass
-    // the original job checks, even if the caller omits its job ID.
-    if (stored.jobId !== undefined) {
-      const job = await db.table<ImageJob>('imageJobs').get(stored.jobId)
-      if (!job || job.bookId !== stored.bookId || job.vnShot?.requestId !== stored.requestId || job.assetId !== stored.assetId) return failed
-      if (job.status === 'queued' || job.status === 'running') return { status: 'pending' }
-      if (job.status !== 'completed') return failed
-    }
-    if (!stored.assetId) return failed
-    const asset = await db.table<GalleryImage>('galleryImages').get(stored.assetId)
-    if (!asset || asset.bookId !== stored.bookId || asset.kind === 'video') return failed
-    if (stored.jobId === undefined && asset.kept !== false) return failed
-    return { status: 'ready', asset }
+    const job = stored.jobId ? await db.table<ImageJob>('imageJobs').get(stored.jobId) : undefined
+    const asset = stored.assetId ? await db.table<GalleryImage>('galleryImages').get(stored.assetId) : undefined
+    return boundMedia(stored, job, asset)
   })
 }
 
@@ -186,4 +189,23 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
     }
   }
   if (failure) throw failure
+}
+
+/** A separate, explicit paid action. Never call this when browsing or resuming. */
+export async function regenerateIllustration(shot: ShotBinding, approvedModel: string, direction: string) {
+  const { story } = await readPlay(shot)
+  if (!story || story.opening.inputRevision === 'script-1'
+    || !replay(story).shots.some(row => row.requestId === shot.requestId)) {
+    throw new Error('This illustration is no longer in the current playthrough.')
+  }
+  const [settings, visual] = await Promise.all([loadBookImageSettings(shot.bookId), loadVisualNovelSettings(shot.bookId)])
+  const { model, size, label } = selectedModel(settings, visual.imageAlias, visual.illustrationRatio)
+  if (approvedModel !== label) throw new Error('The image model or size changed. Review it before regenerating.')
+  const plan = planShots(story, visual.imagePrompt, undefined, shot.turnId).find(row => row.requestId === shot.requestId)
+  if (!plan) throw new Error('This shot is no longer available.')
+  const sources = await references(plan, story, model)
+  const prompt = direction.trim() ? plan.prompt + '\n\n' + direction.trim() : plan.prompt
+  const spec = resolveImageSpec(prompt, model.alias, size, undefined, settings,
+    sources.length ? 'image-to-image' : 'text-to-image', sources)
+  return enqueueImageJob(spec, { bookId: shot.bookId, submissionId: shot.requestId, vnShot: shot, replaceShot: true })
 }
