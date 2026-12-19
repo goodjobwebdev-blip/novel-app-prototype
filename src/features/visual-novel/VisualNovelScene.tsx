@@ -8,6 +8,7 @@ import { VisualNovelPlayer } from './player/index'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import { exampleReply, playDemoTurn } from './scripted-demo'
 import { readingView, readSceneSetup, type TurnAction } from './session'
+import { finishLiveScene } from './live/finish'
 import { playLiveTurn } from './live/play'
 import { liveModelLabel } from './live/provider'
 import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
@@ -135,36 +136,42 @@ function PlayDraft(props: Props) {
     })
   }
 
+  function runLive(command: (signal: AbortSignal) => Promise<PlaySession>) {
+    run(async () => {
+      if (!model) throw new Error('Refresh the Book’s Main model before generating.')
+      const controller = new AbortController()
+      request.current = controller
+      try {
+        return await command(controller.signal)
+      } catch (reason) {
+        controller.signal.throwIfAborted()
+        throw reason
+      } finally {
+        request.current = null
+      }
+    })
+  }
+
   function generate(action: TurnAction) {
     if (!session) return
     if (live) {
-      run(async () => {
-        if (!model) throw new Error('Refresh the Book’s Main model before generating.')
+      runLive(async signal => {
         const approved = imageModel.current
-        const controller = new AbortController()
-        request.current = controller
-        try {
-          const { saved, cachedTokens } = await playLiveTurn(session.state, action, controller.signal, model)
-          if (active.current) {
-            setCached(cachedTokens === undefined ? undefined : { head: saved.state.headTurnId, tokens: cachedTokens })
-          }
-          // Queue only after the new head is durable. Navigation, resume and
-          // individual line changes never enter this path or wait on a job.
-          if (approved && saved.story && active.current) {
-            void queueTurnShots(saved.story, approved).catch(reason => {
-              if (active.current) setArtError({
-                head: saved.state.headTurnId,
-                message: reason instanceof Error ? reason.message : 'Could not queue the scene illustration.',
-              })
-            })
-          }
-          return saved
-        } catch (reason) {
-          controller.signal.throwIfAborted()
-          throw reason
-        } finally {
-          request.current = null
+        const { saved, cachedTokens } = await playLiveTurn(session.state, action, signal, model)
+        if (active.current) {
+          setCached(cachedTokens === undefined ? undefined : { head: saved.state.headTurnId, tokens: cachedTokens })
         }
+        // Queue only after the new head is durable. Navigation, resume and
+        // individual line changes never enter this path or wait on a job.
+        if (approved && saved.story && active.current) {
+          void queueTurnShots(saved.story, approved).catch(reason => {
+            if (active.current) setArtError({
+              head: saved.state.headTurnId,
+              message: reason instanceof Error ? reason.message : 'Could not queue the scene illustration.',
+            })
+          })
+        }
+        return saved
       })
       return
     }
@@ -198,7 +205,7 @@ function PlayDraft(props: Props) {
         options={[{ value: 'demo', label: 'Scripted demo' }, { value: 'live', label: 'Live AI' }]}
         onChange={value => { setError(''); setRetry(undefined); setMode(value) }} />
     </div>}
-    {live && <div className="vn-model">
+    {live && !finished && <div className="vn-model">
       <span role="status">{model || modelError || 'Reading the Book’s Text profile…'}</span>
       {cached && cached.head === state.headTurnId && <span>{cached.tokens.toLocaleString()} cached tokens</span>}
       {busy && request.current
@@ -233,13 +240,19 @@ function PlayDraft(props: Props) {
       {!live && !finished && view.elementIndex === view.turn.elementCount - 1 &&
         <p>{first ? 'Try replying “' + exampleReply + '” or choose Continue.' : 'End of demo. Finish to save this ending locally.'}</p>}
       {error && <p role="alert">{error}</p>}
+      {finished && session.result && <details className="vn-result">
+        <summary>Scene summary</summary>
+        <p>{session.result.summary}</p>
+        <small>Saved with this draft · Discoveries {session.result.discoveries.length} · Progressions {session.result.progressions.length}</small>
+      </details>}
       <VisualNovelPlayer image={image} title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
         status={busy ? 'pending' : finished ? 'finished' : retry ? 'failed' : 'idle'} canExtend={live || first}
         onNext={() => run(() => advancePlay(state))}
         onRespond={text => generate({ kind: 'respond', text })}
         onContinue={() => generate({ kind: 'continue' })}
         onRegenerate={direction => generate({ kind: 'regenerate', direction })}
-        onFinish={live ? undefined : () => run(() => finishPlay(state))}
+        finishPrompt={live ? 'Finish this draft here? The selected model will summarize your playthrough. Long scenes may use several requests and cost extra credits.' : undefined}
+        onFinish={live ? () => runLive(signal => finishLiveScene(state, signal, model)) : () => run(() => finishPlay(state))}
         onDeleteFromHere={id => {
           const preview = view.previews.get(id)!
           run(() => removeTurns({ ...preview, confirmed: true }), true)

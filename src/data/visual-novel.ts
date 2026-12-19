@@ -5,6 +5,7 @@ import {
   type ContextFrame, type DeletionPreview, type DraftKey, type PlayState, type SceneResult,
   type ShotBinding, type Story, type StoryEntry, type TurnCandidate, type TurnRecord, type TurnRequest,
 } from '../features/interactive-story/index.ts'
+import { buildSceneResult } from '../features/interactive-story/result.ts'
 import { validateStory } from '../features/interactive-story/validation.ts'
 import type { MemoryFrame } from '../features/visual-novel/live/memory.ts'
 import { readDrafts } from '../features/scene-drafts/drafts.ts'
@@ -58,7 +59,8 @@ async function load(db: Dexie, key: DraftKey, mainOnly = false): Promise<{ book:
   const result = state.phase === 'finished' && state.headTurnId
     ? await db.table<SceneResult>('vnResults').get([...id, state.headTurnId])
     : undefined
-  return { book, session: { state, story, ...(result ? { result } : {}) } }
+  const matches = result && result.inputRevision === opening.inputRevision && result.headTurnId === state.headTurnId
+  return { book, session: { state, story, ...(matches ? { result } : {}) } }
 }
 
 export async function readPlay(key: DraftKey, options?: { mainOnly?: boolean; expected?: PlayState }): Promise<PlaySession> {
@@ -84,11 +86,22 @@ function checkState(current: PlayState, expected: PlayState) {
 async function writePlay(
   expected: PlayState | DeletionPreview,
   change: (session: PlaySession, db: Dexie, book: BookEntity) => Promise<PlaySession>,
+  signal?: AbortSignal,
 ): Promise<PlaySession> {
+  let detach: (() => void) | undefined
   const db: Dexie = await database()
   const entities = db.table('entities')
   const tables = 'revision' in expected ? playTables(db) : playCleanupTables(db)
   return db.transaction('rw', [entities, ...tables], async () => {
+    // Cancellation while waiting for IndexedDB or committing must leave the
+    // old head, context and any previous scene result intact.
+    signal?.throwIfAborted()
+    const transaction = Dexie.currentTransaction
+    if (transaction && signal) {
+      const abort = () => transaction.abort()
+      signal.addEventListener('abort', abort, { once: true })
+      detach = () => signal.removeEventListener('abort', abort)
+    }
     const { session, book } = await load(db, expected)
     const { state } = session
     if ('revision' in expected) checkState(state, expected)
@@ -103,7 +116,7 @@ async function writePlay(
       await db.table('vnStates').update(identity(state), { cursor: next.state.cursor })
     }
     return next
-  })
+  }).finally(() => detach?.())
 }
 
 async function requirePlayer(db: Dexie, book: BookEntity, entryId: string | null) {
@@ -131,17 +144,7 @@ export function commitTurn(
   expected: PlayState, opening: Story, request: TurnRequest, id: string, candidate: TurnCandidate,
   signal?: AbortSignal, frame?: MemoryFrame,
 ): Promise<PlaySession> {
-  let detach: (() => void) | undefined
   return writePlay(expected, async ({ state, story }, db, book) => {
-    // Cancellation while waiting for IndexedDB or committing must leave the
-    // old head, opening frame and selection intact.
-    signal?.throwIfAborted()
-    const transaction = Dexie.currentTransaction
-    if (transaction && signal) {
-      const abort = () => transaction.abort()
-      signal.addEventListener('abort', abort, { once: true })
-      detach = () => signal.removeEventListener('abort', abort)
-    }
     if (!book.overview?.trim()) throw new Error('Add a Book Overview before generating a turn.')
     await requirePlayer(db, book, state.playerEntryId)
     if (!story) {
@@ -165,7 +168,7 @@ export function commitTurn(
     }
     await db.table<TurnRecord>('vnTurns').add(next.turns.at(-1)!)
     return { state: next.state, story: next }
-  }).finally(() => detach?.())
+  }, signal)
 }
 
 export function advancePlay(expected: PlayState): Promise<PlaySession> {
@@ -204,4 +207,16 @@ export function finishPlay(expected: PlayState): Promise<PlaySession> {
     const finished: PlayState = { ...state, phase: 'finished', revision: state.revision + 1 }
     return { state: finished, story: { ...story, state: finished } }
   })
+}
+
+export function commitLiveResult(expected: PlayState, summary: string, signal: AbortSignal): Promise<PlaySession> {
+  return writePlay(expected, async ({ state, story }, db) => {
+    if (!story) conflict()
+    // Rebuild from the current validated path and any art that became ready
+    // during the summary request. No provider-supplied changes enter the result.
+    const result = buildSceneResult(story, summary)
+    const finished: PlayState = { ...state, phase: 'finished', revision: state.revision + 1 }
+    await db.table<SceneResult>('vnResults').add(result)
+    return { state: finished, story: { ...story, state: finished }, result }
+  }, signal)
 }

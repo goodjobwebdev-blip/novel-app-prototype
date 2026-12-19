@@ -3,13 +3,13 @@ import { CornerDownLeft, RotateCcw } from 'lucide-react'
 import Button from '../../../shared/ui/Button'
 import type { VisualNovelPlayerProps } from './VisualNovelPlayer'
 
-type Props = Pick<VisualNovelPlayerProps, 'onRespond' | 'onContinue' | 'onRegenerate' | 'onFinish' | 'canExtend'> & {
+type Props = Pick<VisualNovelPlayerProps, 'onRespond' | 'onContinue' | 'onRegenerate' | 'onFinish' | 'finishPrompt' | 'canExtend'> & {
   busy: boolean
   submit: (action: () => void) => void
 }
 
-export function TurnActions({ busy, submit, canExtend = true, onRespond, onContinue, onRegenerate, onFinish }: Props) {
-  const [mode, setMode] = useState<'respond' | 'regenerate' | null>(null)
+export function TurnActions({ busy, submit, canExtend = true, onRespond, onContinue, onRegenerate, onFinish, finishPrompt }: Props) {
+  const [mode, setMode] = useState<'respond' | 'regenerate' | 'finish' | null>(null)
   const [text, setText] = useState('')
 
   function cancel() {
@@ -23,7 +23,15 @@ export function TurnActions({ busy, submit, canExtend = true, onRespond, onConti
       <Button disabled={busy} onClick={() => submit(onContinue)}>Continue</Button>
     </>}
     <Button disabled={busy} variant="ghost" leadingIcon={<RotateCcw />} onClick={() => setMode('regenerate')}>Regenerate</Button>
-    {onFinish && <Button disabled={busy} variant="ghost" onClick={() => submit(onFinish)}>Finish scene</Button>}
+    {onFinish && <Button disabled={busy} variant="ghost" onClick={() => finishPrompt ? setMode('finish') : submit(onFinish)}>Finish scene</Button>}
+  </div>
+
+  if (mode === 'finish' && onFinish) return <div className="vn-composer">
+    <span>{finishPrompt}</span>
+    <div className="vn-row">
+      <Button variant="ghost" disabled={busy} onClick={cancel}>Cancel</Button>
+      <Button variant="primary" disabled={busy} onClick={() => { cancel(); submit(onFinish) }}>Summarize and finish</Button>
+    </div>
   </div>
 
   const reply = mode === 'respond'

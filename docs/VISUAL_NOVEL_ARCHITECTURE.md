@@ -131,7 +131,11 @@ type SceneResult = DraftKey & {
   summary: string
   closingSituation: Situation
   progressions: { target: LoreRef; change: string; sourceTurnIds: string[] }[]
-  discoveries: { localId: string; entryId: string; sourceTurnId: string }[]
+  discoveries: {
+    localId: string; entryId: string; sourceTurnId: string
+    loreTypeId: string; title: string; description: string
+    appearance?: string; assetId?: string
+  }[]
 }
 
 type ShotBinding = DraftKey & {
@@ -203,7 +207,7 @@ Implement a shared scene reader before enabling playable main drafts. Audit cons
 
 During play, attach changes to their source turns. For the next turn, use all accepted prior changes. For a replacement, stop at its parent. Keep baseline entries intact.
 
-On finish, prepare one Book-local result per selected history. A prepared discovery may reserve a future entry ID. Materialize the visible Book draft only when its result becomes eligible. Keep repeat publication idempotent. Resolve changes in outline order, **after** the source scene. Existing authored Story Checkpoints become effective at the start of their named scene. Use that authored state as the new baseline for the entry at that point. A generated consequence from an earlier scene cannot silently override a later author decision.
+On finish, prepare one Book-local result per selected history. Derive consequences from validated replay of the entire selected path, even if a model used a shorter memory frame. The only model-generated result field is the narrative summary. Save the first suitable illustration available on that path at commit time. A pending illustration never delays finishing. A prepared discovery may reserve a future entry ID. Materialize the visible Book draft only when its result becomes eligible. Keep repeat publication idempotent. Resolve changes in outline order, **after** the source scene. Existing authored Story Checkpoints become effective at the start of their named scene. Use that authored state as the new baseline for the entry at that point. A generated consequence from an earlier scene cannot silently override a later author decision.
 
 Keep generated effects separate from the shared World article. A discovered NPC gets a stable Book-local draft entry with source provenance. Its visibility follows the eligible result. Before publication, keep the proposed discovery inside the playable result. Filter inactive discoveries at the common read boundary, including character search, automatic context and Chat tools. Explicitly preserving an NPC as independent authored lore is a separate future action.
 
