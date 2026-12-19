@@ -1,3 +1,4 @@
+import { assertTransferSupported } from './visual-novel-tables.ts'
 import { arcPresets } from '../features/writing/arc-presets.ts'
 import { ChangeSet } from '@codemirror/state'
 import { validateAuthorPlanning, type AuthorPlanning } from '../features/author-planning/author-planning'
@@ -31,6 +32,7 @@ const REF_ARRAYS = new Set(['compatibleLoreTypeIds', 'skillNoteIds', 'structural
 
 // Navigation is device-local, not portable Book content or settings.
 function portableBookData(data: BookArchiveData): BookArchiveData {
+  assertTransferSupported(data.entities)
   const navigationIds = new Set(data.entities.filter(entity => entity.type === 'settings' && entity.settingsType === 'workspace-owner').map(entity => entity.id))
   return { ...data, entities: data.entities.filter(entity => !navigationIds.has(entity.id)), snapshots: data.snapshots.filter(row => !navigationIds.has(row.entityId)) }
 }
@@ -322,6 +324,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   const entities: ArcEntity[] = manifest.entities
   valid(entities.every(entity => entity && typeof entity === 'object' && typeof entity.id === 'string' && entity.id.length > 0 && TYPES.has(entity.type) && Number.isFinite(entity.createdAt) && Number.isFinite(entity.updatedAt)))
   for (const entity of entities) if (entity.type === 'settings' && entity.settingsType === 'ai') entity.value = sanitizeProfileSettings(entity.value as Parameters<typeof sanitizeProfileSettings>[0])
+  assertTransferSupported(entities)
   const settingsProfiles = portableProfiles(entities, manifest.settingsProfiles)
 
   const byId = new Map(entities.map((entity) => [entity.id, entity]))

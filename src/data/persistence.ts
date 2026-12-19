@@ -1,3 +1,4 @@
+import { playSchema, playTables, clearPlayOwners, assertTransferSupported } from './visual-novel-tables.ts'
 import { forgetBookActivity } from '../features/chat/chat-activity.ts'
 import { clearChatRecovery } from '../features/chat/chat-recovery.ts'
 import { clearDraft, draftKey } from '../features/chat/chat-drafts.ts'
@@ -384,6 +385,7 @@ export async function database() {
       db.version(6).stores({ imageJobs: 'id,bookId,chatId,messageId,status,provider,createdAt', galleryImages: 'id,bookId,createdAt' })
       db.version(7).stores({ syncLinks: '&bookId,&[endpoint+remoteBookId],endpoint,remoteBookId,updatedAt', syncState: '&bookId,status,updatedAt' })
       db.version(8).stores({ entities: 'id,type,bookId,worldId,parentId,[parentId+order],updatedAt' })
+      db.version(9).stores(playSchema)
       installWorldPersistenceValidation(db)
       return db.open().then(() => db)
     }).catch((error) => {
@@ -1755,7 +1757,7 @@ export async function deleteEntityTree(
 ): Promise<string[]> {
   const db = await database()
   let deletedIds: string[] = []
-  await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), async () => {
+  await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), ...playTables(db), async () => {
     const { root, ids, chatIds } = await collectEntityTreeIdsWithDb(db, id)
     // Conditional deletions must check the final subtree under this write
     // lock. Any approval update made here rolls back with a failed delete.
@@ -1778,6 +1780,7 @@ export async function deleteEntityTree(
     if (root?.type === 'world') throw new Error('Use deleteWorld to delete an empty World safely.')
     await db.table('illustrationUndo').bulkDelete(ids)
     deletedIds = ids
+    await clearPlayOwners(db, root, ids)
     await deleteImageJobsWithDb(db, ids)
     await db.table('illustrations').where('entryId').anyOf(ids).delete()
     await db.table('entities').bulkDelete(ids)
@@ -1800,7 +1803,9 @@ export async function deleteEntity(id: string) {
   const linked = await db.table('entities').get(id) as ArcEntity | undefined
   if (linked?.type === 'world') throw new Error('Use deleteWorld to delete an empty World safely.')
   if (linked && ['codexEntry', 'note', 'chat'].includes(linked.type)) { await deleteEntityTree(id); return }
-  await db.transaction('rw', db.table('entities'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), async () => {
+  await db.transaction('rw', db.table('entities'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), ...playTables(db), async () => {
+    const current = await db.table('entities').get(id) as ArcEntity | undefined
+    await clearPlayOwners(db, current, [id])
     await deleteImageJobsWithDb(db, [id])
     await db.table('illustrations').where('entryId').equals(id).delete()
     await db.table('illustrations').where('bookId').equals(id).delete()
@@ -2127,6 +2132,7 @@ export function prepareBookArchiveProfiles(data: BookArchiveData): BookArchiveDa
 
 /** Import only a validated, remapped archive. All records commit together or none do. */
 export async function writeBookArchive(data: BookArchiveData): Promise<void> {
+  assertTransferSupported(data.entities)
   const db = await database()
   await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), async () => {
     // Stage potentially large media and history writes before touching localStorage.

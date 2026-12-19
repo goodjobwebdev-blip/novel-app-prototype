@@ -1,0 +1,177 @@
+import type Dexie from 'dexie'
+import { isPlannerCharacter } from '../features/book-plan/plan-character.ts'
+import {
+  acceptTurn, deleteFrom, replay, revealNext,
+  type ContextFrame, type DeletionPreview, type DraftKey, type PlayState, type SceneResult,
+  type ShotBinding, type Story, type StoryEntry, type TurnCandidate, type TurnRecord, type TurnRequest,
+} from '../features/interactive-story/index.ts'
+import { readDrafts } from '../features/scene-drafts/drafts.ts'
+import { entityAvailableInBook } from '../features/worlds/world-service.ts'
+import { database, type BookEntity, type CodexEntryEntity, type StructuralEntity } from './persistence.ts'
+import { playTables } from './visual-novel-tables.ts'
+
+export type PlaySession = { state: PlayState; story: Story | null; result?: SceneResult }
+
+type Opening = ContextFrame & { entries: StoryEntry[] }
+const draftIndex = '[bookId+sceneId+draftId]'
+const identity = ({ bookId, sceneId, draftId }: DraftKey) => [bookId, sceneId, draftId]
+
+function conflict(): never {
+  throw Object.assign(new Error('This playthrough changed. Reopen it before continuing.'), { code: 'DOCUMENT_CONFLICT' })
+}
+
+function setup({ bookId, sceneId, draftId }: DraftKey): PlayState {
+  return {
+    bookId, sceneId, draftId, schemaVersion: 1, revision: 0, phase: 'setup',
+    playerEntryId: null, playerLocked: false, headTurnId: null, contextId: null, cursor: null,
+  }
+}
+
+async function load(db: Dexie, key: DraftKey, mainOnly = false): Promise<{ book: BookEntity; session: PlaySession }> {
+  const { bookId, sceneId, draftId } = key
+  const book = await db.table<BookEntity>('entities').get(bookId)
+  const scene = await db.table<StructuralEntity>('entities').get(sceneId)
+  if (book?.type !== 'book' || scene?.type !== 'scene' || scene.bookId !== bookId
+    || scene.worldId !== undefined || scene.hiddenInBook) conflict()
+  const draft = readDrafts(scene)?.find(item => item.id === draftId)
+  if (draft?.format !== 'visualNovel' || (mainOnly && !draft.main)) conflict()
+
+  const id = identity(key)
+  const state = await db.table<PlayState>('vnStates').get(id) ?? setup(key)
+  const turns = await db.table<TurnRecord>('vnTurns').where(draftIndex).equals(id).toArray()
+  const shots = await db.table<ShotBinding>('vnShots').where(draftIndex).equals(id).toArray()
+  if (state.contextId === null) {
+    // Opening setup is read-only. In particular, never recreate an editable
+    // selection over an orphaned history if the state row was lost.
+    if (state.schemaVersion !== 1 || !Number.isSafeInteger(state.revision) || state.revision < 0
+      || state.phase !== 'setup' || state.playerLocked !== false || state.headTurnId !== null || state.cursor !== null
+      || turns.length || shots.length || await db.table('vnFrames').where(draftIndex).equals(id).count()) conflict()
+    return { book, session: { state, story: null } }
+  }
+
+  const saved = await db.table<Opening>('vnFrames').get(state.contextId)
+  if (!saved || !state.playerLocked) conflict()
+  const { entries, ...opening } = saved
+  const story = { state, opening, entries, turns, shots }
+  const result = state.phase === 'finished' && state.headTurnId
+    ? await db.table<SceneResult>('vnResults').get([...id, state.headTurnId])
+    : undefined
+  return { book, session: { state, story, ...(result ? { result } : {}) } }
+}
+
+export async function readPlay(key: DraftKey, options?: { mainOnly?: boolean }): Promise<PlaySession> {
+  const db: Dexie = await database()
+  return db.transaction('r', [db.table('entities'), ...playTables(db)], async () => {
+    const { session } = await load(db, key, options?.mainOnly)
+    // Validate all versions against the saved identities and types. Reading
+    // never resolves live Codex entries or starts a provider request.
+    if (session.story) replay(session.story)
+    return session
+  })
+}
+
+function checkState(current: PlayState, expected: PlayState) {
+  if (current.bookId !== expected.bookId || current.sceneId !== expected.sceneId || current.draftId !== expected.draftId
+    || current.revision !== expected.revision || current.headTurnId !== expected.headTurnId
+    || current.cursor?.turnId !== expected.cursor?.turnId || current.cursor?.elementIndex !== expected.cursor?.elementIndex
+    || current.playerEntryId !== expected.playerEntryId || current.playerLocked !== expected.playerLocked
+    || current.contextId !== expected.contextId || current.phase !== expected.phase) conflict()
+}
+
+async function writePlay(
+  expected: PlayState | DeletionPreview,
+  change: (session: PlaySession, db: Dexie, book: BookEntity) => Promise<PlaySession>,
+): Promise<PlaySession> {
+  const db: Dexie = await database()
+  const entities = db.table('entities')
+  return db.transaction('rw', [entities, ...playTables(db)], async () => {
+    const { session, book } = await load(db, expected)
+    const { state } = session
+    if ('revision' in expected) checkState(state, expected)
+    else if (state.revision !== expected.expectedRevision || state.headTurnId !== expected.expectedHeadTurnId) conflict()
+
+    const next = await change(session, db, book)
+    if (next.state.revision !== state.revision) {
+      await db.table('vnStates').put(next.state)
+      await entities.update(book.id, { updatedAt: Math.max(Date.now(), book.updatedAt + 1) })
+    } else {
+      // A single reveal must not invalidate story requests or pending artwork.
+      await db.table('vnStates').update(identity(state), { cursor: next.state.cursor })
+    }
+    return next
+  })
+}
+
+async function requirePlayer(db: Dexie, book: BookEntity, entryId: string | null) {
+  const entry = entryId && entryId.trim() && await db.table<CodexEntryEntity>('entities').get(entryId)
+  if (!entry || entry.type !== 'codexEntry' || !isPlannerCharacter(entry) || !entityAvailableInBook(entry, book)) {
+    throw new Error('The selected character is unavailable in this Book.')
+  }
+}
+
+export function choosePlayer(expected: PlayState, entryId: string): Promise<PlaySession> {
+  return writePlay(expected, async ({ state }, db, book) => {
+    if (state.playerLocked) throw new Error('The player is locked for this draft.')
+    await requirePlayer(db, book, entryId)
+    return { state: { ...state, playerEntryId: entryId, revision: state.revision + 1 }, story: null }
+  })
+}
+
+export function commitTurn(
+  expected: PlayState, opening: Story, request: TurnRequest, id: string, candidate: TurnCandidate,
+): Promise<PlaySession> {
+  return writePlay(expected, async ({ state, story }, db, book) => {
+    if (!book.overview?.trim()) throw new Error('Add a Book Overview before generating a turn.')
+    await requirePlayer(db, book, state.playerEntryId)
+    if (!story) {
+      // Only the first accepted turn may introduce a context. The caller
+      // supplies a frozen opening, never prior turns, shots or a new identity.
+      const initial = { ...state, contextId: opening.opening.id }
+      checkState(initial, opening.state)
+      story = { state: initial, opening: opening.opening, entries: opening.entries, turns: [], shots: [] }
+    }
+    const next = acceptTurn(story, request, id, candidate)
+    if (state.contextId === null) {
+      await db.table<Opening>('vnFrames').add({ ...next.opening, entries: next.entries })
+    }
+    await db.table<TurnRecord>('vnTurns').add(next.turns.at(-1)!)
+    return { state: next.state, story: next }
+  })
+}
+
+export function advancePlay(expected: PlayState): Promise<PlaySession> {
+  return writePlay(expected, async ({ story }) => {
+    if (!story) conflict()
+    const next = revealNext(story)
+    return { state: next.state, story: next }
+  })
+}
+
+export function removeTurns(preview: DeletionPreview & { confirmed: true }): Promise<PlaySession> {
+  return writePlay(preview, async ({ story }, db) => {
+    if (!story) conflict()
+    const next = deleteFrom(story, preview)
+    const kept = new Set(next.turns.map(turn => turn.id))
+    const removed = new Set(story.turns.map(turn => turn.id).filter(id => !kept.has(id)))
+    const key = identity(preview)
+    await db.table('vnTurns').bulkDelete([...removed])
+    await db.table<ShotBinding>('vnShots').where(draftIndex).equals(key)
+      .filter(shot => removed.has(shot.turnId)).delete()
+    await db.table<SceneResult>('vnResults').where(draftIndex).equals(key)
+      .filter(result => removed.has(result.headTurnId)).delete()
+    await db.table<ContextFrame>('vnFrames').where(draftIndex).equals(key)
+      .filter(frame => frame.throughTurnId !== null && removed.has(frame.throughTurnId)).delete()
+    // Keep the opening and lock even after the last selected turn is gone.
+    return { state: next.state, story: next }
+  })
+}
+
+export function finishPlay(expected: PlayState): Promise<PlaySession> {
+  return writePlay(expected, async ({ story, state }) => {
+    if (!story || !replay(story).canFinish) throw new Error('Read the whole turn before finishing.')
+    // The local demo never publishes a summary or lore changes.
+    if (story.opening.inputRevision !== 'script-1') throw new Error('Only scripted scenes can finish without a result.')
+    const finished: PlayState = { ...state, phase: 'finished', revision: state.revision + 1 }
+    return { state: finished, story: { ...story, state: finished } }
+  })
+}

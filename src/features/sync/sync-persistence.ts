@@ -1,3 +1,4 @@
+import { assertTransferSupported } from '../../data/visual-novel-tables.ts'
 import type { BookArchiveData, BookEntity, DocumentSnapshot, ArcEntity } from '../../data/persistence'
 import Dexie from 'dexie'
 import { guardChatReplacement } from '../../data/chat-replacement'
@@ -113,6 +114,7 @@ export async function disconnectBookSync(bookId: string): Promise<void> {
 }
 
 function archiveBook(data: BookArchiveData): BookEntity {
+  assertTransferSupported(data.entities)
   const book = data.entities.find((entity): entity is BookEntity => entity.type === 'book')
   if (!book) throw new Error('The remote archive does not contain a book.')
   return book
