@@ -380,7 +380,9 @@ test('scene gallery reveals in reading order and replaces only the selected earl
   const copies = await Promise.all([saveToGallery(shot), saveToGallery(shot)])
   assert.equal(copies[0], copies[1])
   assert.notEqual(copies[0], shot.assetId)
-  assert.equal((await store.listGalleryImages(key.bookId)).length, 1)
+  // The Book also has Kate’s original Codex portrait.
+  const gallery = await store.listGalleryImages(key.bookId)
+  assert.deepEqual(gallery.map(row => row.id).sort(), [copies[0], 'codex:' + source.id].sort())
   assert.ok((await readSceneGallery(read))[0].saved)
   await assert.rejects(regenerateIllustration(shot, label + ' stale', ''), /changed/)
   const attempts = await Promise.allSettled([1, 2].map(() => regenerateIllustration(shot, label, 'Move the train farther back.')))
