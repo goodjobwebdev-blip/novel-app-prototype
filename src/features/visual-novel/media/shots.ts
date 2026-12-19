@@ -1,7 +1,9 @@
 import { replay } from '../../interactive-story/engine.ts'
+import { applyDiscoveryChoice, discoveryChoices } from '../../interactive-story/discoveries.ts'
 import { shotRequestId } from '../../interactive-story/result.ts'
 import type { DraftKey, LoreRef, ShotBinding, Story, TurnChange } from '../../interactive-story/types.ts'
 import { validateStory } from '../../interactive-story/validation.ts'
+import { defaultImagePrompt, renderImagePrompt } from '../live/templates.ts'
 
 export { shotRequestId }
 
@@ -23,12 +25,13 @@ function byRequest(key: DraftKey, rows: ShotBinding[]) {
 
 // Queue planning may see the whole accepted turn. It walks the selected
 // ancestry in order, never the database order or a discarded sibling path.
-export function planShots(story: Story): ShotPlan[] {
+export function planShots(story: Story, imagePrompt = defaultImagePrompt): ShotPlan[] {
   const { path } = validateStory(story)
   const { bookId, sceneId, draftId, headTurnId } = story.state
   const bindings = byRequest(story.state, story.shots)
   const names = new Map(story.entries.map(entry => [entry.entryId, entry.title]))
   const locals = new Map<string, Extract<TurnChange, { kind: 'introduce' }>>()
+  const choices = discoveryChoices(story.state)
   const firstPicture = new Map<string, string>()
   let previous: string | undefined
   let situation = story.opening.initialSituation
@@ -46,7 +49,10 @@ export function planShots(story: Story): ShotPlan[] {
     for (const [elementIndex, element] of turn.elements.entries()) {
       while (turn.changes[next]?.atElement === elementIndex) {
         const { value } = turn.changes[next++]
-        if (value.kind === 'introduce') locals.set(value.localId, value)
+        if (value.kind === 'introduce') {
+          const item = { ...value, sourceTurnId: turn.id, atElement: elementIndex }
+          locals.set(value.localId, applyDiscoveryChoice(item, choices))
+        }
         if (value.kind === 'situation') {
           if (loreKey(value.value.location) !== loreKey(situation.location)) previous = undefined
           situation = value.value
@@ -75,14 +81,10 @@ export function planShots(story: Story): ShotPlan[] {
 
         const subject = describe(focus) ?? (element.speaker === 'narrator' ? undefined : element.speakerLabel)
         const setting = describe(location)
-        const prompt = [
-          'Illustrate one full scene, without text, captions or interface elements.',
-          element.shot.direction,
-          subject && 'Focus on ' + subject + '.',
-          setting && 'Setting: ' + setting + '.',
-          time && 'Time: ' + time + '.',
-          element.expression, element.pose,
-        ].filter(Boolean).join('\n')
+        const prompt = renderImagePrompt(imagePrompt, {
+          direction: element.shot.direction, focus: subject, setting, time,
+          expression: element.expression, pose: element.pose,
+        })
         plans.push({ bookId, sceneId, draftId, turnId: turn.id, elementIndex, requestId, prompt, references })
       }
 

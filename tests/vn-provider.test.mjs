@@ -66,6 +66,28 @@ test('one tool-free completion uses the Book Main model and buffers only its exa
   assert.deepEqual(await p.listEntitiesByBook(id), before)
 })
 
+test('a Visual Novel text override is budgeted, approved and streamed independently of the Main model', async t => {
+  const id = await setup(t)
+  const old = await liveModelLabel(id)
+  const selections = await p.getBookProfileSelections(id)
+  const profile = profiles.createSettingsProfile('visualNovel', 'Play')
+  profiles.saveSettingsProfile({ ...profile, visualNovel: {
+    ...profile.visualNovel, textModel: 'play-model', textModelContextLength: 3000,
+  } })
+  await p.saveBookProfileSelections(id, { ...selections, visualNovel: profile.id })
+  const fetch = t.mock.method(globalThis, 'fetch', async () => stream(delta(raw.slice(0, 3)), delta(raw.slice(3)), finish('stop'), '[DONE]'))
+  await assert.rejects(liveBudget(id, old), /model changed/)
+  const { fits, model } = await liveBudget(id)
+  assert.equal(model, 'LiteLLM · play-model')
+  assert.equal(fits([{ role: 'user', content: 'a'.repeat(5000) }]), false)
+  let started = 0
+  await requestLiveJson(id, messages, new AbortController().signal, model, () => started++)
+  assert.equal(started, 1)
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(JSON.parse(fetch.mock.calls[0].arguments[1].body).model, 'play-model')
+  assert.equal((await p.getBookAiSettings(id, [])).mainModel, 'story-model')
+})
+
 test('NanoGPT exposes reported cache reads including zero and never infers usage', async t => {
   const id = await setup(t, 'nanogpt')
   const usage = [undefined, { cache_read_input_tokens: 0 }, { cache_read_input_tokens: 23 }, { total_tokens: 55 }]

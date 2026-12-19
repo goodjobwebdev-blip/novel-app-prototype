@@ -5,16 +5,26 @@ import { loadImageSettings, validateImageSettings } from '../images/image-settin
 import { modelTasks, type ImageSettings } from '../images/image-generation-types'
 import { loadUserPromptPresets } from './prompt-presets'
 import { THINKING_EFFORT_OPTIONS } from '../../shared/ai/thinking-effort'
+import {
+  visualNovelKinds, visualNovelLabels, initialNovelFields, validateNovelModels, templateError,
+  type VisualNovelKind, type VisualNovelModels,
+} from './visual-novel-profile-schema'
 
-export type ProfileKind = 'text'|'tts'|'stt'|'image'|'video'|'ui'|'story'|'codex'|'summary'|'chat'|'character'
-export type SettingsProfile = { id: string; name: string; kind: ProfileKind; settings: AiSettings; ui?: UiSettings; media?: Omit<ImageSettings, 'keys'> }
-export type BookProfileSelections = Record<'text'|'tts'|'stt'|'image'|'video'|'ui'|'story'|'codex'|'summary', string>
+export type ProfileKind = VisualNovelKind | 'text'|'tts'|'stt'|'image'|'video'|'ui'|'story'|'codex'|'summary'|'chat'|'character'
+export type SettingsProfile = { id: string; name: string; kind: ProfileKind; settings: AiSettings; ui?: UiSettings; media?: Omit<ImageSettings, 'keys'>; visualNovel?: VisualNovelModels; template?: string }
+export type BookProfileSelections = Record<VisualNovelKind | 'text'|'tts'|'stt'|'image'|'video'|'ui'|'story'|'codex'|'summary', string>
 export type SettingsProfileLibrary = { version: 1; profiles: SettingsProfile[]; defaults: Record<ProfileKind, string> }
 export const SETTINGS_PROFILES_EVENT = 'arc-settings-profiles-changed'
 export const SETTINGS_PROFILES_STORAGE_KEY = 'arc.settings.profiles.v1'
 export const BOOK_PROFILE_SELECTIONS_STORAGE_KEY = 'arc.settings.book-profiles.changed'
-export const PROFILE_KINDS: ProfileKind[] = ['text', 'tts', 'stt', 'image', 'video', 'ui', 'story', 'codex', 'summary', 'chat', 'character']
-export const BOOK_PROFILE_KINDS: Array<keyof BookProfileSelections> = ['text', 'tts', 'stt', 'image', 'video', 'ui', 'story', 'codex', 'summary']
+export const PROFILE_KINDS: ProfileKind[] = ['text', 'tts', 'stt', 'image', 'video', 'ui', 'story', 'codex', 'summary', 'chat', 'character', ...visualNovelKinds]
+const originalBookKinds = ['text', 'tts', 'stt', 'image', 'video', 'ui', 'story', 'codex', 'summary'] as const
+export const BOOK_PROFILE_KINDS: Array<keyof BookProfileSelections> = [...originalBookKinds, ...visualNovelKinds]
+
+/** Older archives have none of the three new assignments. Reject partial references. */
+export function portableProfileKinds(value: BookProfileSelections) {
+  return visualNovelKinds.every(kind => value?.[kind] === undefined) ? originalBookKinds : BOOK_PROFILE_KINDS
+}
 export const PROFILE_PROMPT_SCOPES: Partial<Record<ProfileKind, PromptCompositionScope>> = { story: 'story', codex: 'lore', summary: 'summarize', chat: 'assistant', character: 'assistant' }
 const characterComposition: PromptComposition = { systemPrompt: 'Roleplay the selected characters at the supplied story position. Stay in character, distinguish uncertainty, and write dialogue naturally. Use only the selected speaker labels.', predefinedMessages: [{ id: 'character-context', name: 'Story context', role: 'system', enabled: true, template: '{{context.automatic}}' }, { id: 'character-additional', name: 'Selected references', role: 'system', enabled: true, template: '{{context.additional}}' }] }
 const emptyKeys: ImageSettings['keys'] = { nanogpt: '', openai: '', pruna: '', leonardo: '' }
@@ -127,9 +137,16 @@ export function sanitizeSettingsProfile(profile: SettingsProfile): SettingsProfi
     delete settings.chatPromptPresetId
     delete settings.characterPromptPresetId
   }
+  const identity = { id: profile.id, name: profile.name.trim(), kind: profile.kind, settings }
+  if (profile.kind === 'visualNovel') return { ...identity, visualNovel: validateNovelModels(profile.visualNovel) }
+  if (profile.kind === 'vnPrompt' || profile.kind === 'vnImagePrompt') {
+    const error = templateError(profile.kind, profile.template)
+    if (error) throw new Error(error)
+    return { ...identity, template: profile.template }
+  }
   const media = profile.media ? sanitizeMedia(profile.media) : undefined
   if ((profile.kind === 'image' || profile.kind === 'video') && media?.favorites.some(model => !modelTasks(model).some(task => task.endsWith(profile.kind)))) throw new Error(`Every ${profile.kind} favorite must support a ${profile.kind} task.`)
-  return { id: profile.id, name: profile.name.trim(), kind: profile.kind, settings, ...(profile.ui ? { ui: sanitizeUi(profile.ui) } : {}), ...(media ? { media } : {}) }
+  return { ...identity, ...(profile.ui ? { ui: sanitizeUi(profile.ui) } : {}), ...(media ? { media } : {}) }
 }
 
 function findProfile(library: SettingsProfileLibrary, id: string, kind: ProfileKind): SettingsProfile {
@@ -137,11 +154,27 @@ function findProfile(library: SettingsProfileLibrary, id: string, kind: ProfileK
   if (!profile) throw new Error(`The selected ${kind} profile is unavailable. Choose an existing profile in Settings.`)
   return profile
 }
+function seedVisualNovelProfile(kind: VisualNovelKind, id: string) {
+  return sanitizeSettingsProfile({
+    id, kind, name: `Default ${visualNovelLabels[kind]}`,
+    settings: sanitizeProfileSettings(initialAiSettings), ...initialNovelFields(kind),
+  })
+}
+
 function validateLibrary(library: SettingsProfileLibrary): SettingsProfileLibrary {
   if (library?.version !== 1 || !Array.isArray(library.profiles) || !library.defaults) throw new Error('Invalid settings profile library. Original data was not changed.')
   const profiles = library.profiles.map(sanitizeSettingsProfile)
   if (new Set(profiles.map(profile => profile.id)).size !== profiles.length) throw new Error('Settings profile IDs must be unique.')
   const clean: SettingsProfileLibrary = { version: 1, profiles, defaults: Object.fromEntries(PROFILE_KINDS.map(kind => [kind, library.defaults[kind]])) as Record<ProfileKind, string> }
+  // Upgrade old libraries in memory. Persist with the next explicit save.
+  if (visualNovelKinds.every(kind => clean.defaults[kind] === undefined && !profiles.some(profile => profile.kind === kind))) {
+    for (const kind of visualNovelKinds) {
+      let id = `profile-default-${kind}`
+      while (profiles.some(profile => profile.id === id)) id += '-new'
+      clean.defaults[kind] = id
+      profiles.push(seedVisualNovelProfile(kind, id))
+    }
+  }
   for (const kind of PROFILE_KINDS) findProfile(clean, clean.defaults[kind], kind)
   for (const profile of profiles.filter(profile => profile.kind === 'text')) {
     if (profile.settings.chatPromptPresetId) findProfile(clean, profile.settings.chatPromptPresetId, 'chat')
@@ -187,6 +220,7 @@ export function loadSettingsProfiles(): SettingsProfileLibrary {
   const ai = initializeLegacyCharacterRole(loadAiSettings()), ui = loadUiSettings(), images = loadImageSettings()
   const defaults = Object.fromEntries(PROFILE_KINDS.map(kind => [kind, `profile-default-${kind}`])) as Record<ProfileKind, string>
   const profiles = PROFILE_KINDS.map(kind => {
+    if (kind === 'visualNovel' || kind === 'vnPrompt' || kind === 'vnImagePrompt') return seedVisualNovelProfile(kind, defaults[kind])
     const settings = sanitizeProfileSettings(ai)
     if (kind === 'text') { settings.chatPromptPresetId = defaults.chat; settings.characterPromptPresetId = defaults.character }
     if (kind === 'character') settings.promptCompositions.assistant = clonePromptComposition(characterComposition)
@@ -209,7 +243,8 @@ export function defaultBookProfileSelections(): BookProfileSelections {
 }
 export function validateBookProfileSelections(value: BookProfileSelections, library = loadSettingsProfiles()): BookProfileSelections {
   const result = {} as BookProfileSelections
-  for (const kind of BOOK_PROFILE_KINDS) { findProfile(library, value?.[kind], kind); result[kind] = value[kind] }
+  for (const kind of portableProfileKinds(value)) { findProfile(library, value?.[kind], kind); result[kind] = value[kind] }
+  for (const kind of visualNovelKinds) result[kind] ??= library.defaults[kind]
   return result
 }
 export function saveSettingsProfile(profile: SettingsProfile): SettingsProfile {
@@ -350,6 +385,8 @@ export function resolveProfileMediaSettings(selections?: BookProfileSelections):
 /** Compare only owned fields, so migration neither loses differences nor duplicates unrelated defaults. */
 export function profileConfiguration(profile: SettingsProfile): unknown {
   const s = profile.settings, scope = PROFILE_PROMPT_SCOPES[profile.kind]
+  if (profile.kind === 'visualNovel') return profile.visualNovel
+  if (profile.kind === 'vnPrompt' || profile.kind === 'vnImagePrompt') return profile.template
   if (scope) return { composition: s.promptCompositions[scope], length: s.responseLengths[profile.kind as 'story' | 'codex' | 'summary'] }
   if (profile.kind === 'tts') return { model: s.speech.model, voice: s.speech.voice, readAloudAfterGeneration: s.speech.readAloudAfterGeneration, maxParallelRequests: s.speech.maxParallelRequests }
   if (profile.kind === 'stt') return { transcriptionModel: s.speech.transcriptionModel, transcriptionLanguage: s.speech.transcriptionLanguage, streamTranscription: s.speech.streamTranscription }
@@ -399,8 +436,12 @@ export function importSettingsProfilesReceipt(profiles: SettingsProfile[], selec
     imported.push({ ...profile, id, settings })
   }
   const next = { ...library, profiles: [...library.profiles, ...imported.filter(profile => !library.profiles.some(local => local.id === profile.id))] }
-  const result = Object.fromEntries(BOOK_PROFILE_KINDS.map(kind => [kind, ids.get(selections[kind])])) as BookProfileSelections
-  validateBookProfileSelections(result, next)
+  const mapped = Object.fromEntries(portableProfileKinds(selections).map(kind => {
+    const id = ids.get(selections[kind])
+    if (!id) throw new Error(`The imported ${kind} profile is unavailable.`)
+    return [kind, id]
+  })) as BookProfileSelections
+  const result = validateBookProfileSelections(mapped, next)
   const receipt = { selections: result, definitions: settingsProfilesForSelections(result, next) }
   if (next.profiles.length !== library.profiles.length) writeLibrary(next, transaction)
   return receipt

@@ -76,6 +76,10 @@ export function remapVisualNovelArchive(
       playerEntryId: state.playerEntryId && entry(state.playerEntryId),
       contextId: state.contextId && frame(state.contextId), headTurnId: state.headTurnId && turn(state.headTurnId),
       cursor: state.cursor && { ...state.cursor, turnId: turn(state.cursor.turnId) },
+      ...(state.discoveryChoices && { discoveryChoices: state.discoveryChoices.map(choice => ({
+        ...choice, sourceTurnId: turn(choice.sourceTurnId), localId: bindings(state).local(choice.localId),
+        ...(choice.entryId && { entryId: entry(choice.entryId) }),
+      })) }),
     })),
     frames: vn.frames.map(row => {
       const { ref, situation } = bindings(row)

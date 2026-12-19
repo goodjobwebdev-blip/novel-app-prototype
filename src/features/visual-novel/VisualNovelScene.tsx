@@ -6,6 +6,12 @@ import { advancePlay, choosePlayer, finishPlay, readPlay, removeTurns, type Play
 import Button from '../../shared/ui/Button'
 import { draftContinuity } from '../scene-drafts/continuity'
 import { sceneDraftKey } from '../scene-drafts/drafts'
+import { listDiscoveries } from '../interactive-story/index'
+import { BOOK_PROFILE_SELECTIONS_STORAGE_KEY, SETTINGS_PROFILES_EVENT, SETTINGS_PROFILES_STORAGE_KEY } from '../settings/settings-profiles'
+import { VisualNovelProfileControls } from '../settings/VisualNovelProfileControls'
+import { Discoveries } from './Discoveries'
+import type { TurnStatus } from './live/operation'
+import { PlayControls } from './PlayControls'
 import { VisualNovelPlayer } from './player/index'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import { exampleReply, playDemoTurn } from './scripted-demo'
@@ -14,7 +20,7 @@ import { finishLiveScene } from './live/finish'
 import { playLiveTurn } from './live/play'
 import { liveModelLabel } from './live/provider'
 import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
-import { IllustrationOptions } from './media/IllustrationOptions'
+import { IllustrationOptions, useIllustrationOptions } from './media/IllustrationOptions'
 import { queueTurnShots } from './media/queue'
 import { useSceneArt } from './media/useSceneArt'
 import './scene.css'
@@ -56,17 +62,17 @@ function PlayDraft(props: Props) {
   const [refresh, setRefresh] = useState(0)
   const [cached, setCached] = useState<{ head: string | null; tokens: number }>()
   const request = useRef<AbortController | null>(null)
-  const imageModel = useRef<string | null>(null)
+  const [stage, setStage] = useState<TurnStatus>()
+  const [panelOpen, setPanelOpen] = useState(false)
+  const art = useIllustrationOptions(book.id, live && session?.state.phase !== 'finished', refresh)
   const [artError, setArtError] = useState<{ head: string | null; message: string }>()
   const { image } = useSceneArt(live ? session?.story ?? null : null)
-  const approveArt = useCallback((model: string | null) => {
-    imageModel.current = model
-    if (model) setArtError(undefined)
-  }, [])
   const active = useRef(false)
   const pending = useRef<Promise<boolean> | null>(null)
   const [retry, setRetry] = useState<Command>()
   const view = useMemo(() => session?.story && readingView(session.story), [session])
+
+  const discoveries = useMemo(() => live && session?.story && view ? listDiscoveries(session.story) : [], [live, session, view])
 
   useLayoutEffect(() => {
     active.current = true
@@ -110,6 +116,26 @@ function PlayDraft(props: Props) {
     return () => subscription.unsubscribe()
   }, [key, live, reload])
 
+  const refreshModels = useCallback(() => {
+    setRetry(undefined)
+    setCached(undefined)
+    setArtError(undefined)
+    setRefresh(value => value + 1)
+  }, [])
+
+  useEffect(() => {
+    if (!live) return
+    function storage(event: StorageEvent) {
+      if (event.key === SETTINGS_PROFILES_STORAGE_KEY || event.key === BOOK_PROFILE_SELECTIONS_STORAGE_KEY) refreshModels()
+    }
+    window.addEventListener(SETTINGS_PROFILES_EVENT, refreshModels)
+    window.addEventListener('storage', storage)
+    return () => {
+      window.removeEventListener(SETTINGS_PROFILES_EVENT, refreshModels)
+      window.removeEventListener('storage', storage)
+    }
+  }, [live, refreshModels])
+
   useEffect(() => {
     if (!live) return
     let disposed = false
@@ -125,7 +151,7 @@ function PlayDraft(props: Props) {
 
   // Only one command can be in flight. Navigation awaits the same durable save as the reader.
   function run(command: Command, deleting = false) {
-    if (pending.current || !active.current) return
+    if (pending.current || !active.current) return Promise.resolve(false)
     setBusy(true)
     setError('')
     setRetry(undefined)
@@ -156,13 +182,15 @@ function PlayDraft(props: Props) {
       pending.current = null
       if (active.current) setBusy(false)
     })
+    return pending.current
   }
 
-  function runLive(command: (signal: AbortSignal) => Promise<PlaySession>) {
+  function runLive(command: (signal: AbortSignal) => Promise<PlaySession>, initialStage: TurnStatus = 'thinking') {
     run(async () => {
-      if (!model) throw new Error('Refresh the Book’s Main model before generating.')
+      if (!model) throw new Error(modelError || 'Refresh the model in play settings before generating.')
       const controller = new AbortController()
       request.current = controller
+      setStage(initialStage)
       try {
         return await command(controller.signal)
       } catch (reason) {
@@ -170,6 +198,7 @@ function PlayDraft(props: Props) {
         throw reason
       } finally {
         request.current = null
+        if (active.current) setStage(undefined)
       }
     })
   }
@@ -178,14 +207,14 @@ function PlayDraft(props: Props) {
     if (!session) return
     if (live) {
       runLive(async signal => {
-        const approved = imageModel.current
-        const { saved, cachedTokens } = await playLiveTurn(session.state, action, signal, model)
+        const approved = art.approved.current
+        const { saved, cachedTokens } = await playLiveTurn(session.state, action, signal, model, setStage)
         if (active.current) {
           setCached(cachedTokens === undefined ? undefined : { head: saved.state.headTurnId, tokens: cachedTokens })
         }
         // Queue only after the new head is durable. Navigation, resume and
         // individual line changes never enter this path or wait on a job.
-        if (approved && saved.story && active.current) {
+        if (approved && approved === art.approved.current && saved.story && active.current) {
           void queueTurnShots(saved.story, approved).catch(reason => {
             if (active.current) setArtError({
               head: saved.state.headTurnId,
@@ -215,7 +244,7 @@ function PlayDraft(props: Props) {
     book, scene, draftId, entries: characters?.entries ?? [], playerEntryId, playerLocked,
     previousPlayerEntryId: characters?.previousPlayerEntryId, playerRecovery: characters?.playerRecovery,
   }
-  const { selected, recoveryHelp, canRestoreArticle, missingOverview } = resolveVisualNovelSetup(setup)
+  const { selected, narration, recoveryHelp, canRestoreArticle, missingOverview } = resolveVisualNovelSetup(setup)
   const title = sceneDisplayTitle(scene)
   const finished = state.phase === 'finished'
   const first = view?.history.length === 0
@@ -223,11 +252,9 @@ function PlayDraft(props: Props) {
   const staleRestart = live && !view && continuity?.staleRestart
   const gaps = live ? continuity?.gaps ?? 0 : 0
 
+  const pendingSaves = discoveries.filter(item => !item.entryId && item.saveOnFinish).length
   return <div className="vn-demo">
-    <div className="vn-demo-bar">
-      <span><strong>{live ? 'Live AI' : 'Scripted demo'}</strong> · {view ? 'Playing as ' + (selected?.title ?? 'unavailable character') : title}</span>
-      {view && <Button size="small" variant="ghost" disabled={busy} onClick={onNewDraft}>{review ? 'New draft' : 'Play as someone else'}</Button>}
-    </div>
+    {!view && <div className="vn-setup-title">{title}</div>}
     {staleRestart ? <p className="vn-continuity" role="status">
       <strong>Needs review.</strong> This draft still uses its original opening. Restore the original Book and scene settings
       and earlier endings to restart it, or start a new draft to use the current story.
@@ -245,27 +272,51 @@ function PlayDraft(props: Props) {
         options={[{ value: 'demo', label: 'Scripted demo' }, { value: 'live', label: 'Live AI' }]}
         onChange={value => { setError(''); setRetry(undefined); setMode(value) }} />
     </div>}
-    {live && !finished && <div className="vn-model">
-      <span role="status">{model || modelError || 'Reading the Book’s Text profile…'}</span>
-      {cached && cached.head === state.headTurnId && <span>{cached.tokens.toLocaleString()} cached tokens</span>}
-      {busy && request.current
-        ? <Button size="small" onClick={() => request.current?.abort()}>Cancel generation</Button>
-        : <Button size="small" disabled={busy} variant="ghost" onClick={() => {
-          setRetry(undefined)
-          setRefresh(value => value + 1)
-        }}>Refresh model</Button>}
-    </div>}
-    {live && !finished && <small>Long scenes may use extra credits to summarize earlier turns. History keeps every line.</small>}
-    {live && !finished && <IllustrationOptions bookId={book.id} busy={busy} onApproval={approveArt} />}
+    {(view || live) && <PlayControls
+      label={view ? 'Playing as ' + (selected?.title ?? 'unavailable character') : 'Play settings'}
+      activity={stage ?? (image?.status === 'pending' ? 'visualizing' : undefined)}
+      hint={live && view && !finished ? modelError ? 'Set up AI' : art.enabled && art.error ? 'Art paused' : undefined : undefined}
+      illustrated={!finished && art.enabled && !!art.model} discoveryCount={discoveries.length}
+      open={panelOpen} onChange={setPanelOpen}>
+      {stage && <Button onClick={() => request.current?.abort()}>Cancel generation</Button>}
+      {error && <span role="alert">{error}</span>}
+      {view && <div className="vn-play-identity">
+        <span>{live ? 'Live AI' : 'Scripted demo'}{narration && ' · ' + narration}</span>
+        <Button size="small" variant="ghost" disabled={busy} onClick={() => {
+          setPanelOpen(false)
+          onNewDraft()
+        }}>{review ? 'New draft' : 'Play as someone else'}</Button>
+      </div>}
+      {finished && session.result && <details className="vn-result">
+        <summary>Scene summary</summary>
+        <p>{session.result.summary}</p>
+        <small>Saved with this draft · Discoveries {session.result.discoveries.length} · Progressions {session.result.progressions.length}</small>
+      </details>}
+      {live && view && <Discoveries session={session} discoveries={discoveries} disabled={busy} run={run}
+        onOpenCodex={id => { setPanelOpen(false); props.onOpenCodex(id) }} />}
+      {live && !finished && <>
+        <VisualNovelProfileControls bookId={book.id} disabled={busy || art.saving} onChange={refreshModels} />
+        <IllustrationOptions options={art} busy={busy} />
+        <div className="vn-model">
+          <span role="status">{model || modelError || 'Reading the Book’s Text profile…'}</span>
+          {cached && cached.head === state.headTurnId && <span>{cached.tokens.toLocaleString()} cached tokens</span>}
+          <Button size="small" disabled={busy || art.saving} variant="ghost" onClick={refreshModels}>Refresh models</Button>
+        </div>
+        <small>Each turn may cost credits. Long scenes may use extra credits to summarize earlier turns. History keeps every line.</small>
+      </>}
+    </PlayControls>}
+    {live && !view && modelError && <p role="alert">{modelError}</p>}
+    {live && !view && art.enabled && art.error && <p role="status">Illustrations paused. Check play settings.</p>}
     {artError && artError.head === state.headTurnId &&
       <p role="status">Text saved. {artError.message}</p>}
     {!characters && <p role="alert">Could not load the characters. You can still read saved lines.</p>}
     {!characters && <Button disabled={busy} onClick={() => setCharacterReload(value => value + 1)}>Reload characters</Button>}
     {!view ? <>
       <p className="vn-intro">{live
-        ? 'Generate sends the scene, visible lore and player actions to the selected model. Each turn may cost credits. Only a finished main draft affects later scenes.'
+        ? 'Generate sends the scene, visible lore and player actions to the selected model. Turns and summaries may cost credits.' +
+          (art.enabled && art.model ? ' Automatic illustrations are on and may cost extra credits.' : '')
         : 'Two scripted turns. No AI calls or changes to the Book’s story.'}</p>
-      <VisualNovelSetup {...setup} generating={busy} generationBlocked={live && (!model || (playerLocked && !continuity) || staleRestart)} generationError={error}
+      <VisualNovelSetup {...setup} generating={busy} generationBlocked={live && (!model || art.saving || (playerLocked && !continuity) || staleRestart)} generationError={error}
         onPlayerChange={(_, id) => run(() => choosePlayer(state, id))}
         onGenerate={() => generate({ kind: 'start' })}
         onOpenBookSettings={props.onOpenBookSettings} onCreateCharacter={props.onCreateCharacter}
@@ -278,19 +329,16 @@ function PlayDraft(props: Props) {
       {!live && !finished && view.elementIndex === view.turn.elementCount - 1 &&
         <p>{first ? 'Try replying “' + exampleReply + '” or choose Continue.' : 'End of demo. Finish to save this ending locally.'}</p>}
       {error && <p role="alert">{error}</p>}
-      {finished && session.result && <details className="vn-result">
-        <summary>Scene summary</summary>
-        <p>{session.result.summary}</p>
-        <small>Saved with this draft · Discoveries {session.result.discoveries.length} · Progressions {session.result.progressions.length}</small>
-      </details>}
-      <VisualNovelPlayer image={image} title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
+      <VisualNovelPlayer image={image?.status === 'pending' ? { ...image, status: undefined } : image} title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
         status={busy ? 'pending' : finished ? 'finished' : retry ? 'failed' : 'idle'} canExtend={live || first}
         onNext={() => run(() => advancePlay(state))}
         onRespond={text => generate({ kind: 'respond', text })}
         onContinue={() => generate({ kind: 'continue' })}
         onRegenerate={direction => generate({ kind: 'regenerate', direction })}
-        finishPrompt={live ? 'Finish this draft here? The selected model will summarize your playthrough. Long scenes may use several requests and cost extra credits.' : undefined}
-        onFinish={live ? () => runLive(signal => finishLiveScene(state, signal, model)) : () => run(() => finishPlay(state))}
+        finishPrompt={live ? 'Summarize your playthrough and finish the scene? Long scenes may use several requests and cost extra credits.' +
+          (pendingSaves === 1 ? ' One checked discovery will become a Codex draft.'
+            : pendingSaves ? ' ' + pendingSaves + ' checked discoveries will become Codex drafts.' : '') : undefined}
+        onFinish={live ? () => runLive(signal => finishLiveScene(state, signal, model), 'summarizing') : () => run(() => finishPlay(state))}
         onDeleteFromHere={id => {
           const preview = view.previews.get(id)!
           run(() => removeTurns({ ...preview, confirmed: true }), true)

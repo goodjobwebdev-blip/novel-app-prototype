@@ -9,7 +9,7 @@ import { proseText } from '../editor/document-projection.ts'
 import type { ContextFrame, SceneResult } from '../interactive-story/types.ts'
 import { entityAvailableInBook } from '../worlds/world-service.ts'
 import { resolveSceneWriting } from '../writing/scene-writing.ts'
-import { applyContinuity } from './continuity-lore.ts'
+import { applyContinuity, publishedResult } from './continuity-lore.ts'
 import { encodeRevision, legacyProgressionsMatch, openingLore } from './continuity-revision.ts'
 import { readDrafts, sceneDraftKey, type DraftKey, type PublicTranscript } from './drafts.ts'
 import { isPlayableMain } from './scene-format.ts'
@@ -163,7 +163,7 @@ export async function resolveBookContinuity(
     transcripts.set(scene.id, transcript)
     if (transcript.status === 'ready' && play?.result) {
       const result = play.result
-      sources.push(result)
+      sources.push(publishedResult(result, play.state))
       // The selected head distinguishes two outcomes with identical summaries.
       predecessors.push([...identity, 'play', result.headTurnId, result.inputRevision, result.summary])
     } else {

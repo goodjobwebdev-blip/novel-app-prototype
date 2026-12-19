@@ -4,7 +4,7 @@ import * as p from '../src/data/persistence.ts'
 import { advancePlay, choosePlayer, readPlay } from '../src/data/visual-novel.ts'
 import { initialAiSettings } from '../src/shared/ai/ai-settings.ts'
 import { createCharacterChat } from '../src/features/chat/character-chat.ts'
-import { shotRequestId } from '../src/features/interactive-story/result.ts'
+import { buildSceneResult, shotRequestId } from '../src/features/interactive-story/result.ts'
 import { changeSceneDrafts, saveSceneDraft, sceneDraftKey, sceneDrafts } from '../src/features/scene-drafts/drafts.ts'
 import { finishLiveScene } from '../src/features/visual-novel/live/finish.ts'
 import { playLiveTurn } from '../src/features/visual-novel/live/play.ts'
@@ -50,7 +50,20 @@ async function still({ state }, elementIndex) {
   })
 }
 
-async function populate({ book: { id }, chapter, scene }) {
+// Seed the original v5 shape directly for compatibility playtests. Older
+// endings never wrote a Codex draft and carry no publication preferences.
+export async function legacyEnding({ state }, text) {
+  const db = await p.database()
+  const { story } = await readPlay(state)
+  const result = buildSceneResult(story, text)
+  const finished = { ...state, revision: state.revision + 1, phase: 'finished' }
+  delete finished.discoveryChoices
+  await db.table('vnStates').put(finished)
+  await db.table('vnResults').add(result)
+  return readPlay(finished)
+}
+
+async function populate({ book: { id }, chapter, scene }, legacy) {
   const db = await p.database()
   await db.table('entities').update(id, { overview: 'Two old friends meet at the station.', pointOfView: 'First person' })
   await saveSceneDraft(scene, 'original', 'John arrived on the morning train.')
@@ -77,8 +90,8 @@ async function populate({ book: { id }, chapter, scene }) {
     ],
   }])
   await still(answer, 0)
-  const { result } = await finish(answer)
-  const emily = result.discoveries[0].entryId
+  const ending = legacy ? await legacyEnding(answer, summary) : await finish(answer)
+  const emily = legacy ? ending.result.discoveries[0].entryId : ending.state.discoveryChoices[0].entryId
   const both = await changeSceneDrafts(meeting, { type: 'create', format: 'visualNovel', name: 'Quiet' })
   const quiet = await select(both, kate.id, sceneDrafts(both).at(-1).id)
   await finish(await play(quiet, start, [narration('They talked only about trains.')]))
@@ -104,13 +117,32 @@ async function populate({ book: { id }, chapter, scene }) {
   await createCharacterChat(id, [{ entryId: emily, label: 'Emily' }], { bookId: id, sceneId: later.id, position: 0 })
 }
 
-export async function createPlaytestBook(title = 'Station playtest') {
+export async function createPlaytestBook(title = 'Station playtest', { legacy = false } = {}) {
   const created = await p.createBook(initialAiSettings, title)
   try {
-    await populate(created)
+    await populate(created, legacy)
     return created.book.id
   } catch (error) {
     await p.deleteEntityTree(created.book.id)
     throw error
   }
+}
+
+// Optional extra draft for exercising the live controls without credentials.
+// The first line is deliberately blank of discoveries until the reader advances.
+export async function addDiscoveryDraft(bookId) {
+  const rows = await p.listEntitiesByBook(bookId)
+  const scene = rows.find(row => row.type === 'scene' && row.title === 'Platform')
+  const john = rows.find(row => row.type === 'codexEntry' && row.title === 'John')
+  const both = await changeSceneDrafts(scene, { type: 'create', format: 'visualNovel', name: 'Last train' })
+  const chosen = await select(both, john.id, sceneDrafts(both).at(-1).id)
+  const { state } = await play(chosen, start, [
+    narration('A bell rings in the fog.'),
+    { speaker: 'porter', text: 'Last train to the coast!', changes: [
+      { kind: 'introduce', alias: 'porter', loreType: 'character', title: 'Ada', description: 'A railway porter.' },
+      { kind: 'introduce', alias: 'platform', loreType: 'place', title: 'Platform 9', description: 'An uncovered platform.' },
+      { kind: 'situation', location: 'platform', present: ['player', 'porter'] },
+    ] },
+  ])
+  return sceneDraftKey(both, state.draftId)
 }

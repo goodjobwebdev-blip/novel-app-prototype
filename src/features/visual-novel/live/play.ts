@@ -1,16 +1,18 @@
 import { commitTurn, readMemoryFrames, readPlay } from '../../../data/visual-novel.ts'
 import type { PlayState } from '../../interactive-story/types.ts'
 import { draftContinuity } from '../../scene-drafts/continuity.ts'
+import { loadVisualNovelSettings } from '../../settings/visual-novel-profiles.ts'
 import { prepareTurn, readSceneSetup, type TurnAction } from '../session.ts'
 import { resolveVisualNovelSetup } from '../setup/setup.ts'
 import { createLiveOpening } from './prompt.ts'
 import { parseTurn } from './protocol.ts'
 import { prepareMemory } from './memory.ts'
-import { liveClient, withPlayRequest, type LiveClient } from './operation.ts'
+import { liveClient, withPlayRequest, type LiveClient, type TurnStatus } from './operation.ts'
 
 /** One explicit intent. Any new context frame is committed with its turn. */
 export function playLiveTurn(
   expected: PlayState, action: TurnAction, signal: AbortSignal, approved: string | LiveClient,
+  onStatus?: (status: TurnStatus) => void,
 ) {
   return withPlayRequest(expected, async () => {
     signal.throwIfAborted()
@@ -33,9 +35,12 @@ export function playLiveTurn(
     if (!selected) throw new Error('The selected character is unavailable in this scene.')
 
     signal.throwIfAborted()
-    const client = await liveClient(state, signal, approved, 'memory')
-    const frames = story ? await readMemoryFrames(state) : []
-    const { messages, frame } = await prepareMemory(opening, request, frames, client.fits, client.summarize)
+    const [client, frames, preferences] = await Promise.all([
+      liveClient(state, signal, approved, 'memory', onStatus),
+      story ? readMemoryFrames(state) : [],
+      loadVisualNovelSettings(state.bookId),
+    ])
+    const { messages, frame } = await prepareMemory(opening, request, frames, client.fits, client.summarize, preferences)
     const { raw, cachedTokens } = await client.generate(messages)
     const candidate = parseTurn(raw, opening, request)
     const saved = await commitTurn(state, opening, request, crypto.randomUUID(), candidate, signal, frame)

@@ -23,17 +23,17 @@ window.Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, bott
 window.confirm = () => true
 const { createRoot } = await import('react-dom/client')
 const compiled = await build({
-  stdin: { contents: `export { default as App } from './src/app/App.tsx'; export { default as Panel, BookProfilesPanel, profileLabels, profileCatalogSettings, withoutProfileCredentials } from './src/features/settings/SettingsProfilesPanel.tsx'; export { UiSettingsPanel } from './src/features/settings/UiSettingsPortal.tsx'; export * as profiles from './src/features/settings/settings-profiles.ts'; export * as ai from './src/shared/ai/ai-settings.ts'; export * as ui from './src/features/settings/ui-settings.ts'; export * as media from './src/features/images/image-settings.ts'; export * as persistence from './src/data/persistence.ts'; export * as chats from './src/features/chat/chat-service.ts'; export * as catalog from './src/shared/ai/model-catalog.ts'; export * as fake from './src/shared/ai/fake-provider.ts';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
+  stdin: { contents: `export { VisualNovelProfileControls } from './src/features/settings/VisualNovelProfileControls.tsx'; export { default as App } from './src/app/App.tsx'; export { default as Panel, BookProfilesPanel, profileLabels, profileCatalogSettings, withoutProfileCredentials } from './src/features/settings/SettingsProfilesPanel.tsx'; export { UiSettingsPanel } from './src/features/settings/UiSettingsPortal.tsx'; export * as profiles from './src/features/settings/settings-profiles.ts'; export * as ai from './src/shared/ai/ai-settings.ts'; export * as ui from './src/features/settings/ui-settings.ts'; export * as media from './src/features/images/image-settings.ts'; export * as persistence from './src/data/persistence.ts'; export * as chats from './src/features/chat/chat-service.ts'; export * as catalog from './src/shared/ai/model-catalog.ts'; export * as fake from './src/shared/ai/fake-provider.ts';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', format: 'cjs', write: false, external: ['react', 'react-dom', 'react-dom/client', 'react-dom/server'], jsx: 'automatic', loader: { '.css': 'empty' },
 })
 const module = { exports: {} }
 new Function('require', 'module', 'exports', compiled.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
-const { App, Panel, BookProfilesPanel, profileLabels, UiSettingsPanel, profiles, ai, ui, media, persistence, chats, catalog, fake, profileCatalogSettings, withoutProfileCredentials } = module.exports
+const { App, Panel, VisualNovelProfileControls, BookProfilesPanel, profileLabels, UiSettingsPanel, profiles, ai, ui, media, persistence, chats, catalog, fake, profileCatalogSettings, withoutProfileCredentials } = module.exports
 await persistence.ensurePrototypeSeed('demo')
 const fixture = await persistence.createBook(ai.initialAiSettings, 'Linked test book')
 const library = () => profiles.loadSettingsProfiles()
 const profile = id => library().profiles.find(item => item.id === id)
-const defaults = () => Object.fromEntries(['text', 'tts', 'stt', 'image', 'video', 'ui', 'story', 'codex', 'summary'].map(kind => [kind, library().defaults[kind]]))
+const defaults = profiles.defaultBookProfileSelections
 const delay = () => new Promise(resolve => setTimeout(resolve, 15))
 async function settle() { await act(async () => { await delay(); await delay() }) }
 async function waitForProfileUsage(host) {
@@ -159,10 +159,10 @@ for (const conflict of [false, true]) {
   })
 }
 
-test('book Profiles renders nine live selections and Edit links, without detailed editors or credentials', () => {
+test('book Profiles renders twelve live selections and Edit links, without detailed editors or credentials', () => {
   const html = renderToStaticMarkup(React.createElement(BookProfilesPanel, { library: library(), selections: defaults(), busy: false, error: '', onChange() {}, onEdit() {}, onRetry() {} }))
-  assert.equal((html.match(/<select/g) || []).length, 9)
-  assert.equal((html.match(/aria-label="Edit [^"]+ profile"/g) || []).length, 9)
+  assert.equal((html.match(/<select/g) || []).length, 12)
+  assert.equal((html.match(/aria-label="Edit [^"]+ profile"/g) || []).length, 12)
   assert.match(html, /snapshot this book/)
   assert.doesNotMatch(html, /type="password"|Exact model ID|textarea|Chat prompt preset|Character chat prompt preset/)
 })
@@ -1569,6 +1569,44 @@ test('checking or failed linked-book usage never invents a count and keeps Delet
   assert.ok(warning, 'Unused profiles still explain shared effects after usage is ready')
   assert.match(warning.textContent, /No books currently use this profile/)
   assert.equal(button(await openProfileMenu(mounted.host), 'Delete').disabled, false)
+})
+
+test('Visual Novel model profiles and both prompt editors are accessible during play', async t => {
+  const { book } = await persistence.createBook(ai.initialAiSettings, 'Profile controls')
+  const models = profiles.createSettingsProfile('visualNovel', 'Novel models')
+  const turn = profiles.createSettingsProfile('vnPrompt', 'Adventure')
+  const image = profiles.createSettingsProfile('vnImagePrompt', 'Wide angles')
+  const editor = await mount(t, Panel, panelProps({ initialProfileId: models.id }))
+  await waitForProfileUsage(editor.host)
+  assert.equal(field(editor.host, 'Model profile type').value, 'visualNovel')
+  await change(field(editor.host, 'Exact model ID'), 'custom/novel')
+  await change(field(editor.host, 'Turn length'), 'short')
+  await change(field(editor.host, 'Illustration frequency'), 'first')
+  await click(button(editor.host, 'Save profile'))
+  assert.equal(profile(models.id).visualNovel.textModel, 'custom/novel')
+  assert.equal(profile(models.id).visualNovel.turnLength, 'short')
+  assert.equal(profile(models.id).visualNovel.illustrationFrequency, 'first')
+  await editor.close()
+
+  let changes = 0
+  const mounted = await mount(t, VisualNovelProfileControls, { bookId: book.id, onChange() { changes++ } })
+  const { host } = mounted
+  await click(host.querySelector('summary'))
+  await change(field(host, 'Visual Novel profile'), models.id)
+  await settle()
+  assert.equal((await persistence.getBookProfileSelections(book.id)).visualNovel, models.id)
+  for (const [label, selected, template] of [['Turn prompt', turn, 'Follow {{player}}'], ['Image prompt', image, 'Show {{setting}}']]) {
+    await change(field(host, label), selected.id)
+    await settle()
+    await click(host.querySelector(`button[aria-label="Edit ${label.toLowerCase()}"]`))
+    await change(host.querySelector('textarea'), '{{unknown}}')
+    assert.equal(button(host, 'Save shared prompt').disabled, true)
+    await change(host.querySelector('textarea'), template)
+    await click(button(host, 'Save shared prompt'))
+    assert.equal(profile(selected.id).template, template)
+    assert.equal(field(host, label).value, selected.id)
+  }
+  assert.equal(changes, 5)
 })
 
 test.beforeEach(t => {

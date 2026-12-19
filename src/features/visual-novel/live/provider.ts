@@ -4,6 +4,7 @@ import { FAKE_PROVIDER_MODEL } from '../../../shared/ai/fake-provider'
 import { generationContextDiagnostics } from '../../../shared/context/context-service'
 import { streamChatCompletion } from '../../chat/chat-api'
 import type { ContextFrame } from '../../interactive-story/types'
+import { loadVisualNovelSettings } from '../../settings/visual-novel-profiles'
 
 type Messages = ContextFrame['orderedMessages']
 type TurnResponse = { raw: string; cachedTokens?: number }
@@ -11,15 +12,19 @@ type NarrativePurpose = 'memory' | 'finish'
 type ModelBudget = Pick<Awaited<ReturnType<typeof connection>>, 'model' | 'limit' | 'mainEffectiveContextLimit'>
 
 async function connection(bookId: string, approvedModel?: string) {
-  const settings = await getBookAiSettings(bookId, loadAiSettings().favorites)
+  const [settings, visual] = await Promise.all([
+    getBookAiSettings(bookId, loadAiSettings().favorites), loadVisualNovelSettings(bookId),
+  ])
   const { provider, mainThinkingEffort, mainEffectiveContextLimit } = settings
-  const model = settings.mainModel.trim()
-  if (!textAiIsConfigured(settings) || (provider !== 'fake' && model === FAKE_PROVIDER_MODEL.id)) {
-    throw new Error('Choose a Main model in the Book’s Text profile and configure its text connection in Settings.')
+  const model = visual.textModel.trim() || settings.mainModel.trim()
+  if (!textAiIsConfigured({ ...settings, mainModel: model }) || (provider !== 'fake' && model === FAKE_PROVIDER_MODEL.id)) {
+    throw new Error('Choose a Visual Novel text model or a Main model in the Book’s Text profile and configure its text connection in Settings.')
   }
   const baseUrl = settings.baseUrl.trim() || (provider === 'nanogpt' ? initialAiSettings.baseUrl : '')
   if (provider !== 'fake' && !/^https?:\/\//i.test(baseUrl)) throw new Error('Check the text connection URL in Settings.')
-  const limit = provider === 'fake' ? FAKE_PROVIDER_MODEL.context_length : settings.mainModelContextLength
+  const limit = provider === 'fake' ? FAKE_PROVIDER_MODEL.context_length
+    : model === settings.mainModel.trim() ? settings.mainModelContextLength ?? visual.textModelContextLength
+      : visual.textModelContextLength
   const current = { provider, model, baseUrl, apiKey: settings.apiKey.trim(), mainThinkingEffort, limit, mainEffectiveContextLimit }
   if (approvedModel !== undefined && approvedModel !== modelLabel(current)) {
     throw new Error('The Book’s model changed. Refresh the model and submit the turn again.')
@@ -66,8 +71,10 @@ export async function liveBudget(bookId: string, approvedModel?: string) {
   }
 }
 
-export async function requestLiveJson(bookId: string, messages: Messages, signal: AbortSignal, approvedModel?: string): Promise<TurnResponse> {
-  return requestJson(bookId, messages, signal, approvedModel, 'turn')
+export async function requestLiveJson(
+  bookId: string, messages: Messages, signal: AbortSignal, approvedModel?: string, onFirstToken?: () => void,
+): Promise<TurnResponse> {
+  return requestJson(bookId, messages, signal, approvedModel, 'turn', onFirstToken)
 }
 
 export async function requestNarrativeJson(
@@ -78,6 +85,7 @@ export async function requestNarrativeJson(
 
 async function requestJson(
   bookId: string, messages: Messages, signal: AbortSignal, approvedModel: string | undefined, purpose: 'turn' | NarrativePurpose,
+  onFirstToken?: () => void,
 ): Promise<TurnResponse> {
   signal.throwIfAborted()
   const ordered = orderedText(messages)
@@ -86,7 +94,7 @@ async function requestJson(
   const { provider, model, baseUrl, apiKey, mainThinkingEffort } = current
   const { fits, maxTokens } = measure(current, ordered)
   if (!fits) {
-    throw new Error('The turn exceeds the Main model’s context budget. Choose a larger context or start a new scene.')
+    throw new Error('The turn exceeds the selected text model’s context budget. Choose a larger context or start a new scene.')
   }
   if (provider === 'fake') {
     if (purpose === 'memory') return { raw: JSON.stringify({ summary: 'A sound broke the silence.', unresolved: [] }) }
@@ -103,6 +111,7 @@ async function requestJson(
     thinkingEffort: mainThinkingEffort, requireComplete: true, suppressChatUsage: true,
   }, ({ content }) => {
     if (!content) return
+    if (!raw && !signal.aborted) onFirstToken?.()
     // Bound buffering even if a provider ignores max_tokens.
     if (raw.length + content.length > maxTokens * 16) throw new Error('The turn response is too large.')
     raw += content

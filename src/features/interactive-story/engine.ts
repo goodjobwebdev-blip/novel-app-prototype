@@ -3,6 +3,7 @@ import type {
   StoryFacts, StoryVersion, TurnCandidate, TurnRecord, TurnRequest,
 } from './types.ts'
 import { candidateFields, check, fields, nonEmpty, sameDraft, validateAction, validateStory } from './validation.ts'
+import { applyDiscoveryChoice, discoveryChoices } from './discoveries.ts'
 
 function key({ bookId, sceneId, draftId }: DraftKey): DraftKey {
   return { bookId, sceneId, draftId }
@@ -52,6 +53,7 @@ export function selectPlayer(story: Story, playerEntryId: string | null): Story 
 function facts(story: Story, path: TurnRecord[], lastIndex?: number): StoryFacts {
   const result: StoryFacts = { situation: story.opening.initialSituation, discoveries: [], progressions: [], shots: [] }
   const limits = new Map<string, number>()
+  const choices = discoveryChoices(story.state)
   for (const turn of path) {
     const limit = turn === path.at(-1) && lastIndex !== undefined ? lastIndex : turn.elements.length - 1
     limits.set(turn.id, limit)
@@ -59,8 +61,9 @@ function facts(story: Story, path: TurnRecord[], lastIndex?: number): StoryFacts
       if (atElement > limit) break
       const source = { sourceTurnId: turn.id, atElement }
       if (value.kind === 'situation') result.situation = value.value
-      else if (value.kind === 'introduce') result.discoveries.push({ ...value, ...source })
-      else result.progressions.push({ ...value, ...source })
+      else if (value.kind === 'introduce') {
+        result.discoveries.push(applyDiscoveryChoice({ ...value, ...source }, choices))
+      } else result.progressions.push({ ...value, ...source })
     }
   }
   result.shots = story.shots.filter(shot => shot.elementIndex <= (limits.get(shot.turnId) ?? -1))
@@ -76,13 +79,34 @@ export function replay(story: Story): Replay {
   const elementCount = head?.elements.length ?? 0
   const canReveal = phase === 'playing' && cursor !== null && cursor.elementIndex + 1 < elementCount
   const ready = phase === 'playing' && !canReveal
-  return structuredClone({
+  const view = structuredClone({
     ...facts(story, path, cursor?.elementIndex),
     history: path.map(({ id, action, elements }) => ({
       id, action, elements: id === cursor?.turnId ? elements.slice(0, cursor.elementIndex + 1) : elements,
     })),
     currentElement: head && cursor ? head.elements[cursor.elementIndex] : null,
     elementCount, canReveal, canRespond: ready, canContinue: ready, canRegenerate: ready, canFinish: ready,
+  })
+  // The current element and its copy in history share one cloned record.
+  // Keep the original labels in the wire-validated, immutable turns.
+  if (story.state.discoveryChoices?.length) {
+    const choices = discoveryChoices(story.state)
+    for (const turn of view.history) for (const element of turn.elements) {
+      if (element.speaker !== 'narrator' && element.speaker.kind === 'local') {
+        const title = choices.get(element.speaker.localId)?.title
+        if (title) element.speakerLabel = title
+      }
+    }
+  }
+  return view
+}
+
+export function listDiscoveries(story: Story) {
+  const { path } = validateStory(story)
+  const choices = discoveryChoices(story.state)
+  return facts(story, path, story.state.cursor?.elementIndex).discoveries.map(item => {
+    const choice = choices.get(item.localId)
+    return { ...item, saveOnFinish: choice?.saveOnFinish ?? true, entryId: choice?.entryId }
   })
 }
 
@@ -168,6 +192,9 @@ export function acceptTurn(story: Story, request: TurnRequest, turnId: string, c
       headTurnId: turn.id, cursor: { turnId: turn.id, elementIndex: 0 },
     },
   }
+  if (source.mode === 'replace' && next.state.discoveryChoices) {
+    next.state.discoveryChoices = next.state.discoveryChoices.filter(item => item.sourceTurnId !== story.state.headTurnId)
+  }
   validateStory(next)
   freezeRecord(turn)
   return next
@@ -215,6 +242,7 @@ export function deleteFrom(story: Story, preview: DeletionPreview & { confirmed:
   checkVersion(story, preview)
   const { removed, parent } = deletionPlan(story, preview.turnId)
   check(preview.count === removed.size, 'Wrong deletion count')
+  const choices = story.state.discoveryChoices?.filter(item => !removed.has(item.sourceTurnId))
   return {
     ...story,
     turns: story.turns.filter(turn => !removed.has(turn.id)),
@@ -223,6 +251,7 @@ export function deleteFrom(story: Story, preview: DeletionPreview & { confirmed:
       ...story.state, revision: story.state.revision + 1, phase: parent ? 'playing' : 'setup',
       headTurnId: parent?.id ?? null,
       cursor: parent ? { turnId: parent.id, elementIndex: parent.elements.length - 1 } : null,
+      ...(choices && { discoveryChoices: choices }),
     },
   }
 }

@@ -8,6 +8,7 @@ export type LiveClient = {
   summarize: (messages: Messages) => Promise<string>
   generate: (messages: Messages) => ReturnType<typeof requestLiveJson>
 }
+export type TurnStatus = 'thinking' | 'generating' | 'summarizing'
 
 const running = new Set<string>()
 const busy = 'A request is already in progress for this draft. Wait for it to finish.'
@@ -33,12 +34,13 @@ export async function withPlayRequest<T>(state: PlayState, work: () => Promise<T
 
 export async function liveClient(
   expected: PlayState, signal: AbortSignal, approved: string | LiveClient, purpose: 'memory' | 'finish',
+  onStatus?: (status: TurnStatus) => void,
 ): Promise<LiveClient> {
   const { bookId } = expected
   const client = typeof approved === 'string' ? {
     fits: (await liveBudget(bookId, approved)).fits,
     summarize: (messages: Messages) => requestNarrativeJson(bookId, messages, signal, approved, purpose),
-    generate: (messages: Messages) => requestLiveJson(bookId, messages, signal, approved),
+    generate: (messages: Messages) => requestLiveJson(bookId, messages, signal, approved, () => onStatus?.('generating')),
   } : approved
   // The head can change between summary batches, e.g. a deletion in another
   // tab. Recheck before each send, then again inside the final transaction.
@@ -52,7 +54,13 @@ export async function liveClient(
   }
   return {
     fits: client.fits,
-    summarize: messages => send(() => client.summarize(messages)),
-    generate: messages => send(() => client.generate(messages)),
+    summarize: messages => send(() => {
+      onStatus?.('summarizing')
+      return client.summarize(messages)
+    }),
+    generate: messages => send(() => {
+      onStatus?.('thinking')
+      return client.generate(messages)
+    }),
   }
 }

@@ -148,11 +148,12 @@ type Recording = {
 function validateRecording(row: Recording) {
   const { state, memories, turns, shots, result } = row
   fields(state, ...keyFields, 'schemaVersion', 'revision', 'playerEntryId', 'playerLocked', 'phase',
-    'contextId', 'headTurnId', 'cursor')
+    'contextId', 'headTurnId', 'cursor', 'discoveryChoices')
   valid(state.schemaVersion === 1 && Number.isSafeInteger(state.revision)
     && state.revision >= turns.length && state.revision < Number.MAX_SAFE_INTEGER)
   if (state.cursor !== null) fields(state.cursor, 'turnId', 'elementIndex')
   if (!row.opening) {
+    valid(state.discoveryChoices === undefined)
     valid(state.contextId === null && state.phase === 'setup' && state.playerLocked === false
       && state.cursor === null && state.headTurnId === null && !turns.length && !memories.length && !shots.length && !result)
     return
@@ -215,10 +216,20 @@ function validateArchive({ entities, visualNovel }: BookArchiveData) {
   }
 
   const records = new Map<string, Recording>()
+  const savedEntries = new Set<string>()
   for (const state of states) {
     const key = identity(state)
     valid(state.bookId === book.id && drafts.has(key) && !records.has(key))
     if (state.playerEntryId !== null) checkEntry(state.playerEntryId)
+    if (state.discoveryChoices !== undefined) {
+      valid(Array.isArray(state.discoveryChoices))
+      for (const { entryId } of state.discoveryChoices) {
+        if (entryId === undefined) continue
+        unique(savedEntries, entryId)
+        checkEntry(entryId)
+        valid(!entryId.startsWith('vn-'))
+      }
+    }
     records.set(key, { state, memories: [], turns: [], shots: [] })
   }
   function owner(key: DraftKey) {

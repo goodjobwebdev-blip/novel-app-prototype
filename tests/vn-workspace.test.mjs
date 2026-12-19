@@ -235,7 +235,8 @@ test('a scripted alternate survives authoring trips, a failed cursor save, a rel
   assert.equal(latest.content, text + ' At last.')
   assert.equal(latest.pov, row.pov)
   assert.equal((await readPlay(key)).story.turns.length, 1)
-  await click(control('.vn-demo-bar button', 'Play as someone else'))
+  await click(document.querySelector('.vn-play-toggle'))
+  await click(control('.vn-play-panel button', 'Play as someone else'))
   await waitFor(() => document.querySelector('input[aria-label="Draft name"]'), 'The new draft form is ready')
   await newDraft('Elsewhere')
   assert.match(trigger().textContent, /Choose a character/)
@@ -284,9 +285,9 @@ test('phone-width Outline creates a new playable main and keeps one row per scen
   assert.equal(fetch.mock.callCount(), 0)
 })
 
-test('the open Play as menu, Codex search and a locked reader follow a change of ending', async t => {
+test('with legacy discoveries the open Play as menu, Codex search and a locked reader follow a change of ending', async t => {
   await p.ensurePrototypeSeed('demo')
-  const id = await createPlaytestBook(t.name)
+  const id = await createPlaytestBook(t.name, { legacy: true })
   const { fetch, reload } = await mountBook(t, 390, await p.getBook(id))
   await waitFor(() => editor(), 'Manuscript opens')
   await outline()

@@ -106,8 +106,8 @@ test('books select live presets while individual Chat keeps explicit composition
   const chat = readFileSync(new URL('../src/features/chat/ChatFeature.tsx', import.meta.url), 'utf8')
   const controls = readFileSync(new URL('../src/features/settings/PromptPresetControls.tsx', import.meta.url), 'utf8')
   const profiles = readFileSync(new URL('../src/features/settings/SettingsProfilesPanel.tsx', import.meta.url), 'utf8')
-  assert.match(profiles, /const promptKinds = \['story', 'codex', 'summary', 'chat', 'character'\]/)
-  assert.match(profiles, /bookProfileKinds = \['text', 'story', 'codex', 'summary', 'tts', 'stt', 'image', 'video', 'ui'\]/)
+  assert.match(profiles, /const promptKinds = \['story', 'codex', 'summary', 'chat', 'character', 'vnPrompt', 'vnImagePrompt'\]/)
+  assert.match(profiles, /bookProfileKinds = \['text', 'story', 'codex', 'summary', 'tts', 'stt', 'image', 'video', 'ui', 'visualNovel', 'vnPrompt', 'vnImagePrompt'\]/)
   // Apply the persisted selections, including concurrent edits to other roles.
   const save = app.indexOf('const saved = await saveBookProfileSelections(book.id, next, { kind, previous: selections[kind] })')
   const owner = app.indexOf('if (activeContextScopeRef.current.bookId !== book.id) return', save)

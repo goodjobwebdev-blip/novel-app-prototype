@@ -9,7 +9,7 @@ import { archiveContentHash } from '../features/sync/sync-hash'
 import { ensureLoreTypesWithDb } from '../features/codex/lore-types'
 import { validateArchiveChats } from './archive-chat.ts'
 import { independentEditorImage } from './archive-images.ts'
-import { BOOK_PROFILE_KINDS, importSettingsProfiles, sanitizeProfileSettings, sanitizeSettingsProfile, settingsProfilesForSelections, withProfileReferenceLock, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
+import { portableProfileKinds, importSettingsProfiles, sanitizeProfileSettings, sanitizeSettingsProfile, settingsProfilesForSelections, withProfileReferenceLock, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
 /** Same binary transport envelope as Book; a distinct canonical manifest contract. */
 export type WorldArchiveData = {
@@ -72,7 +72,7 @@ function portableWorldProfiles(source: WorldArchiveData): WorldArchiveData {
   valid(Array.isArray(definitions) && definitions.length <= 1000)
   const clean = definitions.map(sanitizeSettingsProfile).sort((a, b) => a.id.localeCompare(b.id)), byId = new Map(clean.map(profile => [profile.id, profile]))
   valid(byId.size === clean.length)
-  for (const kind of BOOK_PROFILE_KINDS) valid(byId.get((selection.value as BookProfileSelections)?.[kind])?.kind === kind)
+  for (const kind of portableProfileKinds(selection.value as BookProfileSelections)) valid(byId.get((selection.value as BookProfileSelections)?.[kind])?.kind === kind)
   for (const profile of clean.filter(profile => profile.kind === 'text')) {
     valid(byId.get(profile.settings.chatPromptPresetId ?? '')?.kind === 'chat')
     valid(byId.get(profile.settings.characterPromptPresetId ?? '')?.kind === 'character')

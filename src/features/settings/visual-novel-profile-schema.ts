@@ -1,0 +1,48 @@
+import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
+
+export const visualNovelKinds = ['visualNovel', 'vnPrompt', 'vnImagePrompt'] as const
+export type VisualNovelKind = typeof visualNovelKinds[number]
+export type VisualNovelPromptKind = Exclude<VisualNovelKind, 'visualNovel'>
+export const visualNovelLabels = {
+  visualNovel: 'Visual Novel',
+  vnPrompt: 'Visual Novel turn prompt',
+  vnImagePrompt: 'Visual Novel image prompt',
+}
+
+export type VisualNovelModels = {
+  textModel: string
+  textModelContextLength?: number
+  imageAlias: string
+  automaticIllustrations: boolean
+  turnLength: 'standard' | 'short' | 'long'
+  illustrationFrequency: 'all' | 'first'
+}
+
+export function initialNovelFields(kind: VisualNovelKind) {
+  if (kind === 'visualNovel') {
+    const visualNovel: VisualNovelModels = {
+      textModel: '', imageAlias: '', automaticIllustrations: false, turnLength: 'standard', illustrationFrequency: 'all',
+    }
+    return { visualNovel }
+  }
+  return { template: kind === 'vnPrompt' ? defaultTurnPrompt : defaultImagePrompt }
+}
+
+export function validateNovelModels(value?: VisualNovelModels): VisualNovelModels {
+  if (!value || typeof value.textModel !== 'string' || typeof value.imageAlias !== 'string'
+    || typeof value.automaticIllustrations !== 'boolean'
+    || !['standard', 'short', 'long'].includes(value.turnLength)
+    || !['all', 'first'].includes(value.illustrationFrequency)) throw new Error('Invalid Visual Novel profile.')
+  const { textModel, textModelContextLength, imageAlias, automaticIllustrations, turnLength, illustrationFrequency } = value
+  if (textModelContextLength !== undefined && (!Number.isSafeInteger(textModelContextLength) || textModelContextLength <= 0)) {
+    throw new Error('Visual Novel model context length must be a positive integer.')
+  }
+  return { textModel: textModel.trim(), ...(textModel.trim() && textModelContextLength ? { textModelContextLength } : {}), imageAlias: imageAlias.trim(), automaticIllustrations, turnLength, illustrationFrequency }
+}
+
+export function templateError(kind: VisualNovelPromptKind, template?: string) {
+  if (typeof template !== 'string' || !template.trim()) return 'Enter a prompt or restore the original template.'
+  const variables: readonly string[] = kind === 'vnPrompt' ? turnVariables : imageVariables
+  const unsupported = template.match(/{{[^{}]*}}/g)?.find(name => !variables.includes(name))
+  if (unsupported) return `Unknown prompt variable ${unsupported}.`
+}
