@@ -291,7 +291,7 @@ test('compact live controls persist illustration opt-in without submitting on re
   const first = await read()
   assert.match(first.story.opening.inputRevision, /^live-1:/)
   assert.equal(first.story.turns.length, 1)
-  assert.ok(button('Continue') && button('Finish scene'))
+  assert.ok(button('Continue') && button('Say') && button('Actions for turn'))
   await click('Scene gallery')
   await waitFor(() => find('.vn-gallery')?.textContent.includes('as you reach them'), 'Opening an empty gallery shows the empty state')
   await click('Close scene gallery')
@@ -350,9 +350,11 @@ test('compact live controls persist illustration opt-in without submitting on re
   assert.equal((await read()).state.headTurnId, first.state.headTurnId)
   await click('Continue')
   assert.equal((await read()).story.turns.length, 2)
+  await click('Actions for turn')
   await click('Finish scene')
   await click('Cancel')
   assert.equal((await read()).state.phase, 'playing')
+  await click('Actions for turn')
   await click('Finish scene')
   await click('Summarize and finish')
   await render(null)
@@ -403,7 +405,11 @@ test('live retry belongs only to the unchanged action, including a one-time dire
       return Response.json({ error: { message: 'Interrupted' } }, { status: 503 })
     }
     const result = payload.turns ? { summary: 'The train left.' }
-      : { schemaVersion: 1, elements: [{ speaker: 'narrator', text: 'The train waits.' }] }
+      : { schemaVersion: 2,
+          playerResponse: payload.fixedResponse ?? payload.action?.parts?.map(({ kind, text }) => ({
+            speaker: kind === 'say' ? 'player' : 'narrator', text,
+          })),
+          elements: [{ speaker: 'narrator', text: 'The train waits.' }] }
     const events = [
       { choices: [{ delta: { content: JSON.stringify(result) } }] },
       { choices: [{ delta: {}, finish_reason: 'stop' }] },
@@ -441,30 +447,33 @@ test('live retry belongs only to the unchanged action, including a one-time dire
   }
   const offer = 'Offer the ticket.'
   const keep = 'Keep the ticket.'
-  await click('Respond')
+  await click('Say')
   await type(offer)
-  await interrupt('Send reply')
+  await interrupt('Say')
   assert.equal(find('.vn-composer textarea').value, offer)
-  assert.deepEqual(sent.at(-1).action, { kind: 'respond', text: offer })
+  assert.deepEqual(sent.at(-1).action, { kind: 'respond', parts: [{ kind: 'say', text: offer }] })
   assert.deepEqual((await read()).story, opening.story)
   assert.equal(await db.table('imageJobs').count(), 0)
   await type(keep)
   assert.ok(!button('Retry') && !find('.vn-demo [role="alert"]'))
-  await twice('Send reply')
-  assert.deepEqual(sent.at(-1).action, { kind: 'respond', text: keep })
+  await twice('Say')
+  assert.deepEqual(sent.at(-1).action, { kind: 'respond', parts: [{ kind: 'say', text: keep }] })
   const history = () => read().then(saved => app.replay(saved.story).history)
   assert.deepEqual((await history()).map(item => item.action), [{ kind: 'start' }, sent.at(-1).action])
   await click('History')
   assert.ok(find('.vn-history').textContent.includes(keep) && !find('.vn-history').textContent.includes(offer))
   await click('Close history')
+  assert.equal(find('.vn-copy strong').textContent, 'John · You')
+  await click('Next')
 
-  await click('Respond')
+  await click('Say')
   await type(offer)
-  await interrupt('Send reply')
+  await interrupt('Say')
   await click('Cancel')
   assert.ok(!button('Retry') && !find('.vn-composer') && !find('.vn-error'))
   await interrupt('Continue')
-  await click('Regenerate')
+  await click('Actions for turn')
+  await click('Regenerate reaction')
   assert.ok(!button('Retry'))
   await type('At night')
   await interrupt('Regenerate turn')
@@ -473,20 +482,24 @@ test('live retry belongs only to the unchanged action, including a one-time dire
   assert.ok(!button('Retry'))
   await twice('Regenerate turn')
   assert.equal(sent.at(-1).direction, 'At dawn')
+  assert.deepEqual(sent.at(-1).fixedResponse, [{ speaker: 'player', text: keep }])
+  await click('Next')
   const regenerated = await read()
   assert.equal(regenerated.story.turns.find(turn => turn.id === regenerated.state.headTurnId).direction, 'At dawn')
-  assert.equal((await history()).at(-1).action.text, keep)
+  assert.equal((await history()).at(-1).action.parts[0].text, keep)
 
-  await click('Respond')
+  await click('Say')
   await type('Wave goodbye.')
-  await interrupt('Send reply')
+  await interrupt('Say')
   await twice('Retry')
   assert.deepEqual(sent.at(-1), sent.at(-2))
-  assert.equal((await history()).at(-1).action.text, 'Wave goodbye.')
+  assert.equal((await history()).at(-1).action.parts[0].text, 'Wave goodbye.')
+  await click('Next')
   await interrupt('Continue')
   await twice('Retry')
   assert.deepEqual(sent.at(-1), { action: { kind: 'continue' } })
   assert.deepEqual(sent.at(-1), sent.at(-2))
+  await click('Actions for turn')
   await click('Finish scene')
   await interrupt('Summarize and finish')
   assert.equal((await read()).state.phase, 'playing')

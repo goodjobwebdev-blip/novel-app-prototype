@@ -54,12 +54,15 @@ type Introduction = {
 type Progression = { kind: 'progress'; target: LoreRef; change: string }
 
 export type TurnChange = Introduction | Progression | { kind: 'situation'; value: Situation }
-export type PlayerAction = { kind: 'start' | 'continue' } | { kind: 'respond'; text: string }
+export type ReplyPart = { kind: 'say' | 'do'; text: string }
+export type ReplyAction = { kind: 'respond'; parts: ReplyPart[] }
+export type PlayerAction = { kind: 'start' | 'continue' } | { kind: 'respond'; text: string } | ReplyAction
+export type ReplyLine = { speaker: 'player' | 'narrator'; text: string }
 
 // The adapter resolves aliases before handing over the candidate. Keep the
 // original JSON separately so future prompts can reuse it byte for byte.
 export type TurnCandidate = {
-  schemaVersion: 1
+  schemaVersion: 1 | 2
   assistantJson: string
   elements: ElementRecord[]
   changes: { atElement: number; value: TurnChange }[]
@@ -144,7 +147,8 @@ export type StoryVersion = DraftKey & {
 }
 
 export type TurnRequest = StoryVersion & {
-  mode: 'append' | 'replace'
+  mode: 'append' | 'replace' | 'edit'
+  fixedResponse?: ReplyLine[]
   playerEntryId: string
   contextId: string
   parentTurnId: string | null

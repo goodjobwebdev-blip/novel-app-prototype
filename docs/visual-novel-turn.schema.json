@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Visual Novel model response v1",
+  "title": "Visual Novel model response (v2 and legacy v1)",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -9,7 +9,10 @@
   ],
   "properties": {
     "schemaVersion": {
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     },
     "elements": {
       "type": "array",
@@ -17,6 +20,54 @@
         "$ref": "#/definitions/element"
       },
       "minItems": 1
+    },
+    "playerResponse": {
+      "description": "Only for v2 replies with parts. Match the count, order and kinds of the submitted parts.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "speaker",
+          "text"
+        ],
+        "properties": {
+          "speaker": {
+            "enum": [
+              "player",
+              "narrator"
+            ]
+          },
+          "text": {
+            "$ref": "#/definitions/text"
+          }
+        }
+      },
+      "if": {
+        "minItems": 2
+      },
+      "then": {
+        "contains": {
+          "properties": {
+            "speaker": {
+              "const": "player"
+            }
+          }
+        },
+        "allOf": [
+          {
+            "contains": {
+              "properties": {
+                "speaker": {
+                  "const": "narrator"
+                }
+              }
+            }
+          }
+        ]
+      }
     }
   },
   "definitions": {
@@ -155,7 +206,10 @@
             {
               "const": "narrator"
             }
-          ]
+          ],
+          "not": {
+            "const": "player"
+          }
         },
         "text": {
           "$ref": "#/definitions/text"
@@ -186,6 +240,20 @@
           }
         }
       }
+    }
+  },
+  "if": {
+    "properties": {
+      "schemaVersion": {
+        "const": 1
+      }
+    }
+  },
+  "then": {
+    "not": {
+      "required": [
+        "playerResponse"
+      ]
     }
   }
 }

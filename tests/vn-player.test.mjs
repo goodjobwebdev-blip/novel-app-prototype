@@ -9,7 +9,7 @@ import { JSDOM } from 'jsdom'
 
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://arc.test/' })
 after(() => dom.window.close())
-for (const key of ['window', 'document', 'HTMLElement', 'Event']) globalThis[key] = dom.window[key]
+for (const key of ['window', 'document', 'HTMLElement', 'Event', 'Node']) globalThis[key] = dom.window[key]
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
 window.HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -417,4 +417,99 @@ test('viewing artwork keeps an unsent reply and ends automatically on a new turn
   await update({ turn: { ...turn, id: 'later' }, elementIndex: 0 })
   assert.ok(button('Hide turn text') && !find('.vn-player').hasAttribute('inert'))
   assert.equal(actions.length, 0)
+})
+
+for (const width of [320, 1366]) test(`Live controls at ${width}px preserve drafts and submit two parts in order`, async t => {
+  const size = window.innerWidth
+  t.after(() => { window.innerWidth = size })
+  window.innerWidth = width
+  const replies = []
+  const live = { reply: (parts, editing) => replies.push({ parts, editing }), guide: () => assert.fail('Guide was not submitted') }
+  const { update } = await mount(t, { elementIndex: 3, live })
+  const trigger = button('Actions for reply mode')
+  assert.ok(button('Say') && button('Continue') && trigger)
+  await press(trigger, 'ArrowDown')
+  assert.equal(document.activeElement.textContent, 'Say')
+  assert.ok(parseFloat(find('[role="menu"]').style.width) <= width - 16)
+  await press(document.activeElement, 'ArrowDown')
+  assert.equal(document.activeElement.textContent, 'Do')
+  await press(document.activeElement, 'Escape')
+  assert.ok(!find('[role="menu"]') && document.activeElement === trigger)
+  await click('Say')
+  assert.ok(!button('Suggest replies') && document.activeElement === find('textarea'))
+  await type('Wait.')
+  await click('Actions for reply mode')
+  await click('Guide')
+  assert.equal(find('textarea').value, '')
+  await type('Let Kate slip up')
+  await click('Actions for reply mode')
+  await click('Say')
+  assert.equal(find('textarea').value, 'Wait.')
+  await click('Actions for reply mode')
+  await click('Do')
+  assert.equal(find('textarea').value, '')
+  await type('turn the envelope over')
+  await click('+ Add speech')
+  await act(async () => {
+    const input = document.querySelectorAll('textarea')[1]
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(input, 'who else saw this')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('Do')
+  const parts = [{ kind: 'do', text: 'turn the envelope over' }, { kind: 'say', text: 'who else saw this' }]
+  assert.deepEqual(replies, [{ parts, editing: false }])
+  await update({ turn: { id: 'envelope', elementCount: 4, originalReply: parts, elements: [
+    { text: 'You turn the envelope over.' }, { speakerLabel: 'John · You', text: 'Who else has seen this?' },
+    { text: 'Kate folds the receipt into a tiny square.' }, { speakerLabel: 'Kate', text: 'The porter. He knew your name.' },
+  ] }, elementIndex: 0 })
+  assert.equal(find('.vn-copy p').textContent, 'You turn the envelope over.')
+  await click('Edit reply')
+  assert.equal(find('textarea').value, parts[0].text)
+  await press(find('textarea'), 'Escape')
+  await click('Next')
+  assert.equal(find('.vn-copy strong').textContent, 'John · You')
+  await click('History')
+  assert.equal(find('dialog details summary').textContent, 'Original input')
+  assert.equal(find('dialog').querySelectorAll('li p').length, 2)
+  assert.doesNotMatch(find('dialog').textContent, /porter|slip up/)
+  await click('Close history')
+  await click('Next')
+  await click('Next')
+  assert.equal(find('.vn-copy strong').textContent, 'Kate')
+  assert.ok(button('Say'))
+})
+
+test('suggestions are opt-in, editable and cancellable, including late responses after switching off', async t => {
+  const sent = []
+  const live = { reply: parts => sent.push(parts), guide: () => assert.fail() }
+  const { update } = await mount(t, { elementIndex: 3, live })
+  await click('Say')
+  await type('My draft')
+  assert.ok(!button('Suggest replies'))
+  const choices = [{ kind: 'say', text: 'How?' }, { kind: 'do', text: 'Look around.' }]
+  let calls = 0
+  const suggest = async () => { calls++; return choices }
+  await update({ live: { ...live, suggest } })
+  assert.equal(calls, 0)
+  await click('Suggest replies')
+  assert.equal(calls, 1)
+  await click('Say · How?')
+  assert.equal(find('textarea').value, 'How?')
+  assert.equal(sent.length, 0)
+  await click('Undo suggestion')
+  assert.equal(find('textarea').value, 'My draft')
+  let pending
+  await update({ live: { ...live, suggest: signal => new Promise(resolve => { pending = { resolve, signal } }) } })
+  await click('Suggest replies')
+  await update({ live })
+  assert.ok(pending.signal.aborted)
+  await act(async () => pending.resolve(choices))
+  assert.ok(!button('Suggest replies') && !button('Say · How?'))
+  await update({ live: { ...live, suggest: async () => { throw Error('offline') } } })
+  await click('Suggest replies')
+  assert.match(find('.vn-suggestions').textContent, /Unavailable/)
+  assert.equal(find('textarea').value, 'My draft')
+  await type('Edited')
+  await click('Say')
+  assert.deepEqual(sent, [[{ kind: 'say', text: 'Edited' }]])
 })

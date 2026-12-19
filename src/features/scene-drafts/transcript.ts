@@ -23,7 +23,7 @@ export function mapPublicTranscript(key: DraftKey, { state, story, result }: Pla
   const lines: TranscriptLine[] = []
   try {
     for (const { action, elements } of replay(story).history) {
-      if (action.kind === 'respond') lines.push({ kind: 'response', text: action.text })
+      if (action.kind === 'respond' && 'text' in action) lines.push({ kind: 'response', text: action.text })
       for (const { speaker, speakerLabel, text } of elements) {
         lines.push(speaker === 'narrator' ? { kind: 'narration', text } : { kind: 'dialogue', speakerLabel, text })
       }

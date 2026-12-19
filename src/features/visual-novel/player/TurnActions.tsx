@@ -1,14 +1,17 @@
 import { useState } from 'react'
 import { CornerDownLeft, RotateCcw } from 'lucide-react'
 import Button from '../../../shared/ui/Button'
+import { LiveReplies } from './LiveReplies'
+import type { ReplyPart } from '../../interactive-story/types'
 import type { VisualNovelPlayerProps } from './VisualNovelPlayer'
 
-type Props = Pick<VisualNovelPlayerProps, 'onRespond' | 'onContinue' | 'onRegenerate' | 'onFinish' | 'finishPrompt' | 'canExtend' | 'onDismissRetry'> & {
+type Props = Pick<VisualNovelPlayerProps, 'live' | 'onRespond' | 'onContinue' | 'onRegenerate' | 'onFinish' | 'finishPrompt' | 'canExtend' | 'onDismissRetry'> & {
+  original?: ReplyPart[]
   busy: boolean
   submit: (action: () => void) => void
 }
 
-export function TurnActions({ busy, submit, canExtend = true, onRespond, onContinue, onRegenerate, onFinish, finishPrompt, onDismissRetry }: Props) {
+export function TurnActions({ live, original, busy, submit, canExtend = true, onRespond, onContinue, onRegenerate, onFinish, finishPrompt, onDismissRetry }: Props) {
   const [mode, setMode] = useState<'respond' | 'regenerate' | 'finish' | null>(null)
   const [text, setText] = useState('')
 
@@ -17,6 +20,10 @@ export function TurnActions({ busy, submit, canExtend = true, onRespond, onConti
     setText('')
     setMode(next)
   }
+
+  if (!mode && live) return <LiveReplies live={live} busy={busy} submit={submit} original={original}
+    onDismissRetry={onDismissRetry} onContinue={onContinue} regenerate={() => changeMode('regenerate')}
+    finish={onFinish && (() => finishPrompt ? changeMode('finish') : submit(onFinish))} />
 
   if (!mode) return <div className="vn-row vn-choices">
     {canExtend && <>

@@ -204,3 +204,24 @@ test('cancellation discards a late provider result even if the transport ignores
   await assert.rejects(send(id, messages, controller.signal), { name: 'AbortError' })
   assert.equal(fetch.mock.callCount(), 1)
 })
+
+test('suggestion requests enforce the active profile before transport and validate the separate response format', async t => {
+  const { parseSuggestions } = await import('../src/features/visual-novel/live/suggestions.ts')
+  const id = await setup(t)
+  const options = [{ kind: 'do', text: 'Look around.' }, { kind: 'say', text: 'Where?' }]
+  const fetch = t.mock.method(globalThis, 'fetch', async () => stream(
+    delta(JSON.stringify({ suggestions: options })), finish('stop'), '[DONE]'))
+  const ask = () => requestNarrativeJson(id, messages, new AbortController().signal, undefined, 'suggestions')
+  await assert.rejects(ask(), /responses are off/)
+  assert.equal(fetch.mock.callCount(), 0)
+  const refs = await p.getBookProfileSelections(id)
+  const profile = profiles.createSettingsProfile('visualNovel', 'Hints', refs.visualNovel)
+  profiles.saveSettingsProfile({ ...profile, visualNovel: { ...profile.visualNovel, aiSuggestedResponses: true } })
+  await p.saveBookProfileSelections(id, { ...refs, visualNovel: profile.id })
+  assert.deepEqual(parseSuggestions(await ask()), options)
+  assert.equal(fetch.mock.callCount(), 1)
+  for (const bad of [[], [options[0]], [...options, ...options, options[0]], [options[0], { kind: 'guide', text: 'Jump' }],
+    [options[0], { kind: 'say', text: ' ' }], [options[0], { ...options[1], extra: true }]]) {
+    assert.throws(() => parseSuggestions(JSON.stringify({ suggestions: bad })))
+  }
+})

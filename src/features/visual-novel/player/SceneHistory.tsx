@@ -59,6 +59,12 @@ export function SceneHistory({ turns, busy, onDelete, onClose }: Props) {
               onClick={() => setTarget(turn.id)}>Delete from here</Button>
           </div>
           {turn.playerResponse && <p><strong>You</strong>{turn.playerResponse}</p>}
+          {turn.originalReply && <details className="vn-original-reply">
+            <summary>Original input</summary>
+            {turn.originalReply.map(part => <div key={part.kind}>
+              {part.kind === 'say' ? 'Say' : 'Do'} · {part.text}
+            </div>)}
+          </details>}
           {turn.elements.map((line, j) => <p key={j}>
             <strong>{line.speakerLabel?.trim() || 'Narrator'}</strong>{line.text}
           </p>)}

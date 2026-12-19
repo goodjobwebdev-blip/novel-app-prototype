@@ -1,5 +1,5 @@
 import type {
-  ContextFrame, DeletionPreview, DraftKey, PlayerAction, Replay, Story, StoryEntry,
+  ContextFrame, DeletionPreview, DraftKey, PlayerAction, Replay, ReplyLine, ReplyPart, Story, StoryEntry,
   StoryFacts, StoryVersion, TurnCandidate, TurnRecord, TurnRequest,
 } from './types.ts'
 import { candidateFields, check, fields, nonEmpty, sameDraft, validateAction, validateStory } from './validation.ts'
@@ -119,35 +119,46 @@ export function revealNext(story: Story): Story {
   return { ...story, state: { ...story.state, cursor: nextCursor } }
 }
 
-type Intent = { mode: 'append'; action: PlayerAction } | { mode: 'replace'; direction?: string }
+type Intent = { mode: 'append' | 'edit' | 'replace'; action?: PlayerAction; direction?: string }
 
 function prepare(story: Story, intent: Intent): TurnRequest {
   const { path } = validateStory(story)
   const { playerEntryId, phase, cursor } = story.state
   check(playerEntryId && phase !== 'finished', 'Select a player in an unfinished story')
   const head = path.at(-1)
-  if (head) check(cursor?.elementIndex === head.elements.length - 1, 'Read the whole turn first')
+  if (head && intent.mode !== 'edit') check(cursor?.elementIndex === head.elements.length - 1, 'Read the whole turn first')
 
   let action: PlayerAction
-  let direction: string | undefined
+  const { direction } = intent
+  if (direction !== undefined) nonEmpty(direction)
+  let fixedResponse: ReplyLine[] | undefined
   if (intent.mode === 'replace') {
     check(head, 'No turn to regenerate')
     path.pop()
     action = head.action
-    direction = intent.direction
-    if (direction !== undefined) nonEmpty(direction)
+    if (action.kind === 'respond' && 'parts' in action) {
+      fixedResponse = head.elements.slice(0, action.parts.length).map(line => ({
+        speaker: line.speaker === 'narrator' ? 'narrator' : 'player', text: line.text,
+      }))
+    }
   } else {
-    check(intent.mode === 'append', 'Unknown request mode')
+    check(intent.action, 'Missing action')
     action = intent.action
+    if (intent.mode === 'edit') {
+      check(head?.action.kind === 'respond' && 'parts' in head.action
+        && action.kind === 'respond' && 'parts' in action, 'Only the current reply can be edited')
+      path.pop()
+    } else check(intent.mode === 'append', 'Unknown request mode')
+    check(direction === undefined || action.kind === 'continue', 'Directions require Continue')
   }
   validateAction(action, !path.length)
-  // Directions guide a single generation. Keep them on the immutable record
-  // for provenance, but out of later requests.
+  // No directions from earlier turns belong in a new request.
   const turns = path.map(({ direction: _direction, illustrationFrequency: _frequency, ...turn }) => turn)
   return structuredClone({
     ...version(story), mode: intent.mode, contextId: story.opening.id, playerEntryId,
     parentTurnId: path.at(-1)?.id ?? null, action,
     ...(direction === undefined ? {} : { direction }),
+    ...(fixedResponse && { fixedResponse }),
     memory: { turns, ...facts(story, path) },
   })
 }
@@ -156,12 +167,17 @@ export function start(story: Story) {
   return prepare(story, { mode: 'append', action: { kind: 'start' } })
 }
 
-export function respond(story: Story, text: string) {
-  return prepare(story, { mode: 'append', action: { kind: 'respond', text } })
+export function respond(story: Story, value: string | ReplyPart[]) {
+  return prepare(story, { mode: 'append', action: typeof value === 'string'
+    ? { kind: 'respond', text: value } : { kind: 'respond', parts: value } })
 }
 
-export function continueStory(story: Story) {
-  return prepare(story, { mode: 'append', action: { kind: 'continue' } })
+export function editReply(story: Story, parts: ReplyPart[]) {
+  return prepare(story, { mode: 'edit', action: { kind: 'respond', parts } })
+}
+
+export function continueStory(story: Story, direction?: string) {
+  return prepare(story, { mode: 'append', action: { kind: 'continue' }, direction })
 }
 
 export function regenerate(story: Story, direction?: string) {
@@ -179,16 +195,20 @@ export function acceptTurn(
   check(request.contextId === source.contextId && request.parentTurnId === source.parentTurnId
     && request.playerEntryId === source.playerEntryId && request.direction === source.direction, 'Wrong turn source')
   validateAction(request.action, source.parentTurnId === null)
-  check(request.action.kind === source.action.kind && (source.action.kind !== 'respond'
-    || (request.action.kind === 'respond' && request.action.text === source.action.text)), 'Changed player action')
+  check(JSON.stringify(request.action) === JSON.stringify(source.action), 'Changed player action')
 
   fields(candidate, ...candidateFields)
   const turn: TurnRecord = structuredClone({
     ...candidate as TurnCandidate, ...key(story.state), id: turnId,
     parentTurnId: source.parentTurnId, contextId: source.contextId, action: source.action,
-    ...(source.direction === undefined ? {} : { direction: source.direction }),
+    // Preserve legacy regeneration provenance. Guide exists only on the pending request.
+    ...(source.mode === 'replace' && source.direction !== undefined && { direction: source.direction }),
     ...(illustrationFrequency === undefined ? {} : { illustrationFrequency }),
   })
+  if (source.fixedResponse) {
+    check(source.fixedResponse.every((line, i) => line.text === turn.elements[i]?.text),
+      'Regeneration changed your reply. Try again or edit the reply.')
+  }
   const next: Story = {
     ...story,
     turns: [...story.turns, turn],
@@ -197,7 +217,7 @@ export function acceptTurn(
       headTurnId: turn.id, cursor: { turnId: turn.id, elementIndex: 0 },
     },
   }
-  if (source.mode === 'replace' && next.state.discoveryChoices) {
+  if (source.mode !== 'append' && next.state.discoveryChoices) {
     next.state.discoveryChoices = next.state.discoveryChoices.filter(item => item.sourceTurnId !== story.state.headTurnId)
   }
   validateStory(next)

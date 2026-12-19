@@ -18,6 +18,8 @@ import { exampleReply, playDemoTurn } from './scripted-demo'
 import { readingView, readSceneSetup, type TurnAction } from './session'
 import { finishLiveScene } from './live/finish'
 import { playLiveTurn } from './live/play'
+import { loadVisualNovelSettings } from '../settings/visual-novel-profiles'
+import { suggestReplies } from './live/suggestions'
 import { liveModelLabel } from './live/provider'
 import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import { IllustrationOptions, useIllustrationOptions } from './media/IllustrationOptions'
@@ -59,6 +61,7 @@ function PlayDraft(props: Props) {
   // An accepted opening fixes both the player and the meaning of its history.
   const live = session?.story ? session.story.opening.inputRevision !== 'script-1' : mode === 'live'
   const [model, setModel] = useState('')
+  const [suggestions, setSuggestions] = useState(false)
   const [modelError, setModelError] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [cached, setCached] = useState<{ head: string | null; tokens: number }>()
@@ -151,13 +154,22 @@ function PlayDraft(props: Props) {
     let disposed = false
     setModel('')
     setModelError('')
-    liveModelLabel(book.id).then(name => {
-      if (!disposed) setModel(name)
+    setSuggestions(false)
+    Promise.all([liveModelLabel(book.id), loadVisualNovelSettings(book.id)]).then(([name, profile]) => {
+      if (!disposed) {
+        setModel(name)
+        setSuggestions(profile.aiSuggestedResponses === true)
+      }
     }).catch(reason => {
       if (!disposed) setModelError(reason instanceof Error ? reason.message : 'Check the Book’s Text profile.')
     })
     return () => { disposed = true }
   }, [live, book.id, book.updatedAt, refresh])
+
+  const suggest = useCallback((signal: AbortSignal) => {
+    if (!session || !model || !suggestions) throw new Error('Suggestions unavailable.')
+    return suggestReplies(session.state, model, signal)
+  }, [session, model, suggestions, refresh])
 
   // Only one command can be in flight. Navigation awaits the same durable save as the reader.
   function run(command: Command, intent: 'edit' | 'turn' | 'delete' = 'edit') {
@@ -351,6 +363,11 @@ function PlayDraft(props: Props) {
       <VisualNovelPlayer image={image?.status === 'pending' ? { ...image, status: undefined } : image} title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
         status={busy ? 'pending' : finished ? 'finished' : retry ? 'failed' : 'idle'} canExtend={live || first}
         onNext={() => run(() => advancePlay(state), 'turn')}
+        live={live ? {
+          reply: (parts, editing) => generate(editing ? { kind: 'edit', parts } : { kind: 'respond', parts }),
+          guide: direction => generate({ kind: 'guide', direction }),
+          suggest: suggestions && model && !panelOpen ? suggest : undefined,
+        } : undefined}
         onRespond={text => generate({ kind: 'respond', text })}
         onContinue={() => generate({ kind: 'continue' })}
         onRegenerate={direction => generate({ kind: 'regenerate', direction })}

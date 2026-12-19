@@ -48,7 +48,7 @@ export async function summarizeScene(story: Story, fits: Fits, send: (messages: 
   // Use the entire selected history, independent of any compacted generation
   // context. Even visible elements can contain private image instructions.
   const turns = history.map(({ action, elements }) => ({
-    playerResponse: action.kind === 'respond' ? action.text : undefined,
+    playerResponse: action.kind === 'respond' && 'text' in action ? action.text : undefined,
     lines: elements.map(({ speaker, speakerLabel, text }) => ({
       speaker: speaker === 'narrator' ? 'Narrator' : speakerLabel, text,
     })),

@@ -214,3 +214,44 @@ test('a locked restart rejects a stale opening before sending and resumes after 
   assert.equal(again.saved.state.playerEntryId, state.playerEntryId)
   assert.equal(again.saved.state.contextId, saved.state.contextId)
 })
+
+test('Guide applies once, unsuccessful edits preserve the old turn and only accepted wording reaches later context', async t => {
+  const state = await fixture(t)
+  const first = await play(state, start, async () => ({ raw: opening }))
+  const ready = await advancePlay(first.saved.state)
+  const direction = 'PRIVATE_GUIDE'
+  const guided = await play(ready.state, { kind: 'guide', direction }, async (_, messages) => {
+    assert.deepEqual(JSON.parse(messages.at(-1).content), { action: next, direction })
+    return { raw: second }
+  })
+  assert.doesNotMatch(JSON.stringify(guided.saved.story), /PRIVATE_GUIDE/)
+  const parts = [{ kind: 'say', text: 'i might go' }]
+  const raw = JSON.stringify({ schemaVersion: 2, playerResponse: [{ speaker: 'player', text: 'I might go.' }],
+    elements: [{ speaker: 'ada', text: 'Will you?' }] })
+  const reply = await play(guided.saved.state, { kind: 'respond', parts }, async (_, messages) => {
+    assert.doesNotMatch(JSON.stringify(messages), /PRIVATE_GUIDE/)
+    assert.match(messages[0].content, /"schemaVersion":2/)
+    return { raw }
+  })
+  const edit = { kind: 'edit', parts: [{ kind: 'say', text: 'no' }] }
+  await assert.rejects(play(reply.saved.state, edit, async () => ({ raw: second })))
+  assert.deepEqual((await readPlay(state)).state, reply.saved.state)
+  const edited = await play(reply.saved.state, edit, async (_, messages) => {
+    assert.doesNotMatch(JSON.stringify(messages), /I might go|Will you/)
+    return { raw: raw.replace('I might go.', 'No.').replace('Will you?', 'Then stay.') }
+  })
+  assert.equal(readingView(edited.saved.story).turn.elements[0].text, 'No.')
+  const { suggestionMessages } = await import('../src/features/visual-novel/live/suggestions.ts')
+  assert.throws(() => suggestionMessages(edited.saved.story), /Finish reading/)
+  const read = await advancePlay(edited.saved.state)
+  const context = JSON.parse(suggestionMessages(read.story).at(-1).content)
+  assert.deepEqual(Object.keys(context), ['player', 'lines'])
+  assert.deepEqual(context.lines.slice(-2), [{ speaker: 'John', text: 'No.' }, { speaker: 'Ada', text: 'Then stay.' }])
+  assert.doesNotMatch(JSON.stringify(context), /PRIVATE_GUIDE|I might go|Will you|conductor|deserted/)
+  await play(read.state, next, async (_, messages) => {
+    assert.equal(JSON.stringify(messages).split('No.').length, 2)
+    assert.doesNotMatch(JSON.stringify(messages), /PRIVATE_GUIDE|I might go|Will you/)
+    assert.deepEqual(JSON.parse(messages.at(-3).content), { action: { kind: 'respond' } })
+    return { raw: second }
+  })
+})

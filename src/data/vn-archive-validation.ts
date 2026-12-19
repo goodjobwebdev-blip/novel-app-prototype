@@ -115,8 +115,8 @@ function validateWire(story: Story, children: Map<string | null, TurnRecord[]>, 
       valid(id)
       locals.set(id, name)
       return id
-    })
-    valid(matches(turn.elements, parsed.elements) && matches(turn.changes, parsed.changes))
+    }, turn.action)
+    valid(turn.schemaVersion === parsed.schemaVersion && matches(turn.elements, parsed.elements) && matches(turn.changes, parsed.changes))
     pending.push({ restore: changes.length })
     for (const { value } of turn.changes) {
       if (value.kind === 'situation') situation = value.value

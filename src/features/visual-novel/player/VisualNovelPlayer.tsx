@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { ChevronDown, ChevronRight, Eye, EyeOff, History, RotateCcw } from 'lucide-react'
 import Button, { IconButton } from '../../../shared/ui/Button'
+import { LiveReplies, type LiveControls } from './LiveReplies'
+import type { ReplyPart } from '../../interactive-story/types'
 import { SceneHistory } from './SceneHistory'
 import { TurnActions } from './TurnActions'
 import { useReadingPages } from './useReadingPages'
@@ -11,6 +13,7 @@ export type PlayerTurn = {
   id: string
   elements: readonly PlayerElement[]
   playerResponse?: string
+  originalReply?: ReplyPart[]
   /** Total removed by deleting here, including any inactive versions. */
   deletionCount?: number
 }
@@ -35,6 +38,7 @@ export type VisualNovelPlayerProps = {
   /** A finite script can stop accepting new turns and still support regeneration. */
   canExtend?: boolean
   onNext: () => void
+  live?: LiveControls
   onRespond: (text: string) => void
   onContinue: () => void
   onRegenerate: (direction?: string) => void
@@ -53,13 +57,16 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
   const [artOnly, setArtOnly] = useState(false)
   const unavailable = broken || image?.status === 'unavailable'
   const [showHistory, setShowHistory] = useState(false)
+  const [editTurn, setEditTurn] = useState<string>()
   const [submitted, setSubmitted] = useState(false)
   const locked = useRef(false)
   const { reader, copy, more, revealMore, gestures, tap } = useReadingPages(turn.id, elementIndex, advance)
   const line = turn.elements[elementIndex]
   const atEnd = elementIndex + 1 === turn.elementCount
   const busy = submitted || status === 'pending'
-  const canRead = (!atEnd || more) && !busy && !showHistory
+  const earlyEdit = editTurn === turn.id
+  const canRead = (!atEnd || more) && !busy && !showHistory && !earlyEdit
+  useLayoutEffect(() => { setEditTurn(undefined) }, [turn.id, elementIndex])
 
   useLayoutEffect(() => {
     setArtOnly(false)
@@ -138,12 +145,20 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
               <span role="alert">The last action failed. Retry it unchanged?</span>
               <Button leadingIcon={<RotateCcw />} onClick={() => submit(props.onRetry)}>Retry</Button>
             </div>}
-            {!atEnd ? <div className="vn-row vn-progress">
+            {earlyEdit && props.live && turn.originalReply ? <LiveReplies busy={busy} live={props.live}
+              original={turn.originalReply} onDismissRetry={props.onDismissRetry} submit={submit}
+              closeEdit={() => { props.onDismissRetry?.(); setEditTurn(undefined) }} />
+              : !atEnd ? <div className="vn-row vn-progress">
               <span>Line {elementIndex + 1} of {turn.elementCount}</span>
+              {props.live && turn.originalReply && elementIndex < turn.originalReply.length &&
+                <Button variant="ghost" disabled={!canRead} onClick={() => {
+                  props.onDismissRetry?.()
+                  setEditTurn(turn.id)
+                }}>Edit reply</Button>}
               <Button data-next="" disabled={!canRead} variant="ghost" trailingIcon={<ChevronRight />}
                 onClick={advance}>Next</Button>
             </div> : status === 'finished' ? <span role="status">Scene complete</span>
-              : <TurnActions key={turn.id} submit={submit} busy={busy} onRespond={props.onRespond}
+              : <TurnActions key={turn.id} live={props.live} original={turn.originalReply} submit={submit} busy={busy} onRespond={props.onRespond}
                   canExtend={props.canExtend} onContinue={props.onContinue} onDismissRetry={props.onDismissRetry}
                   onRegenerate={props.onRegenerate} onFinish={props.onFinish} finishPrompt={props.finishPrompt} />}
           </div>

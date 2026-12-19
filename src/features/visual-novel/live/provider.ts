@@ -3,12 +3,12 @@ import { initialAiSettings, loadAiSettings, textAiIsConfigured } from '../../../
 import { FAKE_PROVIDER_MODEL } from '../../../shared/ai/fake-provider'
 import { generationContextDiagnostics } from '../../../shared/context/context-service'
 import { streamChatCompletion } from '../../chat/chat-api'
-import type { ContextFrame } from '../../interactive-story/types'
+import type { ContextFrame, ReplyAction, TurnRequest } from '../../interactive-story/types'
 import { loadVisualNovelSettings } from '../../settings/visual-novel-profiles'
 
 type Messages = ContextFrame['orderedMessages']
 type TurnResponse = { raw: string; cachedTokens?: number }
-type NarrativePurpose = 'memory' | 'finish'
+type NarrativePurpose = 'memory' | 'finish' | 'suggestions'
 type ModelBudget = Pick<Awaited<ReturnType<typeof connection>>, 'model' | 'limit' | 'mainEffectiveContextLimit'>
 
 async function connection(bookId: string, approvedModel?: string) {
@@ -25,7 +25,7 @@ async function connection(bookId: string, approvedModel?: string) {
   const limit = provider === 'fake' ? FAKE_PROVIDER_MODEL.context_length
     : model === settings.mainModel.trim() ? settings.mainModelContextLength ?? visual.textModelContextLength
       : visual.textModelContextLength
-  const current = { provider, model, baseUrl, apiKey: settings.apiKey.trim(), mainThinkingEffort, limit, mainEffectiveContextLimit }
+  const current = { suggestions: visual.aiSuggestedResponses === true, provider, model, baseUrl, apiKey: settings.apiKey.trim(), mainThinkingEffort, limit, mainEffectiveContextLimit }
   if (approvedModel !== undefined && approvedModel !== modelLabel(current)) {
     throw new Error('The Book’s model changed. Refresh the model and submit the turn again.')
   }
@@ -92,6 +92,7 @@ async function requestJson(
   const current = await connection(bookId, approvedModel)
   signal.throwIfAborted()
   const { provider, model, baseUrl, apiKey, mainThinkingEffort } = current
+  if (purpose === 'suggestions' && !current.suggestions) throw new Error('AI-suggested responses are off.')
   const { fits, maxTokens } = measure(current, ordered)
   if (!fits) {
     throw new Error('The turn exceeds the selected text model’s context budget. Choose a larger context or start a new scene.')
@@ -99,7 +100,17 @@ async function requestJson(
   if (provider === 'fake') {
     if (purpose === 'memory') return { raw: JSON.stringify({ summary: 'A sound broke the silence.', unresolved: [] }) }
     if (purpose === 'finish') return { raw: JSON.stringify({ summary: 'A sound broke the silence.' }) }
-    return { raw: JSON.stringify({ schemaVersion: 1, elements: [{ speaker: 'narrator', text: 'A new sound breaks the silence.' }] }) }
+    if (purpose === 'suggestions') return { raw: JSON.stringify({ suggestions: [
+      { kind: 'say', text: 'What was that?' }, { kind: 'do', text: 'Listen carefully.' },
+    ] }) }
+    const last = ordered.at(-1)
+    let input: { action?: ReplyAction; fixedResponse?: TurnRequest['fixedResponse'] } | undefined
+    try { input = JSON.parse(last?.content ?? '') } catch { /* generic offline prompt */ }
+    const playerResponse = input?.fixedResponse ?? input?.action?.parts?.map(part => ({
+      speaker: part.kind === 'say' ? 'player' : 'narrator', text: part.text,
+    }))
+    return { raw: JSON.stringify({ schemaVersion: 2, playerResponse,
+      elements: [{ speaker: 'narrator', text: 'A new sound breaks the silence.' }] }) }
   }
 
   let raw = ''

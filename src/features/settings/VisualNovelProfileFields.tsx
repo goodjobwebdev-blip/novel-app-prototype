@@ -75,6 +75,9 @@ export function NovelModelFields({ library, connection, value, onChange }: {
     <Select label="Turn length" value={value.turnLength} onChange={event => onChange({ ...value, turnLength: event.target.value as VisualNovelModels['turnLength'] })}>
       <option value="short">Short</option><option value="standard">Standard</option><option value="long">Long</option>
     </Select>
+    <Checkbox label="AI-suggested responses" checked={value.aiSuggestedResponses ?? false}
+      description="Show Suggest replies in Live AI. Each request uses the turn model and may cost credits. You can edit before sending."
+      onChange={event => onChange({ ...value, aiSuggestedResponses: event.target.checked })} />
     <Select label="Illustration model" value={value.imageAlias} description="Choose a favorite alias available in each linked Book’s Images profile."
       onChange={event => onChange({ ...value, imageAlias: event.target.value })}>
       <option value="">Use the Book’s default image model</option>

@@ -5,12 +5,13 @@ import { resolveTimelineEntities } from '../codex/codex-timeline.ts'
 import { readBookContinuity } from '../scene-drafts/continuity.ts'
 import { applyContinuity } from '../scene-drafts/continuity-lore.ts'
 import {
-  continueStory, previewDeletions, regenerate, replay, respond, start,
-  type DraftKey, type PlayerAction, type SceneResult, type Story,
+  continueStory, editReply, previewDeletions, regenerate, replay, respond, start,
+  type DraftKey, type PlayerAction, type ReplyPart, type SceneResult, type Story,
 } from '../interactive-story/index.ts'
 import { listBookCodexEntries } from '../worlds/world-service.ts'
 
 export type TurnAction = PlayerAction | { kind: 'regenerate'; direction?: string }
+  | { kind: 'guide'; direction: string } | { kind: 'edit'; parts: ReplyPart[] }
 
 // Check only a missing player's ID. Never add names from private drafts to
 // the picker, and never link to an article unless the Book can open it.
@@ -38,7 +39,9 @@ export async function readSceneSetup(key: DraftKey, playerId?: string | null) {
 
 export function prepareTurn(opening: Story, action: TurnAction) {
   return action.kind === 'regenerate' ? regenerate(opening, action.direction)
-    : action.kind === 'respond' ? respond(opening, action.text)
+    : action.kind === 'edit' ? editReply(opening, action.parts)
+    : action.kind === 'guide' ? continueStory(opening, action.direction)
+    : action.kind === 'respond' ? respond(opening, 'parts' in action ? action.parts : action.text)
     : action.kind === 'start' ? start(opening) : continueStory(opening)
 }
 
@@ -46,8 +49,13 @@ export function readingView(story: Story) {
   const { history, elementCount } = replay(story)
   const previews = previewDeletions(story)
   const visible = history.map(({ id, action, elements }) => ({
-    id, elements: elements.map(({ speakerLabel, text }) => ({ speakerLabel, text })),
-    playerResponse: action.kind === 'respond' ? action.text : undefined,
+    id, elements: elements.map(({ speaker, speakerLabel, text }) => ({
+      speakerLabel: speaker !== 'narrator' && speaker.kind === 'codex' && speaker.entryId === story.state.playerEntryId
+        ? `${speakerLabel} · You` : speakerLabel,
+      text,
+    })),
+    playerResponse: action.kind === 'respond' && 'text' in action ? action.text : undefined,
+    ...(action.kind === 'respond' && 'parts' in action && { originalReply: action.parts }),
     deletionCount: previews.get(id)!.count,
   }))
   const current = visible.pop()

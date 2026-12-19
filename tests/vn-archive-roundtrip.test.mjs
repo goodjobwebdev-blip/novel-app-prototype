@@ -307,3 +307,38 @@ test('private dependent openings rebind only to their verified sequence of non-o
   await db.table('entities').update(copy.bookId, { overview: 'A ferry journey.' })
   assert.equal(await summary(departure), '')
 })
+
+test('mixed v2 replies survive a mid-reply backup with legacy history and no private Guide text', async t => {
+  const { mapPublicTranscript } = await import('../src/features/scene-drafts/transcript.ts')
+  const { book: { id }, chapter } = await book(t)
+  await db.table('entities').update(id, { overview: 'A train journey.' })
+  const john = await p.createCodexEntry(id, 'John')
+  const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Envelope', 'visualNovel')
+  const first = await play(await select(scene, john.id), start, [narration('A train arrives.')])
+  const guided = await play(first, { kind: 'guide', direction: 'PRIVATE_GUIDE' }, [narration('A letter lands.')])
+  const parts = [{ kind: 'do', text: 'turn envelope' }, { kind: 'say', text: 'who saw it' }]
+  const raw = ' ' + JSON.stringify({ schemaVersion: 2, playerResponse: [narration('You turn it over.'),
+    { speaker: 'player', text: 'Who saw it?' }], elements: [narration('A whistle blows.')] })
+  await play(guided, { kind: 'respond', parts }, [], { generate: async () => ({ raw }) })
+  assert.doesNotMatch(JSON.stringify(await p.readBookArchive(id)), /PRIVATE_GUIDE/)
+  const copy = await restore(t, id)
+  const target = key(copy.scene('Envelope'))
+  const saved = await readPlay(target)
+  assert.equal(saved.state.cursor.elementIndex, 0)
+  assert.equal(readingView(saved.story).turn.elements.length, 1)
+  assert.deepEqual(readingView(saved.story).turn.originalReply, parts)
+  assert.equal(saved.story.turns.find(turn => turn.id === saved.state.headTurnId).assistantJson, raw)
+  const speech = await advancePlay(saved.state)
+  assert.equal(readingView(speech.story).turn.elements[1].speakerLabel, 'John · You')
+  const last = await advancePlay(speech.state)
+  await finishLiveScene(last.state, signal, { fits: () => true, summarize: async messages => {
+    const context = messages.at(-1).content
+    assert.doesNotMatch(context, /turn envelope|who saw it|PRIVATE_GUIDE/)
+    assert.equal(context.split('Who saw it?').length, 2)
+    return JSON.stringify({ summary: 'John received a letter.' })
+  } })
+  const transcript = mapPublicTranscript(target, await readPlay(target))
+  assert.equal(transcript.status, 'ready')
+  assert.deepEqual(transcript.lines.map(line => line.text),
+    ['A train arrives.', 'A letter lands.', 'You turn it over.', 'Who saw it?', 'A whistle blows.'])
+})

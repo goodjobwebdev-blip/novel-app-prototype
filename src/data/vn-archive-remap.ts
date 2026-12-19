@@ -102,7 +102,7 @@ export function remapVisualNovelArchive(
       const { ref, change } = bindings(row)
       return {
         ...row, ...key(row), id: turn(row.id), contextId: frame(row.contextId),
-        parentTurnId: row.parentTurnId && turn(row.parentTurnId), action: { ...row.action },
+        parentTurnId: row.parentTurnId && turn(row.parentTurnId), action: structuredClone(row.action),
         changes: row.changes.map(item => ({ ...item, value: change(item.value) })),
         elements: row.elements.map(item => ({
           ...item, speaker: item.speaker === 'narrator' ? item.speaker : ref(item.speaker),

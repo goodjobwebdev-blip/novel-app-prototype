@@ -11,7 +11,7 @@ function record(value: unknown): asserts value is Record<string, unknown> {
   check(value !== null && typeof value === 'object' && !Array.isArray(value), 'Expected a record')
 }
 
-export function fields(value: unknown, ...allowed: string[]) {
+export function fields(value: unknown, ...allowed: string[]): asserts value is Record<string, unknown> {
   record(value)
   for (const key of Object.keys(value)) check(allowed.includes(key), 'Unexpected field: ' + key)
 }
@@ -29,7 +29,16 @@ function indexWithin(index: number, length: number) {
 }
 
 export function validateAction(action: PlayerAction, first: boolean) {
-  if (action.kind === 'respond') {
+  if (action.kind === 'respond' && 'parts' in action) {
+    fields(action, 'kind', 'parts')
+    check(Array.isArray(action.parts) && action.parts.length >= 1 && action.parts.length <= 2, 'Expected one or two reply parts')
+    for (const part of action.parts) {
+      fields(part, 'kind', 'text')
+      check(part.kind === 'say' || part.kind === 'do', 'Invalid reply mode')
+      nonEmpty(part.text)
+    }
+    check(action.parts[0].kind !== action.parts[1]?.kind, 'Duplicate reply mode')
+  } else if (action.kind === 'respond') {
     fields(action, 'kind', 'text')
     nonEmpty(action.text)
   } else {
@@ -157,19 +166,43 @@ export const candidateFields = ['schemaVersion', 'assistantJson', 'elements', 'c
 
 function validateTurn(lore: Lore, situation: Situation, turn: TurnRecord, playerId: string) {
   fields(turn, ...candidateFields, 'bookId', 'sceneId', 'draftId', 'id', 'contextId', 'parentTurnId', 'action', 'direction', 'illustrationFrequency')
-  check(turn.schemaVersion === 1, 'Unsupported turn version')
+  check(turn.schemaVersion === 1 || turn.schemaVersion === 2, 'Unsupported turn version')
   check(turn.illustrationFrequency === undefined || turn.illustrationFrequency === 'first'
     || turn.illustrationFrequency === 'all', 'Invalid illustration frequency')
   validateAction(turn.action, turn.parentTurnId === null)
   if (turn.direction !== undefined) nonEmpty(turn.direction)
   nonEmpty(turn.assistantJson)
-  record(JSON.parse(turn.assistantJson))
-  check(Array.isArray(turn.elements) && turn.elements.length, 'Expected one or more elements')
+  const wire: unknown = JSON.parse(turn.assistantJson)
+  record(wire)
+  const parts = turn.action.kind === 'respond' && 'parts' in turn.action ? turn.action.parts : []
+  if (turn.schemaVersion === 2 || parts.length) {
+    check(turn.schemaVersion === 2 && wire.schemaVersion === 2, 'Expected a v2 turn')
+    check(parts.length ? Array.isArray(wire.playerResponse) && wire.playerResponse.length === parts.length
+      : wire.playerResponse === undefined, 'Unexpected player contribution')
+  }
+  check(Array.isArray(turn.elements) && turn.elements.length > parts.length, 'Expected a world response')
   check(Array.isArray(turn.changes), 'Invalid change list')
   // An introduction can be used by a later change at the same element, then
   // by that element's speaker. An earlier element cannot see it.
   let next = 0
   for (const [index, element] of turn.elements.entries()) {
+    // V2 stores a single indexed reading sequence. Only this bounded prefix
+    // may voice the player. Effects and illustrations belong to the reaction.
+    if (index < parts.length) {
+      const line = turn.elements[index]
+      fields(line, 'speaker', 'speakerLabel', 'text')
+      nonEmpty(line.text)
+      nonEmpty(line.speakerLabel)
+      const said = parts[index].kind === 'say'
+      const original = (wire.playerResponse as unknown[])[index]
+      fields(original, 'speaker', 'text')
+      check(original.speaker === (said ? 'player' : 'narrator') && original.text === line.text, 'Changed player contribution')
+      if (said) {
+        check(line.speaker !== 'narrator' && line.speaker.kind === 'codex' && line.speaker.entryId === playerId, 'Wrong player')
+        resolve(lore, line.speaker, character)
+      } else check(line.speaker === 'narrator', 'Player actions must be narrated')
+      continue
+    }
     while (next < turn.changes.length) {
       const change = turn.changes[next]
       fields(change, 'atElement', 'value')

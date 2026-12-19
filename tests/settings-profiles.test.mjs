@@ -568,6 +568,7 @@ test('legacy libraries and Book backups acquire all three Visual Novel roles tog
     await p.writeBookArchive(copy.data)
     const settings = await loadVisualNovelSettings(copy.bookId)
     assert.equal(settings.automaticIllustrations, false)
+    assert.equal(settings.aiSuggestedResponses ?? false, false)
     assert.equal(settings.imageAlias, '')
     assert.equal(settings.illustrationRatio, undefined)
     assert.equal(settings.textModel, '')
@@ -585,7 +586,7 @@ test('Visual Novel profiles resolve independently, reject stale prompt edits and
   const models = profiles.createSettingsProfile('visualNovel', 'Night palette')
   const turn = profiles.createSettingsProfile('vnPrompt', 'Noir')
   const image = profiles.createSettingsProfile('vnImagePrompt', 'Monochrome')
-  const overrides = { textModel: 'test/novel', textModelContextLength: 64000, imageAlias: 'Night', illustrationRatio: '9:16', turnLength: 'long', illustrationFrequency: 'first', automaticIllustrations: false }
+  const overrides = { aiSuggestedResponses: true, textModel: 'test/novel', textModelContextLength: 64000, imageAlias: 'Night', illustrationRatio: '9:16', turnLength: 'long', illustrationFrequency: 'first', automaticIllustrations: false }
   profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, apiKey: 'IMAGE_SECRET' } })
   profiles.saveSettingsProfile({ ...image, template: 'Monochrome {{direction}}' })
   await p.saveBookProfileSelections(book.id, { ...before, visualNovel: models.id, vnPrompt: turn.id, vnImagePrompt: image.id })
@@ -594,6 +595,7 @@ test('Visual Novel profiles resolve independently, reject stale prompt edits and
   await assert.rejects(saveNovelPrompt(book.id, turn, 'Stale edit'), /changed in another editor/)
   assert.throws(() => profiles.saveSettingsProfile({ ...turn, template: '{{direction}}' }), /Unknown prompt variable/)
   assert.throws(() => profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, automaticIllustrations: 'yes' } }), /Invalid Visual Novel profile/)
+  assert.throws(() => profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, aiSuggestedResponses: 'yes' } }), /Invalid Visual Novel profile/)
   assert.throws(() => profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, illustrationRatio: '0:16' } }), /aspect ratio/)
   assert.throws(() => profiles.saveSettingsProfile({ ...image, template: '   ' }), /Enter a prompt/)
   const expected = { ...overrides, automaticIllustrations: true, turnPrompt: 'Play as {{player}}.', imagePrompt: 'Monochrome {{direction}}' }

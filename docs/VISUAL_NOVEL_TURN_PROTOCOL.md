@@ -1,6 +1,6 @@
 # Visual Novel turn protocol
 
-Live adapter · v1 · [JSON Schema](visual-novel-turn.schema.json) · [Architecture](VISUAL_NOVEL_ARCHITECTURE.md) · [MVP tracker #520](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/520) · [Live generation #528](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/528)
+Live adapter · v2 with v1 replay · [JSON Schema](visual-novel-turn.schema.json) · [Architecture](VISUAL_NOVEL_ARCHITECTURE.md) · [MVP tracker #520](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/520) · [Live generation #528](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/528)
 
 **One response describes a whole turn.** The player reads each element at their own pace. The next story request happens only after a player action. Artwork has its own queue and cannot hold up reading.
 
@@ -16,11 +16,49 @@ The live adapter freezes all eligible active lore and the chosen player in the o
 
 **Individual image regeneration.** The reader can explicitly regenerate a revealed shot from the active path, including an earlier turn or finished scene. Rebuild that shot’s prompt and references in story order using the current image profile and any one-time direction. Keep the existing binding available during the request. A successful replacement updates the private image under the same ID so discovery references stay valid. A separate **Save to Gallery** action keeps an independent copy. Neither action modifies the assistant JSON, reading position or published ending.
 
-**Finish scene.** After the last line, choose **Finish scene** and confirm with **Summarize and finish**. The selected model may charge for each batch. The summary model receives the full selected transcript in complete batches, including literal player responses. Hidden directions, inactive alternatives and image prompts stay out of those requests. The engine derives discoveries, available visual references, progressions and closing situation from the saved path. It commits the result with the finished state if the draft is still current. Only the main draft supplies a Book transcript and summary. Checked discoveries become editable Book Codex drafts unless already saved. Progressions and private image references apply after the selected scene. A later authored checkpoint replaces prior changes to its entry. Switching the main draft can mark dependent scenes for review while preserving their private history.
+**Finish scene.** After the last line, open the turn menu and choose **Finish scene** and confirm with **Summarize and finish**. The selected model may charge for each batch. The summary model receives the full selected transcript in complete batches, including the accepted player wording once and literal responses for legacy turns. Hidden directions, inactive alternatives and image prompts stay out of those requests. The engine derives discoveries, available visual references, progressions and closing situation from the saved path. It commits the result with the finished state if the draft is still current. Only the main draft supplies a Book transcript and summary. Checked discoveries become editable Book Codex drafts unless already saved. Progressions and private image references apply after the selected scene. A later authored checkpoint replaces prior changes to its entry. Switching the main draft can mark dependent scenes for review while preserving their private history.
 
 **Cancel generation** discards a pending response. A provider may still charge for work it already performed. A failed response leaves the prior turn selected, and only an explicit retry sends another request. A cached-token count appears only if the provider reports it.
 
+## Replies and one-time directions
+
+At the end of a Live AI turn, tap **Say** to write dialogue or use the chevron to open **Do** or **Guide**. Each mode has a separate draft. Add the other kind of input to combine speech and action. The order of entry is the order of presentation. **Continue** advances the world without deciding for the player.
+
+**Guide** sends `{"action":{"kind":"continue"},"direction":"Let Kate slip up."}` once, to the turn provider. Only Continue and the resulting events are saved. The direction is absent from future exchanges, History, memory, summaries and backups. An explicit retry resends a failed request. A successful turn resets the composer to Say.
+
+**AI-suggested responses** is off by default in the selected Visual Novel profile, including older profiles. When enabled, **Suggest replies** in Say or Do requests two to four short options from the turn model. This separate request may cost credits. It sends the player name and up to 20 recent visible lines, excluding plans, directions, hidden alternatives, artwork metadata and unsent drafts. Select to fill a draft, edit or undo, then submit explicitly. No suggestions are stored separately. A failure leaves manual entry available.
+
 ## What goes on the wire
+
+### V2 example
+
+John is the player. Kate is present as `e1`. The user chooses Do, then adds speech.
+
+```json
+{"action":{"kind":"respond","parts":[{"kind":"do","text":"turn the envelope over"},{"kind":"say","text":"who else saw this"}]}}
+```
+
+```json
+{
+  "schemaVersion": 2,
+  "playerResponse": [
+    {"speaker":"narrator","text":"You turn the envelope over."},
+    {"speaker":"player","text":"Who else has seen this?"}
+  ],
+  "elements": [
+    {"speaker":"narrator","text":"Kate folds the receipt into a tiny square."},
+    {"speaker":"e1","text":"The porter. He knew your name."}
+  ]
+}
+```
+
+The parser requires one contribution per submitted part, in order. Say uses the player alias. Do uses the narrator. Start, Continue and legacy unstructured replies omit `playerResponse`. Each reaction requires at least one world element. Separate spoken words from movement and speech tags. The prompt governs meaning, attribution within prose, attempts and tone. The adapter checks roles and structure. It cannot verify the meaning of arbitrary prose.
+
+Store the contribution followed by the reaction in one indexed sequence. Effects, shots and introductions start at the world element carrying them. In this example the first possible shot is at index 2. A reload at index 1 shows John’s question, with Kate’s response still hidden.
+
+**Original input** in History shows what was submitted. **Edit reply** replaces the current reply from the same parent on success. **Regenerate reaction** supplies the accepted prefix as `fixedResponse` and rejects changes to that wording. The current version stays selected until commit. A later model exchange pairs a short respond marker with the original assistant JSON. Only accepted lines enter summaries and public transcripts for structured replies.
+
+### Legacy v1 example
 
 At the start of this example, the frozen context identifies John as the player, Kate as a character and the café as their location. The alias map contains `john`, `kate` and `cafe`. John and Kate are present. The player has just typed “I show Kate my detective badge.”
 
@@ -82,7 +120,7 @@ In this example, Kate learns the secret on the first line. Emily becomes visible
 
 | Question | Default | Reason |
 |---|---|---|
-| May the model speak for the selected character? | No. It can narrate consequences of the player's explicit action. | The author retains control of choices and dialogue. |
+| May the model speak for the selected character? | Only to polish submitted Say text in the matching playerResponse slot. | The author retains control of choices and dialogue. |
 | Must every element request an image? | No. An omitted shot keeps the current picture. | Several lines can share one paid illustration. |
 | How are entrances and exits recorded? | Supply the entire updated cast only when it changes. | Replaying a turn has one unambiguous resulting cast. |
 | When does a change take effect? | Just before the element carrying it appears. | No spoilers from later lines or off-by-one turn indexes. |
@@ -118,8 +156,9 @@ The shape is valid. The adapter rejects the unknown alias because Emily has yet 
 
 | Input | Internal representation and checks |
 |---|---|
-| `schemaVersion` | Accept 1. Reject unknown versions before applying changes. |
-| `speaker` | Resolve a present, non-player character or the reserved narrator. Derive and store the display label from the entry at this point in the story. |
+| `schemaVersion` | Use 2. Accept 1 for actions without structured parts. Reject unknown versions. |
+| `playerResponse` | V2 only. One or two text-only lines matching the submitted modes. No effects, poses or shots. |
+| `elements[].speaker` | Resolve a present, non-player character or the reserved narrator. Derive and store the display label from the entry at this point in the story. |
 | `text`, `pose`, `expression` | Plain display text and optional presentation cues. Never interpret text as HTML, tool actions or commands. |
 | `shot` | Attach visual direction to this element. Default focus to the speaker when possible. A narrator shot needs explicit focus or a location. The application assembles the reference images within provider limits. |
 | `changes` | Flatten in element order to records with zero-based `atElement` and a typed value. Reject duplicate introductions and unresolved or forward references. |
@@ -134,7 +173,7 @@ For the example above the adapter emits three changes. The first is a progressio
 ## Request order and revision
 
 1. Freeze the instructions, schema, opening situation, selected character, effective narration, visible lore and prior summaries in a stable order.
-2. For ordinary play, reuse the previous request messages and append the accepted assistant JSON exactly once, any newly needed reference material and the next player action. A tap on Next sends nothing. Keep job status, picture bytes, cursor changes and timestamps out of this history.
+2. For ordinary play, rebuild exchanges from the selected path, omitting past directions and raw structured parts. Include the accepted assistant JSON exactly once, any newly needed reference material and the next player action. A tap on Next sends nothing. Keep job status, picture bytes, cursor changes and timestamps out of this history.
 3. For regeneration, use the same parent and action. Send additional direction once for that attempt. Exclude the replaced answer and prior direction. Preserve the old turn until its replacement validates and commits. A different suffix may reduce cache reuse on that request.
 4. For a long scene, compress older complete exchanges at a safe boundary. Keep recent turns and the situation at the boundary, including discoveries, progressions and unresolved promises. Retain the full local history. Discard frames that refer to a removed path.
 5. Fire optional image jobs only after acceptance. Bind each to the Book, scene, draft, turn version, element and request. Never apply a stale result or retry a paid job merely because the scene reopened.
