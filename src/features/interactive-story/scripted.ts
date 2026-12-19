@@ -8,10 +8,11 @@ const defaultKey: DraftKey = { bookId: 'book', sceneId: 'reunion', draftId: 'ori
 export function scriptedScene(
   draft = defaultKey,
   playerId = 'entry-john',
-  friend = { entryId: 'entry-kate', name: 'Kate' },
+  friend: { name: string; entryId?: string } = { entryId: 'entry-kate', name: 'Kate' },
+  { detective = true, rewrite = false, answered = true } = {},
 ) {
   const player: LoreRef = { kind: 'codex', entryId: playerId }
-  const guest: LoreRef = { kind: 'codex', entryId: friend.entryId }
+  const guest: LoreRef = friend.entryId ? { kind: 'codex', entryId: friend.entryId } : { kind: 'local', localId: 'local-friend' }
   const cafe: LoreRef = { kind: 'local', localId: 'local-cafe' }
   const waitress: LoreRef = { kind: 'local', localId: 'local-waitress' }
   const story = createStory({
@@ -19,10 +20,10 @@ export function scriptedScene(
     inputRevision: 'script-1', throughTurnId: null,
     orderedMessages: [{ role: 'system', content: 'Two old friends meet again after ten years.' }],
     initialSituation: { location: null, present: [], time: 'Dusk' },
-    referenceMap: { player, friend: guest },
+    referenceMap: guest.kind === 'codex' ? { player, friend: guest } : { player },
   }, [
     { entryId: playerId, loreTypeId: 'lore-character' },
-    { entryId: friend.entryId, loreTypeId: 'lore-character' },
+    ...(guest.kind === 'codex' ? [{ entryId: guest.entryId, loreTypeId: 'lore-character' }] : []),
   ], playerId)
 
   function candidate(elements: ElementRecord[], changes: TurnCandidate['changes']): TurnCandidate {
@@ -35,8 +36,16 @@ export function scriptedScene(
     return { schemaVersion: 1, assistantJson, elements, changes }
   }
 
+  const introductions: TurnCandidate['changes'] = []
+  if (guest.kind === 'local') introductions.push({ atElement: 1, value: {
+    kind: 'introduce', localId: guest.localId, loreTypeId: 'lore-character',
+    title: friend.name, description: 'An old friend waiting at the station café.',
+  } })
   const first = candidate([
-    { speaker: 'narrator', speakerLabel: 'Narrator', text: 'The last train pulls away in a cloud of steam.' },
+    {
+      speaker: 'narrator', speakerLabel: 'Narrator',
+      text: rewrite ? 'Rain drums on the platform roof as the last train leaves.' : 'The last train pulls away in a cloud of steam.',
+    },
     {
       speaker: 'narrator', speakerLabel: 'Narrator',
       text: friend.name + ' waves from a booth inside the station café.',
@@ -49,17 +58,25 @@ export function scriptedScene(
       kind: 'introduce', localId: cafe.localId, loreTypeId: 'lore-place',
       title: 'Station café', description: 'A small café overlooking the platforms.',
     } },
+    ...introductions,
     { atElement: 1, value: { kind: 'situation', value: { location: cafe, present: [player, guest], time: 'Dusk' } } },
   ])
 
+  const progress: TurnCandidate['changes'] = []
+  if (detective) progress.push({ atElement: 0, value: {
+    kind: 'progress', target: guest, change: friend.name + ' knows that their friend is a detective.',
+  } })
   const second = candidate([
-    { speaker: guest, speakerLabel: friend.name, text: 'A detective? Then you might be able to help.' },
+    {
+      speaker: guest, speakerLabel: friend.name,
+      text: detective ? 'A detective? Then you might be able to help.' : 'I’ve missed this place. And you.',
+    },
     {
       speaker: waitress, speakerLabel: 'Nina', text: 'Pardon me. Is this your envelope?',
       shot: { direction: 'A waitress holds a sealed blue envelope.', focus: waitress },
     },
   ], [
-    { atElement: 0, value: { kind: 'progress', target: guest, change: friend.name + ' knows her friend is a detective.' } },
+    ...progress,
     { atElement: 1, value: {
       kind: 'introduce', localId: waitress.localId, loreTypeId: 'lore-character',
       title: 'Nina', description: 'A waitress at the station café.', appearance: 'A striped apron',
@@ -68,8 +85,8 @@ export function scriptedScene(
   ])
 
   const alternate = candidate([
-    { speaker: 'narrator', speakerLabel: 'Narrator', text: 'A whistle drowns out the answer.' },
-    { speaker: guest, speakerLabel: friend.name, text: 'Sorry, I missed that. What did you say?' },
+    { speaker: 'narrator', speakerLabel: 'Narrator', text: answered ? 'A whistle drowns out the answer.' : 'A whistle echoes through the café.' },
+    { speaker: guest, speakerLabel: friend.name, text: answered ? 'Sorry, I missed that. What did you say?' : 'Remember the summer we missed the last train?' },
   ], [])
   const malformed = candidate([
     { speaker: 'narrator', speakerLabel: 'Narrator', text: 'A teaspoon rattles.' },

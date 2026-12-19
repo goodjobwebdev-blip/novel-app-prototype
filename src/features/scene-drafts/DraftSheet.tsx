@@ -1,16 +1,17 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { Check, ChevronLeft, Copy, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { useId, useMemo, useState } from 'react'
+import { Check, Copy, Pencil, Plus, Trash2 } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import Input from '../../shared/ui/Input'
 import Select from '../../shared/ui/Select'
 import { countWords } from '../editor/writing-session'
 import { DraftComparison } from './DraftComparison'
-import type { DraftAction, SceneDraft } from './drafts'
-import './drafts.css'
+import DraftDialog from './DraftDialog'
+import { SceneFormat } from './SceneFormat'
+import type { DraftAction, DraftFormat, SceneDraft } from './drafts'
 
 type Props = {
   sceneTitle: string
+  initialFormat?: DraftFormat
   drafts: readonly SceneDraft[]
   activeId: string
   busy: boolean
@@ -19,7 +20,8 @@ type Props = {
   onClose: () => void
 }
 type Page =
-  | { kind: 'list' | 'compare' | 'create' }
+  | { kind: 'list' | 'compare' }
+  | { kind: 'create'; format?: DraftFormat }
   | { kind: 'rename' | 'duplicate' | 'delete'; id: string }
 
 const headings = {
@@ -34,16 +36,19 @@ function DraftRow({ draft, active, busy, onSelect, onAction, navigate }: {
 } & Pick<Props, 'busy' | 'onSelect' | 'onAction'>) {
   const details = useId()
   const { id, name, main } = draft
-  const words = useMemo(() => countWords(draft.content), [draft.content])
+  const playable = draft.format === 'visualNovel'
+  const words = useMemo(() => playable ? null : countWords(draft.content), [playable, draft.content])
   return <li className="scene-draft-row">
     <button className="scene-draft-open" type="button" aria-label={`Open draft ${name}`}
       aria-describedby={details} aria-current={active} disabled={busy} onClick={() => onSelect(id)}>
       <strong>{active && <Check aria-hidden="true" />}{name}</strong>
-      <span id={details}>{main && <b>Main</b>} {words} {words === 1 ? 'word' : 'words'}</span>
+      <span id={details}>{main && <b>Main</b>}{' '}
+        {playable ? 'Visual Novel' : `Manuscript · ${words} ${words === 1 ? 'word' : 'words'}`}
+      </span>
     </button>
     <div className="scene-draft-actions">
       <IconButton aria-label={`Rename draft ${name}`} disabled={busy} onClick={() => navigate({ kind: 'rename', id })}><Pencil /></IconButton>
-      <IconButton aria-label={`Duplicate draft ${name}`} disabled={busy} onClick={() => navigate({ kind: 'duplicate', id })}><Copy /></IconButton>
+      {!playable && <IconButton aria-label={`Duplicate draft ${name}`} disabled={busy} onClick={() => navigate({ kind: 'duplicate', id })}><Copy /></IconButton>}
       {!main && <>
         <IconButton aria-label={`Delete draft ${name}`} disabled={busy} onClick={() => navigate({ kind: 'delete', id })}><Trash2 /></IconButton>
         <Button size="small" className="scene-draft-promote" aria-label={`Make main ${name}`}
@@ -53,25 +58,32 @@ function DraftRow({ draft, active, busy, onSelect, onAction, navigate }: {
   </li>
 }
 
-function NameForm({ kind, draft, busy, onAction, back }: {
+function NameForm({ kind, draft, initialFormat, busy, onAction, back }: {
   kind: 'create' | 'duplicate' | 'rename'
   draft: SceneDraft
+  initialFormat?: DraftFormat
   back: () => void
 } & Pick<Props, 'busy' | 'onAction'>) {
   const rename = kind === 'rename'
   const [name, setName] = useState(rename ? draft.name : kind === 'duplicate' ? draft.name + ' copy' : '')
-  const [copy, setCopy] = useState(true)
+  const [format, setFormat] = useState<DraftFormat>(initialFormat ?? 'manuscript')
+  const [copy, setCopy] = useState(draft.format !== 'visualNovel')
+  const playable = kind === 'create' && format === 'visualNovel'
+  const warningId = useId()
   const label = rename ? 'Save name' : 'Create draft'
   return <form onSubmit={event => {
     event.preventDefault()
     const trimmed = name.trim()
     if (!trimmed || busy) return
     if (rename) onAction({ type: 'rename', id: draft.id, name: trimmed })
+    else if (playable) onAction({ type: 'create', format, name: trimmed })
     else onAction(copy ? { type: 'create', name: trimmed, fromId: draft.id } : { type: 'create', name: trimmed })
   }}>
     <Input label="Draft name" aria-label="Draft name" autoComplete="off" required disabled={busy}
       value={name} onChange={event => setName(event.target.value)} />
-    {kind === 'create' && <Select label="Start from" aria-label="Start from" disabled={busy}
+    {kind === 'create' && <SceneFormat value={format} onChange={setFormat} warningId={warningId} disabled={busy} />}
+    {kind === 'create' && !playable && draft.format === 'visualNovel' && <p>Start with a blank manuscript.</p>}
+    {kind === 'create' && !playable && draft.format !== 'visualNovel' && <Select label="Start from" aria-label="Start from" disabled={busy}
       value={copy ? 'copy' : 'blank'} onChange={event => setCopy(event.target.value === 'copy')}>
       <option value="copy">Copy of {draft.name}</option>
       <option value="blank">Blank draft</option>
@@ -79,13 +91,14 @@ function NameForm({ kind, draft, busy, onAction, back }: {
     {kind === 'duplicate' && <p>Copy of “{draft.name}”</p>}
     <footer>
       <Button disabled={busy} onClick={back}>Cancel</Button>
-      <Button type="submit" variant="primary" aria-label={label} disabled={busy || !name.trim()}>{label}</Button>
+      <Button type="submit" variant="primary" aria-label={label}
+        aria-describedby={playable ? warningId : undefined} disabled={busy || !name.trim()}>{label}</Button>
     </footer>
   </form>
 }
 
 function CompareDrafts({ drafts, activeId, busy }: Pick<Props, 'drafts' | 'activeId' | 'busy'>) {
-  const [first, setFirst] = useState(() => drafts.find(draft => draft.main)?.id)
+  const [first, setFirst] = useState(() => drafts.find(draft => draft.main)?.id ?? drafts[0]?.id)
   const [second, setSecond] = useState(() => activeId !== first ? activeId : drafts.find(draft => draft.id !== first)?.id)
   const left = drafts.find(draft => draft.id === first) ?? drafts[0]
   const right = drafts.find(draft => draft.id === second && draft !== left) ?? drafts.find(draft => draft !== left)
@@ -107,48 +120,14 @@ function CompareDrafts({ drafts, activeId, busy }: Pick<Props, 'drafts' | 'activ
   </>
 }
 
-export default function DraftSheet({ sceneTitle, drafts, activeId, busy, onSelect, onAction, onClose }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const titleId = useId()
-  const [page, setPage] = useState<Page>({ kind: 'list' })
+export default function DraftSheet({ sceneTitle, drafts, activeId, initialFormat, busy, onSelect, onAction, onClose }: Props) {
+  const [page, setPage] = useState<Page>(initialFormat ? { kind: 'create', format: initialFormat } : { kind: 'list' })
   const id = 'id' in page ? page.id : activeId
   const target = drafts.find(draft => draft.id === id)
-
-  useLayoutEffect(() => {
-    const node = dialog.current!
-    const viewport = window.visualViewport
-    const resize = () => {
-      node.style.height = (viewport?.height ?? window.innerHeight) + 'px'
-      node.style.top = (viewport?.offsetTop ?? 0) + 'px'
-    }
-    resize()
-    node.showModal()
-    viewport?.addEventListener('resize', resize)
-    viewport?.addEventListener('scroll', resize)
-    window.addEventListener('resize', resize)
-    return () => {
-      viewport?.removeEventListener('resize', resize)
-      viewport?.removeEventListener('scroll', resize)
-      window.removeEventListener('resize', resize)
-      node.close()
-    }
-  }, [])
-
-  useLayoutEffect(() => {
-    const node = dialog.current!
-    node.querySelector('section')!.scrollTop = 0
-    const input = node.querySelector('input')
-    if (input) {
-      input.focus()
-      input.select()
-    } else node.querySelector('h2')?.focus({ preventScroll: true })
-    node.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' })
-  }, [page.kind])
+  const manuscripts = drafts.filter(draft => draft.format !== 'visualNovel')
 
   function back() {
-    if (busy) return
-    if (page.kind === 'list') onClose()
-    else setPage({ kind: 'list' })
+    if (!busy) setPage({ kind: 'list' })
   }
   function submit(action: DraftAction) {
     if (busy) return
@@ -163,37 +142,29 @@ export default function DraftSheet({ sceneTitle, drafts, activeId, busy, onSelec
           busy={busy} onSelect={onSelect} onAction={submit} navigate={setPage} />)}
       </ul>
       <footer>
-        {drafts.length > 1 && <Button aria-label="Compare drafts" disabled={busy} onClick={() => setPage({ kind: 'compare' })}>Compare drafts</Button>}
+        {manuscripts.length > 1 && <Button aria-label="Compare drafts" disabled={busy} onClick={() => setPage({ kind: 'compare' })}>Compare drafts</Button>}
         <Button aria-label="New draft" variant="primary" leadingIcon={<Plus />} disabled={busy || !target}
-          onClick={() => setPage({ kind: 'create' })}>New draft</Button>
+          onClick={() => setPage({ kind: 'create', format: target?.format })}>New draft</Button>
       </footer>
     </>
-    if (page.kind === 'compare') return <CompareDrafts drafts={drafts} activeId={activeId} busy={busy} />
-    if (!target || (page.kind === 'delete' && target.main)) {
+    if (page.kind === 'compare') return <CompareDrafts drafts={manuscripts} activeId={activeId} busy={busy} />
+    if (!target || (page.kind === 'delete' && target.main) || (page.kind === 'duplicate' && target.format === 'visualNovel')) {
       return <p role="alert">This draft is no longer available for that action.</p>
     }
     if (page.kind === 'delete') return <>
-      <p>Delete “{target.name}”? This permanently removes its text. Other drafts will stay unchanged.</p>
+      <p>Delete “{target.name}”? This permanently removes {target.format === 'visualNovel' ? 'its character selection and entire play history' : 'its text'}. Other drafts will stay unchanged.</p>
       <footer>
         <Button disabled={busy} onClick={back}>Cancel</Button>
         <Button variant="danger" aria-label="Delete draft" disabled={busy}
           onClick={() => submit({ type: 'delete', id: target.id })}>Delete draft</Button>
       </footer>
     </>
-    return <NameForm kind={page.kind} draft={target} busy={busy} onAction={submit} back={back} />
+    return <NameForm kind={page.kind} draft={target} busy={busy} onAction={submit} back={back}
+      initialFormat={page.kind === 'create' ? page.format : undefined} />
   }
 
-  return createPortal(<dialog className="scene-drafts-dialog" ref={dialog} aria-labelledby={titleId}
-    aria-busy={busy} onKeyDown={event => event.stopPropagation()}
-    onCancel={event => { event.preventDefault(); back() }}
-    onClick={event => { event.stopPropagation(); if (event.target === event.currentTarget) back() }}>
-    <section className="scene-drafts-sheet" data-page={page.kind}>
-      <header>
-        {page.kind !== 'list' && <IconButton aria-label="Back to drafts" disabled={busy} onClick={back}><ChevronLeft /></IconButton>}
-        <div><h2 id={titleId} tabIndex={-1}>{headings[page.kind]}</h2><p title={sceneTitle}>{sceneTitle}</p></div>
-        <IconButton aria-label="Close drafts" disabled={busy} onClick={onClose}><X /></IconButton>
-      </header>
-      {content()}
-    </section>
-  </dialog>, document.body)
+  return <DraftDialog page={page.kind} title={headings[page.kind]} sceneTitle={sceneTitle}
+    busy={busy} onBack={page.kind === 'list' ? undefined : back} onClose={onClose}>
+    {content()}
+  </DraftDialog>
 }

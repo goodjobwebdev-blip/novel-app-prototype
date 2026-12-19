@@ -31,6 +31,8 @@ export type VisualNovelPlayerProps = {
   image?: PlayerImage
   /** Acknowledge each command with a status or position change, even on failure. */
   status?: 'idle' | 'pending' | 'failed' | 'finished'
+  /** A finite script can stop accepting new turns and still support regeneration. */
+  canExtend?: boolean
   onNext: () => void
   onRespond: (text: string) => void
   onContinue: () => void
@@ -128,7 +130,8 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
               onClick={advance}>Next</Button>
           </div> : status === 'finished' ? <span role="status">Scene complete</span>
             : <TurnActions key={turn.id} submit={submit} busy={busy} onRespond={props.onRespond}
-                onContinue={props.onContinue} onRegenerate={props.onRegenerate} onFinish={props.onFinish} />}
+                canExtend={props.canExtend} onContinue={props.onContinue}
+                onRegenerate={props.onRegenerate} onFinish={props.onFinish} />}
         </div>
       </div>
     </div>

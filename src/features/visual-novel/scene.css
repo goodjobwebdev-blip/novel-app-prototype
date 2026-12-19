@@ -1,0 +1,41 @@
+.vn-workspace {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 70rem);
+  height: 100dvh;
+  margin-inline: auto;
+  padding: calc(var(--shell-header-height) + 8px) clamp(10px, 3vw, 32px) 12px;
+  overflow: auto;
+}
+.vn-workspace > .scene-draft-selector {
+  align-self: flex-start;
+  max-width: 100%;
+  color: var(--accent-bright);
+}
+.vn-demo {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: var(--space-2);
+  color: var(--soft);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.vn-demo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-block: 4px;
+}
+.vn-demo-bar strong { color: var(--accent-bright); }
+.vn-demo > p { margin: 0; text-align: center; }
+.vn-demo > [role="alert"] { color: var(--danger); }
+.vn-demo > .vn-player { flex: 1; min-height: min(22rem, 55dvh); border-radius: var(--radius); }
+@media (max-width: 720px) {
+  .vn-demo-bar .arc-button, .vn-workspace > .scene-draft-selector { min-height: 44px; }
+}

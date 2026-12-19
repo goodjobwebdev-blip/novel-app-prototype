@@ -1,0 +1,227 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { buildSync } from 'esbuild'
+import { JSDOM } from 'jsdom'
+import 'fake-indexeddb/auto'
+
+const dom = new JSDOM('<div id="root"></div>', { url: 'https://arc.test/', pretendToBeVisual: true })
+after(() => dom.window.close())
+for (const name of ['window', 'document', 'localStorage', 'sessionStorage', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'Element', 'Node', 'Event', 'CustomEvent']) globalThis[name] = dom.window[name]
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+globalThis.requestAnimationFrame = window.requestAnimationFrame.bind(window)
+globalThis.cancelAnimationFrame = window.cancelAnimationFrame.bind(window)
+window.HTMLElement.prototype.scrollIntoView = () => {}
+window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
+window.HTMLDialogElement.prototype.close = function () { this.open = false }
+
+const directory = mkdtempSync(new URL('../node_modules/.vn-controller-', import.meta.url))
+after(() => rmSync(directory, { recursive: true, force: true }))
+const outfile = directory + '/controller.mjs'
+buildSync({
+  stdin: { resolveDir: fileURLToPath(new URL('../src', import.meta.url)), contents: `
+    export { default as Scene } from './features/visual-novel/VisualNovelScene'
+    export { playDemoTurn, readSceneSetup } from './features/visual-novel/scripted-demo'
+    export { changeSceneDrafts, sceneDraftKey, sceneDrafts } from './features/scene-drafts/drafts'
+    export { createBook, database } from './data/persistence'
+    export { advancePlay, readPlay } from './data/visual-novel'
+    export { replay } from './features/interactive-story'
+  ` },
+  jsx: 'automatic', bundle: true, packages: 'external', format: 'esm', outfile, loader: { '.css': 'empty' },
+})
+const { act, createElement } = await import('react')
+const { createRoot } = await import('react-dom/client')
+const app = await import(pathToFileURL(outfile))
+const db = await app.database()
+after(() => db.delete())
+
+const find = selector => document.querySelector(selector)
+const button = label => [...document.querySelectorAll('button')]
+  .find(item => (item.getAttribute('aria-label') ?? item.textContent.trim()) === label)
+const line = () => find('.vn-copy p').textContent
+const trigger = () => find('[aria-haspopup="listbox"]')
+const createDraft = scene => app.changeSceneDrafts(scene, { type: 'create', format: 'visualNovel', name: 'Play' })
+
+async function mount(t, width) {
+  const mobile = width < 720
+  window.innerWidth = width
+  window.matchMedia = query => ({ matches: mobile && query === '(max-width: 720px)', addEventListener() {}, removeEventListener() {} })
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('The scripted demo must remain offline'))
+  t.after(() => assert.equal(fetch.mock.callCount(), 0))
+
+  const original = await app.createBook({}, 'Reunion')
+  const world = { id: 'world-' + width, type: 'world', title: 'Stations', createdAt: 1, updatedAt: 1 }
+  const book = { ...original.book, overview: 'Two old friends meet.', worldId: world.id, hiddenWorldEntryIds: ['hidden-' + width] }
+  const john = { id: 'john-' + width, bookId: book.id, parentId: book.id, type: 'codexEntry',
+    title: 'John', category: 'Character', content: '', createdAt: 1, updatedAt: 1 }
+  const kate = { ...john, bookId: world.id, parentId: world.id, worldId: world.id, id: 'kate-' + width, title: 'Kate' }
+  await db.table('entities').bulkPut([world, book, john, { ...kate, archivedAt: mobile ? 1 : undefined },
+    { ...kate, id: 'hidden-' + width, title: 'Hidden' }])
+  const scene = await createDraft(original.scene)
+  const draftId = app.sceneDrafts(scene).at(-1).id
+  const key = app.sceneDraftKey(scene, draftId)
+  const read = () => app.readPlay(key)
+  let flush
+  const props = { book, scene, draftId, registerFlush: callback => { flush = callback } }
+  const root = createRoot(find('#root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const render = async (target = props) => {
+    await act(async () => root.render(target && createElement(app.Scene, target)))
+    if (!target) return
+    for (let i = 0; i < 100 && !find('.vn-demo'); i++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+    }
+    assert.ok(find('.vn-demo'), 'The demo opened')
+  }
+  async function perform(action, success = true) {
+    await act(async () => {
+      action()
+      assert.equal(await flush(), success)
+    })
+  }
+  const click = (label, success) => perform(() => {
+    const item = button(label)
+    assert.ok(item && !item.disabled, 'Expected an enabled ' + label + ' button')
+    item.click()
+  }, success)
+  async function select(name) {
+    await perform(() => trigger().click())
+    if (mobile) assert.ok(find('dialog[open] [role="listbox"]'))
+    const options = [...document.querySelectorAll('[role="option"]')]
+    assert.equal(options.length, mobile ? 1 : 2)
+    const option = options.find(item => item.textContent.includes(name))
+    assert.ok(option)
+    await perform(() => option.click())
+  }
+  await render()
+  return { key, read, click, select, render, perform, props, flush: () => flush() }
+}
+
+test('desktop play saves only valid turns, resumes exactly, and asks again after the deletion count changes', async t => {
+  const { key, read, click, select, render, perform } = await mount(t, 1280)
+  const transaction = db.transaction
+  let fail = false
+  t.mock.method(db, 'transaction', function (...args) {
+    if (fail && args[0] === 'rw') {
+      fail = false
+      return Promise.reject(new Error('The local save failed.'))
+    }
+    return transaction.apply(this, args)
+  })
+
+  await select('John')
+  fail = true
+  await click('Generate', false)
+  assert.match(find('[role="alert"]').textContent, /local save failed/)
+  assert.equal((await read()).state.playerLocked, false)
+  await select('Kate')
+  await click('Generate')
+  assert.match(line(), /last train/)
+  await click('History')
+  assert.doesNotMatch(find('dialog').textContent, /booth|Nina|direction/)
+  await click('Close history')
+  await perform(() => find('.vn-player').dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' })))
+  assert.match(line(), /John waves/)
+  await render(null)
+  await render()
+  assert.match(document.body.textContent, /Line 2 of 4/)
+  assert.equal((await read()).story.turns.length, 1)
+  // Another tab saves line 3. The stale tap must refresh, never skip to line 4.
+  await app.advancePlay((await read()).state)
+  await click('Next', false)
+  assert.match(document.body.textContent, /latest saved position/)
+  assert.match(document.body.textContent, /Line 3 of 4/)
+  await click('Next')
+  const reply = 'I work as a detective.'
+  assert.ok(document.body.textContent.includes(reply))
+  await click('Respond')
+  await perform(() => {
+    const textarea = find('textarea')
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(textarea, reply)
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  fail = true
+  await click('Send reply', false)
+  assert.equal(find('textarea').value, reply)
+  await click('Retry')
+  assert.match(line(), /detective/)
+  await click('History')
+  assert.ok(find('dialog').textContent.includes(reply))
+  assert.doesNotMatch(find('dialog').textContent, /Nina|envelope/)
+  await click('Close history')
+  await click('Next')
+  assert.ok(!button('Continue') && !button('Respond'))
+  await click('Regenerate')
+  await click('Regenerate turn')
+  assert.match(line(), /whistle/)
+  await click('Next')
+  await click('History')
+  await click('Delete from here, turn 1')
+  assert.match(find('dialog').textContent, /3 turns.*earlier versions/)
+
+  // A second tab adds a replacement after this tab already displayed the preview.
+  await app.playDemoTurn(await read(), await app.readSceneSetup(key), { kind: 'regenerate' })
+  await click('Delete 3 turns', false)
+  assert.equal((await read()).story.turns.length, 4)
+  assert.match(document.body.textContent, /confirm the deletion again/)
+  await click('History')
+  await click('Delete from here, turn 1')
+  await click('Delete 4 turns')
+  assert.ok(!trigger())
+  assert.match(find('.vn-setup-locked').textContent, /Kate/)
+  assert.equal((await read()).story.turns.length, 0)
+})
+
+test('phone play uses a local friend, keeps cursor saves bound to their draft and ends without publishing', async t => {
+  const { props, select, click, render, read, flush } = await mount(t, 390)
+  await select('John')
+  await click('Generate')
+  const sibling = await createDraft(props.scene)
+  const transaction = db.transaction
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  t.after(release)
+  const hold = t.mock.method(db, 'transaction', function (...args) {
+    return args[0] === 'rw' ? gate.then(() => transaction.apply(this, args)) : transaction.apply(this, args)
+  })
+  let saving
+  await act(async () => {
+    button('Next').click()
+    saving = flush()
+  })
+  assert.match(line(), /last train/)
+  await render({ ...props, scene: sibling, draftId: app.sceneDrafts(sibling).at(-1).id })
+  await act(async () => {
+    release()
+    assert.equal(await saving, true)
+  })
+  hold.mock.restore()
+  assert.ok(trigger() && !find('.vn-player'), 'The former draft never replaces the new setup')
+  await render()
+  assert.match(line(), /An old friend waves/)
+  const saved = await read()
+  assert.equal(saved.story.entries.length, 1)
+  assert.equal(app.replay(saved.story).discoveries.filter(item => item.loreTypeId === 'lore-character').length, 1)
+  await click('Next')
+  await click('Next')
+  await db.table('entities').update(saved.state.playerEntryId, { archivedAt: 1 })
+  await click('Continue', false)
+  assert.match(document.body.textContent, /character is unavailable/)
+  assert.equal((await read()).story.turns.length, 1)
+  await db.table('entities').update(saved.state.playerEntryId, { archivedAt: undefined })
+  await click('Retry')
+  assert.doesNotMatch(line(), /detective/)
+  assert.equal(app.replay((await read()).story).progressions.length, 0)
+  await click('Next')
+  await click('Finish scene')
+  await render(null)
+  await render()
+  assert.match(document.body.textContent, /Scene complete/)
+  const complete = await read()
+  assert.equal(complete.state.phase, 'finished')
+  assert.equal(complete.result, undefined)
+  assert.equal(complete.story.turns.length, 2)
+})

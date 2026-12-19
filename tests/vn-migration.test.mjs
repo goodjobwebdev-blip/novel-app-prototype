@@ -62,7 +62,7 @@ test('even a private unplayed alternate blocks lossy transfer until it is remove
 async function seedStores(scene, draftId) {
   const key = sceneDraftKey(scene, draftId)
   for (const table of playTables(db)) {
-    await table.add({ ...key, id: crypto.randomUUID(), headTurnId: 'head', turnId: 'head', elementIndex: 0, requestId: 'shot' })
+    await table.add({ ...key, id: crypto.randomUUID(), revision: 1, headTurnId: 'head', turnId: 'head', elementIndex: 0, requestId: 'shot' })
   }
   return [key.bookId, key.sceneId, key.draftId]
 }
@@ -83,7 +83,7 @@ test('draft, subtree, scene and Book removal clear only the matching play data',
   const third = await p.createStructuralEntity('scene', first.book.id, first.chapter.id)
   const other = await seedStores(third, 'original')
   const separate = await seedStores(second.scene, 'original')
-  await changeSceneDrafts(created, { type: 'delete', id: a.id })
+  await changeSceneDrafts(created, { type: 'delete', id: a.id, expectedPlay: { revision: 1, headTurnId: 'head' } })
   await expectRows(one, 0)
   await expectRows(two, 1)
   await p.deleteEntity(third.id)
