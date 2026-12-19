@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ChevronRight, History, RotateCcw } from 'lucide-react'
+import { ChevronDown, ChevronRight, History, RotateCcw } from 'lucide-react'
 import Button from '../../../shared/ui/Button'
 import { SceneHistory } from './SceneHistory'
 import { TurnActions } from './TurnActions'
+import { useReadingPages } from './useReadingPages'
 import './player.css'
 
 export type PlayerElement = { speakerLabel?: string; text: string }
@@ -60,20 +61,16 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
   const [showHistory, setShowHistory] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const locked = useRef(false)
-  const reader = useRef<HTMLElement>(null)
+  const { reader, copy, more, revealMore, gestures, tap } = useReadingPages(turn.id, elementIndex, advance)
   const line = turn.elements[elementIndex]
   const atEnd = elementIndex + 1 === turn.elementCount
   const busy = submitted || status === 'pending'
-  const canAdvance = !atEnd && !busy && !showHistory
+  const canRead = (!atEnd || more) && !busy && !showHistory
 
   useLayoutEffect(() => {
     locked.current = false
     setSubmitted(false)
   }, [status, turn.id, elementIndex])
-
-  useLayoutEffect(() => {
-    if (reader.current) reader.current.scrollTop = 0
-  }, [turn.id, elementIndex])
 
   // Close the gap between a tap/submit and the controller acknowledging the intent.
   function submit(action: () => void) {
@@ -84,14 +81,15 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
   }
 
   function advance() {
-    if (!canAdvance || locked.current) return
+    if (!canRead || locked.current) return
     // Keep focus on the reader even when advancing removes the Next button.
     reader.current?.focus({ preventScroll: true })
+    if (revealMore() || atEnd) return
     submit(onNext)
   }
 
   function readKey(event: KeyboardEvent<HTMLElement>) {
-    if (!canAdvance || event.defaultPrevented || event.nativeEvent.isComposing
+    if (!canRead || event.defaultPrevented || event.nativeEvent.isComposing
       || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
     if (event.target !== event.currentTarget && !(event.target as HTMLElement).hasAttribute('data-next')) return
     if (!['ArrowRight', 'Enter', ' '].includes(event.key)) return
@@ -105,7 +103,7 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
   }
 
   return <section ref={reader} className="vn-player" aria-label={title} onKeyDown={readKey}
-    tabIndex={canAdvance ? 0 : -1}>
+    tabIndex={canRead ? 0 : -1} {...gestures}>
     <div className="vn-scene">
       <header className="vn-header">
         <h2>{title}</h2>
@@ -113,10 +111,12 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
           onClick={() => setShowHistory(true)}>History</Button>
       </header>
       {image && <SceneStill key={image.src} {...image} />}
-      {canAdvance && <button className="vn-tap" type="button" aria-label="Read next line"
-        data-next="" tabIndex={-1} onClick={advance} />}
+      {canRead && <button className="vn-tap" type="button" aria-label={more ? 'Read more of this line' : 'Read next line'}
+        data-next="" tabIndex={-1} onClick={tap} />}
+      {more && canRead && <Button className="vn-more" data-next="" trailingIcon={<ChevronDown />}
+        onClick={advance}>More</Button>}
       <div className="vn-caption">
-        <div className="vn-copy" aria-live="polite" aria-atomic="true">
+        <div ref={copy} className="vn-copy" aria-live="polite" aria-atomic="true" onClick={canRead ? tap : undefined}>
           <strong>{line.speakerLabel?.trim() || 'Narrator'}</strong>
           <p>{line.text}</p>
         </div>
@@ -128,7 +128,7 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
           </div>}
           {!atEnd ? <div className="vn-row vn-progress">
             <span>Line {elementIndex + 1} of {turn.elementCount}</span>
-            <Button data-next="" disabled={!canAdvance} variant="ghost" trailingIcon={<ChevronRight />}
+            <Button data-next="" disabled={!canRead} variant="ghost" trailingIcon={<ChevronRight />}
               onClick={advance}>Next</Button>
           </div> : status === 'finished' ? <span role="status">Scene complete</span>
             : <TurnActions key={turn.id} submit={submit} busy={busy} onRespond={props.onRespond}

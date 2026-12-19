@@ -101,6 +101,32 @@
   background: linear-gradient(transparent, #090d17cc clamp(5rem, 13cqi, 9rem), var(--vn-night));
 }
 .vn-copy, .vn-controls { max-width: 54rem; margin-inline: auto; }
+/* Let text selection reach the words above the full-scene tap target. */
+.vn-copy { position: relative; z-index: 2; touch-action: manipulation; }
+.vn-tap ~ .vn-caption .vn-copy { cursor: pointer; }
+.vn-player .vn-more {
+  /* Keep More before the offscreen actions in keyboard order. */
+  order: 1;
+  position: sticky;
+  bottom: 0;
+  width: 100%;
+  flex: none;
+  z-index: 3;
+  height: calc(44px + env(safe-area-inset-bottom));
+  padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  margin-top: calc(-44px - env(safe-area-inset-bottom));
+  background: var(--vn-night);
+  color: var(--accent);
+  border: 0;
+  border-radius: 0;
+}
+.vn-more::before {
+  content: "";
+  position: absolute;
+  inset: -44px 0 100%;
+  background: linear-gradient(transparent, var(--vn-night));
+  pointer-events: none;
+}
 .vn-copy strong, .vn-history strong {
   display: block;
   color: var(--accent);
