@@ -27,6 +27,7 @@ Implementation checklist · [Architecture and data model](VISUAL_NOVEL_ARCHITECT
 
 - [x] Under **Book settings → Profiles → Visual Novel**, choose an illustration aspect ratio for new shots. Portrait options depend on the enabled sizes in **Images**. The default keeps the model’s preferred size.
 - [x] Anchor the artwork to the player while a passage scrolls or advances with **More**. Preserve the crop when switching between short and long lines.
+- [x] Tap the eye in the top-right of an illustration to hide the text and controls. Tap it again to return to the same place with any unsent reply intact. [Issue #566](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/566) · [PR #567](https://github.com/goodjobwebdev-blip/novel-app-prototype/pull/567)
 - [x] Under **UI → Typography → Visual Novel**, preview the font, size, weight and line height for story text and History. Reset to restore automatic sizing. The editor and reply fields keep their own styles.
 
 ## How the parts fit together

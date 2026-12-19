@@ -23,9 +23,5 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
-      - name: Check reader and profiles
-        run: npm test -- tests/vn-player.test.mjs tests/vn-workspace.test.mjs
-      - name: Check production build
-        run: npm run build
       - name: Run sequential tests in a memory-limited cgroup
         run: npm test

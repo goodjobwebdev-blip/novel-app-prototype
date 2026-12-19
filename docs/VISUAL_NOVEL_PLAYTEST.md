@@ -62,8 +62,11 @@ Use a disposable Book and intercept provider calls. Check 360 × 640, 390 × 844
 2. In **UI → Typography → Visual Novel**, try a different font, size, weight and line height. Save and compare the preview with the passage and History. Check that the editor and reply controls keep their own fonts.
 3. Advance from a short line to a long line with the same illustration. Scroll and use **More**. Compare the image bounds and crop at each step. Try keyboard navigation and text selection.
 4. Reload, then export the Book and import it in a fresh browser session. Check the reading position, illustration, typography and ratio. No new generation should start. Reset Visual Novel typography to check automatic sizing.
+5. Scroll partway through an illustrated turn. Tap the eye, tap the picture, then tap the eye again. Check the same line and scroll offset. Repeat with an unsent reply. Use **Enter** and **Escape** with the eye focused on desktop. Check that the icon disappears if the image fails.
 
 ### Observations · 19 December 2026
+
+The eye hid the text, controls and shading. At 320 × 568 and 360 × 640 the reader kept the exact scroll offset. Tapping the picture left the line unchanged. An unsent reply survived toggling on phone and desktop. At 390 × 844 a simulated image error restored the text automatically. No extra requests were sent.
 
 On the phone, **2:3** sent a single 1024 × 1536 image request to the local stub. The Images profile retained its 1024 × 1024 default. Disabling the matching size displayed **Art paused**, kept the current picture and sent no further request.
 
