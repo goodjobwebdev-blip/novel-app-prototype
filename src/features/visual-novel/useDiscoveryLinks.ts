@@ -29,7 +29,8 @@ export function useDiscoveryLinks(
   useLayoutEffect(() => {
     const ids = discoveries.flatMap(item => item.entryId ? [item.entryId] : [])
     if (!ids.length) return
-    const subscription = liveQuery(() => readDiscoveryLinks(bookId, ids)).subscribe({
+    // Dexie tracks reads after database() resolves only inside an async query.
+    const subscription = liveQuery(async () => await readDiscoveryLinks(bookId, ids)).subscribe({
       next: links => setSnapshot({ bookId, links }),
       error: () => setSnapshot({ bookId, links: new Map(ids.map(id => [id, null])) }),
     })
