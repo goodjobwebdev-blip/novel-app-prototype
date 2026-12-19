@@ -1,4 +1,4 @@
-import { playSchema, playTables, clearPlayOwners, assertTransferSupported } from './visual-novel-tables.ts'
+import { playSchema, playTables, clearPlayOwners } from './visual-novel-tables.ts'
 import { forgetBookActivity } from '../features/chat/chat-activity.ts'
 import { clearChatRecovery } from '../features/chat/chat-recovery.ts'
 import { clearDraft, draftKey } from '../features/chat/chat-drafts.ts'
@@ -11,7 +11,11 @@ import { ensureLoreTypesWithDb, resolveLoreType, type LoreType } from '../featur
 import { buildSummarySource } from '../features/writing/summary-service.ts'
 import { compareOutlineSiblings } from './outline-order.ts'
 import { isPlannerCharacter } from '../features/book-plan/plan-character.ts'
-import { portableWorldBookSnapshot, referencedBookAssets } from './book-archive.ts'
+import { installVisualNovelArchive, readVisualNovelArchive } from './vn-archive-storage.ts'
+import type { VisualNovelArchive } from './vn-archive-types.ts'
+import { rebaseVisualNovelArchive } from './vn-archive-continuity.ts'
+import { readBookContinuity } from '../features/scene-drafts/continuity.ts'
+import { portableWorldBookSnapshot, referencedBookAssets, validateBookGameplay } from './book-archive.ts'
 import { codexTriggerConflicts, entityAvailableInBook, entityAvailableInOwner } from '../features/worlds/world-service.ts'
 import { documentBlocks, encodeDocumentBlock } from '../features/editor/document-projection.ts'
 import { PROSE_PROJECTION_VERSION } from '../features/editor/document-projection.ts'
@@ -2120,6 +2124,7 @@ export async function removeIllustration(entryId: string, expectedImageId: strin
 }
 
 export type BookArchiveData = {
+  visualNovel?: VisualNovelArchive
   entities: ArcEntity[]
   snapshots: DocumentSnapshot[]
   dependencies: CodexDependencyEdge[]
@@ -2129,11 +2134,39 @@ export type BookArchiveData = {
   settingsProfiles?: SettingsProfile[]
 }
 
+// Both the normal backup and the locked sync comparison use this path.
+// A retained private still must never become a public Gallery item.
+export async function readBookArchiveMedia(db: Dexie, book: BookEntity, entries: ArcEntity[], snapshots: DocumentSnapshot[]) {
+  const visualNovel = await readVisualNovelArchive(db, book.id, entries)
+  const shots = new Set(visualNovel?.shots.flatMap(row => row.assetId ? [row.assetId] : []))
+  const referenced = referencedBookAssets(entries, snapshots)
+  const owners = book.worldId ? [book.id, book.worldId] : [book.id]
+  const assets = await db.table<GalleryImage>('galleryImages').where('bookId').anyOf(owners).toArray()
+  const galleryImages = assets.filter(asset =>
+    (asset.bookId === book.id && (asset.kept || shots.has(asset.id))) || referenced.has(asset.id))
+    .map(asset => ({ ...asset, kept: shots.has(asset.id) ? asset.kept : true, sourceIds: [] }))
+  const keptIds = new Set(galleryImages.filter(asset => asset.kept).map(asset => asset.id))
+  if ([...referenced].some(id => !keptIds.has(id))) throw new Error('This book snapshot references unavailable media. Restore it before backing up.')
+  const jobs = await db.table<ImageJob>('imageJobs').where('bookId').equals(book.id).toArray()
+  const imageJobs = jobs.filter(j => !j.vnShot && j.status === 'completed' && j.decision === 'kept' && j.assetId && keptIds.has(j.assetId))
+    .map(({ providerJobId: _p, owner: _o, heartbeat: _h, sources: _sources, localConnectionFingerprint: _identity, ...job }) => job)
+  return { galleryImages, imageJobs, ...(visualNovel && { visualNovel }) }
+}
+
+export async function finishBookSnapshot(data: BookArchiveData, bookId: string): Promise<BookArchiveData> {
+  const portable = portableWorldBookSnapshot(data, bookId)
+  const book = data.entities.find(row => row.type === 'book')
+  if ((book?.worldId || book?.seriesId) && data.visualNovel?.frames.some(row => row.continuityRevision)) {
+    await rebaseVisualNovelArchive(data, portable, await readBookContinuity(bookId))
+  }
+  return portable
+}
+
 export async function readBookArchive(bookId: string): Promise<BookArchiveData> {
   await getBookProfileSelections(bookId)
   const db = await database()
   const loreTypes: LoreType[] = await db.transaction('rw', db.table('entities'), () => ensureLoreTypesWithDb(db, bookId))
-  return db.transaction('r', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), async () => {
+  return db.transaction('r', [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)], async () => {
     const book = await db.table('entities').get(bookId) as BookEntity | undefined
     if (book?.type !== 'book') throw new Error('This book no longer exists.')
     const entries = await listEntitiesByBook(bookId)
@@ -2143,13 +2176,9 @@ export async function readBookArchive(bookId: string): Promise<BookArchiveData> 
     const series = book.seriesId ? await db.table('entities').get(book.seriesId) : undefined
     const ids = [bookId, ...entries.map((entry) => entry.id)]
     const snapshots = await db.table('snapshots').where('entityId').anyOf(ids).toArray() as DocumentSnapshot[]
-    const referencedAssets = referencedBookAssets(entries, snapshots)
-    const galleryImages = (await db.table('galleryImages').where('bookId').anyOf(book.worldId ? [bookId, book.worldId] : [bookId]).toArray() as GalleryImage[]).filter(asset => (asset.bookId === bookId && asset.kept) || referencedAssets.has(asset.id)).map(asset => ({ ...asset, kept: true, sourceIds: [] }))
-    if ([...referencedAssets].some(id => !galleryImages.some(asset => asset.id === id))) throw new Error('This book snapshot references unavailable media. Restore it before backing up.')
-    const keptIds = new Set(galleryImages.map((a) => a.id))
-    const imageJobs = (await db.table('imageJobs').where('bookId').equals(bookId).toArray() as ImageJob[]).filter((j) => j.status === 'completed' && j.decision === 'kept' && j.assetId && keptIds.has(j.assetId)).map(({ providerJobId: _p, owner: _o, heartbeat: _h, sources: _sources, localConnectionFingerprint: _identity, ...j }: ImageJob & { localConnectionFingerprint?: string }) => j)
-    return portableWorldBookSnapshot({
-      galleryImages, imageJobs, settingsProfiles,
+    const media = await readBookArchiveMedia(db, book, entries, snapshots)
+    return finishBookSnapshot({
+      ...media, settingsProfiles,
       entities: [{ ...book, loreTypes: loreTypes.map(type => ({ ...type, ownerId: bookId })) }, ...entries.filter(entry => !(entry.type === 'settings' && entry.settingsType === 'ai')).map(entity => entity.settingsType === 'profiles-book' ? { ...entity, definitions: settingsProfiles } : entity), ...(series ? [series] : [])],
       snapshots,
       dependencies: await listCodexDependencies(bookId),
@@ -2173,12 +2202,13 @@ export function prepareBookArchiveProfiles(data: BookArchiveData): BookArchiveDa
 
 /** Import only a validated, remapped archive. All records commit together or none do. */
 export async function writeBookArchive(data: BookArchiveData): Promise<void> {
-  assertTransferSupported(data.entities)
+  validateBookGameplay(data)
   const db = await database()
-  await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), async () => {
+  await db.transaction('rw', [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)], async () => {
     // Stage potentially large media and history writes before touching localStorage.
     await db.table('galleryImages').bulkAdd(data.galleryImages ?? [])
     await db.table('imageJobs').bulkAdd(data.imageJobs ?? [])
+    await installVisualNovelArchive(db, data)
     await db.table('snapshots').bulkAdd(data.snapshots)
     await db.table('illustrations').bulkAdd(data.illustrations)
     // Keep profile installation and its references under the same writer lock.

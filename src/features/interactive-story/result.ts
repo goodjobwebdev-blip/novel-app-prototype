@@ -53,6 +53,12 @@ function consolidate({ progressions }: Replay): SceneResult['progressions'] {
   return [...groups.values()]
 }
 
+// Reserve an identity for publication. Retries and later turns keep it,
+// while alternatives that share a local alias remain independent.
+export function discoveryEntryId({ bookId, sceneId, draftId }: DraftKey, sourceTurnId: string, localId: string) {
+  return 'vn-' + encodeURIComponent(JSON.stringify([bookId, sceneId, draftId, sourceTurnId, localId]))
+}
+
 // Only the narrative comes from the summarizer. Replay validates the original
 // turn graph and supplies all consequences, even after prompt compression.
 export function buildSceneResult(story: Story, summary: string): SceneResult {
@@ -65,9 +71,7 @@ export function buildSceneResult(story: Story, summary: string): SceneResult {
 
   const pictures = firstPictures(story, view)
   const discoveries = view.discoveries.map(({ localId, sourceTurnId, loreTypeId, title, description, appearance }) => {
-    // Reserve an identity for publication. Retries and later turns keep it,
-    // while alternatives that share a local alias remain independent.
-    const entryId = 'vn-' + encodeURIComponent(JSON.stringify([bookId, sceneId, draftId, sourceTurnId, localId]))
+    const entryId = discoveryEntryId(story.state, sourceTurnId, localId)
     const assetId = pictures.get(localId)
     return {
       localId, entryId, sourceTurnId, loreTypeId, title, description,

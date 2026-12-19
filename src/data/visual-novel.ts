@@ -114,12 +114,18 @@ export function commitTurn(
   }, signal)
 }
 
-export function advancePlay(expected: PlayState): Promise<PlaySession> {
-  return writePlay(expected, async ({ story }) => {
+export async function advancePlay(expected: PlayState): Promise<PlaySession> {
+  const saved = await writePlay(expected, async ({ story }) => {
     if (!story) conflict()
     const next = revealNext(story)
     return { state: next.state, story: next }
   })
+  // Cursor-only writes deliberately leave the Book revision untouched.
+  // Schedule the same idle upload as an edit only after the save succeeds.
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('arc-reading-position-changed', { detail: { bookId: saved.state.bookId } }))
+  }
+  return saved
 }
 
 export function removeTurns(preview: DeletionPreview & { confirmed: true }): Promise<PlaySession> {

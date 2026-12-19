@@ -1,0 +1,42 @@
+import { shotRequestId } from '../features/interactive-story/result.ts'
+import type { ShotBinding } from '../features/interactive-story/types.ts'
+import { check, fields } from '../features/interactive-story/validation.ts'
+import type { BookArchiveData } from './persistence.ts'
+
+// A binding without a completed image remains unavailable on the destination.
+// Keep its request key so opening the archive can never retry a paid request.
+export function portableShots(shots: ShotBinding[]): ShotBinding[] {
+  return shots.map(({ bookId, sceneId, draftId, turnId, elementIndex, requestId, assetId }) => ({
+    bookId, sceneId, draftId, turnId, elementIndex, requestId,
+    ...(assetId !== undefined && { assetId }),
+  }))
+}
+
+// The story validator checks draft/turn membership, the reading path and
+// discovery origins. Check the edges to the binary gallery separately.
+export function validateShotAssets(data: BookArchiveData): void {
+  const turns = new Map(data.visualNovel?.turns.map(turn => [turn.id, turn]))
+  const gallery = new Map(data.galleryImages?.map(asset => [asset.id, asset]))
+  const bound = new Set<string>()
+  for (const shot of data.visualNovel?.shots ?? []) {
+    fields(shot, 'bookId', 'sceneId', 'draftId', 'turnId', 'elementIndex', 'requestId', 'assetId')
+    check(shot.requestId === shotRequestId(shot, shot.turnId, shot.elementIndex)
+      && turns.get(shot.turnId)?.elements[shot.elementIndex]?.shot, 'Invalid Visual Novel shot request.')
+    if (shot.assetId === undefined) continue
+    const asset = gallery.get(shot.assetId)
+    check(asset && asset.bookId === shot.bookId && asset.kept === false && !bound.has(asset.id)
+      && (asset.kind ?? 'image') === 'image' && asset.image?.size && asset.thumbnail?.size
+      && (asset.sourceIds === undefined || (Array.isArray(asset.sourceIds) && !asset.sourceIds.length)),
+    'Missing or invalid private Visual Novel image.')
+    fields(asset, 'id', 'bookId', 'bookTitle', 'prompt', 'provider', 'model', 'modelAlias', 'requestedSize',
+      'width', 'height', 'createdAt', 'durationMs', 'seed', 'cost', 'revisedPrompt', 'kept',
+      'image', 'thumbnail', 'kind', 'task', 'mediaDurationMs', 'sourceIds')
+    bound.add(asset.id)
+  }
+  for (const asset of gallery.values()) {
+    check(asset.kept || bound.has(asset.id), 'Unbound private Visual Novel image.')
+  }
+  for (const job of data.imageJobs ?? []) {
+    check(job.vnShot === undefined && !(job.assetId && bound.has(job.assetId)), 'A Visual Novel job cannot be transferred.')
+  }
+}

@@ -2,7 +2,7 @@ import { liveQuery } from 'dexie'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ShotBinding, Story } from '../../interactive-story/types.ts'
 import type { PlayerImage } from '../player/index'
-import { readShotAsset, readShotBindings, readShotStatus } from './queue.ts'
+import { readShotAsset, readShotBindings, readShotMedia } from './queue.ts'
 import { visibleBindings, visibleShot } from './shots.ts'
 
 type Picture = { requestId: string; assetId: string; blob: Blob }
@@ -37,15 +37,15 @@ export function useSceneArt(story: Story | null): { image?: PlayerImage } {
       // Another tab can remove this path, including a held previous still.
       if (!bindings.length) return
       const { current, fallback } = visibleBindings(story, pinned, bindings)
-      const status = current && await readShotStatus(current)
-      if (current && status === 'ready') {
-        const picture = await readPicture(current)
-        if (picture) return { target: view.target, picture }
+      const media = current && await readShotMedia(current)
+      if (current && media?.status === 'ready') {
+        const { id: assetId, image: blob } = media.asset
+        return { target: view.target, picture: { requestId: current.requestId, assetId, blob } }
       }
       return {
         target: view.target,
         picture: fallback && await readPicture(fallback),
-        status: !current ? undefined : status === 'pending' ? 'pending' : 'unavailable',
+        status: !current ? undefined : media?.status === 'pending' ? 'pending' : 'unavailable',
       }
     })
     function show(next: Frame | undefined) {

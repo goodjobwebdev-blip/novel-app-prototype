@@ -467,6 +467,7 @@ export default function Workspace() {
   const bookMetadataSaveQueueRef = useRef(new KeyedAsyncQueue())
   const bookSettingsSave = useRef<(() => Promise<void>) | null>(null)
   const playerSave = useRef<(() => Promise<boolean>) | null>(null)
+  const [playerImportRevision, setPlayerImportRevision] = useState(0)
   const registerPlayerSave = useCallback((flush: (() => Promise<boolean>) | null) => { playerSave.current = flush }, [])
   const lastDraft = useRef<DraftLocation | undefined>(undefined)
   const deletingEntityIdsRef = useRef(new Set<string>())
@@ -682,10 +683,14 @@ export default function Workspace() {
 
   useEffect(() => {
     if (!currentBook?.id) return
-    const changed = () => scheduleAutomaticSync()
-    for (const event of ['arc-entity-changed', 'arc-chat-changed', 'arc-worlds-changed', 'arc-lore-types-changed', 'arc-illustrations-changed', 'arc-image-store-changed']) window.addEventListener(event, changed)
+    const events = ['arc-entity-changed', 'arc-chat-changed', 'arc-worlds-changed', 'arc-lore-types-changed', 'arc-illustrations-changed', 'arc-image-store-changed', 'arc-reading-position-changed']
+    const changed = (event: Event) => {
+      if (event.type === 'arc-reading-position-changed' && (event as CustomEvent).detail?.bookId !== currentBook.id) return
+      scheduleAutomaticSync()
+    }
+    for (const event of events) window.addEventListener(event, changed)
     return () => {
-      for (const event of ['arc-entity-changed', 'arc-chat-changed', 'arc-worlds-changed', 'arc-lore-types-changed', 'arc-illustrations-changed', 'arc-image-store-changed']) window.removeEventListener(event, changed)
+      for (const event of events) window.removeEventListener(event, changed)
       if (autoSyncTimerRef.current) { window.clearTimeout(autoSyncTimerRef.current); autoSyncTimerRef.current = null }
     }
   }, [currentBook?.id])
@@ -1588,6 +1593,9 @@ export default function Workspace() {
   }
 
   async function importedBook(bookId: string) {
+    // Cloud replacement keeps draft IDs. Reload the saved cursor and forget
+    // this device’s image approval even if the same scene stays open.
+    if (currentBookIdRef.current === bookId && playerSave.current) setPlayerImportRevision(value => value + 1)
     // Archives may arrive in either order. Reconcile only references whose Book
     // now exists; the archive service retains missing/conflicting links.
     for (const world of await listWorlds()) await resolvePendingWorldBookReferences(world.id)
@@ -3454,7 +3462,7 @@ export default function Workspace() {
       {screen === 'editor' && currentBook?.type === 'book' && activeDocument?.type === 'scene' && playable ?
         <section className="vn-workspace" aria-label="Visual Novel" inert={leftOpen || rightOpen || Boolean(drafts.sheet)}>
           {drafts.selector}
-          <VisualNovelScene key={JSON.stringify(sceneDraftKey(activeDocument, playable.id))}
+          <VisualNovelScene key={JSON.stringify([sceneDraftKey(activeDocument, playable.id), playerImportRevision])}
             book={currentBook} scene={activeDocument} draftId={playable.id} registerFlush={registerPlayerSave}
             onOpenBookSettings={() => { setRightTab('book'); setRightOpen(true) }}
             onOpenBookChat={() => { setChatPanel('list'); setRightTab('chat'); setRightOpen(true) }}

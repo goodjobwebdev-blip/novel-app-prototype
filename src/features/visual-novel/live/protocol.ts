@@ -1,4 +1,4 @@
-import type { ElementRecord, LoreRef, Story, TurnCandidate, TurnChange, TurnRequest } from '../../interactive-story/types.ts'
+import type { ElementRecord, LoreRef, Situation, Story, TurnCandidate, TurnChange, TurnRequest } from '../../interactive-story/types.ts'
 import { check, fields, nonEmpty } from '../../interactive-story/validation.ts'
 
 type Binding = { ref: LoreRef; loreTypeId: string; title: string }
@@ -37,9 +37,7 @@ function elements(raw: string) {
   return items.map(item => object(item, 'speaker', 'text', 'expression', 'pose', 'shot', 'changes'))
 }
 
-// On reload, pair each original introduction alias with its saved local ID.
-// The request contains only ancestors of this attempt, excluding a replaced turn.
-export function bindings(story: Story, request: TurnRequest) {
+export function openingBindings(story: Story) {
   const known = new Map<string, Binding>()
   const entries = new Map(story.entries.map(entry => [entry.entryId, entry]))
   for (const [name, ref] of Object.entries(story.opening.referenceMap)) {
@@ -47,6 +45,13 @@ export function bindings(story: Story, request: TurnRequest) {
     check(entry, 'A character or lore entry is missing from the opening.')
     known.set(alias(name), { ref, loreTypeId: entry.loreTypeId, title: entry.title?.trim() || name })
   }
+  return known
+}
+
+// On reload, pair each original introduction alias with its saved local ID.
+// The request contains only ancestors of this attempt, excluding a replaced turn.
+export function bindings(story: Story, request: TurnRequest) {
+  const known = openingBindings(story)
   for (const turn of request.memory.turns) {
     const saved = turn.changes.filter(change => change.value.kind === 'introduce')
     if (!saved.length) continue
@@ -74,10 +79,18 @@ function identity(ref: LoreRef) {
 
 /** Translate only the model's wire fields. The engine validates the resulting candidate again on commit. */
 export function parseTurn(raw: string, story: Story, request: TurnRequest): TurnCandidate {
+  return parseBoundTurn(raw, request.playerEntryId, request.memory.situation, bindings(story, request), () => crypto.randomUUID())
+}
+
+// Extend this branch's bindings in wire order. Import can replay the same
+// protocol with the recorded local identities instead of allocating new ones.
+export function parseBoundTurn(
+  raw: string, playerEntryId: string, initialSituation: Situation,
+  known: Map<string, Binding>, allocate: (name: string) => string,
+): TurnCandidate {
   const items = elements(raw)
-  const known = bindings(story, request)
   const candidate: TurnCandidate = { schemaVersion: 1, assistantJson: raw, elements: [], changes: [] }
-  let situation = request.memory.situation
+  let situation = initialSituation
 
   function resolve(value: unknown, type?: string) {
     const binding = known.get(alias(value))
@@ -97,7 +110,7 @@ export function parseTurn(raw: string, story: Story, request: TurnRequest): Turn
         const title = text(item.title)
         const description = text(item.description)
         const appearance = item.appearance === undefined ? description : text(item.appearance)
-        const localId = crypto.randomUUID()
+        const localId = allocate(name)
         const loreTypeId = 'lore-' + type
         known.set(name, { ref: { kind: 'local', localId }, title, loreTypeId })
         return { kind: 'introduce', localId, loreTypeId, title, description, appearance }
@@ -127,7 +140,7 @@ export function parseTurn(raw: string, story: Story, request: TurnRequest): Turn
     }
     const speaker = item.speaker === 'narrator' ? null : resolve(item.speaker, 'lore-character')
     if (speaker) {
-      check(speaker.ref.kind !== 'codex' || speaker.ref.entryId !== request.playerEntryId, 'Cannot speak for the player.')
+      check(speaker.ref.kind !== 'codex' || speaker.ref.entryId !== playerEntryId, 'Cannot speak for the player.')
       check(situation.present.some(ref => identity(ref) === identity(speaker.ref)), 'The speaker is absent.')
     }
     const line: ElementRecord = {

@@ -1,9 +1,11 @@
-import { assertTransferSupported } from '../../data/visual-novel-tables.ts'
-import type { BookArchiveData, BookEntity, DocumentSnapshot, ArcEntity } from '../../data/persistence'
+import { playTables } from '../../data/visual-novel-tables.ts'
+import { installVisualNovelArchive } from '../../data/vn-archive-storage.ts'
+import type { ShotBinding } from '../interactive-story/types.ts'
+import type { BookArchiveData, BookEntity, DocumentSnapshot, ArcEntity } from '../../data/persistence.ts'
 import Dexie from 'dexie'
 import { guardChatReplacement } from '../../data/chat-replacement'
-import { database, listEntitiesByBook, listCodexDependencies, readBookArchive } from '../../data/persistence'
-import { encodeBookArchive, portableWorldBookSnapshot, referencedBookAssets } from '../../data/book-archive'
+import { database, finishBookSnapshot, listEntitiesByBook, listCodexDependencies, readBookArchive, readBookArchiveMedia } from '../../data/persistence.ts'
+import { encodeBookArchive, validateBookGameplay } from '../../data/book-archive.ts'
 import { storedLoreTypes } from '../codex/lore-types'
 import { importSettingsProfilesReceipt, notifySettingsProfilesChanged, sanitizeSettingsProfile, settingsProfilesForSelections, type SettingsProfile, type BookProfileSelections } from '../settings/settings-profiles'
 import type { GalleryImage, ImageJob } from '../images/image-generation-types'
@@ -114,7 +116,7 @@ export async function disconnectBookSync(bookId: string): Promise<void> {
 }
 
 function archiveBook(data: BookArchiveData): BookEntity {
-  assertTransferSupported(data.entities)
+  validateBookGameplay(data)
   const book = data.entities.find((entity): entity is BookEntity => entity.type === 'book')
   if (!book) throw new Error('The remote archive does not contain a book.')
   return book
@@ -126,17 +128,24 @@ async function assertNoTableCollisions(table: any, rows: Array<{ id: string }>, 
   if (existing.some(Boolean)) throw new Error(`The remote ${label} conflicts with data already stored on this device.`)
 }
 
-function archiveTables(db: any) {
-  return [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs')]
+function archiveTables(db: Dexie) {
+  return [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)]
 }
 
-async function addArchiveRows(db: any, data: BookArchiveData, entities: ArcEntity[]) {
+async function addArchiveRows(db: Dexie, data: BookArchiveData, entities: ArcEntity[]) {
+  // Turns and frames have global primary keys. An unrelated Book can own
+  // those keys even when there are no colliding scene IDs.
+  if (data.visualNovel) {
+    await assertNoTableCollisions(db.table('vnTurns'), data.visualNovel.turns, 'Visual Novel turn history')
+    await assertNoTableCollisions(db.table('vnFrames'), data.visualNovel.frames, 'Visual Novel context history')
+  }
   await db.table('galleryImages').bulkAdd(data.galleryImages ?? [])
   await db.table('imageJobs').bulkAdd(data.imageJobs ?? [])
   await db.table('entities').bulkAdd(entities)
   await db.table('snapshots').bulkAdd(data.snapshots)
   await db.table('codexDependencies').bulkAdd(data.dependencies)
   await db.table('illustrations').bulkAdd(data.illustrations)
+  await installVisualNovelArchive(db, data)
 }
 
 /** Install portable identities before accepting the local baseline, while the
@@ -157,10 +166,10 @@ async function acceptedArchiveState(db: any, book: BookEntity, state: BookSyncSt
 }
 
 export async function writeConnectedBookArchive(data: BookArchiveData, link: SyncLink, state: BookSyncState): Promise<string> {
-  const db = await database()
+  const db: Dexie = await database()
   const book = archiveBook(data)
   if (book.id !== link.bookId) throw new Error('The remote book identity does not match its archive.')
-  await db.transaction('rw', ...archiveTables(db), db.table('syncLinks'), db.table('syncState'), async () => {
+  await db.transaction('rw', [...archiveTables(db), db.table('syncLinks'), db.table('syncState')], async () => {
     const existingLink = await db.table('syncLinks').where('[endpoint+remoteBookId]').equals([link.endpoint, link.remoteBookId]).first()
     if (existingLink) throw new Error('This cloud book is already connected on this device.')
     const incomingSeries = data.entities.find(entity => entity.type === 'series' && entity.id === book.seriesId)
@@ -188,7 +197,7 @@ export async function writeConnectedBookArchive(data: BookArchiveData, link: Syn
 /** Read-only counterpart of readBookArchive after its migrations have run.
  * It must stay inside the replacement transaction: calling the migration queue
  * here would escape the lock or deadlock behind an unrelated queued writer. */
-async function currentArchive(db: any, book: BookEntity, installedDefinitions?: SettingsProfile[]): Promise<BookArchiveData> {
+async function currentArchive(db: Dexie, book: BookEntity, installedDefinitions?: SettingsProfile[]): Promise<BookArchiveData> {
   const bookId = book.id
   const entries = await listEntitiesByBook(bookId)
   const selections = entries.find(entry => entry.type === 'settings' && entry.settingsType === 'profiles-book')
@@ -201,18 +210,11 @@ async function currentArchive(db: any, book: BookEntity, installedDefinitions?: 
   const ownTypes = storedLoreTypes(book), inheritedTypes = world ? storedLoreTypes(world) : []
   const loreTypes = inheritedTypes.length ? [...inheritedTypes, ...ownTypes.filter(type => !type.builtin && !inheritedTypes.some(inherited => inherited.id === type.id))] : ownTypes
   const snapshots = await db.table('snapshots').where('entityId').anyOf([bookId, ...entries.map(entry => entry.id)]).toArray() as DocumentSnapshot[]
-  const referencedAssets = referencedBookAssets(entries, snapshots)
-  const galleryImages = (await db.table('galleryImages').where('bookId').anyOf(book.worldId ? [bookId, book.worldId] : [bookId]).toArray() as GalleryImage[])
-    .filter(asset => (asset.bookId === bookId && asset.kept) || referencedAssets.has(asset.id)).map(asset => ({ ...asset, kept: true, sourceIds: [] }))
-  if ([...referencedAssets].some(id => !galleryImages.some(asset => asset.id === id))) throw new Error('The local book references unavailable media. Nothing was overwritten.')
-  const keptIds = new Set(galleryImages.map(asset => asset.id))
-  const imageJobs = (await db.table('imageJobs').where('bookId').equals(bookId).toArray() as ImageJob[])
-    .filter(job => job.status === 'completed' && job.decision === 'kept' && job.assetId && keptIds.has(job.assetId))
-    .map(({ providerJobId: _p, owner: _o, heartbeat: _h, sources: _s, localConnectionFingerprint: _identity, ...job }: ImageJob & { localConnectionFingerprint?: string }) => job)
-  return portableWorldBookSnapshot({
+  const media = await readBookArchiveMedia(db, book, entries, snapshots)
+  return finishBookSnapshot({
     entities: [{ ...book, loreTypes: loreTypes.map(type => ({ ...type, ownerId: bookId })) },
       ...entries.filter(entry => !(entry.type === 'settings' && entry.settingsType === 'ai')).map(entity => entity.settingsType === 'profiles-book' ? { ...entity, definitions: settingsProfiles } : entity), ...(series ? [series] : [])],
-    settingsProfiles, snapshots, galleryImages, imageJobs,
+    settingsProfiles, snapshots, ...media,
     dependencies: await listCodexDependencies(bookId),
     illustrations: await db.table('illustrations').where('entryId').anyOf(entries.filter(entry => entry.type === 'codexEntry').map(entry => entry.id)).toArray(),
   }, bookId)
@@ -227,10 +229,10 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
   const expectedState = guard?.expectedState ?? await getBookSyncState(bookId)
   const expectedLocalHash = guard?.expectedLocalHash ?? await archiveContentHash(encodeBookArchive(await readBookArchive(bookId)))
   if (!expectedLink || !expectedState) throw new Error('This book is no longer connected to cloud sync.')
-  const db = await database()
+  const db: Dexie = await database()
   const incomingBook = archiveBook(data)
   if (incomingBook.id !== bookId) throw new Error('The remote archive belongs to a different book.')
-  const result = await db.transaction('rw', ...archiveTables(db), db.table('meta'), db.table('illustrationUndo'), db.table('syncLinks'), db.table('syncState'), async () => {
+  const result = await db.transaction('rw', [...archiveTables(db), db.table('meta'), db.table('illustrationUndo'), db.table('syncLinks'), db.table('syncState')], async () => {
     const link = await db.table('syncLinks').get(bookId) as SyncLink | undefined
     if (!link) throw new Error('This book is no longer connected to cloud sync.')
     if (!sameLink(link, expectedLink)) throw new Error('The sync connection changed. Retry sync before applying a cloud archive.')
@@ -247,7 +249,12 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
       return 'conflict' as const
     }
     const localJobs = await db.table('imageJobs').where('bookId').equals(bookId).toArray() as ImageJob[]
-    const preservedJobs = localJobs.filter(job => job.status !== 'completed' || !job.decision)
+    // A worker still owns the original device ticket. Neither dropping it
+    // nor transferring its approval to an incoming turn is safe.
+    if (localJobs.some(job => job.vnShot && (job.status === 'queued' || job.status === 'running'))) {
+      throw new Error('A Visual Novel illustration is still in progress. Nothing was overwritten. Retry sync after it finishes.')
+    }
+    const preservedJobs = localJobs.filter(job => !job.vnShot && (job.status !== 'completed' || !job.decision))
     const incomingById = new Map(data.entities.map(entity => [entity.id, entity]))
     const originIds = [...new Set(preservedJobs.flatMap(job => [job.chatId, job.messageId, job.directUserMessageId].filter((value): value is string => Boolean(value))))]
     const originRows = await db.table('entities').bulkGet(originIds) as Array<ArcEntity | undefined>
@@ -281,13 +288,17 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
     await db.table('codexDependencies').where('bookId').equals(bookId).delete()
     await db.table('illustrations').where('bookId').equals(bookId).delete()
     await db.table('illustrationUndo').where('bookId').equals(bookId).delete()
-    // Pending/retryable work and unreviewed results are deliberately absent
-    // from the portable hash. They were read under the replacement lock above;
-    // leave their original IDs/worker ownership untouched.
+    // Imported stills can be private assets without any queue record. Retire
+    // those assets and every version of the replaced Book in the same lock.
+    const shots = await db.table<ShotBinding>('vnShots').where('bookId').equals(bookId).toArray()
+    const stillIds = new Set(shots.flatMap(shot => shot.assetId ? [shot.assetId] : []))
+    for (const table of playTables(db)) await table.where('bookId').equals(bookId).delete()
+    // Ordinary pending/retryable work and unreviewed gallery results remain
+    // device-local. Leave their original IDs and worker ownership untouched.
     const preservedJobIds = new Set(preservedJobs.map(job => job.id))
     const preservedAssetIds = new Set(preservedJobs.flatMap(job => job.assetId ? [job.assetId] : []))
     const localAssets = await db.table('galleryImages').where('bookId').equals(bookId).toArray() as GalleryImage[]
-    await db.table('galleryImages').bulkDelete(localAssets.filter(asset => asset.kept && !preservedAssetIds.has(asset.id)).map(asset => asset.id))
+    await db.table('galleryImages').bulkDelete(localAssets.filter(asset => (asset.kept || stillIds.has(asset.id)) && !preservedAssetIds.has(asset.id)).map(asset => asset.id))
     await db.table('imageJobs').bulkDelete(localJobs.filter(job => !preservedJobIds.has(job.id)).map(job => job.id))
     if ((data.galleryImages ?? []).some(asset => asset.bookId !== bookId) || (data.imageJobs ?? []).some(job => job.bookId !== bookId)) {
       throw new Error('The remote media belongs to a different book. Nothing was overwritten.')

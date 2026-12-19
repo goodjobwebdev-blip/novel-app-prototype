@@ -1,0 +1,225 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
+
+const { book, db, p } = await persistenceTestEnvironment()
+const { decodeBookArchive, encodeBookArchive, prepareBookCopy } = await import('../src/data/book-archive.ts')
+const { advancePlay, choosePlayer, readMemoryFrames, readPlay } = await import('../src/data/visual-novel.ts')
+const { createCharacterChat } = await import('../src/features/chat/character-chat.ts')
+const { shotRequestId } = await import('../src/features/interactive-story/result.ts')
+const { readBookContinuity } = await import('../src/features/scene-drafts/continuity.ts')
+const { changeSceneDrafts, sceneDraftKey, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
+const { playableSummary, projectBookScenes } = await import('../src/features/scene-drafts/scene-reader.ts')
+const { finishLiveScene } = await import('../src/features/visual-novel/live/finish.ts')
+const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
+const { prepareMemory } = await import('../src/features/visual-novel/live/memory.ts')
+const { readShotAsset } = await import('../src/features/visual-novel/media/queue.ts')
+const { prepareTurn, readingView, readSceneSetup } = await import('../src/features/visual-novel/session.ts')
+const { createWorld, deleteWorld, setBookWorld } = await import('../src/features/worlds/world-service.ts')
+
+const signal = new AbortController().signal
+const key = (scene, draftId = 'original') => sceneDraftKey(scene, draftId)
+const select = async (scene, id, draft) => choosePlayer((await readPlay(key(scene, draft))).state, id)
+const promote = (scene, id) => changeSceneDrafts(scene, { type: 'promote', id })
+const roles = async scene => (await readSceneSetup(key(scene))).entries
+const summary = async scene => playableSummary((await projectBookScenes([scene]))[0])
+const narration = text => ({ speaker: 'narrator', text })
+const start = { kind: 'start' }
+const noSummary = () => assert.fail('Unexpected memory request')
+
+async function play({ state }, action, elements, overrides = {}) {
+  // Whitespace in provider responses must survive both serialization and ID changes.
+  const raw = ' \n' + JSON.stringify({ schemaVersion: 1, elements }, null, 2) + '\n'
+  return (await playLiveTurn(state, action, signal, {
+    fits: () => true, summarize: noSummary, generate: async () => ({ raw }), ...overrides,
+  })).saved
+}
+
+const finish = ({ state }, summary) => finishLiveScene(state, signal, {
+  fits: () => true, summarize: async () => JSON.stringify({ summary }),
+})
+
+async function restore(t, id) {
+  const file = encodeBookArchive(await p.readBookArchive(id))
+  const { bookId, data } = await prepareBookCopy(await decodeBookArchive(file))
+  assert.notEqual(bookId, id)
+  await p.writeBookArchive(data)
+  t.after(() => p.deleteEntityTree(bookId))
+  const rows = await p.listEntitiesByBook(bookId)
+  return { bookId, rows, scene: title => rows.find(row => row.type === 'scene' && row.title === title) }
+}
+
+async function retainPicture({ state }) {
+  const { bookId, sceneId, draftId, headTurnId: turnId } = state
+  const image = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')], { type: 'image/png' })
+  const assetId = crypto.randomUUID()
+  await db.table('galleryImages').add({
+    id: assetId, bookId, kind: 'image', image, thumbnail: image, width: 1, height: 1,
+    kept: false, prompt: 'The station café', sourceIds: [], createdAt: Date.now(),
+  })
+  await db.table('vnShots').add({
+    bookId, sceneId, draftId, turnId, elementIndex: 0, assetId, requestId: shotRequestId(state, turnId, 0),
+  })
+  return image
+}
+
+test('a detached World player, private ending and later discovery player survive import and promotion', async t => {
+  const { book: { id }, scene, chapter } = await book(t)
+  const world = await createWorld('Stations')
+  const kate = await p.createCodexEntry(world.id, 'Kate')
+  t.after(async () => {
+    await p.deleteEntityTree(kate.id)
+    await deleteWorld(world.id)
+  })
+  await setBookWorld(id, world.id)
+  await db.table('entities').update(id, { overview: 'A train journey.' })
+  await db.table('entities').update(scene.id, { content: 'Kate boards a train.' })
+  const meeting = await p.createStructuralEntity('scene', id, chapter.id, 'Café', 'visualNovel')
+  const later = await p.createStructuralEntity('scene', id, chapter.id, 'Platform', 'visualNovel')
+  const original = await play(await select(meeting, kate.id), start, [{
+    speaker: 'guest', text: 'Here is your ticket.', shot: { direction: 'Emily by the café door.' },
+    changes: [
+      { kind: 'introduce', alias: 'guest', loreType: 'character', title: 'Emily', description: 'A conductor.' },
+      { kind: 'situation', location: null, present: ['player', 'guest'] },
+      { kind: 'progress', target: 'player', change: 'Has a ticket.' },
+      { kind: 'progress', target: 'guest', change: 'Recognizes Kate.' },
+    ],
+  }])
+  const image = await retainPicture(original)
+  const main = await finish(original, 'Kate had coffee.')
+  const guest = main.result.discoveries[0]
+  const both = await changeSceneDrafts(meeting, { type: 'create', format: 'visualNovel', name: 'Alone' })
+  const alt = sceneDrafts(both).at(-1).id
+  const alternate = await play(await select(both, kate.id, alt), start, [narration('Nobody arrives.')])
+  await finish(alternate, main.result.summary)
+  await createCharacterChat(id, [{ entryId: guest.entryId, label: 'Emily' }], { bookId: id, sceneId: later.id, position: 0 })
+  const next = await play(await select(later, guest.entryId), start, [narration('A whistle blows.')])
+  await finish(next, 'Emily left the station.')
+
+  const copy = await restore(t, id)
+  const first = copy.scene('Café')
+  const second = copy.scene('Platform')
+  const restored = await readPlay(key(first))
+  const player = copy.rows.find(row => row.type === 'codexEntry' && row.title === 'Kate')
+  assert.equal(player.worldId, undefined)
+  assert.notEqual(player.id, kate.id)
+  assert.equal(restored.state.playerEntryId, player.id)
+  assert.equal(restored.story.opening.referenceMap.player.entryId, player.id)
+  assert.deepEqual(restored.story.opening.orderedMessages, original.story.opening.orderedMessages)
+  assert.equal(copy.scene(scene.title).content, 'Kate boards a train.')
+  assert.equal(await summary(first), main.result.summary)
+  const privatePlay = await readPlay(key(first, sceneDrafts(first).at(-1).id))
+  assert.equal(privatePlay.result.summary, main.result.summary)
+  assert.equal(privatePlay.story.turns[0].assistantJson, alternate.story.turns[0].assistantJson)
+
+  const emily = restored.result.discoveries[0]
+  assert.notEqual(emily.entryId, guest.entryId)
+  assert.notEqual(emily.assetId, guest.assetId)
+  assert.equal(await p.getEntity(emily.entryId), undefined)
+  const picture = await readShotAsset(restored.story.shots[0])
+  assert.deepEqual(await picture.arrayBuffer(), await image.arrayBuffer())
+  assert.equal((await db.table('galleryImages').get(emily.assetId)).kept, false)
+  assert.equal(await db.table('imageJobs').where('bookId').equals(copy.bookId).count(), 0)
+  const entries = await roles(second)
+  const discovery = entries.find(row => row.id === emily.entryId)
+  assert.equal(discovery.vnDiscovery.assetId, emily.assetId)
+  assert.match(discovery.content, /Recognizes Kate/)
+  assert.match(entries.find(row => row.id === player.id).content, /Has a ticket/)
+  const followup = await readPlay(key(second))
+  assert.equal(followup.state.playerEntryId, emily.entryId)
+  assert.equal(followup.story.opening.referenceMap.player.entryId, emily.entryId)
+  assert.equal(copy.rows.find(row => row.character?.participants).character.participants[0].entryId, emily.entryId)
+  assert.equal(await summary(second), await summary(later))
+  const switched = await promote(first, privatePlay.state.draftId)
+  assert.equal(await summary(switched), main.result.summary)
+  assert.ok(!(await roles(second)).some(row => row.id === emily.entryId))
+  assert.ok((await readBookContinuity(copy.bookId)).review.has(second.id))
+  assert.equal(await summary(second), '')
+  assert.equal(await summary(later), 'Emily left the station.')
+  const stale = await restore(t, copy.bookId)
+  assert.ok((await readBookContinuity(stale.bookId)).review.has(stale.scene('Platform').id))
+  assert.equal((await readPlay(key(stale.scene('Platform')))).result.summary, 'Emily left the station.')
+  await promote(switched, 'original')
+  assert.equal(await summary(second), 'Emily left the station.')
+  assert.ok((await roles(second)).some(row => row.id === emily.entryId))
+})
+
+test('compressed memory, inactive versions and a partially read turn resume with identical messages', async t => {
+  const { book: { id }, chapter } = await book(t)
+  await db.table('entities').update(id, { overview: 'A meeting at the gate.' })
+  const john = await p.createCodexEntry(id, 'John')
+  const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Gate', 'visualNovel')
+  const inactive = await play(await select(scene, john.id), start, [narration('Discarded ending.')])
+  // A valid model alias can share a name with a redacted connection field.
+  const intro = await play(inactive, { kind: 'regenerate', direction: 'Introduce a stranger.' }, [{
+    speaker: 'secret', text: 'I can help.', changes: [
+      { kind: 'introduce', alias: 'secret', loreType: 'character', title: 'Mira', description: 'A traveler.' },
+      { kind: 'situation', location: null, present: ['player', 'secret'] },
+    ],
+  }])
+  const reply = await play(intro, { kind: 'respond', text: 'Please do.' }, [narration('The gate opens.')])
+  const partial = await play(reply, { kind: 'continue' }, [
+    narration('Footsteps.'), { speaker: 'secret', text: 'Come in.' }, narration('A bell rings.'),
+  ], {
+    fits: messages => messages.length <= 4,
+    summarize: async () => JSON.stringify({ summary: 'Mira arrived.', unresolved: ['Mira promised help.'] }),
+  })
+  const before = await advancePlay(partial.state)
+  const copy = await restore(t, id)
+  const after = await readPlay(key(copy.scene('Gate')))
+  const visible = ({ story }) => {
+    const { history, turn, elementIndex } = readingView(story)
+    return { elementIndex, lines: [...history, turn].map(row => row.elements) }
+  }
+  assert.deepEqual(visible(after), visible(before))
+  assert.equal(after.state.cursor.elementIndex, 1)
+  assert.equal(after.state.playerLocked, true)
+  const raw = session => session.story.turns.map(turn => turn.assistantJson).sort()
+  assert.deepEqual(raw(after), raw(before))
+  assert.equal(after.story.turns.length, 4)
+  assert.ok(after.story.turns.every(row => !before.story.turns.some(original => original.id === row.id)))
+  const [frame] = await readMemoryFrames(after.state)
+  assert.equal(frame.openingId, after.state.contextId)
+  const local = frame.referenceMap.secret
+  assert.ok(local.localId)
+  assert.notEqual(local.localId, (await readMemoryFrames(before.state))[0].referenceMap.secret.localId)
+  assert.equal(frame.throughTurnId, after.story.turns.find(turn => turn.direction).id)
+  async function next({ state }) {
+    const { story } = await advancePlay(state)
+    const request = prepareTurn(story, { kind: 'continue' })
+    return (await prepareMemory(story, request, await readMemoryFrames(state), () => true, noSummary)).messages
+  }
+  const messages = await next(after)
+  assert.deepEqual(messages, await next(before))
+  assert.match(messages[0].content, /Mira promised help/)
+  assert.doesNotMatch(JSON.stringify(messages), /Discarded ending/)
+  const continued = await play(await readPlay(after.state), { kind: 'continue' }, [{ speaker: 'secret', text: 'Welcome.' }])
+  assert.deepEqual(continued.story.turns.at(-1).elements[0].speaker, local)
+})
+
+test('a live opening from before continuity tracking remains private alongside untouched drafts', async t => {
+  const { book: { id }, chapter } = await book(t)
+  await db.table('entities').update(id, { overview: 'The old station.' })
+  const player = await p.createCodexEntry(id, 'Anna')
+  const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Arrival', 'visualNovel')
+  const opening = await play(await select(scene, player.id), start, [narration('A train arrives.')])
+  await finish(opening, 'Anna arrived.')
+  await db.table('vnFrames').update(opening.state.contextId, { continuityRevision: undefined })
+  const empty = await p.createStructuralEntity('scene', id, chapter.id, 'Departures', 'visualNovel')
+  const both = await changeSceneDrafts(empty, { type: 'create', format: 'visualNovel', name: 'Backup route' })
+  await select(both, player.id, sceneDrafts(both).at(-1).id)
+
+  const copy = await restore(t, id)
+  const first = copy.scene('Arrival')
+  assert.ok((await readBookContinuity(copy.bookId)).review.has(first.id))
+  assert.equal(await summary(first), '')
+  assert.equal((await readPlay(key(first))).result.summary, 'Anna arrived.')
+  const second = copy.scene('Departures')
+  assert.equal((await readPlay(key(second))).state.playerEntryId, null)
+  const setup = await readPlay(key(second, sceneDrafts(second).at(-1).id))
+  assert.equal(setup.state.playerLocked, false)
+  assert.equal(setup.state.playerEntryId, copy.rows.find(row => row.title === 'Anna').id)
+  assert.equal(setup.story, null)
+})

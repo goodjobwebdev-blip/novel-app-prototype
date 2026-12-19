@@ -1,4 +1,4 @@
-import { copyBookArchive, decodeBookArchive } from './book-archive'
+import { prepareBookCopy, decodeBookArchive } from './book-archive'
 import { writeBookArchive } from './persistence'
 import { checkStorageHeadroom } from '../features/images/illustration-image'
 
@@ -8,7 +8,7 @@ export async function importBookArchiveBlob(file: Blob, expectedBookId?: string)
     throw new Error('The cloud archive belongs to a different book. Nothing was imported.')
   }
   await checkStorageHeadroom(file.size)
-  const copy = copyBookArchive(archive)
+  const copy = await prepareBookCopy(archive)
   await writeBookArchive(copy.data)
   return copy.bookId
 }

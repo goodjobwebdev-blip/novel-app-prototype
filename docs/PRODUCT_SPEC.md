@@ -230,7 +230,7 @@ The prototype is not yet an MVP; its main missing product-quality work is broade
 ## Not decided yet
 
 - Snapshot retention/cleanup rules.
-- Future archive evolution beyond implemented v4; versions 1–4 and sanitized profile portability are no longer open format decisions.
+- Future archive evolution beyond v5. Playable Books use v5 to include every draft, accepted turn version, retained still and reading position. Manuscript backups keep their existing formats.
 - Broader sync evolution beyond the implemented optional Go/PostgreSQL per-book archive backend; whole-library sync/merging is not part of the profile redesign.
 - Provider-specific capability normalization beyond the metadata currently exposed.
 - Whether the simple prompt renderer should remain intentionally limited or be replaced with a richer templating system.

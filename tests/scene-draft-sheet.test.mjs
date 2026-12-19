@@ -144,7 +144,7 @@ const formatOption = label => [...document.querySelectorAll('dialog [role="radio
 const chooseFormat = label => act(async () => formatOption(label).click())
 function checkDemoWarning(submit) {
   const warning = document.getElementById(control(submit).getAttribute('aria-describedby'))
-  assert.match(warning?.textContent ?? '', /Scripted demo.*Book backup and sync are unavailable until you remove all Visual Novel drafts/)
+  assert.match(warning?.textContent ?? '', /Scripted demo.*Backup and sync include private drafts and completed illustrations/)
 }
 
 test('New scene selects the main format using the keyboard and resets after cancellation', async t => {

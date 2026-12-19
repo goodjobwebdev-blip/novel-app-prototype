@@ -67,7 +67,17 @@ async function needsReview(play: PlaySession, revision: BookContinuity['revision
 /** One forward pass over the selected drafts. No prompt construction, model
  * calls, writes to the Codex or recursive requests for later Book context. */
 export async function readBookContinuity(bookId: string): Promise<BookContinuity> {
-  const { book, world, scenes, rows, sessions } = await snapshot(bookId)
+  return resolveBookContinuity(await snapshot(bookId))
+}
+
+// Archive import resolves the same prefix without installing temporary rows.
+// Rebind verified opening signatures just before evaluating their scene so
+// the following scenes see the newly selected, eligible predecessors.
+export async function resolveBookContinuity(
+  { book, world, scenes, rows, sessions }: Awaited<ReturnType<typeof snapshot>>,
+  beforeScene?: (sceneId: string, revision: BookContinuity['revision']) => Promise<void>,
+): Promise<BookContinuity> {
+  const bookId = book.id
   const sources: SceneResult[] = []
   const transcripts = new Map<string, PublicTranscript>()
   const gaps = new Set<string>()
@@ -121,6 +131,7 @@ export async function readBookContinuity(bookId: string): Promise<BookContinuity
   }
 
   for (const scene of scenes) {
+    if (beforeScene) await beforeScene(scene.id, revision)
     const main = readDrafts(scene)?.[0]
     const identity = [scene.id, scene.parentId, main?.id, scene.title]
     if (main?.format !== 'visualNovel') {

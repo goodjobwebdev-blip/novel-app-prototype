@@ -19,7 +19,7 @@ export function conflict(): never {
   throw Object.assign(new Error('This playthrough changed. Reopen it before continuing.'), { code: 'DOCUMENT_CONFLICT' })
 }
 
-function setup({ bookId, sceneId, draftId }: DraftKey): PlayState {
+export function setup({ bookId, sceneId, draftId }: DraftKey): PlayState {
   return {
     bookId, sceneId, draftId, schemaVersion: 1, revision: 0, phase: 'setup',
     playerEntryId: null, playerLocked: false, headTurnId: null, contextId: null, cursor: null,
