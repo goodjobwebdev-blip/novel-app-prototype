@@ -1,15 +1,12 @@
 import { replay } from '../../interactive-story/engine.ts'
+import { shotRequestId } from '../../interactive-story/result.ts'
 import type { DraftKey, LoreRef, ShotBinding, Story, TurnChange } from '../../interactive-story/types.ts'
 import { validateStory } from '../../interactive-story/validation.ts'
 
+export { shotRequestId }
+
 type Reference = { kind: 'codex'; entryId: string } | { kind: 'asset'; assetId: string }
 export type ShotPlan = ShotBinding & { prompt: string; references: Reference[] }
-
-export function shotRequestId({ bookId, sceneId, draftId }: DraftKey, turnId: string, elementIndex: number) {
-  // IDs may themselves contain punctuation. A tuple also distinguishes the
-  // same draft ID reused in another scene, and each regenerated version.
-  return JSON.stringify([bookId, sceneId, draftId, turnId, elementIndex])
-}
 
 function loreKey(ref: LoreRef | null) {
   return ref === null ? '' : ref.kind === 'codex' ? 'entry:' + ref.entryId : 'local:' + ref.localId

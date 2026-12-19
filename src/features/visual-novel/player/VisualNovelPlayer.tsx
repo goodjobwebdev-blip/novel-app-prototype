@@ -38,6 +38,7 @@ export type VisualNovelPlayerProps = {
   onContinue: () => void
   onRegenerate: (direction?: string) => void
   onFinish?: () => void
+  finishPrompt?: string
   onDeleteFromHere: (turnId: string) => void
   onRetry: () => void
 }
@@ -131,7 +132,7 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
           </div> : status === 'finished' ? <span role="status">Scene complete</span>
             : <TurnActions key={turn.id} submit={submit} busy={busy} onRespond={props.onRespond}
                 canExtend={props.canExtend} onContinue={props.onContinue}
-                onRegenerate={props.onRegenerate} onFinish={props.onFinish} />}
+                onRegenerate={props.onRegenerate} onFinish={props.onFinish} finishPrompt={props.finishPrompt} />}
         </div>
       </div>
     </div>

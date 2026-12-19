@@ -75,7 +75,11 @@ export type SceneResult = DraftKey & {
   summary: string
   closingSituation: Situation
   progressions: { target: LoreRef; change: string; sourceTurnIds: string[] }[]
-  discoveries: { localId: string; entryId: string; sourceTurnId: string }[]
+  discoveries: {
+    localId: string; entryId: string; sourceTurnId: string
+    loreTypeId: string; title: string; description: string
+    appearance?: string; assetId?: string
+  }[]
 }
 
 export type ShotBinding = DraftKey & {
