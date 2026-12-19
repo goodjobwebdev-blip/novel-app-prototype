@@ -12,6 +12,7 @@ import { VisualNovelProfileControls } from '../settings/VisualNovelProfileContro
 import { Discoveries } from './Discoveries'
 import type { TurnStatus } from './live/operation'
 import { PlayControls } from './PlayControls'
+import { ReviewDetails, ReviewNotice } from './ReviewNotice'
 import { VisualNovelPlayer } from './player/index'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import { exampleReply, playDemoTurn } from './scripted-demo'
@@ -67,7 +68,8 @@ function PlayDraft(props: Props) {
   const [cached, setCached] = useState<{ head: string | null; tokens: number }>()
   const request = useRef<AbortController | null>(null)
   const [stage, setStage] = useState<TurnStatus>()
-  const [panelOpen, setPanelOpen] = useState(false)
+  const [panel, setPanel] = useState<'settings' | 'changes'>()
+  const panelOpen = !!panel
   const [panelConflict, setPanelConflict] = useState(false)
   const art = useIllustrationOptions(book.id, live, refresh)
   const [artError, setArtError] = useState<{ head: string | null; message: string }>()
@@ -286,13 +288,8 @@ function PlayDraft(props: Props) {
   const pendingSaves = discoveries.filter(item => !item.entryId && item.saveOnFinish).length
   return <div className="vn-demo">
     {!view && <div className="vn-setup-title">{title}</div>}
-    {staleRestart ? <p className="vn-continuity" role="status">
-      <strong>Needs review.</strong> This draft still uses its original opening. Restore the original Book and scene settings
-      and earlier endings to restart it, or start a new draft to use the current story.
-    </p> : review ? <p className="vn-continuity" role="status">
-      <strong>Needs review.</strong> The Book changed since this draft began. You can still read History.
-      Later scenes exclude this outcome. Start a new draft to use the current story.
-    </p> : gaps > 0 ? <p className="vn-continuity" role="status">
+    {review && continuity.noticeId ? <ReviewNotice key={continuity.noticeId} draft={key} noticeId={continuity.noticeId}
+      restart={!!staleRestart} onView={() => setPanel('changes')} /> : gaps > 0 ? <p className="vn-continuity" role="status">
       <strong>{gaps === 1 ? 'One earlier scene has' : gaps + ' earlier scenes have'} no current ending.</strong>
       {' '}Check the Outline before continuing. The model skips these missing events.
     </p> : live && continuity === null && <p className="vn-continuity" role="status">
@@ -309,9 +306,11 @@ function PlayDraft(props: Props) {
       hint={live && view && !finished ? modelError ? 'Set up AI' : art.enabled && art.error ? 'Art paused' : undefined : undefined}
       gallery={live && session.story && <SceneGallery story={session.story} busy={busy} />}
       illustrated={!finished && art.enabled && !!art.model} discoveryCount={discoveries.length}
-      open={panelOpen} onChange={setPanelOpen}>{leave => <>
+      open={panelOpen} onChange={open => setPanel(open ? 'settings' : undefined)}>{leave => <>
       {stage && <Button onClick={() => request.current?.abort()}>Cancel generation</Button>}
       {error && <span role="alert">{error}</span>}
+      {review && session.story && <ReviewDetails key={continuity.noticeId} story={session.story}
+        expanded={panel === 'changes'} restart={!!staleRestart} />}
       {view && <div className="vn-play-identity">
         <span>{live ? 'Live AI' : 'Scripted demo'}{narration && ' · ' + narration}</span>
         <Button size="small" variant="ghost" disabled={busy} onClick={() => leave(onNewDraft)}>
