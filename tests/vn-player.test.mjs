@@ -212,3 +212,139 @@ test('a long line stays intact, and Continue and Finish have independent intents
   assert.ok(!button('Respond') && !button('Finish scene'))
   assert.deepEqual(actions, ['continue', 'finish'])
 })
+
+// JSDOM has no layout. Model the paragraph separately from the space for actions below it.
+function readingLayout(height, end, controls = 80) {
+  const box = find('.vn-player')
+  const copy = find('.vn-copy')
+  const layout = { height, end }
+  Object.defineProperties(box, {
+    clientHeight: { get: () => layout.height },
+    scrollHeight: { get: () => Math.max(layout.height, layout.end + controls) },
+  })
+  box.getBoundingClientRect = () => ({ bottom: 102 + layout.height })
+  copy.getBoundingClientRect = () => ({ bottom: 102 + layout.end - box.scrollTop })
+  const scroll = top => act(async () => {
+    box.scrollTop = top
+    box.dispatchEvent(new Event('scroll'))
+  })
+  return { box, layout, scroll }
+}
+
+test('tap, More and keyboard page through one line before advancing once', async t => {
+  const text = 'There was still time to catch the train. '.repeat(30)
+  const { actions } = await mount(t, {
+    turn: { ...turn, elements: [{ text }, ...turn.elements.slice(1)] },
+    image: { src: '/platform.webp' },
+  })
+  const { box } = readingLayout(526, 1500)
+  // A tap can reach the player before the first resize observer notification.
+  await act(async () => find('.vn-copy p').click())
+  const first = box.scrollTop
+  assert.ok(first > 0 && first < box.clientHeight, 'Keep overlap between pages')
+  assert.ok(button('More') && !button('Read next line'))
+  await click('More')
+  assert.ok(box.scrollTop > first && box.scrollTop < first + box.clientHeight)
+  assert.ok(button('More'))
+  await press(box, ' ')
+  assert.ok(!button('More') && button('Read next line'))
+  assert.ok(box.scrollTop + box.clientHeight >= 1500)
+  await press(box, ' ', { repeat: true })
+  assert.equal(find('.vn-copy p').textContent, text)
+  assert.equal(find('img').getAttribute('src'), '/platform.webp')
+  assert.match(find('.vn-progress').textContent, /Line 1 of 4/)
+  assert.equal(actions.length, 0)
+  await press(box, 'ArrowRight')
+  assert.deepEqual(actions, ['next'])
+  assert.equal(find('.vn-copy p').textContent, turn.elements[1].text)
+  assert.equal(box.scrollTop, 0)
+})
+
+test('resize, manual scrolling and text selection do not consume a line', async t => {
+  let resize
+  const previous = globalThis.ResizeObserver
+  t.after(() => {
+    if (previous === undefined) delete globalThis.ResizeObserver
+    else globalThis.ResizeObserver = previous
+    window.getSelection().removeAllRanges()
+  })
+  globalThis.ResizeObserver = class {
+    constructor(callback) { resize = callback }
+    observe() {}
+    disconnect() {}
+  }
+  const { actions } = await mount(t)
+  const { layout, scroll } = readingLayout(526, 619)
+  await act(async () => resize())
+  assert.ok(button('More'))
+  layout.height = 730
+  await act(async () => resize())
+  assert.ok(!button('More'))
+  layout.end = 830
+  await act(async () => resize())
+  assert.ok(button('More'))
+  await scroll(180)
+  assert.ok(!button('More'))
+  await scroll(0)
+  assert.ok(button('More'))
+  await scroll(180)
+  const words = find('.vn-copy p')
+  const gesture = (type, x = 0) => words.dispatchEvent(new window.PointerEvent(type, {
+    bubbles: true, clientX: x, detail: 1, pointerType: 'touch', isPrimary: true,
+  }))
+  await act(async () => {
+    gesture('pointerdown')
+    gesture('pointermove', 30)
+    gesture('pointerup')
+    gesture('click')
+    gesture('pointerdown')
+    gesture('pointercancel')
+    gesture('click')
+    window.getSelection().selectAllChildren(words)
+    words.click()
+    window.getSelection().removeAllRanges()
+  })
+  assert.equal(actions.length, 0)
+  await act(async () => {
+    gesture('pointerdown')
+    gesture('pointerup')
+    gesture('click')
+  })
+  assert.deepEqual(actions, ['next'])
+})
+
+test('the final passage pages locally and accepts a reply without any implicit generation', async t => {
+  const { actions } = await mount(t, { elementIndex: 3 })
+  const { box, layout, scroll } = readingLayout(526, 619, 160)
+  await scroll(0)
+  assert.ok(button('More'))
+  await press(button('More'), 'Enter')
+  assert.ok(box.scrollTop + box.clientHeight >= layout.end)
+  assert.ok(!button('More') && !button('Next'))
+  await press(box, 'Enter')
+  await click('Respond')
+  layout.height = 270
+  await scroll(509)
+  await type('At the platform.')
+  await press(find('textarea'), ' ')
+  assert.equal(actions.length, 0)
+  await click('Send reply')
+  assert.deepEqual(actions, [['respond', 'At the platform.']])
+})
+
+test('double-clicking a word cancels the pending mouse tap before selection', async t => {
+  const { actions } = await mount(t)
+  let delayed
+  t.mock.method(window, 'setTimeout', callback => { delayed = callback; return 123 })
+  t.mock.method(window, 'clearTimeout', id => { if (id === 123) delayed = undefined })
+  const words = find('.vn-copy p')
+  const mouse = detail => {
+    for (const type of ['pointerdown', 'pointerup', 'click']) {
+      words.dispatchEvent(new window.PointerEvent(type, { bubbles: true, pointerType: 'mouse', isPrimary: true, detail }))
+    }
+  }
+  await act(async () => { mouse(1); mouse(2); delayed?.() })
+  assert.equal(actions.length, 0)
+  await act(async () => { mouse(1); delayed?.() })
+  assert.deepEqual(actions, ['next'])
+})
