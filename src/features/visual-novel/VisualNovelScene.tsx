@@ -1,7 +1,7 @@
 import { liveQuery } from 'dexie'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sceneDisplayTitle } from '../../data/outline-order'
-import type { BookEntity, CodexEntryEntity, StructuralEntity } from '../../data/persistence'
+import type { BookEntity, StructuralEntity } from '../../data/persistence'
 import { advancePlay, choosePlayer, finishPlay, readPlay, removeTurns, type PlaySession } from '../../data/visual-novel'
 import Button from '../../shared/ui/Button'
 import { draftContinuity } from '../scene-drafts/continuity'
@@ -13,7 +13,7 @@ import { readingView, readSceneSetup, type TurnAction } from './session'
 import { finishLiveScene } from './live/finish'
 import { playLiveTurn } from './live/play'
 import { liveModelLabel } from './live/provider'
-import { discoveryHelp, isDiscoveryPlayer, resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
+import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import { IllustrationOptions } from './media/IllustrationOptions'
 import { queueTurnShots } from './media/queue'
 import { useSceneArt } from './media/useSceneArt'
@@ -42,10 +42,11 @@ function PlayDraft(props: Props) {
   const { book, scene, draftId, registerFlush, onNewDraft } = props
   const [key] = useState(() => sceneDraftKey(scene, draftId))
   const [session, setSession] = useState<PlaySession>()
-  const [entries, setEntries] = useState<CodexEntryEntity[] | null>()
+  const [characters, setCharacters] = useState<Awaited<ReturnType<typeof readSceneSetup>> | null>()
   const [continuity, setContinuity] = useState<Awaited<ReturnType<typeof draftContinuity>> | null>()
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  const [characterReload, setCharacterReload] = useState(0)
   const [busy, setBusy] = useState(false)
   const [mode, setMode] = useState<'demo' | 'live'>('demo')
   // An accepted opening fixes both the player and the meaning of its history.
@@ -88,17 +89,17 @@ function PlayDraft(props: Props) {
     return () => { cancelled = true }
   }, [key, reload])
 
-  // A promotion in another tab can change who is available while the picker
-  // is open. Never move a saved reading position when refreshing that list.
-  const watchPicker = !session?.state.playerLocked || entries === undefined || isDiscoveryPlayer(session.state.playerEntryId)
+  // The identity locks, but availability and the current name can change in
+  // another tab. Refresh these independently of the cursor and saved lines.
+  const savedPlayer = session?.state.playerEntryId
   useEffect(() => {
-    if (!watchPicker) return
-    const subscription = liveQuery(async () => await readSceneSetup(key)).subscribe({
-      next: setup => setEntries(setup.entries),
-      error: () => setEntries(null),
+    if (savedPlayer === undefined) return
+    const subscription = liveQuery(async () => await readSceneSetup(key, savedPlayer)).subscribe({
+      next: setCharacters,
+      error: () => setCharacters(null),
     })
     return () => subscription.unsubscribe()
-  }, [key, watchPicker, reload])
+  }, [key, savedPlayer, characterReload])
 
   useEffect(() => {
     if (!live) return
@@ -197,25 +198,29 @@ function PlayDraft(props: Props) {
       return
     }
     run(async () => {
-      const current = await readSceneSetup(key)
+      const current = await readSceneSetup(key, savedPlayer)
       if (!active.current) throw new Error('The draft was closed.')
-      setEntries(current.entries)
+      setCharacters(current)
       return playDemoTurn(session, current, action)
     })
   }
 
-  if (!session || entries === undefined) return error ? <div role="alert">
+  if (!session || characters === undefined) return error ? <div role="alert">
     {error} <Button onClick={() => setReload(value => value + 1)}>Retry</Button>
   </div> : <p role="status">Opening Visual Novel…</p>
 
   const { state } = session
   const { playerEntryId, playerLocked } = state
-  const setup = { book, scene, draftId, entries: entries ?? [], playerEntryId, playerLocked }
-  const { selected, unavailable, missingDiscovery, missingOverview } = resolveVisualNovelSetup(setup)
+  const setup = {
+    book, scene, draftId, entries: characters?.entries ?? [], playerEntryId, playerLocked,
+    previousPlayerEntryId: characters?.previousPlayerEntryId, playerRecovery: characters?.playerRecovery,
+  }
+  const { selected, recoveryHelp, canRestoreArticle, missingOverview } = resolveVisualNovelSetup(setup)
   const title = sceneDisplayTitle(scene)
   const finished = state.phase === 'finished'
   const first = view?.history.length === 0
   const review = live && continuity?.review
+  const staleRestart = live && !view && continuity?.staleRestart
   const gaps = live ? continuity?.gaps ?? 0 : 0
 
   return <div className="vn-demo">
@@ -223,7 +228,10 @@ function PlayDraft(props: Props) {
       <span><strong>{live ? 'Live AI' : 'Scripted demo'}</strong> · {view ? 'Playing as ' + (selected?.title ?? 'unavailable character') : title}</span>
       {view && <Button size="small" variant="ghost" disabled={busy} onClick={onNewDraft}>{review ? 'New draft' : 'Play as someone else'}</Button>}
     </div>
-    {review ? <p className="vn-continuity" role="status">
+    {staleRestart ? <p className="vn-continuity" role="status">
+      <strong>Needs review.</strong> This draft still uses its original opening. Restore the original Book and scene settings
+      and earlier endings to restart it, or start a new draft to use the current story.
+    </p> : review ? <p className="vn-continuity" role="status">
       <strong>Needs review.</strong> The Book changed since this draft began. You can still read History.
       Later scenes exclude this outcome. Start a new draft to use the current story.
     </p> : gaps > 0 ? <p className="vn-continuity" role="status">
@@ -251,17 +259,13 @@ function PlayDraft(props: Props) {
     {live && !finished && <IllustrationOptions bookId={book.id} busy={busy} onApproval={approveArt} />}
     {artError && artError.head === state.headTurnId &&
       <p role="status">Text saved. {artError.message}</p>}
-    {!entries && <p role="alert">Could not load the characters. You can still read saved lines.</p>}
-    {!entries && <Button disabled={busy} onClick={() => run(async () => {
-      const current = await readSceneSetup(key)
-      if (active.current) setEntries(current.entries)
-      return session
-    })}>Reload characters</Button>}
+    {!characters && <p role="alert">Could not load the characters. You can still read saved lines.</p>}
+    {!characters && <Button disabled={busy} onClick={() => setCharacterReload(value => value + 1)}>Reload characters</Button>}
     {!view ? <>
       <p className="vn-intro">{live
         ? 'Generate sends the scene, visible lore and player actions to the selected model. Each turn may cost credits. Only a finished main draft affects later scenes.'
         : 'Two scripted turns. No AI calls or changes to the Book’s story.'}</p>
-      <VisualNovelSetup {...setup} generating={busy} generationBlocked={live && !model} generationError={error}
+      <VisualNovelSetup {...setup} generating={busy} generationBlocked={live && (!model || (playerLocked && !continuity) || staleRestart)} generationError={error}
         onPlayerChange={(_, id) => run(() => choosePlayer(state, id))}
         onGenerate={() => generate({ kind: 'start' })}
         onOpenBookSettings={props.onOpenBookSettings} onCreateCharacter={props.onCreateCharacter}
@@ -269,8 +273,8 @@ function PlayDraft(props: Props) {
         onNewDraft={onNewDraft} />
     </> : <>
       {!finished && missingOverview && <Button onClick={props.onOpenBookSettings}>Add a Book Overview</Button>}
-      {!finished && missingDiscovery && <p role="status">{discoveryHelp}</p>}
-      {!finished && unavailable && !missingDiscovery && playerEntryId && <Button onClick={() => props.onOpenCodex(playerEntryId)}>Restore character in Codex</Button>}
+      {characters && recoveryHelp && !canRestoreArticle && <p role="status">{recoveryHelp}</p>}
+      {characters && canRestoreArticle && playerEntryId && <Button onClick={() => props.onOpenCodex(playerEntryId)}>Restore character in Codex</Button>}
       {!live && !finished && view.elementIndex === view.turn.elementCount - 1 &&
         <p>{first ? 'Try replying “' + exampleReply + '” or choose Continue.' : 'End of demo. Finish to save this ending locally.'}</p>}
       {error && <p role="alert">{error}</p>}

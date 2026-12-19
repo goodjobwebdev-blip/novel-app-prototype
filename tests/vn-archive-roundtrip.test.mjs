@@ -141,6 +141,10 @@ test('a detached World player, private ending and later discovery player survive
   const stale = await restore(t, copy.bookId)
   assert.ok((await readBookContinuity(stale.bookId)).review.has(stale.scene('Platform').id))
   assert.equal((await readPlay(key(stale.scene('Platform')))).result.summary, 'Emily left the station.')
+  assert.equal(await summary(stale.scene('Platform')), '')
+  await promote(stale.scene('Café'), 'original')
+  assert.equal(await summary(stale.scene('Platform')), 'Emily left the station.')
+  assert.equal((await readBookContinuity(stale.bookId)).review.size, 0)
   await promote(switched, 'original')
   assert.equal(await summary(second), 'Emily left the station.')
   assert.ok((await roles(second)).some(row => row.id === emily.entryId))
@@ -262,4 +266,34 @@ test('an aborted mixed Book import rolls back gameplay and allows a retry', asyn
   assert.equal(await p.getBook(copy.bookId), undefined)
   await p.writeBookArchive(copy.data)
   assert.equal(await count(), 1)
+})
+
+test('private dependent openings rebind only to their verified sequence of non-original drafts', async t => {
+  const { book: { id }, chapter } = await book(t)
+  await db.table('entities').update(id, { overview: 'A train journey.' })
+  const john = await p.createCodexEntry(id, 'John')
+  const sources = []
+  for (const title of ['Café', 'Platform']) {
+    const scene = await p.createStructuralEntity('scene', id, chapter.id, title, 'visualNovel')
+    const both = await changeSceneDrafts(scene, { type: 'create', format: 'visualNovel', name: 'Selected' })
+    const selected = sceneDrafts(both).at(-1).id
+    const main = await promote(both, selected)
+    await finish(await play(await select(main, john.id, selected), start, [narration(title)]), 'John waited.')
+    sources.push({ main, selected })
+  }
+  const last = await p.createStructuralEntity('scene', id, chapter.id, 'Departure')
+  const sibling = await changeSceneDrafts(last, { type: 'create', format: 'visualNovel', name: 'Private' })
+  const draft = sceneDrafts(sibling).at(-1).id
+  await finish(await play(await select(sibling, john.id, draft), start, [narration('A whistle.')]), 'The train left.')
+  for (const { main } of sources) await promote(main, 'original')
+  const copy = await restore(t, id)
+  const departure = await promote(copy.scene('Departure'), draft)
+  assert.equal(await summary(departure), '')
+  const [first, second] = sources
+  await promote(copy.scene(second.main.title), second.selected)
+  assert.equal(await summary(departure), '')
+  await promote(copy.scene(first.main.title), first.selected)
+  assert.equal(await summary(departure), 'The train left.')
+  await db.table('entities').update(copy.bookId, { overview: 'A ferry journey.' })
+  assert.equal(await summary(departure), '')
 })

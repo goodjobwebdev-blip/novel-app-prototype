@@ -62,3 +62,18 @@ Chromium 158 on [98ea23c](https://github.com/goodjobwebdev-blip/novel-app-protot
 | Both | No horizontal page overflow or unexpected provider requests. Switching to Quiet removed Emily from the picker and Codex. The dependent reader retained History and explained how to restore the earlier ending. Letter opened in the prose editor. Restoring Original returned one Emily. Character Chat respected the scene boundary. |
 
 These observations cover browser viewports and synthetic media. The cloud transport and provider responses were simulated. Physical device gestures, real provider quality, billing and a deployed sync server were outside this run.
+
+## Review follow-up · 19 December 2026
+
+[Issue #549](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/549) · [PR #550](https://github.com/goodjobwebdev-blip/novel-app-prototype/pull/550) · [Focused checks](https://github.com/goodjobwebdev-blip/novel-app-prototype/actions/runs/50487296320/job/155782010081)
+
+Repeat these checks on disposable Books. The following results were observed on [1fd971a](https://github.com/goodjobwebdev-blip/novel-app-prototype/commit/1fd971aca12ca5886d349708f2f86da1179e7ba5) in Chromium 158, using 1366 × 900 and 390 × 844 layouts. The checkpoint and second-tab edits used the app’s persistence services. No external provider requests were made.
+
+| Action | Observed result |
+| --- | --- |
+| Give Kate a checkpoint at Platform with her original baseline body, then remove it. | Night watch showed **Needs review** until the reset was removed. |
+| Back up while Quiet is main. Import and make Original main again. | Emily returned, the warning cleared and the player stayed on line 3 of 4. |
+| Delete every Café turn and edit the Book Overview. | Setup warned about the saved opening before generation. Restoring the Overview cleared the warning and retained John. The [live service check](../tests/vn-live-play.test.mjs) verifies zero requests during a stale restart. |
+| Delete Emily’s introduction, export and import. | Night watch offered recovery from a backup or a new draft. The broken Codex link was gone. |
+| Archive and restore John in another tab. | The open reader offered the archived article, then displayed John again without a reload. |
+| Open Casting on desktop and phone with Original main. | John ranked first with a Previous player badge. The selection remained empty. |

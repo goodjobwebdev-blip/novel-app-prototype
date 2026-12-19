@@ -3,7 +3,7 @@ assertTestResourceLimits()
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  acceptTurn, continueStory, createStory, deleteFrom, previewDeletion,
+  acceptTurn, continueStory, createStory, deleteFrom, previewDeletion, previewDeletions,
   regenerate, replay, respond, revealNext, selectPlayer, start,
 } from '../src/features/interactive-story/index.ts'
 import { scriptedScene } from '../src/features/interactive-story/scripted.ts'
@@ -142,6 +142,10 @@ test('regeneration reuses only the parent and original action, then replaces the
   assert.throws(() => previewDeletion(read, 'two'))
   const preview = previewDeletion(read, 'one')
   assert.equal(preview.count, 3) // The replaced second turn is also a descendant.
+  const batch = previewDeletions({ ...read, turns: [...read.turns].reverse() })
+  assert.deepEqual([...batch.keys()], ['one', 'other'])
+  assert.deepEqual(batch.get('one'), preview)
+  assert.deepEqual(batch.get('other'), previewDeletion(read, 'other'))
   assert.throws(() => deleteFrom(read, { ...confirm(preview), count: 2 }), /count/)
   const empty = deleteFrom(read, confirm(preview))
   assert.equal(empty.turns.length, 0)

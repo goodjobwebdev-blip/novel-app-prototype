@@ -216,7 +216,13 @@ When the main draft changes, exclude its predecessor’s results immediately. In
 
 ### Book continuity implementation
 
-`readBookContinuity` reads the main drafts in outline order. A live opening saves an opaque `continuityRevision` for the preceding scenes, selected endings, effective authored lore, World visibility and setup at this position. It ignores other drafts, later scenes, cursor movements and image jobs. Two endings with the same summary still have different heads. Restoring the original inputs makes its dependent ending eligible again.
+`readBookContinuity` reads the main drafts in outline order. A live opening saves a versioned `continuityRevision` for the preceding scenes, selected endings, effective lore after checkpoint resets and generated progressions, World visibility and setup at this position. It ignores other drafts, later scenes, cursor movements and image jobs. Two endings with the same summary still have different heads. Restoring the original inputs makes its dependent ending eligible again.
+
+New live openings record the earlier draft choices alongside the revision digest. The choices help an importer reconstruct an inactive branch in memory. Publication still requires a matching digest for the whole source context. Rebind the verified inputs in outline order, including private drafts and their compressed memory. Import keeps the original provider messages unchanged.
+
+Older v5 archives store only a digest. For an inactive ending, import checks the original draft sequence and up to 16 single-draft changes, starting with the nearest scene. If verification fails or the source has already lost its revision, the saved history stays readable and private. Update syncing clients together so they understand the new revision format.
+
+Deleting all turns keeps the player and opening locked. If the opening has become stale, setup warns the author and generation stops before contacting a provider. Restoring the original inputs enables a restart. A new draft uses current inputs.
 
 An unfinished scene is a gap. A changed input or a live opening recorded before dependency tracking requires review. History stays readable. The Book reader withholds its transcript, summary and effects until the inputs match again or a new main draft replaces it. The player warns about gaps before a later scene.
 

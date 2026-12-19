@@ -1,8 +1,9 @@
-import type { BookArchiveData, BookEntity } from './persistence.ts'
+import type { BookArchiveData, BookEntity, StructuralEntity } from './persistence.ts'
 import { setup, type PlaySession } from './visual-novel-read.ts'
-import { timelineScenes } from '../features/codex/codex-timeline.ts'
+import { timelineScenes, type TimelineWorld } from '../features/codex/codex-timeline.ts'
 import type { DraftKey } from '../features/interactive-story/types.ts'
 import { resolveBookContinuity, type BookContinuity } from '../features/scene-drafts/continuity.ts'
+import { revisionDrafts } from '../features/scene-drafts/continuity-revision.ts'
 import { readDrafts, sceneDraftKey } from '../features/scene-drafts/drafts.ts'
 
 function key({ sceneId, draftId }: DraftKey) {
@@ -19,11 +20,19 @@ function group<T>(rows: T[], index: (row: T) => string) {
   return groups
 }
 
-// A detached snapshot has just one Book. Reconstruct the same selected
-// sessions the database reader would see, without a temporary database.
-function snapshot(data: BookArchiveData) {
+// Recreate an earlier selection in memory only. Use the same timeline and
+// publication checks as the reader, even for an alternate of an alternate.
+function select(scene: StructuralEntity, id: string): StructuralEntity | undefined {
+  const draft = readDrafts(scene)?.find(item => item.id === id)
+  if (!draft) return
+  if (draft.main) return scene
+  const { name, format, content } = draft
+  return { ...scene, content, sceneDrafts: { main: { id, name, format }, alternatives: [] } }
+}
+
+function archiveReader(data: BookArchiveData, linkedWorld?: TimelineWorld) {
   const book = data.entities.find((row): row is BookEntity => row.type === 'book')!
-  const world = { books: [book], outline: data.entities.filter(row => ['act', 'chapter', 'scene'].includes(row.type)) }
+  const world = linkedWorld ?? { books: [book], outline: data.entities.filter(row => ['act', 'chapter', 'scene'].includes(row.type)) }
   const scenes = timelineScenes(world, book.id)
   const rows = data.entities.filter(row => row.type === 'codexEntry' || row.type === 'summary')
   const vn = data.visualNovel!
@@ -32,57 +41,100 @@ function snapshot(data: BookArchiveData) {
   const turns = group(vn.turns, key)
   const shots = group(vn.shots, key)
   const results = new Map(vn.results.map(result => [result.headTurnId, result]))
-  const sessions = new Map<string, PlaySession>()
-  for (const scene of scenes) {
-    const main = readDrafts(scene)?.[0]
-    if (main?.format !== 'visualNovel') continue
-    const draft = sceneDraftKey(scene, main.id)
-    const id = key(draft)
-    const state = states.get(id) ?? setup(draft)
-    const opening = state.contextId ? openings.get(state.contextId) : undefined
-    const result = state.phase === 'finished' && state.headTurnId ? results.get(state.headTurnId) : undefined
-    const story = opening ? { state, opening, entries: opening.entries, turns: turns.get(id) ?? [], shots: shots.get(id) ?? [] } : null
-    sessions.set(scene.id, { state, story, result })
+
+  function snapshot(selected = scenes) {
+    const sessions = new Map<string, PlaySession>()
+    for (const scene of selected) {
+      const main = readDrafts(scene)?.[0]
+      if (main?.format !== 'visualNovel') continue
+      const draft = sceneDraftKey(scene, main.id)
+      const id = key(draft)
+      const state = states.get(id) ?? setup(draft)
+      const opening = state.contextId ? openings.get(state.contextId) : undefined
+      const result = state.phase === 'finished' && state.headTurnId ? results.get(state.headTurnId) : undefined
+      const story = opening ? { state, opening, entries: opening.entries, turns: turns.get(id) ?? [], shots: shots.get(id) ?? [] } : null
+      sessions.set(scene.id, { state, story, result })
+    }
+    return { book, world, scenes: selected, rows, sessions }
   }
-  return { book, world, scenes, rows, sessions }
+
+  async function branch(sceneId: string, drafts: string[]) {
+    if (scenes[drafts.length]?.id !== sceneId) return
+    const selected = scenes.slice()
+    for (const [index, id] of drafts.entries()) {
+      const scene = select(scenes[index], id)
+      if (!scene) return
+      selected[index] = scene
+    }
+    return resolveBookContinuity(snapshot(selected), undefined, sceneId)
+  }
+
+  return { scenes, snapshot, branch }
 }
 
-// The typed remapper preserves row order. Match each opening against the
-// original inputs, never a "current" flag supplied by a file. Include private
-// versions in the rebase, but only selected endings contribute to the prefix.
+// Older v5 backups have only a digest. Try the original sequence and single
+// promotions, with a fixed work bound. Never enumerate combinations of drafts.
+function* legacySelections(scenes: StructuralEntity[]) {
+  yield scenes.map(() => 'original')
+  const choices = scenes.map(scene => readDrafts(scene) ?? [])
+  const main = choices.map(drafts => drafts[0]?.id ?? '')
+  let remaining = 16
+  for (let i = choices.length - 1; i >= 0; i--) {
+    for (const other of choices[i].slice(1)) {
+      if (!remaining--) return
+      const selection = main.slice()
+      selection[i] = other.id
+      yield selection
+    }
+  }
+}
+
 export async function rebaseVisualNovelArchive(source: BookArchiveData, copy: BookArchiveData, live?: BookContinuity) {
   const original = source.visualNovel
   const target = copy.visualNovel
   if (!original || !target || !original.frames.some(row => row.continuityRevision)) return
-  const current = live ?? await resolveBookContinuity(snapshot(source))
+  const from = archiveReader(source, live?.world)
+  const to = archiveReader(copy)
+  const current = live ?? await resolveBookContinuity(from.snapshot())
   const players = new Map(original.states.map(state => [state.contextId, state.playerEntryId]))
   const nextPlayers = new Map(target.states.map(state => [state.contextId, state.playerEntryId]))
-  const verified = new Set<string>()
-  for (const [index, frame] of original.frames.entries()) {
-    if (frame.throughTurnId !== null || !frame.continuityRevision || !frame.inputRevision.startsWith('live-1:')) continue
+  const openings = original.frames.flatMap((frame, i) => {
+    const next = target.frames[i]
+    // A detached World can coincidentally recreate older inputs. Begin with
+    // no evidence and rebind only after verification in the source Book.
+    delete next.continuityRevision
+    if (!('entries' in frame) || !frame.continuityRevision || !frame.inputRevision.startsWith('live-1:')) return []
     const player = players.get(frame.id)
-    const next = target.frames[index]
-    if (player && frame.continuityRevision === await current.revision(frame.sceneId, player)) {
-      verified.add(next.id)
-    } else {
-      // Detaching an empty World can recreate the exact inputs of an older
-      // draft. Its old digest must not make a stale ending public on import.
-      delete next.continuityRevision
-    }
-  }
-  const byScene = group(target.frames, row => row.sceneId)
+    const nextPlayer = nextPlayers.get(next.id)
+    return player && nextPlayer ? [{ frame, next, player, nextPlayer }] : []
+  })
+  const byScene = group(openings, row => row.next.sceneId)
   const revisions = new Map<string, string>()
-  if (verified.size) await resolveBookContinuity(snapshot(copy), async (sceneId, revision) => {
-    for (const frame of byScene.get(sceneId) ?? []) {
-      if (!verified.has(frame.id)) continue
-      frame.continuityRevision = await revision(sceneId, nextPlayers.get(frame.id)!)
-      revisions.set(frame.id, frame.continuityRevision)
+  // Rebind in outline order. Any earlier result needed by a private branch
+  // has already been checked before we reconstruct that branch in the copy.
+  await resolveBookContinuity(to.snapshot(), async (sceneId, revision) => {
+    for (const { frame, next, player, nextPlayer } of byScene.get(sceneId) ?? []) {
+      const saved = frame.continuityRevision!
+      if (saved === await current.revision(frame.sceneId, player, frame)) {
+        next.continuityRevision = await revision(sceneId, nextPlayer)
+      } else {
+        const index = from.scenes.findIndex(scene => scene.id === frame.sceneId)
+        const drafts = revisionDrafts(saved)
+        const candidates = drafts ? [drafts] : legacySelections(from.scenes.slice(0, index))
+        for (const selection of candidates) {
+          const prior = await from.branch(frame.sceneId, selection)
+          if (!prior || saved !== await prior.revision(frame.sceneId, player, frame)) continue
+          const restored = await to.branch(sceneId, selection)
+          if (restored) next.continuityRevision = await restored.revision(sceneId, nextPlayer)
+          break
+        }
+      }
+      if (next.continuityRevision) revisions.set(next.id, next.continuityRevision)
     }
   })
   for (const frame of target.frames) {
     if (!('openingId' in frame)) continue
     const signature = revisions.get(frame.openingId)
     if (signature) frame.continuityRevision = signature
-    else delete frame.continuityRevision
   }
 }

@@ -1,2 +1,2 @@
 export { default as VisualNovelSetup, type VisualNovelSetupProps } from './VisualNovelSetup'
-export { discoveryHelp, isDiscoveryPlayer, resolveVisualNovelSetup, type VisualNovelSetupInput } from './setup'
+export { resolveVisualNovelSetup, type VisualNovelSetupInput } from './setup'

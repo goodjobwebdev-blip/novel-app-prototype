@@ -238,3 +238,39 @@ test('earlier summary revisions require review, later edits never invalidate an 
   await entities.update(summaryRow.id, { content: original })
   assert.equal(await summary(encounter), followUp)
 })
+
+test('resetting an effective progression to the unchanged baseline withdraws only the dependent ending', async t => {
+  const data = await fixture(t)
+  const { id, kate, meeting, next, john } = data
+  await meet(data)
+  const later = await finish(await select(next, john.id), 'A radio clicks.', followUp)
+  const point = sceneId => ({
+    id: 'reset', label: 'Back to baseline', anchorBookId: id, sceneId,
+    content: 'Kate is a journalist.', revision: 1,
+  })
+  // A checkpoint at the start of Café does not erase the fact gained at its end.
+  await entities.update(kate.id, { checkpoints: [point(meeting.id)] })
+  assert.equal(await summary(next), followUp)
+  await entities.update(kate.id, { checkpoints: [point(next.id)] })
+  const changed = await readBookContinuity(id)
+  assert.equal(changed.review.has(meeting.id), false)
+  assert.equal(changed.review.has(next.id), true)
+  assert.equal(await summary(next), '')
+  assert.doesNotMatch((await roles(next)).find(row => row.id === kate.id).content, /detective/)
+  assert.equal((await readPlay(key(next))).result.summary, later.result.summary)
+  await entities.update(kate.id, { checkpoints: [] })
+  assert.equal(await summary(next), followUp)
+
+  // Existing openings used the authored-only digest. The frozen lore provides
+  // evidence about progression visibility that this older digest lacks.
+  const current = await readBookContinuity(id)
+  const { opening } = later.story
+  const old = await current.revision(next.id, john.id, { ...opening, continuityRevision: 'legacy' })
+  assert.match(old, /^[a-f0-9]{64}$/)
+  await db.table('vnFrames').update(opening.id, { continuityRevision: old })
+  assert.equal(await summary(next), followUp)
+  await entities.update(kate.id, { checkpoints: [point(next.id)] })
+  assert.equal(await summary(next), '')
+  await entities.update(kate.id, { checkpoints: [] })
+  assert.equal(await summary(next), followUp)
+})
