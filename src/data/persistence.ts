@@ -2204,7 +2204,13 @@ export function prepareBookArchiveProfiles(data: BookArchiveData): BookArchiveDa
 export async function writeBookArchive(data: BookArchiveData): Promise<void> {
   validateBookGameplay(data)
   const db = await database()
-  await db.transaction('rw', [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)], async () => {
+  // Existing manuscript callers can wrap this write in the original six-store
+  // transaction. Only v5 payloads need the additional gameplay stores.
+  const gameplay = data.visualNovel ? playTables(db) : []
+  await db.transaction('rw', [
+    db.table('entities'), db.table('snapshots'), db.table('codexDependencies'),
+    db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), ...gameplay,
+  ], async () => {
     // Stage potentially large media and history writes before touching localStorage.
     await db.table('galleryImages').bulkAdd(data.galleryImages ?? [])
     await db.table('imageJobs').bulkAdd(data.imageJobs ?? [])

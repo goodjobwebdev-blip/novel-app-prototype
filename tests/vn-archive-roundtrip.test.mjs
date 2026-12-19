@@ -244,3 +244,22 @@ test('detaching an empty World cannot revive a stale ending with a matching old 
   await setBookWorld(id, '')
   assert.equal(await summary(scene), 'The arrival.')
 })
+
+test('an aborted mixed Book import rolls back gameplay and allows a retry', async t => {
+  const { book: { id }, chapter } = await book(t)
+  const player = await p.createCodexEntry(id, 'Anna')
+  const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Waiting', 'visualNovel')
+  await select(scene, player.id)
+  const copy = await prepareBookCopy(await p.readBookArchive(id))
+  t.after(() => p.deleteEntityTree(copy.bookId))
+  const count = () => db.table('vnStates').where('bookId').equals(copy.bookId).count()
+  await assert.rejects(db.transaction('rw', db.tables, async () => {
+    await p.writeBookArchive(copy.data)
+    assert.equal(await count(), 1)
+    throw new Error('Cancel mixed import')
+  }), /Cancel mixed import/)
+  assert.equal(await count(), 0)
+  assert.equal(await p.getBook(copy.bookId), undefined)
+  await p.writeBookArchive(copy.data)
+  assert.equal(await count(), 1)
+})
