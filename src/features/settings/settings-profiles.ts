@@ -247,11 +247,11 @@ export function validateBookProfileSelections(value: BookProfileSelections, libr
   for (const kind of visualNovelKinds) result[kind] ??= library.defaults[kind]
   return result
 }
-export function saveSettingsProfile(profile: SettingsProfile): SettingsProfile {
+export function saveSettingsProfile(profile: SettingsProfile, transaction?: IDBTransaction): SettingsProfile {
   const library = loadSettingsProfiles(), clean = sanitizeSettingsProfile(profile)
   const existing = library.profiles.find(item => item.id === clean.id)
   if (existing && existing.kind !== clean.kind) throw new Error('A profile cannot change its kind.')
-  writeLibrary({ ...library, profiles: existing ? library.profiles.map(item => item.id === clean.id ? clean : item) : [...library.profiles, clean] })
+  writeLibrary({ ...library, profiles: existing ? library.profiles.map(item => item.id === clean.id ? clean : item) : [...library.profiles, clean] }, transaction)
   return clean
 }
 export function createSettingsProfile(kind: ProfileKind, name: string, sourceId?: string): SettingsProfile {

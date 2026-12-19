@@ -1,5 +1,5 @@
-import { getBookProfileSelections } from '../../data/persistence'
-import { loadSettingsProfiles, saveSettingsProfile, type SettingsProfile } from './settings-profiles'
+import { getBookProfileSelections, saveBookNovelProfile, type NovelProfileLinks } from '../../data/persistence'
+import { loadSettingsProfiles, type SettingsProfile } from './settings-profiles'
 import type { VisualNovelKind } from './visual-novel-profile-schema'
 
 export async function readNovelProfiles(bookId: string) {
@@ -22,18 +22,13 @@ export async function loadVisualNovelSettings(bookId: string) {
   }
 }
 
-export async function setAutomaticIllustrations(bookId: string, enabled: boolean) {
-  const { selected } = await readNovelProfiles(bookId)
-  const profile = selected('visualNovel')
-  saveSettingsProfile({ ...profile, visualNovel: { ...profile.visualNovel!, automaticIllustrations: enabled } })
+export async function setAutomaticIllustrations(bookId: string, enabled: boolean, baseline?: SettingsProfile, shared?: NovelProfileLinks) {
+  const profile = baseline ?? (await readNovelProfiles(bookId)).selected('visualNovel')
+  if (profile.kind !== 'visualNovel') throw new Error('Choose a Visual Novel model profile.')
+  await saveBookNovelProfile(bookId, profile, enabled, shared)
 }
 
-export async function saveNovelPrompt(bookId: string, baseline: SettingsProfile, template: string) {
-  const { selected } = await readNovelProfiles(bookId)
+export async function saveNovelPrompt(bookId: string, baseline: SettingsProfile, template: string, shared?: NovelProfileLinks) {
   if (baseline.kind !== 'vnPrompt' && baseline.kind !== 'vnImagePrompt') throw new Error('Choose a Visual Novel prompt.')
-  const current = selected(baseline.kind)
-  if (current.id !== baseline.id || current.template !== baseline.template) {
-    throw new Error('The active prompt changed in another editor. Copy your edits and reopen the prompt.')
-  }
-  saveSettingsProfile({ ...current, template })
+  await saveBookNovelProfile(bookId, baseline, template, shared)
 }

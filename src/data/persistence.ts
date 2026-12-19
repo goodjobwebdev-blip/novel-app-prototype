@@ -1020,6 +1020,67 @@ export async function listSettingsProfileUsage(profileId: string): Promise<Array
   return used
 }
 
+// Visual Novel roles are direct assignments. Read just the owners and their
+// settings together, without migrating every other Book when opening the sheet.
+async function novelAssignments(db: Dexie, profile: SettingsProfile) {
+  const { kind, id } = profile
+  if (kind !== 'visualNovel' && kind !== 'vnPrompt' && kind !== 'vnImagePrompt') throw new Error('Choose a Visual Novel profile.')
+  const owners: (BookEntity | WorldEntity)[] = await db.table('entities').where('type').anyOf(['book', 'world']).toArray()
+  const rows = await db.table<BookProfileSelectionsEntity>('entities').bulkGet(owners.map(owner => bookProfilesId(owner.id)))
+  const library = loadSettingsProfiles()
+  const isDefault = library.defaults[kind] === id
+  const books: string[] = [], worlds: string[] = []
+  owners.forEach((owner, index) => {
+    // Older Books without Visual Novel assignments inherit the current defaults.
+    if ((rows[index]?.value?.[kind] ?? library.defaults[kind]) === id) {
+      if (owner.type === 'book') books.push(owner.id)
+      else worlds.push(owner.id)
+    }
+  })
+  return { kind, owners, rows, library, links: { id, isDefault, books, worlds } }
+}
+
+export async function novelProfileLinks(profile: SettingsProfile) {
+  const db = await database()
+  return db.transaction('r', db.table('entities'), async () => (await novelAssignments(db, profile)).links)
+}
+export type NovelProfileLinks = Awaited<ReturnType<typeof novelProfileLinks>>
+
+// A shared edit must match the exact set the player reviewed. Book-only
+// changes fork shared/default profiles once, then edit the private copy.
+export async function saveBookNovelProfile(bookId: string, baseline: SettingsProfile, value: string | boolean, shared?: NovelProfileLinks) {
+  const { id } = baseline
+  return withProfileReferenceLock(async () => {
+    const db = await database()
+    const assigned = await db.transaction('rw', db.table('entities'), async () => {
+      const { kind, owners, rows, library, links } = await novelAssignments(db, baseline)
+      if ((kind === 'visualNovel') !== (typeof value === 'boolean')) throw new Error('Choose the matching Visual Novel profile.')
+      const index = owners.findIndex(owner => owner.type === 'book' && owner.id === bookId)
+      const row = rows[index]
+      const current = library.profiles.find(item => item.kind === kind && item.id === id)
+      if (!current || row?.settingsType !== 'profiles-book' || row.bookId !== bookId || row.parentId !== bookId
+        || row.definitions || row.value[kind] !== id || JSON.stringify(profileConfiguration(current)) !== JSON.stringify(profileConfiguration(baseline))) {
+        throw new Error('The active profile changed in another editor. Copy any edits and reopen the controls.')
+      }
+      if (shared && JSON.stringify(links) !== JSON.stringify(shared)) {
+        throw new Error('The linked Books changed. Review them before choosing a shared edit again.')
+      }
+      if (value === (kind === 'visualNovel' ? current.visualNovel?.automaticIllustrations : current.template)) return false
+      const patch = typeof value === 'boolean' ? { visualNovel: { ...current.visualNovel!, automaticIllustrations: value } } : { template: value }
+      const copy = !shared && (links.isDefault || links.books.length > 1 || links.worlds.length > 0)
+      const profile = copy ? { ...current, id: `profile-${crypto.randomUUID()}`, name: `${current.name} · ${owners[index].title}` } : current
+      // Reuse the archive rollback path if assigning the new ID fails to commit.
+      const saved = saveSettingsProfile({ ...profile, ...patch }, Dexie.currentTransaction!.idbtrans)
+      if (copy) {
+        const selections = validateBookProfileSelections({ ...row.value, [kind]: saved.id })
+        await db.table('entities').put({ ...row, value: selections, updatedAt: Math.max(Date.now(), row.updatedAt + 1) })
+      }
+      return copy
+    })
+    if (assigned) notifySettingsProfilesChanged(bookId)
+  })
+}
+
 const modelRoles = ['main', 'support', 'codex', 'chat', 'character'] as const
 function withBookModelMetadata(settings: AiSettings, metadata: Record<string, number> = {}): AiSettings {
   for (const role of modelRoles) {
