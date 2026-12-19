@@ -73,6 +73,15 @@ type Situation = {
 
 type PlayState = DraftKey & {
   schemaVersion: 1
+  discoveryChoices?: {
+    sourceTurnId: string
+    localId: string
+    title?: string
+    description?: string
+    appearance?: string
+    saveOnFinish?: boolean
+    entryId?: string
+  }[]
   revision: number
   playerEntryId: string | null
   playerLocked: boolean
@@ -208,9 +217,11 @@ Implement a shared scene reader before enabling playable main drafts. Audit cons
 
 During play, attach changes to their source turns. For the next turn, use all accepted prior changes. For a replacement, stop at its parent. Keep baseline entries intact.
 
-On finish, prepare one Book-local result per selected history. Derive consequences from validated replay of the entire selected path, even if a model used a shorter memory frame. The only model-generated result field is the narrative summary. Save the first suitable illustration available on that path at commit time. A pending illustration never delays finishing. A prepared discovery may reserve a future entry ID. Materialize the visible Book draft only when its result becomes eligible. Keep repeat publication idempotent. Resolve changes in outline order, **after** the source scene. Existing authored Story Checkpoints become effective at the start of their named scene. Use that authored state as the new baseline for the entry at that point. A generated consequence from an earlier scene cannot silently override a later author decision.
+On finish, prepare one Book-local result per selected history. Derive consequences from validated replay of the entire selected path, even if a model used a shorter memory frame. The only model-generated result field is the narrative summary. Save the first suitable illustration available on that path at commit time. A pending illustration never delays finishing. The result keeps its original replay identities for validation. A saved discovery links to an independent Codex article through its play state. Resolve changes in outline order, **after** the source scene. Existing authored Story Checkpoints become effective at the start of their named scene. Use that authored state as the new baseline for the entry at that point. A generated consequence from an earlier scene cannot silently override a later author decision.
 
-Keep generated effects separate from the shared World article. A discovered NPC gets a stable Book-local draft entry with source provenance. Its visibility follows the eligible result. Before publication, keep the proposed discovery inside the playable result. Filter inactive discoveries at the common read boundary, including character search, automatic context and Chat tools. Explicitly preserving an NPC as independent authored lore is a separate future action.
+A temporary discovery belongs to its introducing turn and local ID. Replay applies the author’s corrections to the visible path. Regeneration starts at the parent, so corrections from the rejected turn cannot follow a reused alias. Removing turns drops choices that lose their introduction. An earlier introduction remains available to every later turn that uses it.
+
+**Save now** creates an ordinary Book Codex draft and records its ID in one transaction. **Save on finish** defaults to checked. Finishing a live draft, including an alternate, saves the checked discoveries alongside its result and skips those already saved. An unchecked item stays in the scene. The scripted demo never creates articles. Renaming, archiving or deleting the article is an independent Codex action. The link prevents another finish from recreating it.
 
 When the main draft changes, exclude its predecessor’s results immediately. Invalidate dependent scene, chapter and act summaries. Mark affected downstream playthroughs for review using an input revision derived from source IDs, order and content revisions. Never rewrite their saved dialogue automatically. The same check applies after reordering scenes, changing World links or deleting turns.
 
@@ -226,7 +237,7 @@ Deleting all turns keeps the player and opening locked. If the opening has becom
 
 An unfinished scene is a gap. A changed input or a live opening recorded before dependency tracking requires review. History stays readable. The Book reader withholds its transcript, summary and effects until the inputs match again or a new main draft replaces it. The player warns about gaps before a later scene.
 
-`applyContinuity` materializes discoveries as read-only Book drafts when reading. They use IDs reserved by the finished result and never enter the editable World or Book article tables. Role selection, prompts, Codex search and Chat use the same scene boundary. Earlier generated facts apply after their source scene and stop at the next authored checkpoint. A missing or no longer eligible image cannot become a reference for a new shot.
+`publishedResult` maps local discoveries to existing article IDs for eligible progressions and private shot references. `applyContinuity` never creates another article for these results. For legacy finished recordings without `discoveryChoices`, it continues to project read-only discoveries at the appropriate scene boundary. Earlier generated facts apply after their source scene and stop at the next authored checkpoint. A missing or no longer eligible image cannot become a reference for a new shot.
 
 **Example.** In scene 2A John reveals his occupation to Kate. In 2B he stays silent. The author finishes both. With A main, scene 3 knows Kate learned his occupation. Opening B changes nothing outside B. Making B main removes that knowledge from scene 3’s next request, including summaries. Regenerating the disclosure in A starts before Kate learned it.
 

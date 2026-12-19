@@ -15,24 +15,42 @@
    ```
 
 3. Open **Station playtest**. Watch Network for external requests throughout. Use 390 × 844 with touch emulation and 1366 × 900 with a mouse. Use a second, empty profile for the desktop import. The exported backup works on the production build as well.
-4. Keep **Text only** selected. The saved playthroughs say **Live AI** because they passed through the normal turn parser. Use **Scripted demo** for new turns. Demo endings stay private.
+4. Leave **Illustrate new turns automatically** off. The saved playthroughs say **Live AI** because they passed through the normal turn parser. Use **Scripted demo** for new turns. Demo endings stay private.
 
 ## Walk through the Book on both layouts
 
 - [ ] **Outline** shows one chapter and three scenes. Open **Scene 1** and read “John arrived on the morning train.” Check the Book Overview and first-person default. The **Café** scene overrides the POV to third person limited.
-- [ ] Open **Café → Original**. John is locked as player. History includes his detective reply and Emily’s question. Expand **Scene summary** and check for one discovery and two progressions. Open **Quiet** as Kate. It has the same summary and zero discoveries or progressions. Opening it alone leaves Original main.
+- [ ] Open **Café → Original**. John is locked as player. History includes his detective reply and Emily’s question. Tap **Playing as John** and expand **Scene summary** and check for one discovery and two progressions. Open **Quiet** as Kate. It has the same summary and zero discoveries or progressions. Opening it alone leaves Original main.
 - [ ] From **Platform**, open **Scene drafts → Night watch**. Emily is locked. Stop on “The porter waved.” at line 3 of 4. History includes the promise to return the ticket. There is no reply action, future line, discarded departure or illustration yet. Reload the page and reopen the same Book. Check the same line and History.
 - [ ] **Before advancing on the phone**, use **Book workspace → Book → Export book backup**. In the empty desktop Library, use **Import book backup**. Open the imported Book and select **Platform → Night watch**. Check line 3 again. Press **Next** on both layouts. The private test image appears with “The ticket changed hands.” The four actions should be visible. Check **Images → Gallery** and the generation queue. Neither should contain the private shots. With no model configured, **Continue** should report the missing model and send nothing.
-- [ ] Return to **Platform → Original** and edit the prose. Switch away and back. Check the saved text. For each row below, use **Scene drafts → Make main** in Café, then return to Platform. Open **Casting → Play as**, search the Codex for Emily, and open **Chat → Character** with Platform selected. Cancel without starting a chat. At the Café cutoff itself, Emily must always be absent.
+- [ ] Return to **Platform → Original** and edit the prose. Switch away and back. Check the saved text. For each row below, use **Scene drafts → Make main** in Café, then return to Platform. Open **Casting → Play as**, search the Codex for Emily, and open **Chat → Character** with Platform selected. Cancel without starting a chat. The saved Emily article is available at every cutoff. The fact about the badge only applies after Café when Original is main.
 - [ ] In **Night watch**, check the review message and History after each change. In **Book → Export manuscript**, check the middle section. Only the main draft belongs between the two prose scenes. Exclude private versions, model instructions and shot directions.
 - [ ] After restoring Original, open **Casting** and choose John in **Scripted demo**. Generate, advance twice and reload on line 3. Finish reading and respond with “I work as a detective.” Read to the end and regenerate with a one-time direction. The whistle replaces the answer. In History, delete from turn 2 after checking the count. The first turn remains and John stays locked. Return to the manuscript.
 
 | Café main | Published text | Platform prose context | Emily in Play as, Codex and Character Chat | Night watch |
 | --- | --- | --- | --- | --- |
 | Original | Detective reply and two coffees | Kate knows his job. Emily saw the badge. | Once in each | Readable as Emily |
-| Quiet | Talk about trains | Neither fact | Absent | Needs review. History stays readable. |
-| Letter | A letter replaces the meeting | Neither fact | Absent | Needs review. History stays readable. |
+| Quiet | Talk about trains | Neither fact | Once in each | Needs review. History stays readable. |
+| Letter | A letter replaces the meeting | Neither fact | Once in each | Needs review. History stays readable. |
 | Original again | Original transcript | Each fact once | Once in each | Same player and position |
+
+## Compact player and discoveries
+
+Use a fresh disposable Book for this check. In the development console run the following and open **Discovery review → Platform → Last train**.
+
+```js
+const fixture = await import('./scripts/vn-playtest.mjs')
+const bookId = await fixture.createPlaytestBook('Discovery review')
+await fixture.addDiscoveryDraft(bookId)
+location.reload()
+```
+
+1. On the first line the header shows **Playing as John** without a discovery count. Choose **Next** and check for two discoveries. All four turn actions should fit below the line.
+2. Tap **Playing as John → Discoveries**. Change Ada’s name to Ada Lee and give her a red velvet cap. Apply changes. The speaker label updates. Clear **Save on finish** for Platform 9 and choose **Save now** for Ada Lee.
+3. Under **Profiles & prompts**, edit the turn prompt to include `{{player}}`. Save it and reload. The prompt, current line and unchecked place should survive. **Open Codex** opens the draft with the corrected name and appearance. **Return to Visual Novel** returns to the same line.
+4. To check a pre-upgrade Book use `createPlaytestBook('Legacy station', { legacy: true })`. Only this fixture should show Emily as a read-only discovery that follows the Café ending.
+
+**Observed in Chromium, 19 December 2026.** The scene began 102 CSS pixels from the top at both 360 × 800 and 1366 × 900. On the phone the player occupied 686 pixels vertically. The two discoveries appeared on the second line. Saving the character, clearing the place, reloading and returning from the editable Codex article retained the current line. The offline provider completed the scene. The Codex contained one Ada Lee and no Platform 9. Deleting the introducing turn left Ada Lee in the Codex. External requests were blocked.
 
 ## Automated checks
 

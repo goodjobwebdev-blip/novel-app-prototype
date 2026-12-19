@@ -129,7 +129,7 @@ export async function createPlaytestBook(title = 'Station playtest', { legacy = 
 }
 
 // Optional extra draft for exercising the live controls without credentials.
-// The first line is deliberately blank of discoveries until the reader advances.
+// Both discoveries appear only after advancing to the second line.
 export async function addDiscoveryDraft(bookId) {
   const rows = await p.listEntitiesByBook(bookId)
   const scene = rows.find(row => row.type === 'scene' && row.title === 'Platform')

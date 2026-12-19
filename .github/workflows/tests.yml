@@ -23,7 +23,5 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
-      - name: Check Visual Novel and profile changes
-        run: npm test -- tests/vn-*.test.mjs tests/*profile*.test.mjs tests/prompt-presets.test.mjs
       - name: Run sequential tests in a memory-limited cgroup
         run: npm test

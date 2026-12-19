@@ -10,6 +10,17 @@ Implementation checklist · [Architecture and data model](VISUAL_NOVEL_ARCHITECT
 
 **The release test is one Book with three scenes.** Write a prose introduction, play a meeting with Kate, then write the next prose scene. The AI should remember exactly what happened in the chosen version of the meeting. Switching versions should change what the AI knows.
 
+## Post-MVP · Player space and discoveries
+
+[PR #551](https://github.com/goodjobwebdev-blip/novel-app-prototype/pull/551) · [Playtest steps](VISUAL_NOVEL_PLAYTEST.md#compact-player-and-discoveries)
+
+- [x] Put **Scene drafts** in the toolbar. Tap **Playing as …** to open controls. Keep the active task, elapsed time and discovery count on the collapsed row.
+- [x] Choose a shared **Visual Novel** model profile and separate **Visual Novel turn prompt** and **Visual Novel image prompt** profiles. Switch profiles or edit prompts during play.
+- [x] Show only revealed discoveries. Allow edits to names, descriptions and appearances. Apply corrections to subsequent turns and illustrations without rewriting the original responses.
+- [x] Create ordinary Book Codex drafts immediately with **Save now** or automatically on successful scene completion for items with **Save on finish** checked. Leave unchecked items in the scene.
+- [x] Keep saved articles across changes to the draft, its turns and the main ending. Keep the original read-only projection for older completed playthroughs.
+- [x] Check phone and desktop layouts in Chromium with the disposable Book. Physical devices and paid provider quality remain unverified.
+
 ## How the parts fit together
 
 The app already supports [alternate scene drafts](../src/features/scene-drafts/drafts.ts), [scene summaries](../src/features/writing/summary-service.ts), [Story Checkpoints](../src/features/codex/codex-timeline.ts) and an [image queue](../src/features/images/image-queue.ts). A playable draft stores its own history. Only a finished main draft with current story context can contribute consequences to later scenes.
@@ -74,7 +85,7 @@ Keep the existing Book and optional World as the only Codex owners. Keep existin
 - [x] Attach discoveries and progressions to the originating turn. Keep them available immediately within the draft. Preserve the authored baseline.
 - [x] Regenerate the whole current turn from its parent state with optional one-time direction. For the MVP, offer **Delete from here** with confirmation showing how many turns will be removed. Exclude discarded events, images and instructions from future requests.
 
-**Pass when** regenerating the turn where John reveals his occupation lets Kate remain unaware. Deleting the waitress’s introduction also removes her from active memory.
+**Pass when** regenerating the turn where John reveals his occupation lets Kate remain unaware. Deleting the waitress’s introduction removes her temporary discovery. A previously saved Codex draft remains editable.
 
 ## Milestone 3 · Carry consequences into the Book
 
