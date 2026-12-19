@@ -8,6 +8,27 @@ To use a saved image, open **Add image** (or the image actions menu on an illust
 
 Image actions open in a bottom sheet on phones and a centered dialog on larger screens. Separate editors handle descriptions and thumbnail crops. Cropping supports drag, pinch zoom, zoom buttons, Reset, and Done. Empty entries show a compact Add image action. Uploads show Preparing image, Saving, and Saved on this device states. AI-generated still illustrations and the separate generated-media Gallery are implemented; optional per-book archive sync is described in [SYNC_BACKEND.md](SYNC_BACKEND.md). This document's profile/archive details were reconciled from working-tree source on 2026-10-04 without tests, builds, or browser checks; the settings redesign is not fully validated.
 
+## Visual references
+
+Open an entry and expand **Visual references**. Choose **Add reference**, select a slot, then upload an image or choose a saved still from the device Gallery. Give it a name, optionally add a description and comma-separated tags, and choose **Save reference**. A Character starts with **Character sheet** selected. For another variation use the picture-plus button beside the slot name.
+
+| Lore type | Suggested slots |
+| --- | --- |
+| Character | Character sheet, Face, Full body, Expressions, Outfits, Accessories |
+| Place | Exterior, Interior, Environment, Map, Floor plan, Architectural details |
+| Object | Object sheet, Multiple angles, Close-up details, Scale reference, Active state |
+| Group | Emblem, Uniform, Typical member, Headquarters, Equipment |
+| Event | Key visual, Before, During, After |
+| Other | Reference sheet, General references |
+
+Use **Manage entry slots** for one entry. Use **Manage lore types → Reference slots** for reusable slots on any built-in or custom type. Edit inherited definitions in the World scope. Custom types start with no suggested slots. Changing a category or deleting a slot definition keeps occupied slots visible. Edit an image to move it to another slot.
+
+Each occupied slot has one default. Select the star on another variation to change it. After removal or a move the oldest remaining image becomes the default if needed. Click a thumbnail to view the full image and description. The pencil opens metadata, replacement and removal controls. Reference removal is permanent. The separate primary illustration and its undo history stay intact.
+
+References retain the supplied file, including embedded metadata, and a fitted preview up to 240 px. The input limits are 20 MiB and 40 megapixels per still. A Gallery selection copies the available resolution, which may already be optimized. Deleting the Gallery source leaves this copy intact. Original files increase storage and sync size. Reference artwork, descriptions and tags stay separate from prompts, read-aloud, story checkpoints and Visual Novel generation.
+
+IndexedDB v10 adds the visualReferences store without resetting data. Records follow the owning Book or World entry. Linked Books see shared changes, and independent copies receive independent image records. Archived entries are read-only. Permanent deletion releases the associated records.
+
 ## Storage and image processing
 
 - Database schema v4 adds an `illustrations` table with a unique entry ID index; v5 adds a per-entry `illustrationUndo` table. Existing books, text, chats, snapshots, and dependencies are preserved.
@@ -60,9 +81,11 @@ The header remains the eight ASCII bytes `ARCBK001`, followed by an unsigned big
 | 1 | Original text/settings/history/dependencies and Codex illustrations |
 | 2 | Adds generated-image Gallery and completed kept-job metadata |
 | 3 | Adds kept video media |
-| 4 | Adds portable selected profile/preset definitions and their references; supports both image and video media |
+| 4 | Adds portable selected profile/preset definitions and their references, with image and video media |
+| 5 | Adds playable Visual Novel drafts and their private media |
+| 6 | Adds visual references or custom reference slots, with optional playable drafts |
 
-The current decoder accepts **1–4**. `readBookArchive()` includes selections/definitions, so normal profile-bearing book export and sync encode as **v4**, even without video. The encoder can still produce v2 for legacy payloads without profiles, or v3 when such a payload contains video. Archive v4 is unrelated to the IndexedDB schema version or profile-library version.
+Book archives with reference images or custom slots use **v6** and World archives with these features use **v2**. Reference image and thumbnail pairs follow the existing media section. Older formats remain readable and are still written for content without references or custom slots. Update all devices before syncing these new features.
 
 Each illustration/gallery asset records MIME types and byte lengths. Primary and thumbnail binary data follow the manifest, first illustrations then gallery assets. Media is not base64-encoded; this is an app-specific binary archive, not ZIP. Current limits are 2,000,000,000 bytes per archive and 64 MiB of manifest metadata.
 

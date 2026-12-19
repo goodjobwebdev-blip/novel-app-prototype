@@ -1,6 +1,7 @@
+import type { ReferenceSlot } from './visual-references.ts'
 import type Dexie from 'dexie'
 import type { ArcEntity, CodexEntryEntity } from '../../data/persistence'
-export type LoreType = { id: string; name: string; order: number; builtin?: boolean; ownerId?: string }
+export type LoreType = { id: string; name: string; order: number; referenceSlots?: ReferenceSlot[]; builtin?: boolean; ownerId?: string }
 export const BUILTIN_LORE_TYPES: LoreType[] = ['Character', 'Place', 'Object', 'Event', 'Group', 'Other'].map((name, order) => ({ id: `lore-${name.toLowerCase()}`, name, order, builtin: true }))
 export const loreTypeNameKey = (name: string) => name.trim().toLocaleLowerCase()
 export function resolveLoreType(types: LoreType[], value: string) {
@@ -9,7 +10,11 @@ export function resolveLoreType(types: LoreType[], value: string) {
 export function storedLoreTypes(owner: ArcEntity): LoreType[] {
   const stored = Array.isArray(owner.loreTypes) ? owner.loreTypes as LoreType[] : []
   if (stored.some(type => !type || typeof type.id !== 'string' || !type.id || typeof type.name !== 'string' || !type.name.trim())) throw new Error('The lore type registry contains invalid type metadata.')
-  const builtins = BUILTIN_LORE_TYPES.map(type => ({ ...type, order: stored.find(item => item.id === type.id)?.order ?? type.order, ownerId: owner.id }))
+  const builtins = BUILTIN_LORE_TYPES.map(type => {
+    const saved = stored.find(item => item.id === type.id)
+    return { ...type, order: saved?.order ?? type.order, ownerId: owner.id,
+      ...(saved?.referenceSlots && { referenceSlots: saved.referenceSlots }) }
+  })
   return [...builtins, ...stored.filter(type => !type.builtin && !BUILTIN_LORE_TYPES.some(item => item.id === type.id)).map(type => ({ ...type, ownerId: owner.id }))].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
 }
 /** Runs inside a system write transaction; category is a display-name mirror of typeId. */

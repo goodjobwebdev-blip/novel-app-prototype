@@ -1,3 +1,4 @@
+import type { ReferenceSlot, VisualReference } from '../features/codex/visual-references.ts'
 import { playSchema, playTables, clearPlayOwners } from './visual-novel-tables.ts'
 import { forgetBookActivity } from '../features/chat/chat-activity.ts'
 import { clearChatRecovery } from '../features/chat/chat-recovery.ts'
@@ -113,6 +114,7 @@ export type NoteEntity = ArcEntity & {
   sourceChat?: { chatId: string; messageId: string }
 }
 export type CodexEntryEntity = ArcEntity & {
+  referenceSlots?: ReferenceSlot[]
   // Read-only projections of a selected playable ending. Never saved to entities.
   vnDiscovery?: { sceneId: string; draftId: string; sourceTurnId: string; localId: string; assetId?: string }
   vnProgressed?: boolean
@@ -394,6 +396,7 @@ export async function database() {
       db.version(7).stores({ syncLinks: '&bookId,&[endpoint+remoteBookId],endpoint,remoteBookId,updatedAt', syncState: '&bookId,status,updatedAt' })
       db.version(8).stores({ entities: 'id,type,bookId,worldId,parentId,[parentId+order],updatedAt' })
       db.version(9).stores(playSchema)
+      db.version(10).stores({ visualReferences: 'id,bookId,entryId' })
       installWorldPersistenceValidation(db)
       return db.open().then(() => db)
     }).catch((error) => {
@@ -1856,7 +1859,7 @@ export async function deleteEntityTree(
 ): Promise<string[]> {
   const db = await database()
   let deletedIds: string[] = []
-  await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), ...playTables(db), async () => {
+  await db.transaction('rw', db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('visualReferences'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), ...playTables(db), async () => {
     const { root, ids, chatIds } = await collectEntityTreeIdsWithDb(db, id)
     // Conditional deletions must check the final subtree under this write
     // lock. Any approval update made here rolls back with a failed delete.
@@ -1882,6 +1885,7 @@ export async function deleteEntityTree(
     const removedDraft = await needsDraftSummaryGuard(db, root)
     await clearPlayOwners(db, root, ids)
     await deleteImageJobsWithDb(db, ids)
+    await db.table('visualReferences').where('entryId').anyOf(ids).delete()
     await db.table('illustrations').where('entryId').anyOf(ids).delete()
     await db.table('entities').bulkDelete(ids)
     await db.table('snapshots').where('entityId').anyOf(ids).delete()
@@ -1903,13 +1907,14 @@ export async function deleteEntity(id: string) {
   const linked = await db.table('entities').get(id) as ArcEntity | undefined
   if (linked?.type === 'world') throw new Error('Use deleteWorld to delete an empty World safely.')
   if (linked && ['codexEntry', 'note', 'chat'].includes(linked.type)) { await deleteEntityTree(id); return }
-  await db.transaction('rw', db.table('entities'), db.table('codexDependencies'), db.table('illustrations'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), ...playTables(db), async () => {
+  await db.transaction('rw', db.table('entities'), db.table('codexDependencies'), db.table('illustrations'), db.table('visualReferences'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), ...playTables(db), async () => {
     const current = await db.table('entities').get(id) as ArcEntity | undefined
     if (await needsDraftSummaryGuard(db, current)) await touchAncestors(db, current?.parentId, Date.now(), true, true)
     await clearPlayOwners(db, current, [id])
     await deleteImageJobsWithDb(db, [id])
     await db.table('illustrations').where('entryId').equals(id).delete()
     await db.table('illustrations').where('bookId').equals(id).delete()
+    await db.table('visualReferences').where('bookId').equals(id).delete()
     await db.table('illustrationUndo').delete(id)
     await db.table('illustrationUndo').where('bookId').equals(id).delete()
     await db.table('entities').delete(id)
@@ -2196,6 +2201,7 @@ export type BookArchiveData = {
   entities: ArcEntity[]
   snapshots: DocumentSnapshot[]
   dependencies: CodexDependencyEdge[]
+  visualReferences?: VisualReference[]
   illustrations: Illustration[]
   galleryImages?: GalleryImage[]
   imageJobs?: ImageJob[]
@@ -2207,6 +2213,8 @@ export type BookArchiveData = {
 export async function readBookArchiveMedia(db: Dexie, book: BookEntity, entries: ArcEntity[], snapshots: DocumentSnapshot[]) {
   const visualNovel = await readVisualNovelArchive(db, book.id, entries)
   const shots = new Set(visualNovel?.shots.flatMap(row => row.assetId ? [row.assetId] : []))
+  const visualReferences = await db.table<VisualReference>('visualReferences').where('entryId')
+    .anyOf(entries.filter(entry => entry.type === 'codexEntry').map(entry => entry.id)).toArray()
   const referenced = referencedBookAssets(entries, snapshots)
   const owners = book.worldId ? [book.id, book.worldId] : [book.id]
   const assets = await db.table<GalleryImage>('galleryImages').where('bookId').anyOf(owners).toArray()
@@ -2218,7 +2226,7 @@ export async function readBookArchiveMedia(db: Dexie, book: BookEntity, entries:
   const jobs = await db.table<ImageJob>('imageJobs').where('bookId').equals(book.id).toArray()
   const imageJobs = jobs.filter(j => !j.vnShot && j.status === 'completed' && j.decision === 'kept' && j.assetId && keptIds.has(j.assetId))
     .map(({ providerJobId: _p, owner: _o, heartbeat: _h, sources: _sources, localConnectionFingerprint: _identity, ...job }) => job)
-  return { galleryImages, imageJobs, ...(visualNovel && { visualNovel }) }
+  return { galleryImages, imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
 }
 
 export async function finishBookSnapshot(data: BookArchiveData, bookId: string): Promise<BookArchiveData> {
@@ -2234,7 +2242,7 @@ export async function readBookArchive(bookId: string): Promise<BookArchiveData> 
   await getBookProfileSelections(bookId)
   const db = await database()
   const loreTypes: LoreType[] = await db.transaction('rw', db.table('entities'), () => ensureLoreTypesWithDb(db, bookId))
-  return db.transaction('r', [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)], async () => {
+  return db.transaction('r', [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('visualReferences'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)], async () => {
     const book = await db.table('entities').get(bookId) as BookEntity | undefined
     if (book?.type !== 'book') throw new Error('This book no longer exists.')
     const entries = await listEntitiesByBook(bookId)
@@ -2273,11 +2281,12 @@ export async function writeBookArchive(data: BookArchiveData): Promise<void> {
   validateBookGameplay(data)
   const db = await database()
   // Existing manuscript callers can wrap this write in the original six-store
-  // transaction. Only v5 payloads need the additional gameplay stores.
+  // transaction. Enlist optional stores only for archives that need them.
   const gameplay = data.visualNovel ? playTables(db) : []
   await db.transaction('rw', [
     db.table('entities'), db.table('snapshots'), db.table('codexDependencies'),
     db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), ...gameplay,
+    ...(data.visualReferences?.length ? [db.table('visualReferences')] : []),
   ], async () => {
     // Stage potentially large media and history writes before touching localStorage.
     await db.table('galleryImages').bulkAdd(data.galleryImages ?? [])
@@ -2285,6 +2294,7 @@ export async function writeBookArchive(data: BookArchiveData): Promise<void> {
     await installVisualNovelArchive(db, data)
     await db.table('snapshots').bulkAdd(data.snapshots)
     await db.table('illustrations').bulkAdd(data.illustrations)
+    if (data.visualReferences?.length) await db.table('visualReferences').bulkAdd(data.visualReferences)
     // Keep profile installation and its references under the same writer lock.
     data = prepareBookArchiveProfiles(data)
     await db.table('entities').bulkAdd(data.entities)

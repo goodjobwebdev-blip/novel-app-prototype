@@ -1,3 +1,4 @@
+import { hasVisualReferences, validateVisualReferences, type VisualReference } from '../features/codex/visual-references.ts'
 import { validateVisualNovelArchive } from './vn-archive-validation.ts'
 import { validateShotAssets } from './vn-archive-images.ts'
 import { remapVisualNovelArchive } from './vn-archive-remap.ts'
@@ -34,6 +35,7 @@ const REF_KEYS = new Set(['versionSetId', 'parkedUnder', 'chatPromptPresetId', '
 const REF_ARRAYS = new Set(['compatibleLoreTypeIds', 'skillNoteIds', 'structuralIds', 'noteIds', 'codexEntryIds', 'sourceIds', 'planCharacterIds', 'planDismissedCharacterIds'])
 
 export function validateBookGameplay(data: BookArchiveData) {
+  validateVisualReferences(data.entities, data.visualReferences)
   validateVisualNovelArchive(data)
   validateShotAssets(data)
 }
@@ -259,6 +261,10 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
   for (const row of data.snapshots) if (sharedIds.has(row.entityId)) ids.set(row.id, snapshotId(row.id))
   for (const row of data.dependencies) if (row.bookId !== bookId) ids.set(row.id, snapshotId(row.id))
   for (const row of [...data.illustrations, ...(data.galleryImages ?? [])]) if (row.bookId !== bookId) ids.set(row.id, snapshotId(row.id))
+  const visualReferences = data.visualReferences?.map(row => ({
+    ...row, bookId, entryId: ids.get(row.entryId) ?? row.entryId,
+    id: sharedIds.has(row.entryId) ? snapshotId(row.id) : row.id,
+  }))
   const visualNovel = data.visualNovel && remapVisualNovelArchive(data.visualNovel, ids)
   const copyPassages = archiveChatPassages(data.entities, bookId, ids)
   const localTriggers = new Set(data.entities.filter(entity => entity.type === 'codexEntry' && !entity.worldId).flatMap(entity => (entity.autoIncludeTriggers as string[] ?? []).map(trigger => trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase())))
@@ -281,6 +287,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
   }
   return {
     ...data,
+    ...(visualReferences && { visualReferences }),
     ...(visualNovel && { visualNovel }),
     entities: data.entities.filter(entity => entity.type !== 'world').map(entity => {
       const copy = remap(entity) as ArcEntity
@@ -307,17 +314,20 @@ export function encodeBookArchive(data: BookArchiveData): Blob {
   const gallery: StoredGalleryImage[] = (data.galleryImages ?? []).map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
   const entities = data.entities.map((entity) => entity.type === 'settings' ? withoutKeys(entity.settingsType === 'ai' ? { ...entity, value: sanitizeProfileSettings(entity.value as Parameters<typeof sanitizeProfileSettings>[0]) } : entity) : entity.type === 'chatMessage' && Array.isArray(entity.imageGenerations) ? { ...entity, imageGenerations: entity.imageGenerations.map((proposal: any) => ({ ...proposal, ...(proposal.draft ? { draft: { ...proposal.draft, sources: [] } } : {}) })) } : entity)
   const settingsProfiles = portableProfiles(entities, data.settingsProfiles)
-  const version = data.visualNovel ? 5 : settingsProfiles ? 4 : (data.galleryImages ?? []).some((asset) => asset.kind === 'video') ? 3 : 2
+  const references = hasVisualReferences(entities, data.visualReferences) ? (data.visualReferences ?? []).map(
+    ({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }),
+  ) : undefined
+  const version = references ? 6 : data.visualNovel ? 5 : settingsProfiles ? 4 : (data.galleryImages ?? []).some((asset) => asset.kind === 'video') ? 3 : 2
   const jobs = (data.imageJobs ?? []).map(({ sources: _sources, providerJobId: _providerJobId, owner: _owner, heartbeat: _heartbeat, ...job }) => job)
   // A validated alias map may have a story alias such as "secret". Its
   // typed values must survive the general settings credential filter.
-  const metadata = withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs })
+  const metadata = withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs, visualReferences: references })
   const manifest = new TextEncoder().encode(JSON.stringify({ ...metadata, visualNovel: data.visualNovel }))
   if (manifest.length > MAX_MANIFEST) throw new Error('Book metadata is too large for this archive version.')
   const header = new Uint8Array(12)
   header.set(new TextEncoder().encode(MAGIC))
   new DataView(header.buffer).setUint32(8, manifest.length)
-  const archive = new Blob([header, manifest, ...[...data.illustrations, ...(data.galleryImages ?? [])].flatMap((image) => [image.image, image.thumbnail])], { type: 'application/octet-stream' })
+  const archive = new Blob([header, manifest, ...[...data.illustrations, ...(data.galleryImages ?? []), ...(data.visualReferences ?? [])].flatMap((image) => [image.image, image.thumbnail])], { type: 'application/octet-stream' })
   if (archive.size > MAX_ARCHIVE) throw new Error('This backup exceeds the current 2 GB archive limit.')
   return archive
 }
@@ -340,9 +350,15 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   valid(length > 0 && length <= MAX_MANIFEST && 12 + length <= file.size)
   let manifest: any
   try { manifest = JSON.parse(await file.slice(12, 12 + length).text()) } catch { throw new Error('This book backup could not be read. Nothing was imported.') }
-  valid(manifest?.format === 'arc-book' && [1, 2, 3, 4, 5].includes(manifest.version))
+  valid(manifest?.format === 'arc-book' && [1, 2, 3, 4, 5, 6].includes(manifest.version))
   const visualNovel = manifest.visualNovel
-  valid(manifest.version === 5 ? visualNovel && typeof visualNovel === 'object' : visualNovel === undefined)
+  if (manifest.version === 6) {
+    valid(visualNovel === undefined || (visualNovel && typeof visualNovel === 'object'))
+    valid(Array.isArray(manifest.visualReferences) && manifest.visualReferences.length <= 20_000)
+  } else {
+    valid(manifest.visualReferences === undefined)
+    valid(manifest.version === 5 ? visualNovel && typeof visualNovel === 'object' : visualNovel === undefined)
+  }
   delete manifest.visualNovel
   for (const key of ['entities', 'snapshots', 'dependencies', 'illustrations']) valid(Array.isArray(manifest[key]))
   valid(manifest.entities.length <= 100_000 && manifest.illustrations.length <= 20_000)
@@ -443,6 +459,17 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     const { imageSize: _i, imageType: _it, thumbnailSize: _t, thumbnailType: _tt, ...details } = record
     galleryImages.push({ ...details, image, thumbnail })
   }
+  const visualReferences: VisualReference[] = []
+  for (const record of manifest.visualReferences ?? []) {
+    const { imageSize, imageType, thumbnailSize, thumbnailType, ...details } = record
+    for (const size of [imageSize, thumbnailSize]) valid(Number.isSafeInteger(size) && size > 0 && size <= 20 * 1024 * 1024)
+    valid(offset + imageSize + thumbnailSize <= file.size)
+    const image = file.slice(offset, offset += imageSize, imageType)
+    const thumbnail = file.slice(offset, offset += thumbnailSize, thumbnailType)
+    await assertImageFile(image)
+    await assertImageFile(thumbnail)
+    visualReferences.push({ ...details, image, thumbnail })
+  }
   const assetIds = new Set(galleryImages.filter(asset => asset.kept).map(asset => asset.id))
   for (const id of referencedBookAssets(entities, manifest.snapshots)) {
     if (!assetIds.has(id)) throw new Error('This book backup references unavailable media. Nothing was imported.')
@@ -461,7 +488,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   valid(offset === file.size)
   for (const entity of entities) if (entity.primaryImageId) valid(illustrations.some((image) => image.id === entity.primaryImageId && image.entryId === entity.id))
   for (const entity of entities) if (entity.type === 'book' && entity.authorPlanning) validateAuthorPlanning(entity.authorPlanning as AuthorPlanning, entity.id, entities, entity.authorPlanning as AuthorPlanning)
-  const data = { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations, galleryImages, imageJobs, ...(visualNovel && { visualNovel }) }
+  const data = { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations, galleryImages, imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
   validateBookGameplay(data)
   return data
 }
@@ -624,6 +651,9 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
     snapshots: data.snapshots.map((row) => ({ ...remap(row), id: `snapshot-${newId()}` })),
     dependencies: data.dependencies.map((row) => ({ ...remap(row), id: `dependency-${newId()}` })),
     illustrations: data.illustrations.map((row) => remap(row)),
+    ...(data.visualReferences && { visualReferences: data.visualReferences.map(row => ({
+      ...row, id: `reference-${newId()}`, entryId: ids.get(row.entryId)!, bookId: book.id,
+    })) }),
     galleryImages: data.galleryImages?.map((row) => remap(row)),
     imageJobs: data.imageJobs?.map((row) => remap(row)),
   } }
