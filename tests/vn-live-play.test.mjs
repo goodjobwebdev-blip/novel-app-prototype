@@ -70,6 +70,94 @@ test('live generation commits a whole turn once and restores local speakers with
   assert.equal((await p.listEntitiesByBook(state.bookId, 'codexEntry')).length, 1)
 })
 
+test('live turns reload Story selections, scan accepted history and fit the updated context before sending', async t => {
+  const state = await fixture(t)
+  const id = state.bookId
+  const previous = (await p.listEntitiesByBook(id, 'scene')).find(item => item.id !== state.sceneId)
+  await p.saveDocumentContent(previous.id, 'The opal is gone. <!--PRIVATE_COMMENT-->')
+  const note = await p.createNote(id, 'Clue', 'A folded map.')
+  const addLore = async (name, trigger, content) => {
+    const entry = await p.createCodexEntry(id, name, 'Object')
+    await db.table('entities').update(entry.id, { autoIncludeTriggers: [trigger], content })
+    return entry
+  }
+  const manual = await addLore('Key', 'unmatched', 'A copper key.')
+  await addLore('Gem', 'opal', 'A blue stone.')
+  await addLore('Engine', 'train', 'A steam engine.')
+  await addLore('Envelope', 'lilac', 'PRIVATE_GUIDE_TRIGGER')
+  const settings = await p.getBookContextSettings(id)
+  const profile = settings.profiles.scene
+  const first = await play(state, start, async (_, messages) => {
+    const system = messages[0].content
+    assert.match(system, /The opal is gone/)
+    assert.equal(system.split('A blue stone.').length, 2)
+    assert.doesNotMatch(system, /PRIVATE_|folded map|copper key|steam engine/)
+    return { raw: opening }
+  })
+  const revealed = await advancePlay(first.saved.state)
+  settings.previousScenesForCodexTriggers = 0
+  profile.noteIds = [note.id]
+  profile.codexEntryIds = [manual.id]
+  profile.structuralIds = [previous.id]
+  await p.saveBookContextSettings(id, settings)
+  const follow = await play(revealed.state, { kind: 'guide', direction: 'lilac' }, async (_, messages) => {
+    const system = messages[0].content
+    for (const text of ['A folded map.', 'The opal is gone.', 'A copper key.', 'A steam engine.']) {
+      assert.equal(system.split(text).length, 2, text)
+    }
+    assert.doesNotMatch(system, /PRIVATE_|blue stone/)
+    assert.ok(!system.includes(note.id))
+    return { raw: second }
+  })
+  assert.doesNotMatch(JSON.stringify(follow.saved.story.opening), /folded map|The opal is gone/)
+  await p.saveDocumentContent(note.id, 'A revised map.')
+  profile.structuralIds = []
+  profile.codexEntryIds = []
+  await p.saveBookContextSettings(id, settings)
+  const compact = await play(follow.saved.state, next, async (_, messages) => {
+    assert.match(messages[0].content, /A revised map/)
+    assert.match(messages[0].content, /Earlier exchanges/)
+    assert.doesNotMatch(JSON.stringify(messages), /PRIVATE_|lilac|folded map|copper key|The opal is gone/)
+    return { raw: second }
+  }, undefined, {
+    fits: messages => {
+      if (messages[0].content.includes('Opening data')) assert.match(messages[0].content, /A revised map/)
+      return messages.length <= 4
+    },
+    summarize: async () => JSON.stringify({ summary: 'A train arrived.', unresolved: [] }),
+  })
+  assert.doesNotMatch(JSON.stringify(await readMemoryFrames(state)), /revised map/)
+  profile.noteIds = []
+  await p.saveBookContextSettings(id, settings)
+  await play(compact.saved.state, next, async (_, messages) => {
+    assert.doesNotMatch(messages[0].content, /revised map|folded map/)
+    return { raw: second }
+  })
+})
+
+test('regenerating the opening applies the current empty-scene rule to the parent path', async t => {
+  const state = await fixture(t)
+  const previous = (await p.listEntitiesByBook(state.bookId, 'scene')).find(item => item.id !== state.sceneId)
+  await p.saveDocumentContent(previous.id, 'Visible previous text.')
+  const settings = await p.getBookContextSettings(state.bookId)
+  settings.profiles.scene.includePreviousSceneWhenEmpty = false
+  await p.saveBookContextSettings(state.bookId, settings)
+  const first = await play(state, start, async (_, messages) => {
+    assert.doesNotMatch(messages[0].content, /Visible previous text/)
+    return { raw: opening }
+  })
+  settings.profiles.scene.includePreviousSceneWhenEmpty = true
+  settings.profiles.scene.structuralIds = [previous.id]
+  await p.saveBookContextSettings(state.bookId, settings)
+  const revealed = await advancePlay(first.saved.state)
+  await play(revealed.state, { kind: 'regenerate' }, async (_, messages) => {
+    assert.equal(messages[0].content.split('Visible previous text.').length, 2)
+    assert.match(messages[0].content, /"previousScene":/)
+    assert.doesNotMatch(JSON.stringify(messages), /A train arrives/)
+    return { raw: opening }
+  })
+})
+
 test('prompt changes and discovery edits reach new turns and shots without rewriting history or leaking into regeneration', async t => {
   const { createSettingsProfile, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
   const { updateDiscovery } = await import('../src/data/visual-novel.ts')

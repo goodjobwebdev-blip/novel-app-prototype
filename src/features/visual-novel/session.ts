@@ -2,7 +2,7 @@ import type Dexie from 'dexie'
 import { database, type CodexEntryEntity, type StructuralEntity } from '../../data/persistence.ts'
 import { isPlannerCharacter } from '../book-plan/plan-character.ts'
 import { resolveTimelineEntities } from '../codex/codex-timeline.ts'
-import { readBookContinuity } from '../scene-drafts/continuity.ts'
+import { readBookContinuity, type BookContinuity } from '../scene-drafts/continuity.ts'
 import { applyContinuity } from '../scene-drafts/continuity-lore.ts'
 import {
   continueStory, editReply, previewDeletions, regenerate, replay, respond, start,
@@ -23,8 +23,8 @@ async function recoveryFor(bookId: string, playerId: string, entries: CodexEntry
   return result ? 'inactive' as const : 'missing' as const
 }
 
-export async function readSceneSetup(key: DraftKey, playerId?: string | null) {
-  const [entries, { world, sources, previousPlayer }] = await Promise.all([listBookCodexEntries(key.bookId), readBookContinuity(key.bookId)])
+export async function readSceneSetup(key: DraftKey, playerId?: string | null, continuity?: BookContinuity) {
+  const [entries, { world, sources, previousPlayer }] = await Promise.all([listBookCodexEntries(key.bookId), continuity ?? readBookContinuity(key.bookId)])
   const book = world.books.find(row => row.id === key.bookId)
   const scene = world.outline.find((row): row is StructuralEntity =>
     row.id === key.sceneId && row.type === 'scene' && row.bookId === key.bookId)

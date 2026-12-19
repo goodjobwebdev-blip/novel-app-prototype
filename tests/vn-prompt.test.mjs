@@ -7,7 +7,7 @@ import { publishFixture } from './vn-public-fixture.mjs'
 import { acceptTurn, continueStory, regenerate, respond, start } from '../src/features/interactive-story/engine.ts'
 
 const { p, db, book } = await persistenceTestEnvironment()
-const { createLiveOpening, liveMessages } = await import('../src/features/visual-novel/live/prompt.ts')
+const { createLiveOpening, liveMessages, openingMarker } = await import('../src/features/visual-novel/live/prompt.ts')
 const { choosePlayer, commitTurn, readPlay } = await import('../src/data/visual-novel.ts')
 const { changeSceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
 const { createWorld, setBookWorld, deleteWorld } = await import('../src/features/worlds/world-service.ts')
@@ -82,7 +82,7 @@ test('live opening freezes the effective scene, planned cast, visible lore and e
   assert.equal((await readPlay(state)).story, null)
 })
 
-test('prior playable scenes contribute only their current published summary or an explicit gap', async t => {
+test('the frozen review baseline contains only the prior published summary or a gap', async t => {
   const { state, scene, bookId } = await fixture(t)
   await entities.update(scene.id, {
     sceneDrafts: { main: { id: 'original', name: 'Original', format: 'visualNovel' }, alternatives: [] },
@@ -96,6 +96,54 @@ test('prior playable scenes contribute only their current published summary or a
   assert.ok(prompt.includes(result.summary))
   assert.doesNotMatch(prompt, /PRIVATE_REPLY|Private direction|two sugars|Visual Novel unfinished/)
   assert.notEqual(before.opening.inputRevision, after.opening.inputRevision)
+})
+
+test('a live alternate receives the published previous transcript at opening and on explicit selection', async t => {
+  const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
+  const { previewLiveContext } = await import('../src/features/visual-novel/live/story-context.ts')
+  const { dedupeDynamicSources } = await import('../src/shared/ai/prompt-composition.ts')
+  const { state, scene, bookId, chapter } = await fixture(t)
+  const future = await p.createStructuralEntity('scene', bookId, chapter.id, 'Later')
+  await p.saveDocumentContent(future.id, 'FUTURE_SCENE')
+  await entities.update(scene.id, {
+    sceneDrafts: { main: { id: 'original', name: 'Original', format: 'visualNovel' }, alternatives: [] },
+  })
+  const { result } = await publishFixture(db, { bookId, sceneId: scene.id, draftId: 'original' }, 'Published player line')
+  const settings = await p.getBookContextSettings(bookId)
+  const preview = await previewLiveContext(state, settings)
+  assert.match(preview.previousSceneText, /Published player line/)
+  async function send(parent, action, check) {
+    return playLiveTurn(parent, action, new AbortController().signal, {
+      fits: () => true,
+      summarize: async () => assert.fail('Unexpected summary request'),
+      generate: async messages => {
+        const system = messages[0].content
+        assert.doesNotMatch(system, /PRIVATE_SIBLING|FUTURE_SCENE|Private direction|Is this your envelope/)
+        check(JSON.parse(system.split(openingMarker).at(-1)))
+        return { raw: narration('The door opens.').assistantJson }
+      },
+    })
+  }
+  const first = await send(state, { kind: 'start' }, data => {
+    assert.equal(data.previousScene.text, preview.previousSceneText)
+    assert.deepEqual(data.priorSummaries, [])
+  })
+  const next = await send(first.saved.state, { kind: 'continue' }, data => {
+    assert.equal(data.previousScene, undefined)
+    assert.equal(data.priorSummaries[0].content, result.summary)
+    assert.doesNotMatch(JSON.stringify(data), /Published player line/)
+  })
+  settings.profiles.scene.structuralIds = [scene.id, state.sceneId]
+  await p.saveBookContextSettings(bookId, settings)
+  const selected = await previewLiveContext(next.saved.state, settings)
+  // Story's composition must not drop a full transcript as a duplicate of its summary.
+  const deduped = dedupeDynamicSources(selected.storySoFarSources, selected.additionalSources)
+  assert.match(deduped.additional[0].content, /Published player line/)
+  await send(next.saved.state, { kind: 'regenerate' }, data => {
+    assert.equal(data.previousScene, undefined)
+    assert.equal(data.additionalContext, selected.additionalContext)
+    assert.equal(data.additionalContext.split('Published player line').length, 2)
+  })
 })
 
 function narration(text) {

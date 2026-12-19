@@ -2,7 +2,8 @@ import {
   defaultBookContextSettings, defaultGenerationContextProfile, getBook, getEntity,
   type CodexEntryEntity, type StructuralEntity,
 } from '../../../data/persistence.ts'
-import { buildContextValues } from '../../../shared/context/context-service.ts'
+import { buildContextValues, type PreparedContextValues } from '../../../shared/context/context-service.ts'
+import { withStoryContext } from './story-context.ts'
 import { textFingerprint } from '../../../shared/text-fingerprint.ts'
 import { isPlannerCharacter } from '../../book-plan/plan-character.ts'
 import { automaticCodexCandidates } from '../../codex/codex-trigger-service.ts'
@@ -32,7 +33,7 @@ Each element appears under one name. Narrate movement and observable detail sepa
 Format example only for do then say with a present character e1. Use the actual story and aliases.
 {"schemaVersion":2,"playerResponse":[{"speaker":"narrator","text":"You turn the envelope over."},{"speaker":"player","text":"Who else saw this?"}],"elements":[{"speaker":"narrator","text":"She folds the receipt."},{"speaker":"e1","text":"The porter. He knew your name."}]}
 Each element requires speaker and text. Optional fields are expression, pose, shot and changes. Use speaker "narrator" or the alias of a physically present or remotely connected non-player character. An optional shot is {"direction":"full-scene visual description","focus":"alias"}. Omit focus for the current speaker or, for narration, the current location. Without a location a narrator shot requires focus. Omit shot to hold the previous picture.
-The latest currentSituation is the starting state for this turn. present lists people physically here. remote lists active connections. You may introduce new characters. A name in lore alone does not make someone a participant. Apply changes in order BEFORE the line where they take effect. Use only these shapes.
+Use priorSummaries, previousScene and additionalContext as story references. Continue from the accepted exchanges. The latest currentSituation is the starting state for this turn. present lists people physically here. remote lists active connections. You may introduce new characters. A name in lore alone does not make someone a participant. Apply changes in order BEFORE the line where they take effect. Use only these shapes.
 {"kind":"introduce","alias":"fresh_alias","loreType":"character","title":"name","description":"description","appearance":"optional visual details"}
 {"kind":"enter","target":"alias"}
 {"kind":"leave","target":"alias"}
@@ -71,14 +72,14 @@ export async function readOpeningData(state: PlayState, mode: 'start' | 'review'
   const overview = clean(book.overview)
   if (mode === 'start' && !overview) throw new Error('Add a Book Overview before generating a turn.')
 
-  // Use the Book's existing checkpoint, visibility and prior-summary rules.
-  // Never send the current manuscript, its alternate drafts or future scenes.
+  // Keep the review baseline independent of mutable Story selections.
+  // readLiveContext adds those only to the outgoing copy on every turn.
   const continuity = await readBookContinuity(bookId)
   const context = await buildContextValues({
     continuity,
     // Inspecting a draft must not create missing settings in older Books.
     // The scene and trigger range below are explicit for both paths.
-    contextSettings: mode === 'review' ? defaultBookContextSettings : undefined,
+    contextSettings: defaultBookContextSettings,
     type: 'scene', bookId, currentSceneId: sceneId, currentSceneText: '',
     alternateDraft: true, profile: defaultGenerationContextProfile, previousScenesForCodexTriggers: 0,
   })
@@ -145,7 +146,10 @@ export async function createLiveOpening(state: PlayState): Promise<Story> {
   return story
 }
 
-export type TurnPreferences = Pick<VisualNovelModels, 'turnLength' | 'illustrationFrequency'> & { turnPrompt: string }
+export type TurnPreferences = Pick<VisualNovelModels, 'turnLength' | 'illustrationFrequency'> & {
+  turnPrompt: string
+  storyContext?: PreparedContextValues
+}
 
 function renderTurnPrompt(story: Story, preferences: TurnPreferences) {
   const { turnPrompt, turnLength, illustrationFrequency } = preferences
@@ -204,16 +208,19 @@ export function liveMessages(story: Story, request: TurnRequest, preferences?: T
     })
     return { role: 'user' as const, content }
   }
-  // Upgrade rules on the outgoing copy only. Keep the frozen opening data
-  // byte-for-byte, including when a saved v1 recap is appended later.
+  // Use fresh Story sources only for this send, before fitting memory.
   const system = messages[0]
   const split = system.content.indexOf(openingMarker)
   if (split >= 0) {
+    const data = system.content.slice(split + openingMarker.length)
+    const outgoing = preferences?.storyContext
+      ? JSON.stringify(withStoryContext(JSON.parse(data), story, preferences.storyContext))
+      : data
     system.content = [
       preferences ? renderTurnPrompt(story, preferences) : [defaultTurnPrompt, standardLength].join('\n'),
       corrections && 'Use discoveryCorrections from the latest action as story facts superseding earlier names and descriptions. Keep the original aliases.',
       protocol,
-    ].filter(Boolean).join('\n') + system.content.slice(split)
+    ].filter(Boolean).join('\n') + openingMarker + outgoing
   }
   // Reconstruct each historical snapshot from its own parent. This preserves
   // the cacheable prefix and keeps later arrivals out of earlier requests.

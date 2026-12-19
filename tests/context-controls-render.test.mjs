@@ -159,6 +159,20 @@ test('source inventory distinguishes sources used by the request from sources in
   request.parts[0].omitted = true
   assert.match(render(ContextSourceInventory, { preview, request, sources, pending: false }), /Available · not used by this prompt/)
 })
+test('Visual Novel inventory includes the opening fallback and selections without a prose prompt', () => {
+  const preview = {
+    currentSceneId: 'live', currentSceneText: '', currentSceneTitle: 'Midnight',
+    previousSceneId: 'previous', previousSceneTitle: 'The station', previousSceneText: 'A train arrives.',
+    automaticCodex: [], codexRepresentations: [],
+    additionalSources: [{ sourceId: 'selected-note', title: 'Map', content: 'Platform four.', representation: 'Selected' }],
+  }
+  const html = render(ContextSourceInventory, { visualNovel: true, preview, request: null, sources: [], pending: false })
+  assert.match(html, /The station/)
+  assert.match(html, /Map/)
+  assert.equal(html.split('Included in request').length, 3)
+  assert.doesNotMatch(html, /not used by this prompt/)
+})
+
 test('pending budget hides old numbers instead of presenting stale readiness', () => {
   const html = render(ContextBudget, { diagnostics: { requestTokens: 12345, fits: true }, model: 'test', pending: true })
   assert.match(html, /Updating preview/)
