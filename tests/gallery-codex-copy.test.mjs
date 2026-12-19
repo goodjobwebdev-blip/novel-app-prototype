@@ -21,19 +21,19 @@ dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = tru
 dom.window.HTMLDialogElement.prototype.close = function () { this.open = false }
 const { createRoot } = await import('react-dom/client')
 const compiled = await build({
-  stdin: { contents: `export * as p from './src/data/persistence.ts'; export { initialAiSettings } from './src/shared/ai/ai-settings.ts'; export * as store from './src/features/images/image-store.ts'; export { default as EditorBlocks } from './src/features/editor/EditorBlocks.tsx'; export { ImageGalleryView, createImageWorkspaceState } from './src/features/images/ImageWorkspace.tsx'; export { default as ImagePanel } from './src/features/images/ImagePanel.tsx'; export { default as CodexIllustration } from './src/features/codex/CodexIllustration.tsx';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
+  stdin: { contents: `export * as p from './src/data/persistence.ts'; export { initialAiSettings } from './src/shared/ai/ai-settings.ts'; export * as store from './src/features/images/image-store.ts'; export { default as EditorBlocks } from './src/features/editor/EditorBlocks.tsx'; export { ImageGalleryView, createImageWorkspaceState } from './src/features/images/ImageWorkspace.tsx'; export { default as ImagePanel } from './src/features/images/ImagePanel.tsx'; export { default as VisualReferences } from './src/features/codex/VisualReferences.tsx'; export { default as CodexIllustration } from './src/features/codex/CodexIllustration.tsx';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', format: 'cjs', write: false,
   external: ['react', 'react-dom', 'react-dom/client'], jsx: 'automatic', loader: { '.css': 'empty' },
 })
 const module = { exports: {} }
 new Function('require', 'module', 'exports', compiled.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
-const { p, initialAiSettings, store, EditorBlocks, ImageGalleryView, createImageWorkspaceState, ImagePanel, CodexIllustration } = module.exports
+const { p, initialAiSettings, store, EditorBlocks, ImageGalleryView, createImageWorkspaceState, ImagePanel, CodexIllustration, VisualReferences } = module.exports
 after(async () => (await p.database()).close())
 const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')], { type: 'image/png' })
 const pixels = { image: png, thumbnail: png, width: 1, height: 1 }
-async function settle(predicate) {
+async function settle(predicate, diagnostic) {
   for (let i = 0; i < 100 && !predicate(); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
-  assert.ok(predicate(), 'Gallery UI did not reach the expected state')
+  assert.ok(predicate(), diagnostic?.() ?? 'Gallery UI did not reach the expected state')
 }
 async function fixture(t) {
   const db = await p.database()
@@ -136,3 +136,37 @@ for (const mode of ['workspace', 'panel']) {
     assert.equal(await store.getGalleryImage(id), undefined, 'Only the chosen gallery copy was deleted')
   })
 }
+
+test('Character sheet accepts a full-resolution Gallery copy without changing the cover or exposing a new Gallery item', async t => {
+  const { host, root, book, db } = await fixture(t)
+  const entry = await p.createCodexEntry(book.id, 'Ari')
+  const cover = await p.saveIllustration(entry.id, pixels, { caption: 'Portrait', alt: '', cropX: 50, cropY: 50 })
+  await db.table('galleryImages').add({ ...pixels, id: 'sheet', kept: true, prompt: 'Ari turnaround', createdAt: 1 })
+  const codec = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap')
+  globalThis.createImageBitmap = async () => ({ width: 4096, height: 2048, close() {} })
+  t.after(() => { if (codec) Object.defineProperty(globalThis, 'createImageBitmap', codec); else delete globalThis.createImageBitmap })
+  t.mock.method(dom.window.HTMLCanvasElement.prototype, 'getContext', () => ({ drawImage() {} }))
+  t.mock.method(dom.window.HTMLCanvasElement.prototype, 'toBlob', callback => callback(png))
+  await act(async () => root.render(React.createElement(VisualReferences, {
+    workspaceId: book.id, entryId: entry.id, readOnly: false, onBeforeChange: async () => {},
+  })))
+  await act(async () => host.querySelector('summary').click())
+  await settle(() => button(host, 'Add reference'))
+  await act(async () => button(host, 'Add reference').click())
+  assert.equal(document.querySelector('dialog select').value, 'lore-character:character-sheet')
+  await act(async () => button(document, 'Choose from gallery').click())
+  await settle(() => button(document, 'Ari turnaround'))
+  await act(async () => button(document, 'Ari turnaround').click())
+  await act(async () => button(document, 'Use image').click())
+  await settle(() => !button(document, 'Save reference')?.disabled && document.querySelector('dialog input.arc-input')?.value === 'Ari turnaround')
+  await act(async () => button(document, 'Save reference').click())
+  await settle(() => !document.querySelector('dialog'), () => 'Save failed: ' + document.querySelector('dialog')?.textContent)
+  await settle(() => host.textContent.includes('Default'), () => 'Missing reference after save: ' + host.textContent)
+  await act(async () => db.table('galleryImages').delete('sheet'))
+  const [row] = await db.table('visualReferences').where('entryId').equals(entry.id).toArray()
+  assert.equal(row.width, 4096)
+  assert.equal(row.height, 2048)
+  assert.equal(row.isDefault, true)
+  assert.equal((await p.getIllustration(entry.id)).id, cover.id)
+  assert.equal((await store.listGalleryImages()).some(item => item.prompt === 'Ari turnaround'), false)
+})

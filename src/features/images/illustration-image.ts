@@ -24,6 +24,7 @@ export async function assertImageFile(file: Blob) {
   const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
   const webp = String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP'
   if (!png && !jpeg && !webp) throw new Error('This file is not a supported PNG, JPEG, or WebP image.')
+  return png ? 'image/png' : jpeg ? 'image/jpeg' : 'image/webp'
 }
 
 function canvasBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
@@ -40,6 +41,23 @@ export async function makeThumbnail(blob: Blob, cropX = 50, cropY = 50, cropZoom
     if (!ctx) throw new Error('Image processing is unavailable in this browser.')
     ctx.drawImage(bitmap, crop.x, crop.y, crop.size, crop.size, 0, 0, 160, 160)
     return await canvasBlob(canvas, .78)
+  } finally { bitmap.close() }
+}
+
+// Preserve the original bytes. Fit the entire sheet in the preview, including its edges.
+export async function prepareReferenceImage(blob: Blob): Promise<ImagePixels> {
+  const image = blob.slice(0, blob.size, await assertImageFile(blob))
+  const bitmap = await createImageBitmap(image)
+  try {
+    const { width, height } = bitmap
+    const preview = fitImage(width, height, 240)
+    const canvas = document.createElement('canvas')
+    canvas.width = preview.width
+    canvas.height = preview.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Image processing is unavailable in this browser.')
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    return { image, width, height, thumbnail: await canvasBlob(canvas, .84) }
   } finally { bitmap.close() }
 }
 

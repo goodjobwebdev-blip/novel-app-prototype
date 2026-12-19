@@ -5,6 +5,7 @@ import { documentBlocks, remapDocumentBlocks } from '../editor/document-projecti
 import { remapArticleLinks } from '../codex/codex-article-links.ts'
 import { isEventNotes } from '../character-timeline/event-note-data.ts'
 import type { GalleryImage } from '../images/image-generation-types'
+import type { VisualReference } from '../codex/visual-references.ts'
 import type Dexie from 'dexie'
 import { independentEditorImage } from '../../data/archive-images.ts'
 
@@ -44,7 +45,7 @@ export function entityAvailableInOwner(entity: ArcEntity | undefined, owner: Boo
   return entity.id === owner.id && entity.type === 'world' || entity.bookId === owner.id && entity.worldId === owner.id && ['codexEntry', 'summary', 'note', 'chat', 'chatMessage', 'settings'].includes(entity.type)
 }
 export function worldTransaction<T>(db: Dexie, action: () => Promise<T>): Promise<T> {
-  return db.transaction('rw', ['entities', 'codexDependencies', 'snapshots', 'illustrations', 'illustrationUndo', 'galleryImages', 'imageJobs'].map(name => db.table(name)), action)
+  return db.transaction('rw', ['entities', 'codexDependencies', 'snapshots', 'illustrations', 'visualReferences', 'illustrationUndo', 'galleryImages', 'imageJobs'].map(name => db.table(name)), action)
 }
 function notify(bookIds: string[]) {
   if (typeof window === 'undefined') return
@@ -188,6 +189,7 @@ export async function deleteWorld(worldId: string): Promise<void> {
     await db.table('snapshots').where('entityId').anyOf([worldId, ...owned.map(row => row.id)]).delete()
     await db.table('entities').where('bookId').equals(worldId).delete()
     await db.table('codexDependencies').where('bookId').equals(worldId).delete()
+    await db.table('visualReferences').where('bookId').equals(worldId).delete()
     await db.table('illustrations').where('bookId').equals(worldId).delete()
     await db.table('illustrationUndo').where('bookId').equals(worldId).delete()
     await db.table('galleryImages').where('bookId').equals(worldId).delete()
@@ -293,6 +295,13 @@ async function transferEntry(db: Dexie, source: CodexEntryEntity, ownerId: strin
   const remapContent = (content: string) => remapArticleLinks(remapDocumentBlocks(content, ids), ids)
   const entry: CodexEntryEntity = { ...local, ...type, id: targetId, bookId: ownerId, parentId: ownerId, ...(worldId ? { worldId } : {}), content: remapContent(source.content), updatedAt: now, createdAt: move ? source.createdAt : now }
   if (entry.checkpoints) entry.checkpoints = entry.checkpoints.map(point => ({ ...point, id: move ? point.id : id('checkpoint'), content: remapContent(point.content) }))
+  const references = db.table<VisualReference>('visualReferences')
+  const rows = await references.where('entryId').equals(source.id).toArray()
+  for (const row of rows) {
+    if (row.bookId !== source.bookId) throw new Error('The visual reference belongs to a different owner.')
+    if (move) await references.update(row.id, { bookId: ownerId })
+    else await references.add({ ...row, id: id('reference'), entryId: targetId, bookId: ownerId })
+  }
   const illustration = await db.table('illustrations').where('entryId').equals(source.id).first() as Illustration | undefined
   if (illustration) {
     entry.primaryImageId = move ? illustration.id : id('image')
@@ -402,6 +411,7 @@ export async function copyWorldEntryToAllBooksAndRemove(worldId: string, entryId
     await db.table('snapshots').where('entityId').anyOf(removedIds).delete()
     await db.table('codexDependencies').where('sourceId').equals(entryId).delete()
     await db.table('codexDependencies').where('targetId').equals(entryId).delete()
+    await db.table('visualReferences').where('entryId').equals(entryId).delete()
     await db.table('illustrations').where('entryId').equals(entryId).delete()
     await db.table('illustrationUndo').delete(entryId)
     // Unreferenced gallery records are retained: history/other documents may use them.

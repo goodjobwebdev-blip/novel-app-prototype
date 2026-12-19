@@ -1,0 +1,150 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
+
+const { book, db, p } = await persistenceTestEnvironment()
+const { changeReferences, readReferences, saveTypeSlots } = await import('../src/features/codex/visual-reference-service.ts')
+const { createLoreType } = await import('../src/features/codex/lore-types-service.ts')
+const { copyBookArchive, encodeBookArchive, decodeBookArchive } = await import('../src/data/book-archive.ts')
+const { encodeWorldArchive, readWorldArchive, decodeWorldArchive, importWorldArchiveBlob } = await import('../src/data/world-archive.ts')
+const { createWorld, setBookWorld, moveEntryToWorld, copyWorldEntryToBook, setWorldEntryHidden } = await import('../src/features/worlds/world-service.ts')
+const { writeConnectedBookArchive, replaceConnectedBookArchive } = await import('../src/features/sync/sync-persistence.ts')
+const { archiveContentHash } = await import('../src/features/sync/sync-hash.ts')
+const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')], { type: 'image/png' })
+const pixels = { image: png, thumbnail: png, width: 1, height: 1 }
+const sheet = 'lore-character:character-sheet'
+const save = (name, slotId = sheet) => ({ action: 'save', pixels, slotId, details: { name, description: 'Three views', tags: ['summer'] } })
+const capture = async id => encodeBookArchive(await p.readBookArchive(id))
+const rows = db.table('visualReferences')
+
+test('a slot has exactly one default across adds, replacement, moves and removal without touching the cover or text', async t => {
+  const { book: { id } } = await book(t)
+  const entry = await p.createCodexEntry(id, 'Ari')
+  const cover = await p.saveIllustration(entry.id, pixels, { caption: 'Cover', alt: '', cropX: 50, cropY: 50 })
+  const load = () => readReferences(id, entry.id)
+  const start = await load()
+  assert.equal(start.slots[0].name, 'Character sheet')
+  await changeReferences(start, save('Day'))
+  await assert.rejects(changeReferences(start, save('Stale')), /changed/)
+  await changeReferences(await load(), save('Night'))
+  const pair = (await load()).images
+  const day = pair.find(row => row.name === 'Day'), night = pair.find(row => row.name === 'Night')
+  assert.equal(day.isDefault, true)
+  assert.equal(night.isDefault, false)
+  await changeReferences(await load(), { action: 'prefer', id: night.id })
+  assert.equal((await rows.get(day.id)).isDefault, false)
+  await changeReferences(await load(), { ...save('Twilight'), id: night.id })
+  assert.equal((await rows.get(night.id)).isDefault, true)
+  await changeReferences(await load(), { action: 'remove', id: night.id })
+  assert.equal((await rows.get(day.id)).isDefault, true)
+  await changeReferences(await load(), { ...save('Portrait', 'lore-character:face'), id: day.id, pixels: undefined })
+  assert.equal((await rows.get(day.id)).slotName, 'Face')
+  const current = await p.getEntity(entry.id)
+  assert.equal(current.content, entry.content)
+  assert.equal(current.sourceRevision, entry.sourceRevision)
+  assert.equal(current.primaryImageId, cover.id)
+  assert.equal((await p.getIllustration(entry.id)).caption, 'Cover')
+  await p.archiveCodexEntry(entry.id)
+  await assert.rejects(changeReferences(await load(), { action: 'remove', id: day.id }), /Restore/)
+  await p.deleteEntityTree(entry.id)
+  assert.equal(await rows.get(day.id), undefined)
+})
+
+test('type slots survive rename, entry slots stay local, and occupied slots survive removal and category changes', async t => {
+  const { book: { id } } = await book(t)
+  const type = await createLoreType(id, 'Creature')
+  const slots = [{ slotId: 'slot-anatomy', name: 'Anatomy' }, { slotId: 'slot-wing', name: 'Wing' }]
+  await saveTypeSlots(id, type.id, [], slots)
+  const a = await p.createCodexEntry(id, 'Dragon', type.id)
+  const b = await p.createCodexEntry(id, 'Raven', type.id)
+  const load = () => readReferences(id, a.id)
+  await changeReferences(await load(), { action: 'slots', slots: [{ slotId: 'slot-tail', name: 'Tail' }] })
+  assert.equal((await readReferences(id, b.id)).slots.length, 2)
+  await changeReferences(await load(), save('Detail', 'slot-wing'))
+  const renamed = [{ ...slots[1], name: 'Wings' }, slots[0]]
+  await saveTypeSlots(id, type.id, slots, renamed)
+  assert.equal((await load()).slots[0].name, 'Wings')
+  await assert.rejects(saveTypeSlots(id, type.id, slots, []), /changed/)
+  await saveTypeSlots(id, type.id, renamed, [])
+  await p.updateCodexCategory(a.id, 'Place')
+  const updated = await load()
+  assert.equal(updated.images[0].slotName, 'Wings')
+  assert.ok(updated.slots.some(slot => slot.name === 'Wings'))
+  assert.ok(updated.slots.some(slot => slot.name === 'Tail'))
+  assert.ok(updated.slots.some(slot => slot.name === 'Floor plan'))
+})
+
+test('Book copies remap owners, reject invalid references and restore the original bytes and slots', async t => {
+  const { book: { id } } = await book(t)
+  const entry = await p.createCodexEntry(id, 'Ari')
+  await saveTypeSlots(id, entry.typeId, [], [{ slotId: 'slot-uniform', name: 'Uniform' }])
+  await changeReferences(await readReferences(id, entry.id), save('Ari'))
+  const file = await capture(id)
+  const data = await decodeBookArchive(file)
+  const [original] = data.visualReferences
+  const copy = copyBookArchive(data)
+  await p.writeBookArchive(copy.data)
+  t.after(() => p.deleteEntityTree(copy.bookId))
+  const [imported] = copy.data.visualReferences
+  assert.notEqual(imported.id, original.id)
+  assert.notEqual(imported.entryId, entry.id)
+  const result = await readReferences(copy.bookId, imported.entryId)
+  assert.ok(result.slots.some(slot => slot.name === 'Uniform'))
+  assert.equal(result.images[0].bookId, copy.bookId)
+  assert.deepEqual(result.images[0].tags, ['summer'])
+  assert.deepEqual(await result.images[0].image.arrayBuffer(), await png.arrayBuffer())
+  for (const patch of [{ isDefault: false }, { entryId: id }, { width: 50_000_000 }, { bookId: 'foreign' }]) {
+    assert.throws(() => encodeBookArchive({ ...data, visualReferences: [{ ...original, ...patch }] }), /reference/i)
+  }
+  await assert.rejects(decodeBookArchive(file.slice(0, -1)))
+})
+
+test('World transfers rebind visual references, omit hidden World art from Book snapshots and preserve independent copies', async t => {
+  const { book: { id } } = await book(t)
+  const world = await createWorld('Shared')
+  await setBookWorld(id, world.id)
+  const entry = await p.createCodexEntry(id, 'Ari')
+  await changeReferences(await readReferences(id, entry.id), save('Original'))
+  const moved = await moveEntryToWorld(id, entry.id)
+  const data = await readWorldArchive(world.id)
+  assert.equal(data.version, 2)
+  const file = encodeWorldArchive(data)
+  const decoded = await decodeWorldArchive(file)
+  assert.equal(decoded.visualReferences[0].bookId, world.id)
+  assert.equal(decoded.visualReferences[0].entryId, moved.id)
+  const snapshot = await decodeBookArchive(await capture(id))
+  assert.equal(snapshot.visualReferences[0].bookId, id)
+  assert.notEqual(snapshot.visualReferences[0].entryId, moved.id)
+  await setWorldEntryHidden(id, moved.id, true)
+  assert.equal((await p.readBookArchive(id)).visualReferences?.length ?? 0, 0)
+  await assert.rejects(readReferences(id, moved.id), /unavailable/)
+  await setWorldEntryHidden(id, moved.id, false)
+  const copy = await copyWorldEntryToBook(id, moved.id)
+  const [local] = (await readReferences(id, copy.id)).images
+  assert.notEqual(local.id, decoded.visualReferences[0].id)
+  const remote = { ...decoded, visualReferences: [{ ...decoded.visualReferences[0], name: 'Remote' }] }
+  const expectedLocalHash = await archiveContentHash(encodeWorldArchive(await readWorldArchive(world.id)))
+  const result = await importWorldArchiveBlob(encodeWorldArchive(remote), { expectedLocalHash })
+  assert.equal(result.kind, 'imported')
+  assert.equal((await readReferences(world.id, moved.id)).images[0].name, 'Remote')
+  assert.equal((await rows.get(local.id)).name, 'Original')
+})
+
+test('connected restore and replacement keep reference data inside the owning Book', async t => {
+  const { book: { id } } = await book(t)
+  const entry = await p.createCodexEntry(id, 'Ari')
+  const empty = await capture(id)
+  await changeReferences(await readReferences(id, entry.id), save('Original'))
+  const file = await capture(id)
+  const link = { bookId: id, remoteBookId: 'remote-' + id, endpoint: 'https://sync.example.test', createdAt: 1, updatedAt: 1 }
+  const state = { bookId: id, status: 'synced', remoteETag: '"r1"', updatedAt: 1, localContentHash: await archiveContentHash(file) }
+  await p.deleteEntityTree(id)
+  assert.equal(await rows.where('bookId').equals(id).count(), 0)
+  await writeConnectedBookArchive(await decodeBookArchive(file), link, state)
+  assert.equal((await readReferences(id, entry.id)).images[0].name, 'Original')
+  const next = { ...state, remoteETag: '"r2"', localContentHash: await archiveContentHash(empty) }
+  assert.equal(await replaceConnectedBookArchive(id, await decodeBookArchive(empty), next), 'replaced')
+  assert.equal(await rows.where('bookId').equals(id).count(), 0)
+})

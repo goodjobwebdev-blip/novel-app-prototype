@@ -37,8 +37,9 @@ async function bookFixture() {
   return { book, chapter, scene, entry, other, edge, illustration }
 }
 
-test('v3 migration to schema v9 preserves existing lore and adds image storage before startup reset', async () => {
-  assert.equal((await p.database()).verno, 9)
+test('v3 migration to schema v10 preserves existing lore and adds image storage before startup reset', async () => {
+  assert.equal((await p.database()).verno, 10)
+  assert.equal(await (await p.database()).table('visualReferences').count(), 0)
   assert.equal((await p.getEntity('migration-entry')).content, 'Existing lore')
   assert.equal(await p.getIllustration('migration-entry'), undefined)
 })
