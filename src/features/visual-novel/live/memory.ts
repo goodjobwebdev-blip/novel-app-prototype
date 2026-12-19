@@ -136,9 +136,12 @@ export async function prepareMemory(
     if (JSON.stringify(expected.orderedMessages) !== JSON.stringify(frame.orderedMessages)) continue
     const messages = append(expected.orderedMessages, count)
     if (fits(messages)) return { messages }
-    covered = count
-    previous = recap
-    break
+    // A longer recap can cost more than an earlier frame plus the raw
+    // exchanges. Try every valid prefix before buying another summary.
+    if (!previous) {
+      covered = count
+      previous = recap
+    }
   }
   if (candidates.length && fits(full)) return { messages: full }
 
