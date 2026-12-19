@@ -71,6 +71,8 @@ export type TurnRecord = DraftKey & TurnCandidate & {
   contextId: string
   action: PlayerAction
   direction?: string
+  // Snapshot of the live request, independent of the model's raw directions.
+  illustrationFrequency?: 'first' | 'all'
 }
 
 export type ContextFrame = DraftKey & {
@@ -124,7 +126,7 @@ export type StoryFacts = {
 }
 
 export type Replay = StoryFacts & {
-  history: Pick<TurnRecord, 'id' | 'action' | 'elements'>[]
+  history: Pick<TurnRecord, 'id' | 'action' | 'elements' | 'illustrationFrequency'>[]
   currentElement: ElementRecord | null
   elementCount: number
   canReveal: boolean
@@ -146,7 +148,7 @@ export type TurnRequest = StoryVersion & {
   parentTurnId: string | null
   action: PlayerAction
   direction?: string
-  memory: StoryFacts & { turns: Omit<TurnRecord, 'direction'>[] }
+  memory: StoryFacts & { turns: Omit<TurnRecord, 'direction' | 'illustrationFrequency'>[] }
 }
 
 export type DeletionPreview = StoryVersion & { turnId: string; count: number }

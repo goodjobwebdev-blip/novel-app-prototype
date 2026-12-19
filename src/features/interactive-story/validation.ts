@@ -1,6 +1,7 @@
 import type {
   DraftKey, ElementRecord, LoreRef, PlayerAction, Situation, Story, TurnChange, TurnRecord,
 } from './types.ts'
+import { lastShotIndex } from './illustrations.ts'
 
 export function check(valid: unknown, message: string): asserts valid {
   if (!valid) throw new Error(message)
@@ -155,8 +156,10 @@ function validateElement(lore: Lore, situation: Situation, element: ElementRecor
 export const candidateFields = ['schemaVersion', 'assistantJson', 'elements', 'changes']
 
 function validateTurn(lore: Lore, situation: Situation, turn: TurnRecord, playerId: string) {
-  fields(turn, ...candidateFields, 'bookId', 'sceneId', 'draftId', 'id', 'contextId', 'parentTurnId', 'action', 'direction')
+  fields(turn, ...candidateFields, 'bookId', 'sceneId', 'draftId', 'id', 'contextId', 'parentTurnId', 'action', 'direction', 'illustrationFrequency')
   check(turn.schemaVersion === 1, 'Unsupported turn version')
+  check(turn.illustrationFrequency === undefined || turn.illustrationFrequency === 'first'
+    || turn.illustrationFrequency === 'all', 'Invalid illustration frequency')
   validateAction(turn.action, turn.parentTurnId === null)
   if (turn.direction !== undefined) nonEmpty(turn.direction)
   nonEmpty(turn.assistantJson)
@@ -192,6 +195,7 @@ function validateShots({ state, shots }: Story, byId: Map<string, TurnRecord>) {
     const turn = byId.get(shot.turnId)
     check(turn, 'Unknown shot turn')
     indexWithin(shot.elementIndex, turn.elements.length)
+    check(shot.elementIndex <= lastShotIndex(turn), 'Shot exceeds the turn’s illustration limit')
     const key = JSON.stringify([shot.turnId, shot.elementIndex, shot.requestId])
     check(!requests.has(key), 'Duplicate shot binding')
     requests.add(key)

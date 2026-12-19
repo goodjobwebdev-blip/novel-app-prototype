@@ -1,5 +1,6 @@
 import type Dexie from 'dexie'
 import type { ImageJob } from '../../images/image-generation-types'
+import { lastShotIndex } from '../../interactive-story/illustrations.ts'
 import type { DraftKey, PlayState, ShotBinding, TurnRecord } from '../../interactive-story/types'
 
 // The image queue calls these inside its existing IndexedDB transactions.
@@ -28,7 +29,7 @@ export async function activeShot(db: Dexie, shot: ShotBinding, mode: 'enqueue' |
     seen.add(id)
     const turn: TurnRecord | undefined = await db.table<TurnRecord>('vnTurns').get(id)
     if (!turn || !sameDraft(turn, shot)) return false
-    if (turn.id === shot.turnId) return Boolean(turn.elements[shot.elementIndex]?.shot)
+    if (turn.id === shot.turnId) return Boolean(turn.elements[shot.elementIndex]?.shot) && shot.elementIndex <= lastShotIndex(turn)
     id = turn.parentTurnId
   }
   return false

@@ -39,12 +39,12 @@ function picture(plan, assetId) {
   return { ...shot, jobId: shot.requestId + '-job', assetId }
 }
 
-function severalShots() {
+function severalShots(frequency) {
   const { story, first } = scriptedScene()
   const elements = structuredClone(first.elements)
   elements[2].shot = { direction: 'A pair of steaming cups.' }
   elements[3].shot = { direction: 'Looking across the table.' }
-  return acceptTurn(story, start(story), 'opening', candidate(elements, first.changes))
+  return acceptTurn(story, start(story), 'opening', candidate(elements, first.changes), frequency)
 }
 
 test('planning sees the whole turn, but only the latest revealed shot can arrive on screen', () => {
@@ -67,6 +67,16 @@ test('planning sees the whole turn, but only the latest revealed shot can arrive
   const other = { ...picture(c, 'foreign'), sceneId: 'other' }
   assert.equal(visibleBindings(final, view, [other, { ...picture(c, 'stale'), requestId: 'stale' }]).current, undefined)
   assert.notEqual(c.requestId, shotRequestId({ ...story.state, draftId: 'other' }, c.turnId, c.elementIndex))
+})
+
+test('a saved binding cannot override a skipped shot, and only the app can set the frequency', () => {
+  const story = severalShots('first')
+  const skipped = planShots(severalShots('all'))[1]
+  assert.throws(() => replay({ ...story, shots: [picture(skipped, 'unexpected')] }), /illustration limit/)
+  const demo = scriptedScene()
+  assert.throws(() => acceptTurn(demo.story, start(demo.story), 'opening', {
+    ...demo.first, illustrationFrequency: 'all',
+  }), /Unexpected field/)
 })
 
 test('the first local portrait and location stay on their selected branch after regeneration', () => {
@@ -121,13 +131,14 @@ function Display({ story }) {
   return createElement('output', { 'data-url': image?.src ?? '', 'data-status': image?.status ?? '' })
 }
 
-test('the live reader holds a still during a pending or failed job and revokes it on branch change', async t => {
+async function reader(t, story) {
   const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Reading must never submit a job'))
   const root = createRoot(document.querySelector('#root'))
   t.after(async () => { await act(async () => root.unmount()) })
+  t.after(async () => {
+    for (const table of ['vnShots', 'vnTurns', 'vnStates', 'imageJobs', 'galleryImages']) await db.table(table).clear()
+  })
   const output = () => document.querySelector('output').dataset
-  let story = severalShots()
-  const [a, b, c] = planShots(story)
   async function save(plan, status, assetId) {
     const row = picture(plan, assetId)
     await db.transaction('rw', db.table('vnShots'), db.table('imageJobs'), db.table('galleryImages'), async () => {
@@ -136,8 +147,7 @@ test('the live reader holds a still during a pending or failed job and revokes i
       if (assetId) await db.table('galleryImages').put({ id: assetId, bookId: row.bookId, image: new Blob([assetId], { type: 'image/png' }) })
     })
   }
-  async function render(next) {
-    story = next
+  async function render(story) {
     await act(async () => {
       await db.table('vnStates').put(story.state)
       root.render(createElement(Display, { story }))
@@ -151,19 +161,67 @@ test('the live reader holds a still during a pending or failed job and revokes i
     assert.fail('The current illustration did not update')
   }
   await db.table('vnTurns').bulkPut(story.turns)
+  return { fetch, save, render, output, waitFor }
+}
+
+for (const timing of ['early', 'late', 'failed']) {
+  test('the first shot remains selected past skipped directions when ' + timing, async t => {
+    const story = severalShots('first')
+    const { fetch, save, render, output, waitFor } = await reader(t, story)
+    const [plan] = planShots(story)
+    assert.equal(plan.elementIndex, 1)
+    assert.equal(visibleShot(story), undefined)
+    const first = revealNext(story)
+    const last = revealAll(first)
+    assert.deepEqual([...visibleShot(last).visible], [plan.requestId])
+    await save(plan, 'running')
+    await render(first)
+    await waitFor(() => output().status === 'pending')
+    if (timing === 'early') {
+      await act(async () => { await save(plan, 'completed', 'train') })
+      await waitFor(() => output().url)
+    }
+    await render(last)
+    if (timing !== 'early') {
+      assert.equal(output().status, 'pending')
+      await act(async () => {
+        if (timing === 'failed') await save(plan, 'failed')
+        else await save(plan, 'completed', 'train')
+      })
+    }
+    if (timing === 'failed') {
+      await waitFor(() => output().status === 'unavailable')
+      assert.equal(output().url, '')
+    } else {
+      await waitFor(() => output().url)
+      assert.equal(await resolveObjectURL(output().url).text(), 'train')
+      assert.equal(output().status, '')
+    }
+    assert.equal(fetch.mock.callCount(), 0)
+    assert.equal(await db.table('imageJobs').count(), 1)
+  })
+}
+
+test('the live reader holds a still during a pending or failed job and revokes it on branch change', async t => {
+  const story = severalShots('all')
+  const { fetch, save, render, output, waitFor } = await reader(t, story)
+  const [a, b, c] = planShots(story)
   await save(a, 'completed', 'first')
   await save(b, 'running')
   await save(c, 'running')
   await render(story)
   assert.equal(output().url, '')
-  await render(revealNext(story))
+  const first = revealNext(story)
+  await render(first)
   await waitFor(() => output().url)
   const prior = output().url
   assert.equal(await resolveObjectURL(prior).text(), 'first')
-  await render(revealNext(story))
+  const second = revealNext(first)
+  await render(second)
   await waitFor(() => output().status === 'pending')
   assert.equal(output().url, prior)
-  await render(revealNext(story))
+  const last = revealNext(second)
+  await render(last)
   await act(async () => { await save(b, 'completed', 'late'); await save(c, 'failed') })
   await waitFor(() => output().status === 'unavailable')
   assert.equal(output().url, prior)
@@ -172,7 +230,7 @@ test('the live reader holds a still during a pending or failed job and revokes i
   const current = output().url
   assert.equal(await resolveObjectURL(current).text(), 'last')
   assert.ok(!resolveObjectURL(prior))
-  const replacement = acceptTurn(story, regenerate(story), 'replacement', scriptedScene().first)
+  const replacement = acceptTurn(last, regenerate(last), 'replacement', scriptedScene().first)
   await render(replacement)
   assert.equal(output().url, '')
   assert.ok(!resolveObjectURL(current))
