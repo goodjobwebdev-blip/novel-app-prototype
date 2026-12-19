@@ -6,10 +6,10 @@ import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { book, db, p } = await persistenceTestEnvironment()
 const { decodeBookArchive, encodeBookArchive, prepareBookCopy } = await import('../src/data/book-archive.ts')
-const { advancePlay, choosePlayer, readMemoryFrames, readPlay } = await import('../src/data/visual-novel.ts')
+const { advancePlay, choosePlayer, keepEnding, readMemoryFrames, readPlay } = await import('../src/data/visual-novel.ts')
 const { createCharacterChat } = await import('../src/features/chat/character-chat.ts')
 const { shotRequestId } = await import('../src/features/interactive-story/result.ts')
-const { readBookContinuity } = await import('../src/features/scene-drafts/continuity.ts')
+const { draftContinuity, readBookContinuity } = await import('../src/features/scene-drafts/continuity.ts')
 const { changeSceneDrafts, sceneDraftKey, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
 const { playableSummary, projectBookScenes } = await import('../src/features/scene-drafts/scene-reader.ts')
 const { finishLiveScene } = await import('../src/features/visual-novel/live/finish.ts')
@@ -65,6 +65,28 @@ async function retainPicture({ state }) {
   })
   return image
 }
+
+test('approved endings survive a Book copy without blessing a later change', async t => {
+  const { book: { id }, chapter } = await book(t)
+  const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Reviewed', 'visualNovel')
+  await db.table('entities').update(id, { overview: 'An evening at the station.' })
+  const john = await p.createCodexEntry(id, 'John')
+  const done = await finish(await play(await select(scene, john.id), start, [narration('John arrives.')]), 'The arrival.')
+  await db.table('entities').update(john.id, { content: 'A new detail.' })
+  const notice = await draftContinuity(done.state)
+  await keepEnding(done.state, notice.noticeId)
+  await p.createCodexEntry(id, 'Added later')
+  const copy = await restore(t, id)
+  const restored = copy.scene('Reviewed')
+  assert.equal(await summary(restored), 'The arrival.')
+  const reading = await readPlay(key(restored))
+  assert.match(reading.result.reviewedRevision, /^v2:/)
+  assert.equal(reading.story.turns[0].elements[0].text, 'John arrives.')
+  await db.table('entities').update(john.id, { content: 'A different detail.' })
+  const stale = await restore(t, id)
+  assert.equal(await summary(stale.scene('Reviewed')), '')
+  assert.ok((await draftContinuity(key(stale.scene('Reviewed')))).review)
+})
 
 test('a detached World player, private ending and later discovery player survive import and promotion', async t => {
   const { book: { id }, scene, chapter } = await book(t)

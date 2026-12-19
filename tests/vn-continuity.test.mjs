@@ -5,14 +5,14 @@ import test from 'node:test'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { book, db, p } = await persistenceTestEnvironment()
-const { choosePlayer, readPlay, removeTurns } = await import('../src/data/visual-novel.ts')
+const { choosePlayer, keepEnding, readPlay, removeTurns } = await import('../src/data/visual-novel.ts')
 const { previewDeletion } = await import('../src/features/interactive-story/engine.ts')
 const { draftContinuity, readBookContinuity } = await import('../src/features/scene-drafts/continuity.ts')
 const { readOpeningChanges } = await import('../src/features/visual-novel/live/opening-changes.ts')
 const { changeSceneDrafts, sceneDraftKey, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
 const { playableSummary, projectBookScenes } = await import('../src/features/scene-drafts/scene-reader.ts')
 const { legacyEnding } = await import('../scripts/vn-playtest.mjs')
-const { finishLiveScene } = await import('../src/features/visual-novel/live/finish.ts')
+const { finishLiveScene, regenerateEndingSummary } = await import('../src/features/visual-novel/live/finish.ts')
 const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
 const { createLiveOpening } = await import('../src/features/visual-novel/live/prompt.ts')
 const { readSceneSetup } = await import('../src/features/visual-novel/session.ts')
@@ -159,6 +159,102 @@ test('review compares the saved opening with visible Codex, scene and narration 
   assert.notEqual((await draftContinuity(key(meeting))).noticeId, first.noticeId)
   assert.deepEqual((await readPlay(key(meeting))).story, story)
   assert.equal(await summary(meeting), '')
+})
+
+test('adding a Codex entry during play or after finishing keeps the original ending and transcript available', async t => {
+  const { id, meeting, john, kate, next, prose } = await fixture(t)
+  const signal = new AbortController().signal
+  const client = {
+    fits: () => true,
+    generate: async () => ({ raw: JSON.stringify({ schemaVersion: 1, elements: [{ speaker: 'narrator', text: 'The last train leaves.' }] }) }),
+    summarize: async () => JSON.stringify({ summary: meetingSummary }),
+  }
+  const { saved } = await playLiveTurn(await select(meeting, john.id), { kind: 'start' }, signal, client)
+  await p.createCodexEntry(id, 'A new character')
+  assert.equal((await draftContinuity(saved.state)).review, false)
+  const done = await finishLiveScene(saved.state, signal, client)
+  await p.createCodexEntry(id, 'Another new character')
+  assert.equal(await summary(meeting), meetingSummary)
+  assert.equal((await draftContinuity(key(next))).gaps, 0)
+  const prepared = await buildContextValues({
+    type: 'scene', bookId: id, currentSceneId: prose.id, currentSceneText: '',
+    profile: { ...p.defaultGenerationContextProfile, includePreviousSceneWhenEmpty: true },
+  })
+  assert.match(prepared.previousSceneText, /The last train leaves/)
+  assert.deepEqual((await readPlay(done.state)).story.opening, saved.story.opening)
+  await entities.update(kate.id, { content: 'Kate moved away.' })
+  assert.equal((await draftContinuity(done.state)).review, true)
+  assert.equal(await summary(meeting), '')
+})
+
+test('keeping a finished ending restores later context without changing history or approving future edits', async t => {
+  const data = await fixture(t)
+  const { id, meeting, john, kate, next } = data
+  const done = await meet(data)
+  await entities.update(kate.id, { content: 'Kate owns the station.' })
+  const notice = await draftContinuity(done.state)
+  assert.ok(notice.review)
+  const later = await draftContinuity(key(next))
+  assert.equal(later.firstGap.title, meeting.title)
+  assert.equal(later.firstGap.status, 'needs review')
+  assert.equal(later.firstGap.number, 2)
+  assert.equal(await summary(meeting), '')
+  await assert.rejects(keepEnding(done.state, 'outdated'), /changed during review/)
+  const kept = await keepEnding(done.state, notice.noticeId)
+  assert.equal(kept.state.phase, 'finished')
+  assert.equal(kept.state.headTurnId, done.state.headTurnId)
+  assert.equal(kept.state.playerEntryId, john.id)
+  assert.deepEqual(kept.story.opening, done.story.opening)
+  assert.deepEqual(kept.story.turns, done.story.turns)
+  assert.deepEqual(kept.result.discoveries, done.result.discoveries)
+  assert.deepEqual(kept.result.progressions, done.result.progressions)
+  assert.equal((await draftContinuity(key(next))).gaps, 0)
+  assert.equal(await summary(meeting), meetingSummary)
+  assert.equal((await readBookContinuity(id)).transcripts.get(meeting.id).status, 'ready')
+  assert.ok((await roles(next)).some(entry => entry.title === 'Emily'))
+  await assert.rejects(keepEnding(done.state, notice.noticeId), { code: 'DOCUMENT_CONFLICT' })
+  await p.createCodexEntry(id, 'Later addition')
+  assert.equal(await summary(meeting), meetingSummary)
+  await entities.update(kate.id, { content: 'Kate sold the station.' })
+  assert.equal(await summary(meeting), '')
+  await entities.update(kate.id, { content: 'Kate owns the station.' })
+  assert.equal(await summary(meeting), meetingSummary)
+  await removeTurns({ ...previewDeletion(kept.story, kept.state.headTurnId), confirmed: true })
+  assert.equal((await draftContinuity(key(meeting))).staleRestart, true)
+})
+
+test('regenerating a reviewed summary uses saved lines and commits only for the same review', async t => {
+  const { id, meeting, john, kate } = await fixture(t)
+  const done = await finish(await select(meeting, john.id), 'The train waits.', meetingSummary)
+  await entities.update(kate.id, { content: 'Kate owns the station.' })
+  const { noticeId } = await draftContinuity(done.state)
+  const refresh = (summarize, signal = new AbortController().signal) =>
+    regenerateEndingSummary(done.state, noticeId, signal, { fits: () => true, summarize,
+      generate: async () => assert.fail('Refreshing must never generate a turn') })
+  await assert.rejects(refresh(async () => '{"summary":""}'), /nonempty/)
+  const controller = new AbortController()
+  await assert.rejects(refresh(async () => {
+    controller.abort()
+    return '{"summary":"Cancelled."}'
+  }, controller.signal), { name: 'AbortError' })
+  await assert.rejects(refresh(async () => {
+    await entities.update(kate.id, { content: 'Different again.' })
+    return '{"summary":"Stale."}'
+  }), /changed during review/)
+  await assert.rejects(refresh(async () => assert.fail('Reject stale review before sending')), /changed during review/)
+  assert.deepEqual((await readPlay(done.state)).result, done.result)
+  await entities.update(kate.id, { content: 'Kate owns the station.' })
+  const saved = await refresh(async messages => {
+    assert.match(messages[1].content, /The train waits/)
+    assert.doesNotMatch(messages[1].content, /Kate owns|Two old friends|assistantJson|direction/)
+    return '{"summary":"A train waited."}'
+  })
+  assert.deepEqual(saved.story.turns, done.story.turns)
+  assert.deepEqual(saved.story.opening, done.story.opening)
+  assert.equal(saved.result.summary, 'A train waited.')
+  assert.equal(await summary(meeting), 'A train waited.')
+  assert.equal(await db.table('vnResults').where('bookId').equals(id).count(), 1)
+  await assert.rejects(keepEnding(saved.state, noticeId), /changed during review/)
 })
 
 test('review does not guess when an old opening lacks comparable details', async t => {

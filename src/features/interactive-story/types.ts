@@ -94,6 +94,8 @@ export type ContextFrame = DraftKey & {
 }
 
 export type SceneResult = DraftKey & {
+  /** Explicit approval is scoped to this ending, never to its original opening or another take. */
+  reviewedRevision?: string
   headTurnId: string
   inputRevision: string
   summary: string

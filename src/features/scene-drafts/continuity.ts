@@ -60,9 +60,12 @@ async function snapshot(bookId: string) {
 async function needsReview(play: PlaySession, revision: BookContinuity['revision']) {
   const opening = play.story?.opening
   if (!opening || !opening.inputRevision.startsWith('live-1:')) return false
-  // Older openings have no reliable evidence of which prior ending they used.
-  return !opening.continuityRevision || !play.state.playerEntryId
-    || opening.continuityRevision !== await revision(opening.sceneId, play.state.playerEntryId, opening)
+  // Approval belongs to the selected finished head. Deleting its turns
+  // restores the original opening check, including the locked restart guard.
+  const saved = play.result?.reviewedRevision
+    ? { ...opening, continuityRevision: play.result.reviewedRevision } : opening
+  return !saved.continuityRevision || !play.state.playerEntryId
+    || saved.continuityRevision !== await revision(saved.sceneId, play.state.playerEntryId, saved)
 }
 
 /** One forward pass over the selected drafts. No prompt construction, model
@@ -123,7 +126,11 @@ export async function resolveBookContinuity(
     const effective = applyContinuity(entries, cutoff, world, prior, authored) as CodexEntryEntity[]
     const legacy = saved?.continuityRevision && !saved.continuityRevision.startsWith('v2:')
     if (legacy && !legacyProgressionsMatch(saved, effective, prior)) return ''
-    const lore = openingLore(legacy ? entries : effective, playerId)
+    // Only entries in the saved opening can invalidate its lore. Compare
+    // after resolving trigger conflicts so a newly shadowed original entry
+    // still counts as a removal. A new playthrough uses the full roster.
+    const original = saved && new Set(Object.values(saved.referenceMap).flatMap(ref => ref.kind === 'codex' ? [ref.entryId] : []))
+    const lore = openingLore(legacy ? entries : effective, playerId).filter(([id]) => !original || original.has(id!))
     const writing = resolveSceneWriting({
       pov: book.pointOfView, tense: book.tense, style: book.writingStyle, language: book.language,
     }, scene)
@@ -174,22 +181,52 @@ export async function resolveBookContinuity(
   return { bookId, world, sources, transcripts, gaps, review, revision, previousPlayer: id => previous.get(id) }
 }
 
+async function reviewNotice(play: PlaySession, current: BookContinuity) {
+  const { contextId, sceneId, playerEntryId } = play.state
+  const opening = play.story?.opening
+  const revision = await current.revision(sceneId, playerEntryId ?? '', opening && { ...opening, continuityRevision: undefined })
+  return { revision, noticeId: await fingerprint([contextId, revision]) }
+}
+
+// Check before spending credits, then recheck inside the final write. An
+// edit elsewhere can change the Book without changing this draft's head.
+export async function reviewedEnding(play: PlaySession, noticeId: string) {
+  const { state, story, result } = play
+  if (!story || !result || !story.opening.inputRevision.startsWith('live-1:')
+    || mapPublicTranscript(state, play).status !== 'ready') {
+    throw new Error('Review requires a finished Live AI scene with a saved ending.')
+  }
+  const current = await readBookContinuity(state.bookId)
+  const notice = await reviewNotice(play, current)
+  if (notice.noticeId !== noticeId || !await needsReview(play, current.revision)) {
+    throw new Error('The Book changed during review. Check the latest changes and try again.')
+  }
+  return { story, result, revision: notice.revision }
+}
+
 export async function draftContinuity(key: DraftKey) {
   const current = await readBookContinuity(key.bookId)
   const scenes = timelineScenes(current.world, key.bookId)
   const index = scenes.findIndex(scene => scene.id === key.sceneId)
   if (index < 0) throw new Error('This scene has no position in the Book.')
-  const gaps = scenes.slice(0, index).filter(row => current.gaps.has(row.id) || current.review.has(row.id)).length
+  const missing = scenes.slice(0, index).filter(row => current.gaps.has(row.id) || current.review.has(row.id))
+  const gaps = missing.length
+  // Identify the earliest gap first, since it can invalidate later openings.
+  const first = missing[0]
+  const firstGap = first && {
+    title: first.title,
+    number: scenes.filter(row => row.parentId === first.parentId).findIndex(row => row.id === first.id) + 1,
+    chapter: current.world.outline.find(row => row.id === first.parentId)?.title,
+    status: current.review.has(first.id) ? 'needs review' : current.transcripts.get(first.id)?.status,
+  }
   const main = current.transcripts.get(key.sceneId)?.draftId === key.draftId
-  if (main && !current.review.has(key.sceneId)) return { review: false, gaps, staleRestart: false, noticeId: undefined }
+  if (main && !current.review.has(key.sceneId)) return { review: false, gaps, firstGap, main, staleRestart: false, noticeId: undefined }
   const play = await readPlay(key)
   const review = main || await needsReview(play, current.revision)
   // Use today's full projection even for legacy openings with no comparable
   // revision. More turns, cursor moves and image jobs keep the same notice.
-  const noticeId = review ? await fingerprint([
-    play.state.contextId, await current.revision(key.sceneId, play.state.playerEntryId ?? ''),
-  ]) : undefined
-  return { review, gaps, noticeId, staleRestart: review && play.state.headTurnId === null && play.state.playerLocked }
+  const noticeId = review ? (await reviewNotice(play, current)).noticeId : undefined
+  return { review, gaps, firstGap, main, noticeId, staleRestart: review && play.state.headTurnId === null && play.state.playerLocked }
 }
 
 /** Overlay only eligible results on the caller's visible rows. World workspaces
