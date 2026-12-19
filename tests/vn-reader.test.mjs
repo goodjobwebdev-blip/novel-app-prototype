@@ -173,7 +173,14 @@ test('a v4 prose backup reopens with its profiles, remains editable and exports 
   const restored = await p.getBookProfileSelections(bookId)
   assert.deepEqual(restored, data.entities.find(row => row.settingsType === 'profiles-book').value)
   assert.notEqual(restored.text, profiles.text)
-  assert.deepEqual(await p.getBookAiSettings(bookId, []), await p.getBookAiSettings(id, []))
+  const settings = await p.getBookAiSettings(bookId, [])
+  const original = await p.getBookAiSettings(id, [])
+  for (const kind of ['chat', 'character']) {
+    const field = kind + 'PromptPresetId'
+    assert.equal(settings[field], data.settingsProfiles.find(row => row.kind === kind).id)
+    assert.notEqual(settings[field], original[field])
+  }
+  assert.deepEqual(settings.promptCompositions, original.promptCompositions)
   const [copy] = await p.listEntitiesByBook(bookId, 'scene')
   assert.equal(copy.content, 'Before the journey.')
   await saveSceneDraft(copy, 'original', 'After the journey.')

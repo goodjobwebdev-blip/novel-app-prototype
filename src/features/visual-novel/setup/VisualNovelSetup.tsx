@@ -2,7 +2,7 @@ import { useId } from 'react'
 import { BookOpen, Globe, Lock, MessageCircle, Plus, UserPlus } from 'lucide-react'
 import Button from '../../../shared/ui/Button'
 import SearchableSelect from '../../../shared/ui/SearchableSelect'
-import { resolveVisualNovelSetup, type VisualNovelSetupInput } from './setup'
+import { discoveryHelp, resolveVisualNovelSetup, type VisualNovelSetupInput } from './setup'
 import './setup.css'
 
 type DraftKey = ReturnType<typeof resolveVisualNovelSetup>['draft']
@@ -23,7 +23,7 @@ export type VisualNovelSetupProps = VisualNovelSetupInput & {
 
 export default function VisualNovelSetup(props: VisualNovelSetupProps) {
   const { book, playerEntryId, playerLocked, generating, generationError } = props
-  const { draft, narration, options, selected, missingOverview, unavailable, canGenerate } = resolveVisualNovelSetup(props)
+  const { draft, narration, options, selected, missingOverview, unavailable, missingDiscovery, canGenerate } = resolveVisualNovelSetup(props)
   const titleId = useId()
   const statusId = useId()
 
@@ -62,11 +62,11 @@ export default function VisualNovelSetup(props: VisualNovelSetupProps) {
 
     <div id={statusId} role="status" className="vn-setup-status">
       {missingOverview && <p>Add a Book Overview in Book settings before generating.</p>}
-      {unavailable ? <p>Restore the original Codex entry to generate more with this character. You can still read this draft.</p>
+      {unavailable ? <p>{missingDiscovery ? discoveryHelp : 'Restore the original Codex entry to generate more with this character.'} You can still read this draft.</p>
         : !selected && <p>Choose a character before generating.</p>}
     </div>
     <div className="vn-setup-actions">
-      {unavailable && playerEntryId && <Button size="small" onClick={() => props.onOpenCodex(draft, playerEntryId)}>Open Codex</Button>}
+      {unavailable && !missingDiscovery && playerEntryId && <Button size="small" onClick={() => props.onOpenCodex(draft, playerEntryId)}>Open Codex</Button>}
       {!playerLocked && <Button size="small" leadingIcon={<UserPlus />} onClick={() => props.onCreateCharacter(draft)}>Create character</Button>}
       <Button size="small" variant="ghost" leadingIcon={<MessageCircle />} onClick={() => props.onOpenBookChat(draft)}>Book Chat</Button>
     </div>

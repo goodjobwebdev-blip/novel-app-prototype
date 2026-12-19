@@ -13,7 +13,7 @@ import { readingView, readSceneSetup, type TurnAction } from './session'
 import { finishLiveScene } from './live/finish'
 import { playLiveTurn } from './live/play'
 import { liveModelLabel } from './live/provider'
-import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
+import { discoveryHelp, isDiscoveryPlayer, resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import { IllustrationOptions } from './media/IllustrationOptions'
 import { queueTurnShots } from './media/queue'
 import { useSceneArt } from './media/useSceneArt'
@@ -90,7 +90,7 @@ function PlayDraft(props: Props) {
 
   // A promotion in another tab can change who is available while the picker
   // is open. Never move a saved reading position when refreshing that list.
-  const watchPicker = !session?.state.playerLocked || entries === undefined
+  const watchPicker = !session?.state.playerLocked || entries === undefined || isDiscoveryPlayer(session.state.playerEntryId)
   useEffect(() => {
     if (!watchPicker) return
     const subscription = liveQuery(async () => await readSceneSetup(key)).subscribe({
@@ -211,7 +211,7 @@ function PlayDraft(props: Props) {
   const { state } = session
   const { playerEntryId, playerLocked } = state
   const setup = { book, scene, draftId, entries: entries ?? [], playerEntryId, playerLocked }
-  const { selected, unavailable, missingOverview } = resolveVisualNovelSetup(setup)
+  const { selected, unavailable, missingDiscovery, missingOverview } = resolveVisualNovelSetup(setup)
   const title = sceneDisplayTitle(scene)
   const finished = state.phase === 'finished'
   const first = view?.history.length === 0
@@ -269,7 +269,8 @@ function PlayDraft(props: Props) {
         onNewDraft={onNewDraft} />
     </> : <>
       {!finished && missingOverview && <Button onClick={props.onOpenBookSettings}>Add a Book Overview</Button>}
-      {!finished && unavailable && playerEntryId && <Button onClick={() => props.onOpenCodex(playerEntryId)}>Restore character in Codex</Button>}
+      {!finished && missingDiscovery && <p role="status">{discoveryHelp}</p>}
+      {!finished && unavailable && !missingDiscovery && playerEntryId && <Button onClick={() => props.onOpenCodex(playerEntryId)}>Restore character in Codex</Button>}
       {!live && !finished && view.elementIndex === view.turn.elementCount - 1 &&
         <p>{first ? 'Try replying “' + exampleReply + '” or choose Continue.' : 'End of demo. Finish to save this ending locally.'}</p>}
       {error && <p role="alert">{error}</p>}
