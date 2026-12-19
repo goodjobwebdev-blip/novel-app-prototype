@@ -23,5 +23,7 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
+      - name: Focused Visual Novel release checks
+        run: npm test -- tests/vn-*.test.mjs
       - name: Run sequential tests in a memory-limited cgroup
         run: npm test
