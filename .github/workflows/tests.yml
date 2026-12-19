@@ -23,5 +23,9 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
+      - name: Check focused regressions for 552
+        run: npm test -- tests/vn-controller.test.mjs tests/vn-player.test.mjs tests/vn-live-play.test.mjs
+      - name: Check production build
+        run: npm run build
       - name: Run sequential tests in a memory-limited cgroup
         run: npm test

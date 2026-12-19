@@ -41,6 +41,7 @@ export type VisualNovelPlayerProps = {
   finishPrompt?: string
   onDeleteFromHere: (turnId: string) => void
   onRetry: () => void
+  onDismissRetry?: () => void
 }
 
 function SceneStill({ src, alt, status }: PlayerImage) {
@@ -131,7 +132,7 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
               onClick={advance}>Next</Button>
           </div> : status === 'finished' ? <span role="status">Scene complete</span>
             : <TurnActions key={turn.id} submit={submit} busy={busy} onRespond={props.onRespond}
-                canExtend={props.canExtend} onContinue={props.onContinue}
+                canExtend={props.canExtend} onContinue={props.onContinue} onDismissRetry={props.onDismissRetry}
                 onRegenerate={props.onRegenerate} onFinish={props.onFinish} finishPrompt={props.finishPrompt} />}
         </div>
       </div>
