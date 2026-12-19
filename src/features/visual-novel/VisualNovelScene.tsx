@@ -22,6 +22,7 @@ import { liveModelLabel } from './live/provider'
 import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import { IllustrationOptions, useIllustrationOptions } from './media/IllustrationOptions'
 import { queueTurnShots } from './media/queue'
+import { SceneGallery } from './media/SceneGallery'
 import { useSceneArt } from './media/useSceneArt'
 import './scene.css'
 
@@ -294,6 +295,7 @@ function PlayDraft(props: Props) {
       label={view ? 'Playing as ' + (selected?.title ?? 'unavailable character') : 'Play settings'}
       activity={stage ?? (image?.status === 'pending' ? 'visualizing' : undefined)}
       hint={live && view && !finished ? modelError ? 'Set up AI' : art.enabled && art.error ? 'Art paused' : undefined : undefined}
+      gallery={live && session.story && <SceneGallery story={session.story} busy={busy} />}
       illustrated={!finished && art.enabled && !!art.model} discoveryCount={discoveries.length}
       open={panelOpen} onChange={setPanelOpen}>{leave => <>
       {stage && <Button onClick={() => request.current?.abort()}>Cancel generation</Button>}

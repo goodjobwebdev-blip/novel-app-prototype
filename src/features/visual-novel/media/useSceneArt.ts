@@ -2,16 +2,16 @@ import { liveQuery } from 'dexie'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ShotBinding, Story } from '../../interactive-story/types.ts'
 import type { PlayerImage } from '../player/index'
-import { readShotAsset, readShotBindings, readShotMedia } from './queue.ts'
+import { readShotBindings, readShotMedia } from './queue.ts'
 import { visibleBindings, visibleShot } from './shots.ts'
 
-type Picture = { requestId: string; assetId: string; blob: Blob }
+type Picture = { requestId: string; assetId: string; createdAt: number; blob: Blob }
 type Frame = { target: string; status?: PlayerImage['status']; picture?: Picture }
 
 async function readPicture(row: ShotBinding): Promise<Picture | undefined> {
   if (!row.assetId) return
-  const blob = await readShotAsset(row)
-  if (blob) return { requestId: row.requestId, assetId: row.assetId, blob }
+  const { asset } = await readShotMedia(row)
+  if (asset) return { requestId: row.requestId, assetId: row.assetId, createdAt: asset.createdAt, blob: asset.image }
 }
 
 /** Subscribe only to saved work. A render, resume or navigation cannot start an image job. */
@@ -39,8 +39,8 @@ export function useSceneArt(story: Story | null): { image?: PlayerImage } {
       const { current, fallback } = visibleBindings(story, pinned, bindings)
       const media = current && await readShotMedia(current)
       if (current && media?.status === 'ready') {
-        const { id: assetId, image: blob } = media.asset
-        return { target: view.target, picture: { requestId: current.requestId, assetId, blob } }
+        const { id: assetId, image: blob, createdAt } = media.asset
+        return { target: view.target, picture: { requestId: current.requestId, assetId, createdAt, blob } }
       }
       return {
         target: view.target,
@@ -56,8 +56,8 @@ export function useSceneArt(story: Story | null): { image?: PlayerImage } {
         if (!prior || !view.visible.has(prior.requestId)) return next
         // Keep the displayed frame while the next shot is loading, including
         // when it completed just after the cursor transaction took its snapshot.
-        const waiting = prior.requestId !== view.target && next.picture?.requestId !== view.target
-        const unchanged = next.picture?.requestId === prior.requestId && next.picture.assetId === prior.assetId
+        const waiting = prior.requestId !== view.target && next.picture?.requestId !== view.target && next.picture?.requestId !== prior.requestId
+        const unchanged = next.picture?.requestId === prior.requestId && next.picture.assetId === prior.assetId && next.picture.createdAt === prior.createdAt
         if (waiting || unchanged) return { ...next, picture: prior }
         return next
       })

@@ -103,6 +103,8 @@ export type ShotBinding = DraftKey & {
   elementIndex: number
   requestId: string
   jobId?: string
+  /** Local work only. The current image/job pair remains valid until delivery. */
+  replacementJobId?: string
   assetId?: string
 }
 
