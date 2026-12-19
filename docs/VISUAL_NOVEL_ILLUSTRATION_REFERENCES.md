@@ -1,6 +1,8 @@
 # Visual Novel illustration references
 
-**Design proposal · Documentation only.** Visual Novel already uses Codex covers and earlier illustrations. The named reference slots exist in the [Codex](CODEX_ILLUSTRATIONS.md#visual-references). The settings and automatic use of those slots described below are proposed.
+**[Issue #576](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/576) · [Codex setup](CODEX_ILLUSTRATIONS.md#visual-references) · [Live turn protocol](VISUAL_NOVEL_TURN_PROTOCOL.md#v2-example)**
+
+To use dedicated artwork, star a default **Character sheet** or **Environment** in the Codex. Choose a model that accepts image inputs and enable the corresponding preference in **Visual references**. Each preference starts off. You can try it on one revealed illustration through **Scene gallery → Regenerate image** without enabling automatic illustrations.
 
 ## What the author wants
 
@@ -24,9 +26,9 @@ Shot 3 uses Bob because the shot on Alice’s line names him as the focus. Alice
 
 ## Author controls
 
-In **Settings → Visual Novel profile**, group these options under **Visual references**, alongside the illustration model, aspect ratio and frequency. Offer the same controls in a collapsible section under **Play settings → Illustrate new turns automatically**. Keep them accessible when automatic illustrations are off because the reader can still regenerate a picture manually.
+Find **Visual references** in the Visual Novel profile beside the illustration settings, or expand the same section in Play settings. You can change these preferences with automatic illustrations off.
 
-| Proposed control | Default | Effect |
+| Control | Default | Effect |
 | --- | --- | --- |
 | Use focused entry references | On | Consider the resolved subject first, including its existing cover or discovery picture. |
 | Prefer character sheets when available | Off | For a focused Character present in the scene, try the default Character sheet before its cover. |
@@ -48,22 +50,33 @@ Show the active model, its input limit and a short explanation beside the switch
 
 ### 1. Resolve the shot in story order
 
-Keep the existing [turn protocol](VISUAL_NOVEL_TURN_PROTOCOL.md#mapping-into-the-engine). The storytelling model supplies a direction and may name a focus using a known alias. For shot 3 it could return this element, assuming both characters are present.
+The [v2 turn protocol](VISUAL_NOVEL_TURN_PROTOCOL.md#mapping-into-the-engine) separates the player's contribution from the world's reaction. Only a world element can request a picture. For shot 3, assume the player chooses **Do** and then **Say**. Alice and Bob are both present. The model could return the following turn.
 
 ```json
 {
-  "speaker": "alice",
-  "text": "You came back.",
-  "shot": {
-    "focus": "bob",
-    "direction": "Bob pauses in the café doorway, rain dripping from his coat."
-  }
+  "schemaVersion": 2,
+  "playerResponse": [
+    { "speaker": "narrator", "text": "You glance toward the door." },
+    { "speaker": "player", "text": "Alice, look." }
+  ],
+  "elements": [
+    {
+      "speaker": "alice",
+      "text": "You came back.",
+      "shot": {
+        "focus": "bob",
+        "direction": "Bob pauses in the café doorway, rain dripping from his coat."
+      }
+    }
+  ]
 }
 ```
 
+The two player lines keep shot 2 on screen. Alice’s reaction is stored at index 2, the third line. The adapter has already counted the player lines. Use that saved index for planning, revealing and regenerating shot 3. Legacy v1 turns keep their existing indexes. Neither **Guide** text, suggested replies nor unsent drafts are added to the image prompt. One-time instructions in **Regenerate image** apply only to that picture.
+
 Apply changes at the element before resolving its location and cast. An explicit focus wins. If omitted, use the speaker during dialogue or the current location during narration. No shot means hold the picture. Keep the existing illustration frequency cap. No new shot type or file identifier is needed in the assistant response.
 
-Resolve aliases to the saved entry or scene-local identity. Never match names in prose. For the proposed sheet preference, check that the focused Character is present at that element. An absent character mentioned in a letter cannot trigger a sheet upload. Keep the existing cover and discovery rules for other eligible subjects.
+Resolve aliases to the saved entry or scene-local identity. Never match names in prose. Check that the focused Character is present at that element. An absent character mentioned in a letter cannot trigger a sheet upload. Keep the existing cover and discovery rules for other eligible subjects.
 
 ### 2. Build the ordered list
 
@@ -116,14 +129,19 @@ Prepare a provider-compatible still from the selected artwork, preserving orient
 
 ## Implementation and review
 
-Use one selection path for automatic jobs and explicit regeneration. The [shot planner](../src/features/visual-novel/media/shots.ts) can retain the role and identity of each candidate. The [illustration queue](../src/features/visual-novel/media/queue.ts) can resolve artwork, apply the model limit and build the final prompt. The [Codex slot definitions](../src/features/codex/visual-references.ts) and [Visual Novel profile schema](../src/features/settings/visual-novel-profile-schema.ts) define the lookup keys and defaults.
+Use one selection path for automatic jobs and explicit regeneration. The [shot planner](../src/features/visual-novel/media/shots.ts) retains the role and identity of each candidate. The [illustration queue](../src/features/visual-novel/media/queue.ts) resolves artwork, applies the model limit and builds the final prompt. The [Codex slot definitions](../src/features/codex/visual-references.ts) and [Visual Novel profile schema](../src/features/settings/visual-novel-profile-schema.ts) define the lookup keys and defaults.
 
-### Acceptance checks for a future implementation
+<a id="acceptance-checks-for-a-future-implementation"></a>
+
+### Acceptance checks
+
+Use these regression checks for the initial implementation and subsequent changes to the turn protocol.
 
 - Load an existing profile with no new fields. Compare the selected sources and prompt with the current app. The illustration queue should skip dedicated slots.
 - Reproduce the five café shots. Repeat with one and two inputs, with the previous illustration switched off and with a location change on the shot’s own line.
 - Switch the default sheet, then remove the last sheet. Verify that the next request follows the new default, then the cover. Repeat for Environment. Neither action should change the cover itself.
 - Test an explicit listener focus, implicit speaker focus, narrator focus and a character absent from the scene. Verify the actual uploaded sources and the corresponding prompt instructions.
+- Submit Do followed by Say. Verify the first eligible picture starts at index 2. Regenerate the reaction and check that the locked player lines never request an illustration.
 - Exercise a shared World entry, a hidden entry, a stale slot and a local discovery. Confirm that another Book’s private files and sibling drafts never supply inputs.
 - Test a pending or failed predecessor, a model limited to text-to-image and a model that requires input images when none are available. Confirm that reading remains available and that each user action starts at most one job per eligible shot.
 - Regenerate an earlier revealed shot after changing locations and defaults. Check success, failure and reopening. Existing copies, later shots and reading position must survive.

@@ -40,7 +40,7 @@ Implementation checklist · [Architecture and data model](VISUAL_NOVEL_ARCHITECT
 
 Illustrated History, choosing between image versions and a full-screen viewer remain open in #572.
 
-[Illustration references](VISUAL_NOVEL_ILLUSTRATION_REFERENCES.md) describes a proposed extension for Character sheets, Place environments and continuity between shots. The existing controls and generation behavior are unchanged.
+See [Illustration references](VISUAL_NOVEL_ILLUSTRATION_REFERENCES.md) for optional Character sheets, Place environments and continuity between shots in both new turns and Scene gallery regeneration.
 
 ## How the parts fit together
 
