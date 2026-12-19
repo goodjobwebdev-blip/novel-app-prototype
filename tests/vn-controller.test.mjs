@@ -57,12 +57,12 @@ async function waitFor(predicate, message) {
   assert.fail(message)
 }
 
-async function mount(t, width) {
+async function mount(t, width, provider) {
   const mobile = width < 720
   window.innerWidth = width
   window.matchMedia = query => ({ matches: mobile && query === '(max-width: 720px)', addEventListener() {}, removeEventListener() {} })
-  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('The scripted demo must remain offline'))
-  t.after(() => assert.equal(fetch.mock.callCount(), 0))
+  const fetch = t.mock.method(globalThis, 'fetch', provider ?? (async () => assert.fail('The scripted demo must remain offline')))
+  if (!provider) t.after(() => assert.equal(fetch.mock.callCount(), 0))
 
   const original = await app.createBook({}, 'Reunion')
   const world = { id: 'world-' + width, type: 'world', title: 'Stations', createdAt: 1, updatedAt: 1 }
@@ -386,4 +386,107 @@ test('compact live controls persist illustration opt-in without submitting on re
   assert.ok(!trigger(), 'The player stays locked')
   await overview(props.book.overview)
   await waitFor(() => !find('.vn-continuity') && !button('Generate').disabled, 'Restart after restoring the inputs')
+})
+
+test('live retry belongs only to the unchanged action, including a one-time direction', async t => {
+  const sent = []
+  let fail = false
+  const { key, read, click, select, perform } = await mount(t, 360, async (_, init) => {
+    const payload = JSON.parse(JSON.parse(init.body).messages.at(-1).content)
+    sent.push(payload)
+    if (fail) {
+      fail = false
+      return Response.json({ error: { message: 'Interrupted' } }, { status: 503 })
+    }
+    const result = payload.turns ? { summary: 'The train left.' }
+      : { schemaVersion: 1, elements: [{ speaker: 'narrator', text: 'The train waits.' }] }
+    const events = [
+      { choices: [{ delta: { content: JSON.stringify(result) } }] },
+      { choices: [{ delta: {}, finish_reason: 'stop' }] },
+    ]
+    return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') + 'data: [DONE]\n\n')
+  })
+  app.saveAiSettings({ ...app.initialAiSettings, provider: 'litellm', apiKey: 'test', baseUrl: 'https://text.invalid/v1' })
+  const refs = await app.getBookProfileSelections(key.bookId)
+  const model = app.createSettingsProfile('visualNovel', 'Retry test', refs.visualNovel)
+  app.saveSettingsProfile({ ...model, visualNovel: { ...model.visualNovel, textModel: 'test-story', automaticIllustrations: false } })
+  await app.saveBookProfileSelections(key.bookId, { ...refs, visualNovel: model.id })
+  await select('John')
+  await click('Live AI')
+  await waitFor(() => button('Generate') && !button('Generate').disabled, 'Text model ready')
+  await click('Generate')
+  const opening = await read()
+  const type = value => perform(() => {
+    const input = find('.vn-composer textarea')
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  async function interrupt(name) {
+    fail = true
+    await click(name, false)
+    assert.ok(button('Retry'))
+  }
+  async function twice(name) {
+    const before = sent.length
+    await perform(() => {
+      const control = button(name)
+      control.click()
+      control.click()
+    })
+    assert.equal(sent.length, before + 1)
+  }
+  const offer = 'Offer the ticket.'
+  const keep = 'Keep the ticket.'
+  await click('Respond')
+  await type(offer)
+  await interrupt('Send reply')
+  assert.equal(find('.vn-composer textarea').value, offer)
+  assert.deepEqual(sent.at(-1).action, { kind: 'respond', text: offer })
+  assert.deepEqual((await read()).story, opening.story)
+  assert.equal(await db.table('imageJobs').count(), 0)
+  await type(keep)
+  assert.ok(!button('Retry') && !find('.vn-demo [role="alert"]'))
+  await twice('Send reply')
+  assert.deepEqual(sent.at(-1).action, { kind: 'respond', text: keep })
+  const history = () => read().then(saved => app.replay(saved.story).history)
+  assert.deepEqual((await history()).map(item => item.action), [{ kind: 'start' }, sent.at(-1).action])
+  await click('History')
+  assert.ok(find('.vn-history').textContent.includes(keep) && !find('.vn-history').textContent.includes(offer))
+  await click('Close history')
+
+  await click('Respond')
+  await type(offer)
+  await interrupt('Send reply')
+  await click('Cancel')
+  assert.ok(!button('Retry') && !find('.vn-composer') && !find('.vn-error'))
+  await interrupt('Continue')
+  await click('Regenerate')
+  assert.ok(!button('Retry'))
+  await type('At night')
+  await interrupt('Regenerate turn')
+  assert.equal(sent.at(-1).direction, 'At night')
+  await type('At dawn')
+  assert.ok(!button('Retry'))
+  await twice('Regenerate turn')
+  assert.equal(sent.at(-1).direction, 'At dawn')
+  const regenerated = await read()
+  assert.equal(regenerated.story.turns.find(turn => turn.id === regenerated.state.headTurnId).direction, 'At dawn')
+  assert.equal((await history()).at(-1).action.text, keep)
+
+  await click('Respond')
+  await type('Wave goodbye.')
+  await interrupt('Send reply')
+  await twice('Retry')
+  assert.deepEqual(sent.at(-1), sent.at(-2))
+  assert.equal((await history()).at(-1).action.text, 'Wave goodbye.')
+  await interrupt('Continue')
+  await twice('Retry')
+  assert.deepEqual(sent.at(-1), { action: { kind: 'continue' } })
+  assert.deepEqual(sent.at(-1), sent.at(-2))
+  await click('Finish scene')
+  await interrupt('Summarize and finish')
+  assert.equal((await read()).state.phase, 'playing')
+  await twice('Retry')
+  assert.deepEqual(sent.at(-1), sent.at(-2))
+  assert.equal((await read()).state.phase, 'finished')
 })

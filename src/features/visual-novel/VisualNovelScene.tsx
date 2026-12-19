@@ -50,7 +50,7 @@ function PlayDraft(props: Props) {
   const [session, setSession] = useState<PlaySession>()
   const [characters, setCharacters] = useState<Awaited<ReturnType<typeof readSceneSetup>> | null>()
   const [continuity, setContinuity] = useState<Awaited<ReturnType<typeof draftContinuity>> | null>()
-  const [error, setError] = useState('')
+  const [actionError, setError] = useState('')
   const [reload, setReload] = useState(0)
   const [characterReload, setCharacterReload] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -69,7 +69,8 @@ function PlayDraft(props: Props) {
   const { image } = useSceneArt(live ? session?.story ?? null : null)
   const active = useRef(false)
   const pending = useRef<Promise<boolean> | null>(null)
-  const [retry, setRetry] = useState<Command>()
+  const [retry, setRetry] = useState<{ command: Command; message: string }>()
+  const error = retry?.message ?? actionError
   const view = useMemo(() => session?.story && readingView(session.story), [session])
 
   const discoveries = useMemo(() => live && session?.story && view ? listDiscoveries(session.story) : [], [live, session, view])
@@ -150,7 +151,7 @@ function PlayDraft(props: Props) {
   }, [live, book.id, book.updatedAt, refresh])
 
   // Only one command can be in flight. Navigation awaits the same durable save as the reader.
-  function run(command: Command, deleting = false) {
+  function run(command: Command, intent: 'edit' | 'turn' | 'delete' = 'edit') {
     if (pending.current || !active.current) return Promise.resolve(false)
     setBusy(true)
     setError('')
@@ -169,13 +170,15 @@ function PlayDraft(props: Props) {
         if (!active.current) return false
         setSession(latest)
         if (!latest) setError('Could not reload the draft. Check that it still exists.')
-        else setError(deleting
+        else setError(intent === 'delete'
           ? 'The draft changed. Check History and confirm the deletion again.'
           : 'The draft changed elsewhere. The latest saved position is shown.')
       } else {
-        if (!deleting) setRetry(() => command)
-        setError(deleting ? 'Could not delete these turns. Review History to try again.'
-          : reason instanceof Error ? reason.message : 'The action could not be saved.')
+        const message = reason instanceof Error ? reason.message : 'The action could not be saved.'
+        // Only player commands belong on the reader's Retry button. Discovery
+        // edits and destructive confirmations must come from their own UI.
+        if (intent === 'turn') setRetry({ command, message })
+        else setError(intent === 'delete' ? 'Could not delete these turns. Review History to try again.' : message)
       }
       return false
     }).finally(() => {
@@ -200,7 +203,7 @@ function PlayDraft(props: Props) {
         request.current = null
         if (active.current) setStage(undefined)
       }
-    })
+    }, 'turn')
   }
 
   function generate(action: TurnAction) {
@@ -231,7 +234,7 @@ function PlayDraft(props: Props) {
       if (!active.current) throw new Error('The draft was closed.')
       setCharacters(current)
       return playDemoTurn(session, current, action)
-    })
+    }, 'turn')
   }
 
   if (!session || characters === undefined) return error ? <div role="alert">
@@ -331,19 +334,20 @@ function PlayDraft(props: Props) {
       {error && <p role="alert">{error}</p>}
       <VisualNovelPlayer image={image?.status === 'pending' ? { ...image, status: undefined } : image} title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
         status={busy ? 'pending' : finished ? 'finished' : retry ? 'failed' : 'idle'} canExtend={live || first}
-        onNext={() => run(() => advancePlay(state))}
+        onNext={() => run(() => advancePlay(state), 'turn')}
         onRespond={text => generate({ kind: 'respond', text })}
         onContinue={() => generate({ kind: 'continue' })}
         onRegenerate={direction => generate({ kind: 'regenerate', direction })}
         finishPrompt={live ? 'Summarize your playthrough and finish the scene? Long scenes may use several requests and cost extra credits.' +
           (pendingSaves === 1 ? ' One checked discovery will become a Codex draft.'
             : pendingSaves ? ' ' + pendingSaves + ' checked discoveries will become Codex drafts.' : '') : undefined}
-        onFinish={live ? () => runLive(signal => finishLiveScene(state, signal, model), 'summarizing') : () => run(() => finishPlay(state))}
+        onFinish={live ? () => runLive(signal => finishLiveScene(state, signal, model), 'summarizing') : () => run(() => finishPlay(state), 'turn')}
         onDeleteFromHere={id => {
           const preview = view.previews.get(id)!
-          run(() => removeTurns({ ...preview, confirmed: true }), true)
+          run(() => removeTurns({ ...preview, confirmed: true }), 'delete')
         }}
-        onRetry={() => { if (retry) run(retry) }} />
+        onDismissRetry={retry ? () => setRetry(undefined) : undefined}
+        onRetry={() => { if (retry) run(retry.command, 'turn') }} />
     </>}
   </div>
 }
