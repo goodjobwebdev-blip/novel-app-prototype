@@ -7,6 +7,7 @@ import Select from '../../shared/ui/Select'
 import GalleryPicker from '../images/GalleryPicker'
 import IllustrationModal from '../images/IllustrationModal'
 import { useImageQuery } from '../images/image-hooks'
+import { notifyImageStore } from '../images/image-store'
 import { formatBytes, imageStorageError, prepareReferenceImage, type ImagePixels } from '../images/illustration-image'
 import { FullImage, useBlobUrl } from './CodexIllustration'
 import ReferenceSlotsEditor from './ReferenceSlotsEditor'
@@ -114,7 +115,8 @@ function ReferenceCard({ image, onEdit, onPrefer, readOnly }: {
 
 function ReferenceList({ workspaceId, entryId, readOnly, onBeforeChange }: Props) {
   const { data: state, error } = useImageQuery<ReferenceState | undefined>(
-    () => readReferences(workspaceId, entryId), [workspaceId, entryId], undefined,
+    // Dexie tracks native awaits inside an async querier (including the database open).
+    async () => readReferences(workspaceId, entryId), [workspaceId, entryId], undefined,
   )
   const [editor, setEditor] = useState<Editor>()
   const [managing, setManaging] = useState<ReferenceState>()
@@ -132,6 +134,8 @@ function ReferenceList({ workspaceId, entryId, readOnly, onBeforeChange }: Props
     setFailure('')
     await onBeforeChange()
     await changeReferences(snapshot, change)
+    // Re-read after the commit even if the live query did not observe a nested transaction.
+    notifyImageStore()
   }
   return <>
     <div className="reference-actions">

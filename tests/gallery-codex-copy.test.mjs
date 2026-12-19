@@ -31,9 +31,9 @@ const { p, initialAiSettings, store, EditorBlocks, ImageGalleryView, createImage
 after(async () => (await p.database()).close())
 const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')], { type: 'image/png' })
 const pixels = { image: png, thumbnail: png, width: 1, height: 1 }
-async function settle(predicate) {
+async function settle(predicate, diagnostic) {
   for (let i = 0; i < 100 && !predicate(); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
-  assert.ok(predicate(), 'Gallery UI did not reach the expected state')
+  assert.ok(predicate(), diagnostic?.() ?? 'Gallery UI did not reach the expected state')
 }
 async function fixture(t) {
   const db = await p.database()
@@ -160,7 +160,8 @@ test('Character sheet accepts a full-resolution Gallery copy without changing th
   await act(async () => button(document, 'Use image').click())
   await settle(() => !button(document, 'Save reference')?.disabled && document.querySelector('dialog input.arc-input')?.value === 'Ari turnaround')
   await act(async () => button(document, 'Save reference').click())
-  await settle(() => !document.querySelector('dialog') && host.textContent.includes('Default'))
+  await settle(() => !document.querySelector('dialog'), () => 'Save failed: ' + document.querySelector('dialog')?.textContent)
+  await settle(() => host.textContent.includes('Default'), () => 'Missing reference after save: ' + host.textContent)
   await act(async () => db.table('galleryImages').delete('sheet'))
   const [row] = await db.table('visualReferences').where('entryId').equals(entry.id).toArray()
   assert.equal(row.width, 4096)
