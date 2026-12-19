@@ -88,7 +88,7 @@ export type ShotBinding = DraftKey & {
 
 // A snapshot of eligible entry identities and types, independent of later
 // renames, archival or removal. Live generation checks belong to the caller.
-export type StoryEntry = { entryId: string; loreTypeId: string }
+export type StoryEntry = { entryId: string; loreTypeId: string; title?: string }
 export type Story = {
   state: PlayState
   opening: ContextFrame

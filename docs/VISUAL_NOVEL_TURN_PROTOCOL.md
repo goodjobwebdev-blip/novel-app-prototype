@@ -1,8 +1,16 @@
 # Visual Novel turn protocol
 
-Design proposal · v1 · [JSON Schema](visual-novel-turn.schema.json) · [Architecture](VISUAL_NOVEL_ARCHITECTURE.md) · [MVP tracker #520](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/520) · [Live generation #528](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/528)
+Live adapter · v1 · [JSON Schema](visual-novel-turn.schema.json) · [Architecture](VISUAL_NOVEL_ARCHITECTURE.md) · [MVP tracker #520](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/520) · [Live generation #528](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/528)
 
 **One response describes a whole turn.** The player reads each element at their own pace. The next story request happens only after a player action. Artwork has its own queue and cannot hold up reading.
+
+## Playing a live draft
+
+Select **Live AI** before generating the opening. The Book’s Text profile supplies the Main model. **Scripted demo** remains the default. The first saved turn fixes the draft’s source and player. To try the other mode, create a sibling draft. A saved opening never makes a request merely because it was reopened.
+
+The live adapter freezes all eligible active lore and the chosen player in the opening, ordered by entry ID after the player. New discoveries come from the original assistant JSON. No extra lore lookup is required during ordinary play. A context that no longer fits stops generation before sending, pending long-session compression in #530. Finishing a live scene and publishing its consequences belong to #531 and #532.
+
+**Cancel generation** discards a pending response. A provider may still charge for work it already performed. A failed response leaves the prior turn selected, and only an explicit retry sends another request. A cached-token count appears only if the provider reports it.
 
 ## What goes on the wire
 
@@ -62,7 +70,7 @@ At the start of this example, the frozen context identifies John as the player, 
 
 In this example, Kate learns the secret on the first line. Emily becomes visible on the second. Her picture may be ready earlier, but the player first sees it on the third. Regenerating the turn starts from before the disclosure and the introduction.
 
-### Decisions proposed for the first playtest
+### Live turn behavior
 
 | Question | Default | Reason |
 |---|---|---|
@@ -153,4 +161,4 @@ For the café example, capture the ordinary request through “I show Kate my de
 - **Resume.** Reload the second element. Display the correct picture and history, with exactly one element left, without provider calls.
 - **Carry forward.** Finish two different versions. Only the current finished main draft contributes to the next scene. Earlier prose remains untouched.
 
-The companion JSON Schema checks response structure. Character presence, player identity, visibility, cache order, turn ancestry and provider side effects require runtime checks. The protocol is a proposal for the live adapter. The first scripted implementation can use typed fixtures without making a network request.
+The companion JSON Schema checks response structure. Character presence, player identity, visibility, cache order, turn ancestry and provider side effects require runtime checks. The scripted demo uses typed fixtures without making a network request.

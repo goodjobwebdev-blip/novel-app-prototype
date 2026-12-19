@@ -1,4 +1,4 @@
-import type Dexie from 'dexie'
+import Dexie from 'dexie'
 import { isPlannerCharacter } from '../features/book-plan/plan-character.ts'
 import {
   acceptTurn, deleteFrom, replay, revealNext,
@@ -59,10 +59,11 @@ async function load(db: Dexie, key: DraftKey, mainOnly = false): Promise<{ book:
   return { book, session: { state, story, ...(result ? { result } : {}) } }
 }
 
-export async function readPlay(key: DraftKey, options?: { mainOnly?: boolean }): Promise<PlaySession> {
+export async function readPlay(key: DraftKey, options?: { mainOnly?: boolean; expected?: PlayState }): Promise<PlaySession> {
   const db: Dexie = await database()
   return db.transaction('r', [db.table('entities'), ...playTables(db)], async () => {
     const { session } = await load(db, key, options?.mainOnly)
+    if (options?.expected) checkState(session.state, options.expected)
     // Validate all versions against the saved identities and types. Reading
     // never resolves live Codex entries or starts a provider request.
     if (session.story) replay(session.story)
@@ -119,8 +120,19 @@ export function choosePlayer(expected: PlayState, entryId: string): Promise<Play
 
 export function commitTurn(
   expected: PlayState, opening: Story, request: TurnRequest, id: string, candidate: TurnCandidate,
+  signal?: AbortSignal,
 ): Promise<PlaySession> {
+  let detach: (() => void) | undefined
   return writePlay(expected, async ({ state, story }, db, book) => {
+    // Cancellation while waiting for IndexedDB or committing must leave the
+    // old head, opening frame and selection intact.
+    signal?.throwIfAborted()
+    const transaction = Dexie.currentTransaction
+    if (transaction && signal) {
+      const abort = () => transaction.abort()
+      signal.addEventListener('abort', abort, { once: true })
+      detach = () => signal.removeEventListener('abort', abort)
+    }
     if (!book.overview?.trim()) throw new Error('Add a Book Overview before generating a turn.')
     await requirePlayer(db, book, state.playerEntryId)
     if (!story) {
@@ -136,7 +148,7 @@ export function commitTurn(
     }
     await db.table<TurnRecord>('vnTurns').add(next.turns.at(-1)!)
     return { state: next.state, story: next }
-  })
+  }).finally(() => detach?.())
 }
 
 export function advancePlay(expected: PlayState): Promise<PlaySession> {

@@ -83,7 +83,8 @@ function validateOpening({ state, opening, entries }: Story): Lore {
     types: new Set([character, place, 'lore-object', 'lore-event', 'lore-group', 'lore-other']),
   }
   check(Array.isArray(entries), 'Invalid entry list')
-  for (const { entryId, loreTypeId } of entries) {
+  for (const { entryId, loreTypeId, title } of entries) {
+    if (title !== undefined) nonEmpty(title)
     nonEmpty(entryId)
     nonEmpty(loreTypeId)
     check(!lore.entries.has(entryId), 'Duplicate entry ID')
