@@ -9,7 +9,7 @@ import SegmentedControl from '../../shared/ui/SegmentedControl'
 import { exampleReply, playDemoTurn } from './scripted-demo'
 import { readingView, readSceneSetup, type TurnAction } from './session'
 import { playLiveTurn } from './live/play'
-import { liveModelLabel, requestLiveJson } from './live/provider'
+import { liveModelLabel } from './live/provider'
 import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import { IllustrationOptions } from './media/IllustrationOptions'
 import { queueTurnShots } from './media/queue'
@@ -144,8 +144,7 @@ function PlayDraft(props: Props) {
         const controller = new AbortController()
         request.current = controller
         try {
-          const { saved, cachedTokens } = await playLiveTurn(session.state, action, controller.signal,
-            (id, messages, signal) => requestLiveJson(id, messages, signal, model))
+          const { saved, cachedTokens } = await playLiveTurn(session.state, action, controller.signal, model)
           if (active.current) {
             setCached(cachedTokens === undefined ? undefined : { head: saved.state.headTurnId, tokens: cachedTokens })
           }
@@ -209,6 +208,7 @@ function PlayDraft(props: Props) {
           setRefresh(value => value + 1)
         }}>Refresh model</Button>}
     </div>}
+    {live && !finished && <small>Long scenes may use extra credits to summarize earlier turns. History keeps every line.</small>}
     {live && !finished && <IllustrationOptions bookId={book.id} busy={busy} onApproval={approveArt} />}
     {artError && artError.head === state.headTurnId &&
       <p role="status">Text saved. {artError.message}</p>}

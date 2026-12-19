@@ -5,6 +5,8 @@ import {
   type ContextFrame, type DeletionPreview, type DraftKey, type PlayState, type SceneResult,
   type ShotBinding, type Story, type StoryEntry, type TurnCandidate, type TurnRecord, type TurnRequest,
 } from '../features/interactive-story/index.ts'
+import { validateStory } from '../features/interactive-story/validation.ts'
+import type { MemoryFrame } from '../features/visual-novel/live/memory.ts'
 import { readDrafts } from '../features/scene-drafts/drafts.ts'
 import { entityAvailableInBook } from '../features/worlds/world-service.ts'
 import { database, type BookEntity, type CodexEntryEntity, type StructuralEntity } from './persistence.ts'
@@ -119,9 +121,15 @@ export function choosePlayer(expected: PlayState, entryId: string): Promise<Play
   })
 }
 
+export async function readMemoryFrames(key: DraftKey): Promise<MemoryFrame[]> {
+  const db: Dexie = await database()
+  return db.table<MemoryFrame>('vnFrames').where(draftIndex).equals(identity(key))
+    .filter(frame => frame.throughTurnId !== null).toArray()
+}
+
 export function commitTurn(
   expected: PlayState, opening: Story, request: TurnRequest, id: string, candidate: TurnCandidate,
-  signal?: AbortSignal,
+  signal?: AbortSignal, frame?: MemoryFrame,
 ): Promise<PlaySession> {
   let detach: (() => void) | undefined
   return writePlay(expected, async ({ state, story }, db, book) => {
@@ -146,6 +154,14 @@ export function commitTurn(
     const next = acceptTurn(story, request, id, candidate)
     if (state.contextId === null) {
       await db.table<Opening>('vnFrames').add({ ...next.opening, entries: next.entries })
+    }
+    if (frame) {
+      // Only a prefix strictly before the request parent can be compacted.
+      const prefix = validateStory(next).path.slice(0, -2)
+      if (frame.openingId !== next.opening.id || frame.inputRevision !== next.opening.inputRevision
+        || frame.bookId !== state.bookId || frame.sceneId !== state.sceneId || frame.draftId !== state.draftId
+        || !prefix.some(turn => turn.id === frame.throughTurnId)) conflict()
+      await db.table<MemoryFrame>('vnFrames').add(frame)
     }
     await db.table<TurnRecord>('vnTurns').add(next.turns.at(-1)!)
     return { state: next.state, story: next }

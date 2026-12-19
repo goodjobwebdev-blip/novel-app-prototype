@@ -7,7 +7,7 @@ import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 const { book, p } = await persistenceTestEnvironment()
 const ai = await import('../src/shared/ai/ai-settings.ts')
 const profiles = await import('../src/features/settings/settings-profiles.ts')
-const { liveModelLabel, requestLiveJson } = await import('../src/features/visual-novel/live/provider.ts')
+const { liveBudget, liveModelLabel, requestLiveJson, requestNarrativeJson } = await import('../src/features/visual-novel/live/provider.ts')
 
 const endpoint = 'https://text.example.invalid/v1'
 const messages = [
@@ -75,6 +75,60 @@ test('NanoGPT exposes reported cache reads including zero and never infers usage
   assert.deepEqual(await send(id), { raw, cachedTokens: 23 })
   assert.deepEqual(await send(id), { raw })
   assert.equal(fetch.mock.callCount(), 4)
+})
+
+test('budget lookup, turns and summaries agree on the approved model and text budget before sending', async t => {
+  const id = await setup(t)
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider request'))
+  const signal = new AbortController().signal
+  const approved = await liveModelLabel(id)
+  const { fits, model } = await liveBudget(id, approved)
+  assert.equal(model, approved)
+  const tooLarge = [{ role: 'user', content: 'x'.repeat(16_000) }]
+  assert.equal(fits(messages), true)
+  assert.equal(fits(tooLarge), false)
+  assert.equal(fits([{ ...messages[0], ignored: tooLarge }]), true)
+  assert.throws(() => fits([]), /no messages/)
+  await assert.rejects(liveBudget(id, 'old-model'), /model changed/)
+  for (const request of [requestLiveJson, requestNarrativeJson]) {
+    await assert.rejects(request(id, tooLarge, signal, approved), /context budget/)
+    await assert.rejects(request(id, messages, signal, 'old-model'), /model changed/)
+    await assert.rejects(request(id, messages, AbortSignal.abort(), approved), { name: 'AbortError' })
+  }
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('narrative summaries use the same tool-free Main transport and preserve exact output', async t => {
+  const id = await setup(t)
+  const { model } = await liveBudget(id)
+  const signal = new AbortController().signal
+  const summary = '  {"summary":"A pause."}\n'
+  const fetch = t.mock.method(globalThis, 'fetch', async () => stream(delta(summary), finish('stop'), '[DONE]'))
+  assert.equal(await requestNarrativeJson(id, messages, signal, model, 'finish'), summary)
+  const body = JSON.parse(fetch.mock.calls[0].arguments[1].body)
+  assert.equal(body.model, 'story-model')
+  assert.equal(body.max_tokens, 2048)
+  assert.deepEqual(body.messages, messages)
+  assert.equal(body.tools, undefined)
+  fetch.mock.mockImplementationOnce(async () => stream(delta(summary), finish('length'), '[DONE]'))
+  await assert.rejects(requestNarrativeJson(id, messages, signal, model), /incomplete/)
+  fetch.mock.mockImplementationOnce(async () => stream(delta(summary), { usage: { completion_tokens: 2049 } }, '[DONE]'))
+  await assert.rejects(requestNarrativeJson(id, messages, signal, model), /response budget/)
+  assert.equal(fetch.mock.callCount(), 3)
+})
+
+test('offline summaries have distinct memory and scene completion shapes and make no requests', async t => {
+  const id = await setup(t, 'fake', 'fake/test')
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider request'))
+  const { model } = await liveBudget(id)
+  const signal = new AbortController().signal
+  const memory = JSON.parse(await requestNarrativeJson(id, messages, signal, model))
+  const scene = JSON.parse(await requestNarrativeJson(id, messages, signal, model, 'finish'))
+  assert.ok(memory.summary.trim())
+  assert.deepEqual(memory, { summary: memory.summary, unresolved: [] })
+  assert.ok(scene.summary.trim())
+  assert.deepEqual(Object.keys(scene), ['summary'])
+  assert.equal(fetch.mock.callCount(), 0)
 })
 
 test('invalid input, over-budget history, invalid setup and pre-cancelled work never reach the provider', async t => {
