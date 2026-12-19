@@ -7,7 +7,7 @@ import { publishFixture } from './vn-public-fixture.mjs'
 import { acceptTurn, continueStory, regenerate, respond, start } from '../src/features/interactive-story/engine.ts'
 
 const { p, db, book } = await persistenceTestEnvironment()
-const { createLiveOpening, liveMessages } = await import('../src/features/visual-novel/live/prompt.ts')
+const { createLiveOpening, liveMessages, openingMarker } = await import('../src/features/visual-novel/live/prompt.ts')
 const { choosePlayer, commitTurn, readPlay } = await import('../src/data/visual-novel.ts')
 const { changeSceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
 const { createWorld, setBookWorld, deleteWorld } = await import('../src/features/worlds/world-service.ts')
@@ -119,7 +119,7 @@ test('a live alternate receives the published previous transcript at opening and
       generate: async messages => {
         const system = messages[0].content
         assert.doesNotMatch(system, /PRIVATE_SIBLING|FUTURE_SCENE|Private direction|Is this your envelope/)
-        check(JSON.parse(system.split('\\n\\nOpening data\\n').at(-1)))
+        check(JSON.parse(system.split(openingMarker).at(-1)))
         return { raw: narration('The door opens.').assistantJson }
       },
     })
