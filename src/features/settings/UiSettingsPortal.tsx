@@ -10,6 +10,7 @@ import {
   focusDelays,
   fontOptions,
   fontStack,
+  initialNovelTypography,
   loadUiSettings,
   resolveTheme,
   saveUiSettings,
@@ -92,9 +93,20 @@ function FontPicker({ label, value, onChange }: { label: string; value: string; 
   </div>
 }
 
-function TypographySection({ number, title, description, value, onChange, onReset }: { number: string; title: string; description: string; value: UiTypography; onChange: (value: UiTypography) => void; onReset: () => void }) {
-  const update = (key: TypographyKey, next: string | number) => onChange({ ...value, [key]: next })
-  return <section className="settings-card ui-typography-card">
+function TypographySection({ number, title, description, target, value, onChange, onReset, children }: {
+  number: string
+  title: string
+  description: string
+  target: 'editor' | 'input' | 'novel'
+  value: UiTypography
+  onChange: (value: UiTypography) => void
+  onReset: () => void
+  children: ReactNode
+}) {
+  const update = (key: TypographyKey, next: string | number) => {
+    if (value[key] !== next) onChange({ ...value, [key]: next })
+  }
+  return <section className={`settings-card ui-typography-card ui-typography-card--${target}`} aria-label={title}>
     <div className="card-heading"><div><span>{number}</span><h2>{title}</h2></div><p>{description}</p></div>
     <FontPicker label="Font family" value={value.fontFamily} onChange={(family) => update('fontFamily', family)} />
     <div className="ui-range-grid">
@@ -102,9 +114,11 @@ function TypographySection({ number, title, description, value, onChange, onRese
       <RangeSetting label="Line height" value={value.lineHeight} min={1} max={2.6} step={0.05} onChange={(next) => update('lineHeight', next)} />
       <RangeSetting label="Font weight" value={value.fontWeight} min={100} max={900} step={50} onChange={(next) => update('fontWeight', next)} />
     </div>
-    <div className="ui-type-preview" style={{ fontFamily: fontStack(value.fontFamily), fontSize: value.fontSize, lineHeight: value.lineHeight, fontWeight: value.fontWeight }}>
-      {number === '01' ? <><p>The quiet room held its breath while the next sentence arrived. Outside, the rain traced silver lines down the window.</p><p>“Tell me what happened,” she said.</p></> : <><small>Writing instruction</small><p>Continue the scene from Mara’s point of view. Keep the dialogue restrained and leave the letter unopened.</p></>}
-    </div><Button className="ui-secondary-action" onClick={onReset}>Reset {number === '01' ? 'editor' : 'input'} typography</Button>
+    <div className="ui-type-preview"
+      style={{ fontFamily: fontStack(value.fontFamily), fontSize: value.fontSize, lineHeight: value.lineHeight, fontWeight: value.fontWeight }}>
+      {children}
+    </div>
+    <Button className="ui-secondary-action" onClick={onReset}>Reset {target === 'novel' ? title : target} typography</Button>
   </section>
 }
 
@@ -342,8 +356,26 @@ export function UiSettingsPanel({ value, onChange, profile }: UiSettingsPanelPro
     </div>
     <div hidden={section !== 'typography'} role="tabpanel" id="appearance-panel-typography" aria-labelledby="appearance-tab-typography">
       {section === 'typography' && profile?.header}
-      <TypographySection onReset={() => commit(current => ({ ...current, editor: { ...defaultUiSettings.editor } }))} number="01" title="Main editor" description="Typography for Scenes, Notes, Codex entries, and summaries." value={settings.editor} onChange={(editor) => commit((current) => ({ ...current, editor }))} />
-      <TypographySection onReset={() => commit(current => ({ ...current, inputs: { ...defaultUiSettings.inputs } }))} number="02" title="Expandable inputs" description="Typography for scalable drawer and chat/context text inputs." value={settings.inputs} onChange={(inputs) => commit((current) => ({ ...current, inputs }))} />
+      <TypographySection target="editor" number="01" title="Main editor" description="Typography for Scenes, Notes, Codex entries, and summaries."
+        value={settings.editor} onChange={editor => commit(current => ({ ...current, editor }))}
+        onReset={() => commit(current => ({ ...current, editor: { ...defaultUiSettings.editor } }))}>
+        <p>The quiet room held its breath while the next sentence arrived. Outside, the rain traced silver lines down the window.</p>
+        <p>“Tell me what happened,” she said.</p>
+      </TypographySection>
+      <TypographySection target="input" number="02" title="Expandable inputs" description="Typography for scalable drawer and chat/context text inputs."
+        value={settings.inputs} onChange={inputs => commit(current => ({ ...current, inputs }))}
+        onReset={() => commit(current => ({ ...current, inputs: { ...defaultUiSettings.inputs } }))}>
+        <small>Writing instruction</small>
+        <p>Continue the scene from Mara’s point of view. Keep the dialogue restrained and leave the letter unopened.</p>
+      </TypographySection>
+      <TypographySection target="novel" number="03" title="Visual Novel"
+        description={settings.visualNovel ? 'Story text and History use this style. Reset to restore automatic sizing.'
+          : 'Text adapts to your screen. Adjust these controls to set a fixed style for story text and History.'}
+        value={settings.visualNovel ?? initialNovelTypography} onChange={visualNovel => commit(current => ({ ...current, visualNovel }))}
+        onReset={() => commit(current => ({ ...current, visualNovel: undefined }))}>
+        <small>Ada</small>
+        <p>“Last train to the coast. Are you coming?”</p>
+      </TypographySection>
     </div>
     <div hidden={section !== 'theme'} role="tabpanel" id="appearance-panel-theme" aria-labelledby="appearance-tab-theme">
       {section === 'theme' && profile?.header}

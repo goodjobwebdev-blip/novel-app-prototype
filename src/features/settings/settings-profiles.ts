@@ -90,7 +90,9 @@ function sanitizeUi(ui: UiSettings): UiSettings {
     highlightDialogue: ui.highlightDialogue === true,
     sceneBeats: ui.sceneBeats !== false,
     saveArcAsBeat: ui.saveArcAsBeat ?? (ui.sceneBeats !== false),
-    editor: typography(ui.editor), inputs: typography(ui.inputs), activeThemeId: ui.activeThemeId,
+    editor: typography(ui.editor), inputs: typography(ui.inputs),
+    ...(ui.visualNovel !== undefined && { visualNovel: typography(ui.visualNovel) }),
+    activeThemeId: ui.activeThemeId,
     customThemes: ui.customThemes.map(theme => ({ id: theme.id, name: theme.name, palette: Object.fromEntries(colors.map(key => [key, theme.palette[key]])) as typeof theme.palette })),
   }
 }

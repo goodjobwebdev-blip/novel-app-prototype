@@ -13,6 +13,8 @@ const { imageModelLabel, queueTurnShots, readShotAsset, readShotBindings, readSh
 const { advancePlay, choosePlayer, commitTurn, readPlay, removeTurns } = await import('../src/data/visual-novel.ts')
 const { capturePlayVersions, changeSceneDrafts, sceneDraftKey } = await import('../src/features/scene-drafts/drafts.ts')
 const { IMAGE_SETTINGS_KEY, imageFavorite, documentedImageModels } = await import('../src/features/images/image-settings.ts')
+const { generateProviderImage, normalizeNanoImageModels } = await import('../src/features/images/image-providers.ts')
+const { illustrationSizes } = await import('../src/features/visual-novel/media/illustrationSizes.ts')
 const { createSettingsProfile, loadSettingsProfiles, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
 const { runImageQueue } = await import('../src/features/images/image-queue.ts')
 const store = await import('../src/features/images/image-store.ts')
@@ -62,6 +64,66 @@ test('opt-in is scoped to the chosen model, and even an opted-in demo queues not
   await queueTurnShots(story, null)
   await assert.rejects(queueTurnShots(story, label + ' other'), /model changed/)
   assert.equal((await jobs()).length, 0)
+})
+
+test('a portrait override uses an enabled catalog size, including rounded NanoGPT and mapped Pruna sizes', async t => {
+  const { story, key, jobs } = await fixture(t)
+  const [nano] = normalizeNanoImageModels({ data: [{
+    id: 'pruna-ai/p-image/text-to-image', capabilities: { text_to_image: true },
+    supported_parameters: { resolutions: ['1024x1024', '768x1376', '1376x768'] },
+  }] })
+  const model = imageFavorite(nano, [])
+  const media = { defaultAlias: model.alias, favorites: [model] }
+  localStorage.setItem(IMAGE_SETTINGS_KEY, JSON.stringify({ ...media, keys: { nanogpt: 'fake-key' } }))
+  const selections = await p.getBookProfileSelections(key.bookId)
+  const image = createSettingsProfile('image', 'Rounded sizes')
+  const visual = createSettingsProfile('visualNovel', 'Portrait')
+  saveSettingsProfile({ ...image, media })
+  await p.saveBookProfileSelections(key.bookId, { ...selections, image: image.id, visualNovel: visual.id })
+  const normal = await imageModelLabel(key.bookId)
+  assert.match(normal, /1024x1024/)
+  const choose = illustrationRatio => saveSettingsProfile({ ...visual, visualNovel: { ...visual.visualNovel, illustrationRatio } })
+  choose('9:16')
+  const portrait = await imageModelLabel(key.bookId)
+  assert.match(portrait, /9:16 · 768x1376/)
+  await assert.rejects(queueTurnShots(story, normal), /model changed/)
+  choose('16:9')
+  assert.match(await imageModelLabel(key.bookId), /16:9 · 1376x768/)
+  await assert.rejects(queueTurnShots(story, portrait), /model changed/)
+  choose('9:16')
+  saveSettingsProfile({ ...image, media: { ...media, favorites: [{ ...model, enabledSizes: ['1024x1024', '1376x768'] }] } })
+  await assert.rejects(imageModelLabel(key.bookId), /No enabled 9:16 size/)
+  await assert.rejects(queueTurnShots(story, portrait), /No enabled 9:16 size/)
+  assert.equal((await jobs()).length, 0)
+  saveSettingsProfile({ ...image, media })
+  await queueTurnShots(story, portrait)
+  choose(undefined)
+  assert.equal(await imageModelLabel(key.bookId), normal, 'Clearing the override restores the unchanged model default')
+  const sent = []
+  await runImageQueue('nanogpt', fake((job, credentials, signal, onSubmitted) =>
+    generateProviderImage(job, credentials, signal, onSubmitted, async (_, init) => {
+      sent.push(JSON.parse(init.body).size)
+      return Response.json({ data: [{ b64_json: Buffer.from(await png.arrayBuffer()).toString('base64') }] })
+    })))
+  assert.deepEqual(sent, ['768x1376'], 'The queued dimensions survive subsequent profile edits')
+  assert.equal((await jobs())[0].status, 'completed')
+  const pruna = imageFavorite(documentedImageModels.find(row => row.provider === 'pruna' && row.id === 'flux-dev'), [])
+  assert.equal(illustrationSizes(pruna).get('9:16').value, '768x1344')
+  assert.equal(illustrationSizes(pruna).get('2:3').value, '832x1216')
+})
+
+test('reference illustrations use the Visual Novel ratio without changing the Images profile', async t => {
+  const { key, story, kate, jobs } = await fixture(t)
+  await p.saveIllustration(kate.id, output, { caption: 'Kate', alt: '', cropX: 50, cropY: 50 })
+  const selections = await p.getBookProfileSelections(key.bookId)
+  const visual = createSettingsProfile('visualNovel', 'Portrait with references')
+  saveSettingsProfile({ ...visual, visualNovel: { ...visual.visualNovel, illustrationRatio: '2:3' } })
+  await p.saveBookProfileSelections(key.bookId, { ...selections, visualNovel: visual.id })
+  await queueTurnShots(story, await imageModelLabel(key.bookId))
+  const [job] = await jobs()
+  assert.equal(job.task, 'image-to-image')
+  assert.equal(job.size.value, '1024x1536')
+  assert.equal(loadSettingsProfiles().profiles.find(row => row.id === selections.image).media.favorites[0].defaultSize, '1024x1024')
 })
 
 test('the Visual Novel profile selects an image alias, applies its template and caps new work at one shot per turn', async t => {

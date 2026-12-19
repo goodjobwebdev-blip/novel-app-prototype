@@ -355,3 +355,27 @@ test('double-clicking a word cancels the pending mouse tap before selection', as
   await act(async () => { mouse(1); delayed?.() })
   assert.deepEqual(actions, ['next'])
 })
+
+test('the illustration stays outside the scrolling passage and a late replacement preserves the reading position', async t => {
+  const { actions, update } = await mount(t, {
+    turn: { ...turn, elements: [{ text: 'The train slowed. '.repeat(64) }, ...turn.elements.slice(1)] },
+    image: { src: '/harbor.webp' },
+  })
+  const { box, scroll } = readingLayout(526, 1280)
+  const still = find('.vn-still')
+  assert.ok(still && still.parentElement === box.parentElement && !box.contains(still),
+    'The artwork shares the reader frame, outside the scrolling text')
+  await scroll(120)
+  await click('More')
+  const position = box.scrollTop
+  assert.ok(position > 120 && find('.vn-still') === still)
+  await update({ image: { src: '/harbor.webp', status: 'pending' } })
+  assert.ok(find('.vn-still') === still)
+  await update({ image: { src: '/ticket.webp', alt: 'A blue ticket' } })
+  assert.equal(find('.vn-still').alt, 'A blue ticket')
+  assert.equal(find('.vn-player').scrollTop, position)
+  await click('History')
+  await click('Close history')
+  assert.equal(find('.vn-player').scrollTop, position)
+  assert.equal(actions.length, 0)
+})

@@ -110,6 +110,33 @@ test('invalid theme IDs, typography, model context metadata, caps, role options 
   storage.set(profiles.SETTINGS_PROFILES_STORAGE_KEY, stored)
 })
 
+test('Visual Novel typography is validated and survives a Book backup independently of the editor and inputs', async t => {
+  const original = storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY)
+  t.after(() => storage.set(profiles.SETTINGS_PROFILES_STORAGE_KEY, original))
+  const { book } = await p.createBook(ai.initialAiSettings, 'Reader appearance')
+  t.after(() => p.deleteEntityTree(book.id))
+  const refs = await p.getBookProfileSelections(book.id)
+  const profile = profiles.createSettingsProfile('ui', 'Mobile reader', refs.ui)
+  const novel = { fontFamily: 'Inter', fontSize: 26, lineHeight: 1.6, fontWeight: 550 }
+  const save = visualNovel => profiles.saveSettingsProfile({ ...profile, ui: { ...profile.ui, visualNovel } })
+  const stored = storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY)
+  for (const invalid of [null, {}, { ...novel, fontFamily: 'unknown' }, { ...novel, fontSize: 999 }]) {
+    assert.throws(() => save(invalid), /typography/)
+    assert.equal(storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY), stored)
+  }
+  await p.saveBookProfileSelections(book.id, { ...refs, ui: profile.id })
+  save({ ...novel, apiKey: 'UI_SECRET' })
+  const backup = await archive.decodeBookArchive(archive.encodeBookArchive(await p.readBookArchive(book.id)))
+  safe(backup)
+  const copy = archive.copyBookArchive(backup)
+  save(undefined)
+  t.after(() => p.deleteEntityTree(copy.bookId))
+  await p.writeBookArchive(copy.data)
+  const restored = profiles.resolveProfileUiSettings(await p.getBookProfileSelections(copy.bookId))
+  assert.deepEqual(restored, { ...profile.ui, visualNovel: novel })
+  assert.equal(profiles.resolveProfileUiSettings(await p.getBookProfileSelections(book.id)).visualNovel, undefined)
+})
+
 test('legacy UI profiles get focus defaults and invalid focus settings cannot overwrite them', () => {
   const ui = byId(profiles.loadSettingsProfiles().defaults.ui)
   const withFocus = focusMode => ({ ...ui, ui: { ...ui.ui, focusMode } })
@@ -118,6 +145,7 @@ test('legacy UI profiles get focus defaults and invalid focus settings cannot ov
   delete legacy.ui.showSessionWordCount
   delete legacy.ui.includeAIWords
   const restored = profiles.sanitizeSettingsProfile(legacy).ui
+  assert.equal(restored.visualNovel, undefined)
   assert.deepEqual(restored.typewriter, { mode: 'off', position: 'center' })
   assert.equal(restored.showSessionWordCount, true)
   assert.equal(restored.includeAIWords, false)
@@ -541,6 +569,7 @@ test('legacy libraries and Book backups acquire all three Visual Novel roles tog
     const settings = await loadVisualNovelSettings(copy.bookId)
     assert.equal(settings.automaticIllustrations, false)
     assert.equal(settings.imageAlias, '')
+    assert.equal(settings.illustrationRatio, undefined)
     assert.equal(settings.textModel, '')
     assert.ok(settings.turnPrompt && settings.imagePrompt)
     assert.equal((await p.getBookProfileSelections(copy.bookId)).text, copy.data.entities.find(item => item.settingsType === 'profiles-book').value.text)
@@ -556,7 +585,7 @@ test('Visual Novel profiles resolve independently, reject stale prompt edits and
   const models = profiles.createSettingsProfile('visualNovel', 'Night palette')
   const turn = profiles.createSettingsProfile('vnPrompt', 'Noir')
   const image = profiles.createSettingsProfile('vnImagePrompt', 'Monochrome')
-  const overrides = { textModel: 'test/novel', textModelContextLength: 64000, imageAlias: 'Night', turnLength: 'long', illustrationFrequency: 'first', automaticIllustrations: false }
+  const overrides = { textModel: 'test/novel', textModelContextLength: 64000, imageAlias: 'Night', illustrationRatio: '9:16', turnLength: 'long', illustrationFrequency: 'first', automaticIllustrations: false }
   profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, apiKey: 'IMAGE_SECRET' } })
   profiles.saveSettingsProfile({ ...image, template: 'Monochrome {{direction}}' })
   await p.saveBookProfileSelections(book.id, { ...before, visualNovel: models.id, vnPrompt: turn.id, vnImagePrompt: image.id })
@@ -565,6 +594,7 @@ test('Visual Novel profiles resolve independently, reject stale prompt edits and
   await assert.rejects(saveNovelPrompt(book.id, turn, 'Stale edit'), /changed in another editor/)
   assert.throws(() => profiles.saveSettingsProfile({ ...turn, template: '{{direction}}' }), /Unknown prompt variable/)
   assert.throws(() => profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, automaticIllustrations: 'yes' } }), /Invalid Visual Novel profile/)
+  assert.throws(() => profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, illustrationRatio: '0:16' } }), /aspect ratio/)
   assert.throws(() => profiles.saveSettingsProfile({ ...image, template: '   ' }), /Enter a prompt/)
   const expected = { ...overrides, automaticIllustrations: true, turnPrompt: 'Play as {{player}}.', imagePrompt: 'Monochrome {{direction}}' }
   assert.deepEqual(await loadVisualNovelSettings(book.id), expected)

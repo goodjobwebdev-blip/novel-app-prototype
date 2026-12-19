@@ -13,6 +13,7 @@ export type VisualNovelModels = {
   textModel: string
   textModelContextLength?: number
   imageAlias: string
+  illustrationRatio?: string
   automaticIllustrations: boolean
   turnLength: 'standard' | 'short' | 'long'
   illustrationFrequency: 'all' | 'first'
@@ -33,11 +34,18 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
     || typeof value.automaticIllustrations !== 'boolean'
     || !['standard', 'short', 'long'].includes(value.turnLength)
     || !['all', 'first'].includes(value.illustrationFrequency)) throw new Error('Invalid Visual Novel profile.')
-  const { textModel, textModelContextLength, imageAlias, automaticIllustrations, turnLength, illustrationFrequency } = value
+  const { textModel, textModelContextLength, imageAlias, illustrationRatio, automaticIllustrations, turnLength, illustrationFrequency } = value
+  if (illustrationRatio !== undefined && (typeof illustrationRatio !== 'string' || !/^[1-9]\d{0,4}:[1-9]\d{0,4}$/.test(illustrationRatio))) {
+    throw new Error('Invalid Visual Novel illustration aspect ratio.')
+  }
   if (textModelContextLength !== undefined && (!Number.isSafeInteger(textModelContextLength) || textModelContextLength <= 0)) {
     throw new Error('Visual Novel model context length must be a positive integer.')
   }
-  return { textModel: textModel.trim(), ...(textModel.trim() && textModelContextLength ? { textModelContextLength } : {}), imageAlias: imageAlias.trim(), automaticIllustrations, turnLength, illustrationFrequency }
+  return {
+    textModel: textModel.trim(), ...(textModel.trim() && textModelContextLength ? { textModelContextLength } : {}),
+    imageAlias: imageAlias.trim(), ...(illustrationRatio ? { illustrationRatio } : {}),
+    automaticIllustrations, turnLength, illustrationFrequency,
+  }
 }
 
 export function templateError(kind: VisualNovelPromptKind, template?: string) {

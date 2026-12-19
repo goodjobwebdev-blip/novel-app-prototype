@@ -185,6 +185,51 @@ test('library/global settings use default UI; book settings, inline UI Edit and 
   assert.equal(localStorage.getItem(ui.UI_SETTINGS_STORAGE_KEY), legacyUi, 'Surface changes do not overwrite the legacy UI migration source')
 })
 
+test('Visual Novel typography previews separately and follows the selected Book UI profile through save and reset', async t => {
+  await mountWorkspace(t)
+  await openBook()
+  await openBookSettings()
+  const original = profile(selections.ui).ui
+  const card = () => document.querySelector('.ui-typography-card[aria-label="Visual Novel"]')
+  const css = name => document.documentElement.style.getPropertyValue(`--vn-${name}`)
+  async function editNovel() {
+    await openInlineProfile('UI', selections.ui, 'UI profile')
+    await assertUi(defaultUi)
+    await click(textButton('Typography'))
+    await settle(() => card() && !card().closest('[hidden]'))
+  }
+  async function saveAndReturn() {
+    await click(textButton(`Back to Profiles · ${fixture.book.title}`))
+    await click(textButton('Save and continue'))
+    await settle(() => field('UI')?.value === selections.ui)
+    await assertUi(bookUi)
+  }
+  await editNovel()
+  await click(card().querySelector('.ui-font-picker-trigger'))
+  await click([...card().querySelectorAll('[role="option"]')].find(item => item.querySelector('span')?.textContent === 'Inter'))
+  const [size, height, weight] = card().querySelectorAll('input[type="range"]')
+  await change(size, '26')
+  await change(height, '1.6')
+  await change(weight, '550')
+  const preview = card().querySelector('.ui-type-preview')
+  assert.equal(preview.style.fontSize, '26px')
+  assert.match(preview.style.fontFamily, /Inter Variable/)
+  assert.equal(profile(selections.ui).ui.visualNovel, undefined)
+  assert.equal(css('font-size'), '')
+  await saveAndReturn()
+  assert.deepEqual(profile(selections.ui).ui, { ...original, visualNovel: { fontFamily: 'Inter', fontSize: 26, lineHeight: 1.6, fontWeight: 550 } })
+  assert.match(css('font-family'), /Inter Variable/)
+  assert.equal(css('font-size'), '26px')
+  assert.equal(css('line-height'), '1.6')
+  assert.equal(css('font-weight'), '550')
+  await editNovel()
+  assert.equal(css('font-size'), '', 'Global UI has its own adaptive style')
+  await click(textButton('Reset Visual Novel typography', card()))
+  await saveAndReturn()
+  assert.deepEqual(profile(selections.ui).ui, original)
+  for (const name of ['font-family', 'font-size', 'line-height', 'font-weight']) assert.equal(css(name), '')
+})
+
 test('inline Story Edit guards Back to Profiles, retains failed Save drafts, and allows explicit discard or successful save', async t => {
   await mountWorkspace(t)
   await openBook()

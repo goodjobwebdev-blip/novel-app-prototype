@@ -1,4 +1,4 @@
-.vn-player {
+.vn-stage {
   --ink: #fff9f0;
   --soft: #e2e0dc;
   --line: #fff5df38;
@@ -10,8 +10,18 @@
   --icon-button-size: 44px;
   --vn-book: var(--serif, Georgia, serif);
   --vn-night: #0c111b;
-  container: reader / inline-size;
+  position: relative;
   isolation: isolate;
+  overflow: hidden;
+  min-width: 0;
+  height: 100%;
+  background:
+    radial-gradient(ellipse at 68% 28%, #ba8f6755, transparent 46%),
+    linear-gradient(150deg, #1d2c3c, #34394a 45%, var(--vn-night));
+}
+.vn-player {
+  position: relative;
+  container: reader / inline-size;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -19,7 +29,6 @@
   height: 100%;
   overflow: auto;
   color: var(--ink);
-  background: var(--vn-night);
   font-family: inherit;
   font-size: 14px;
   line-height: 1.5;
@@ -50,15 +59,15 @@
   flex-direction: column;
   /* Fill the reader below the model controls. Long lines may still grow and scroll. */
   min-height: 100%;
-  background:
-    radial-gradient(ellipse at 68% 28%, #ba8f6755, transparent 46%),
-    linear-gradient(150deg, #1d2c3c, #34394a 45%, var(--vn-night));
 }
 .vn-still, .vn-tap {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+}
+.vn-still {
+  pointer-events: none;
   object-fit: cover;
   object-position: center 35%;
 }
@@ -98,7 +107,7 @@
   position: relative;
   margin-top: auto;
   padding: clamp(5rem, 13cqi, 9rem) 6% max(1.25rem, env(safe-area-inset-bottom));
-  background: linear-gradient(transparent, #090d17cc clamp(5rem, 13cqi, 9rem), var(--vn-night));
+  background: linear-gradient(transparent, #090d17b8 clamp(5rem, 13cqi, 9rem), #090d17e6);
 }
 .vn-copy, .vn-controls { max-width: 54rem; margin-inline: auto; }
 /* Let text selection reach the words above the full-scene tap target. */
@@ -138,7 +147,7 @@
   margin: 8px 0 16px;
   min-height: 2.8em;
   white-space: pre-wrap;
-  font: 400 clamp(21px, 3.9cqi, 29px)/1.4 var(--vn-book);
+  font: var(--vn-font-weight, 400) var(--vn-font-size, clamp(21px, 3.9cqi, 29px))/var(--vn-line-height, 1.4) var(--vn-font-family, var(--vn-book));
   text-shadow: 0 1px 5px #090c14;
 }
 .vn-controls { position: relative; z-index: 2; min-height: 44px; }
@@ -178,7 +187,11 @@
 .vn-history[open] { display: flex; flex-direction: column; }
 .vn-history ol { overflow: auto; margin: 10px 0 0; padding: 0; list-style: none; }
 .vn-history li { padding: 6px 0; border-top: 1px solid var(--line); }
-.vn-history li p { font: 19px/1.5 var(--vn-book); white-space: pre-wrap; margin: 10px 0 18px; }
+.vn-history li p {
+  font: var(--vn-font-weight, 400) var(--vn-font-size, 19px)/var(--vn-line-height, 1.5) var(--vn-font-family, var(--vn-book));
+  white-space: pre-wrap;
+  margin: 10px 0 18px;
+}
 .vn-history li .arc-button { font-size: 13px; }
 @container reader (max-width: 34rem) {
   .vn-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

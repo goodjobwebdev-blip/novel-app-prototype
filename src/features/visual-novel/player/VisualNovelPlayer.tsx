@@ -45,19 +45,11 @@ export type VisualNovelPlayerProps = {
   onDismissRetry?: () => void
 }
 
-function SceneStill({ src, alt, status }: PlayerImage) {
-  const [broken, setBroken] = useState(false)
-  const unavailable = broken || status === 'unavailable'
-  return <>
-    {src && !broken && <img className="vn-still" src={src} alt={alt ?? ''} onError={() => setBroken(true)} />}
-    {(unavailable || status === 'pending') && <small className="vn-art-state" role="status">
-      {unavailable ? 'Illustration unavailable' : 'Illustrating…'}
-    </small>}
-  </>
-}
-
 export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
   const { turn, elementIndex, history, image, title, status = 'idle', onNext } = props
+  const [brokenSrc, setBrokenSrc] = useState<string>()
+  const broken = !!image?.src && image.src === brokenSrc
+  const unavailable = broken || image?.status === 'unavailable'
   const [showHistory, setShowHistory] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const locked = useRef(false)
@@ -102,46 +94,54 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
     return <p role="alert">This reading position is unavailable.</p>
   }
 
-  return <section ref={reader} className="vn-player" aria-label={title} onKeyDown={readKey}
-    tabIndex={canRead ? 0 : -1} {...gestures}>
-    <div className="vn-scene">
-      <header className="vn-header">
-        <h2>{title}</h2>
-        <Button variant="ghost" leadingIcon={<History />} aria-haspopup="dialog"
-          onClick={() => setShowHistory(true)}>History</Button>
-      </header>
-      {image && <SceneStill key={image.src} {...image} />}
-      {canRead && <button className="vn-tap" type="button" aria-label={more ? 'Read more of this line' : 'Read next line'}
-        data-next="" tabIndex={-1} onClick={tap} />}
-      {more && canRead && <Button className="vn-more" data-next="" trailingIcon={<ChevronDown />}
-        onClick={advance}>More</Button>}
-      <div className="vn-caption">
-        <div ref={copy} className="vn-copy" aria-live="polite" aria-atomic="true" onClick={canRead ? tap : undefined}>
-          <strong>{line.speakerLabel?.trim() || 'Narrator'}</strong>
-          <p>{line.text}</p>
-        </div>
-        <div className="vn-controls">
-          {busy && <span role="status">Working…</span>}
-          {!busy && status === 'failed' && <div className="vn-row vn-error">
-            <span role="alert">The last action failed. Retry it unchanged?</span>
-            <Button leadingIcon={<RotateCcw />} onClick={() => submit(props.onRetry)}>Retry</Button>
-          </div>}
-          {!atEnd ? <div className="vn-row vn-progress">
-            <span>Line {elementIndex + 1} of {turn.elementCount}</span>
-            <Button data-next="" disabled={!canRead} variant="ghost" trailingIcon={<ChevronRight />}
-              onClick={advance}>Next</Button>
-          </div> : status === 'finished' ? <span role="status">Scene complete</span>
-            : <TurnActions key={turn.id} submit={submit} busy={busy} onRespond={props.onRespond}
-                canExtend={props.canExtend} onContinue={props.onContinue} onDismissRetry={props.onDismissRetry}
-                onRegenerate={props.onRegenerate} onFinish={props.onFinish} finishPrompt={props.finishPrompt} />}
+  // The illustration fills the viewport of the reader, independent of the
+  // height and scroll position of the current passage.
+  return <div className="vn-stage">
+    {image?.src && !broken && <img className="vn-still" key={image.src} src={image.src}
+      alt={image.alt ?? ''} onError={() => setBrokenSrc(image.src)} />}
+    <section ref={reader} className="vn-player" aria-label={title} onKeyDown={readKey}
+      tabIndex={canRead ? 0 : -1} {...gestures}>
+      <div className="vn-scene">
+        <header className="vn-header">
+          <h2>{title}</h2>
+          <Button variant="ghost" leadingIcon={<History />} aria-haspopup="dialog"
+            onClick={() => setShowHistory(true)}>History</Button>
+        </header>
+        {(unavailable || image?.status === 'pending') && <small className="vn-art-state" role="status">
+          {unavailable ? 'Illustration unavailable' : 'Illustrating…'}
+        </small>}
+        {canRead && <button className="vn-tap" type="button" aria-label={more ? 'Read more of this line' : 'Read next line'}
+          data-next="" tabIndex={-1} onClick={tap} />}
+        {more && canRead && <Button className="vn-more" data-next="" trailingIcon={<ChevronDown />}
+          onClick={advance}>More</Button>}
+        <div className="vn-caption">
+          <div ref={copy} className="vn-copy" aria-live="polite" aria-atomic="true" onClick={canRead ? tap : undefined}>
+            <strong>{line.speakerLabel?.trim() || 'Narrator'}</strong>
+            <p>{line.text}</p>
+          </div>
+          <div className="vn-controls">
+            {busy && <span role="status">Working…</span>}
+            {!busy && status === 'failed' && <div className="vn-row vn-error">
+              <span role="alert">The last action failed. Retry it unchanged?</span>
+              <Button leadingIcon={<RotateCcw />} onClick={() => submit(props.onRetry)}>Retry</Button>
+            </div>}
+            {!atEnd ? <div className="vn-row vn-progress">
+              <span>Line {elementIndex + 1} of {turn.elementCount}</span>
+              <Button data-next="" disabled={!canRead} variant="ghost" trailingIcon={<ChevronRight />}
+                onClick={advance}>Next</Button>
+            </div> : status === 'finished' ? <span role="status">Scene complete</span>
+              : <TurnActions key={turn.id} submit={submit} busy={busy} onRespond={props.onRespond}
+                  canExtend={props.canExtend} onContinue={props.onContinue} onDismissRetry={props.onDismissRetry}
+                  onRegenerate={props.onRegenerate} onFinish={props.onFinish} finishPrompt={props.finishPrompt} />}
+          </div>
         </div>
       </div>
-    </div>
-    {showHistory && <SceneHistory key={turn.id} busy={busy} onClose={() => setShowHistory(false)}
-      turns={[...history, { ...turn, elements: turn.elements.slice(0, elementIndex + 1) }]}
-      onDelete={id => {
-        setShowHistory(false)
-        submit(() => props.onDeleteFromHere(id))
-      }} />}
-  </section>
+      {showHistory && <SceneHistory key={turn.id} busy={busy} onClose={() => setShowHistory(false)}
+        turns={[...history, { ...turn, elements: turn.elements.slice(0, elementIndex + 1) }]}
+        onDelete={id => {
+          setShowHistory(false)
+          submit(() => props.onDeleteFromHere(id))
+        }} />}
+    </section>
+  </div>
 }
