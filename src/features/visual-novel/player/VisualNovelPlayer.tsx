@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ChevronDown, ChevronRight, History, RotateCcw } from 'lucide-react'
-import Button from '../../../shared/ui/Button'
+import { ChevronDown, ChevronRight, Eye, EyeOff, History, RotateCcw } from 'lucide-react'
+import Button, { IconButton } from '../../../shared/ui/Button'
 import { SceneHistory } from './SceneHistory'
 import { TurnActions } from './TurnActions'
 import { useReadingPages } from './useReadingPages'
@@ -49,6 +49,8 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
   const { turn, elementIndex, history, image, title, status = 'idle', onNext } = props
   const [brokenSrc, setBrokenSrc] = useState<string>()
   const broken = !!image?.src && image.src === brokenSrc
+  const hasArt = !!image?.src && !broken
+  const [artOnly, setArtOnly] = useState(false)
   const unavailable = broken || image?.status === 'unavailable'
   const [showHistory, setShowHistory] = useState(false)
   const [submitted, setSubmitted] = useState(false)
@@ -58,6 +60,10 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
   const atEnd = elementIndex + 1 === turn.elementCount
   const busy = submitted || status === 'pending'
   const canRead = (!atEnd || more) && !busy && !showHistory
+
+  useLayoutEffect(() => {
+    setArtOnly(false)
+  }, [turn.id, elementIndex, hasArt])
 
   useLayoutEffect(() => {
     locked.current = false
@@ -73,7 +79,7 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
   }
 
   function advance() {
-    if (!canRead || locked.current) return
+    if (artOnly || !canRead || locked.current) return
     // Keep focus on the reader even when advancing removes the Next button.
     reader.current?.focus({ preventScroll: true })
     if (revealMore() || atEnd) return
@@ -97,9 +103,16 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
   // The illustration fills the viewport of the reader, independent of the
   // height and scroll position of the current passage.
   return <div className="vn-stage">
-    {image?.src && !broken && <img className="vn-still" key={image.src} src={image.src}
-      alt={image.alt ?? ''} onError={() => setBrokenSrc(image.src)} />}
-    <section ref={reader} className="vn-player" aria-label={title} onKeyDown={readKey}
+    {hasArt && <>
+      <img className="vn-still" key={image.src} src={image.src}
+        alt={image.alt ?? ''} onError={() => setBrokenSrc(image.src)} />
+      <IconButton className="vn-text-toggle" aria-label={artOnly ? 'Show turn text' : 'Hide turn text'}
+        onClick={() => setArtOnly(hidden => !hidden)}
+        onKeyDown={event => { if (event.key === 'Escape') setArtOnly(false) }}>
+        {artOnly ? <Eye /> : <EyeOff />}
+      </IconButton>
+    </>}
+    <section ref={reader} className="vn-player" aria-label={title} onKeyDown={readKey} inert={artOnly}
       tabIndex={canRead ? 0 : -1} {...gestures}>
       <div className="vn-scene">
         <header className="vn-header">

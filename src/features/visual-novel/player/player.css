@@ -71,6 +71,26 @@
   object-fit: cover;
   object-position: center 35%;
 }
+/* Keep the passage laid out to preserve its scroll offset and any draft reply. */
+.vn-player[inert] { visibility: hidden; }
+.vn-stage .vn-text-toggle {
+  position: absolute;
+  z-index: 4;
+  top: max(10px, env(safe-area-inset-top));
+  right: 0;
+  justify-content: flex-end;
+  padding-right: clamp(7px, 3% - 8px, 20px);
+  border: 0;
+  color: var(--ink);
+  touch-action: manipulation;
+}
+.vn-text-toggle svg {
+  width: 16px;
+  height: 16px;
+  filter: drop-shadow(0 1px 2px #090c14) drop-shadow(0 0 1px #090c14);
+}
+.vn-stage .vn-text-toggle:focus-visible { outline-offset: -2px; }
+.vn-text-toggle + .vn-player .vn-header { padding-right: var(--icon-button-size); }
 .vn-tap {
   z-index: 1;
   background: transparent;
@@ -106,7 +126,7 @@
 .vn-caption {
   position: relative;
   margin-top: auto;
-  padding: clamp(5rem, 13cqi, 9rem) 6% max(1.25rem, env(safe-area-inset-bottom));
+  padding: clamp(5rem, 13cqi, 9rem) max(6%, 26px) max(1.25rem, env(safe-area-inset-bottom));
   background: linear-gradient(transparent, #090d17b8 clamp(5rem, 13cqi, 9rem), #090d17e6);
 }
 .vn-copy, .vn-controls { max-width: 54rem; margin-inline: auto; }
