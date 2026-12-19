@@ -545,6 +545,7 @@ test('phone gallery saves private artwork, reviews credit use, and queues only o
   await click('Regenerate image')
   await waitFor(() => button('Generate image') && !button('Generate image').disabled, 'Wait for model and size')
   assert.match(find('.vn-gallery').textContent, /cost credits/)
+  assert.match(find('.vn-gallery').textContent, /No reference images will be sent/)
   await click('Cancel')
   const jobs = () => db.table('imageJobs').where('bookId').equals(key.bookId).toArray()
   assert.equal((await jobs()).length, 0)

@@ -1,4 +1,5 @@
 import type { ReferenceSlot, VisualReference } from '../features/codex/visual-references.ts'
+import type { IllustrationReferences } from '../features/settings/illustration-references.ts'
 import { playSchema, playTables, clearPlayOwners } from './visual-novel-tables.ts'
 import { forgetBookActivity } from '../features/chat/chat-activity.ts'
 import { clearChatRecovery } from '../features/chat/chat-recovery.ts'
@@ -1051,13 +1052,13 @@ export type NovelProfileLinks = Awaited<ReturnType<typeof novelProfileLinks>>
 
 // A shared edit must match the exact set the player reviewed. Book-only
 // changes fork shared/default profiles once, then edit the private copy.
-export async function saveBookNovelProfile(bookId: string, baseline: SettingsProfile, value: string | boolean, shared?: NovelProfileLinks) {
+export async function saveBookNovelProfile(bookId: string, baseline: SettingsProfile, value: string | boolean | IllustrationReferences, shared?: NovelProfileLinks) {
   const { id } = baseline
   return withProfileReferenceLock(async () => {
     const db = await database()
     const assigned = await db.transaction('rw', db.table('entities'), async () => {
       const { kind, owners, rows, library, links } = await novelAssignments(db, baseline)
-      if ((kind === 'visualNovel') !== (typeof value === 'boolean')) throw new Error('Choose the matching Visual Novel profile.')
+      if ((kind === 'visualNovel') !== (typeof value !== 'string')) throw new Error('Choose the matching Visual Novel profile.')
       const index = owners.findIndex(owner => owner.type === 'book' && owner.id === bookId)
       const row = rows[index]
       const current = library.profiles.find(item => item.kind === kind && item.id === id)
@@ -1068,8 +1069,11 @@ export async function saveBookNovelProfile(bookId: string, baseline: SettingsPro
       if (shared && JSON.stringify(links) !== JSON.stringify(shared)) {
         throw new Error('The linked Books changed. Review them before choosing a shared edit again.')
       }
-      if (value === (kind === 'visualNovel' ? current.visualNovel?.automaticIllustrations : current.template)) return false
-      const patch = typeof value === 'boolean' ? { visualNovel: { ...current.visualNovel!, automaticIllustrations: value } } : { template: value }
+      const patch = typeof value === 'string' ? { template: value } : {
+        visualNovel: { ...current.visualNovel!, ...(typeof value === 'boolean'
+          ? { automaticIllustrations: value } : { illustrationReferences: value }) },
+      }
+      if (JSON.stringify(profileConfiguration({ ...current, ...patch })) === JSON.stringify(profileConfiguration(current))) return false
       const copy = !shared && (links.isDefault || links.books.length > 1 || links.worlds.length > 0)
       const profile = copy ? { ...current, id: `profile-${crypto.randomUUID()}`, name: `${current.name} · ${owners[index].title}` } : current
       // Reuse the archive rollback path if assigning the new ID fails to commit.

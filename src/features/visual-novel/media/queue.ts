@@ -1,23 +1,23 @@
 import type Dexie from 'dexie'
-import { database, type BookEntity, type CodexEntryEntity, type Illustration } from '../../../data/persistence'
+import { database } from '../../../data/persistence'
 import { readPlay } from '../../../data/visual-novel'
 import { playCleanupTables } from '../../../data/visual-novel-tables'
 import { timelineScenes } from '../../codex/codex-timeline'
 import { readBookContinuity } from '../../scene-drafts/continuity'
 import { publishedResult } from '../../scene-drafts/continuity-lore'
 import { loadVisualNovelSettings } from '../../settings/visual-novel-profiles'
-import { entityAvailableInBook } from '../../worlds/world-service'
+import { resolveReferences } from './references'
 import { loadBookImageSettings } from '../../images/book-image-settings'
 import { captureImageCredentials } from '../../images/image-connection'
 import {
-  modelTasks, type FavoriteImageModel, type GalleryImage, type GenerationSource,
+  modelTasks, type FavoriteImageModel, type GalleryImage,
   type ImageJob, type ImageSettings,
 } from '../../images/image-generation-types'
 import { resolveImageSpec } from '../../images/image-settings'
 import { enqueueImageJob } from '../../images/image-store'
 import { replay, type ShotBinding, type Story } from '../../interactive-story/index'
 import { activeShot, shotKey, shotTables } from './bindings'
-import { illustrationModel, illustrationSizes } from './illustrationSizes'
+import { illustrationModel, illustrationSizes, referenceCapacity, referenceLimit } from './illustrationSizes'
 import { planShots, shotRequestId, type ShotPlan } from './shots'
 
 function selectedModel(settings: ImageSettings, override: string, ratio?: string) {
@@ -33,7 +33,7 @@ function selectedModel(settings: ImageSettings, override: string, ratio?: string
   const size = ratio ? illustrationSizes(model).get(ratio)?.value : model.defaultSize
   if (!size) throw new Error(`No enabled ${ratio} size for ${model.alias}. Change the Visual Novel aspect ratio or enable a matching size in Images.`)
   const options = [model.provider, model.id, ratio, size, model.quality].filter(Boolean).join(' · ')
-  return { model, size, label: model.alias + ' (' + options + ')' }
+  return { model, size, label: model.alias + ' (' + options + ') · ' + referenceCapacity(referenceLimit(model)) }
 }
 
 export async function imageModelLabel(bookId: string) {
@@ -126,35 +126,24 @@ async function discoveryPicture(db: Dexie, { bookId, sceneId }: ShotPlan, entryI
   })
 }
 
-async function references(plan: ShotPlan, story: Story, model: FavoriteImageModel) {
-  const limit = modelTasks(model).includes('image-to-image') ? model.maxSourceImages ?? 0 : 0
-  const sources: GenerationSource[] = []
-  if (!limit) return sources
-  const db: Dexie = await database()
-  const book = await db.table<BookEntity>('entities').get(plan.bookId)
-  for (const ref of plan.references) {
-    if (sources.length >= limit) break
-    let row: Illustration | GalleryImage | undefined
-    if (ref.kind === 'codex') {
-      const entry = await db.table<CodexEntryEntity>('entities').get(ref.entryId)
-      if (entry && (entry.type !== 'codexEntry' || entry.hiddenInBook || entry.archivedAt || !entityAvailableInBook(entry, book))) continue
-      if (entry?.primaryImageId) {
-        row = await db.table<Illustration>('illustrations').get(entry.primaryImageId)
-        if (row?.entryId !== entry.id || row.bookId !== entry.bookId) continue
-      } else if (entry || ref.entryId.startsWith('vn-')) {
-        row = await discoveryPicture(db, plan, ref.entryId)
-      }
-    } else {
-      const binding = story.shots.find(shot => shot.assetId === ref.assetId)
-      row = binding && await readAsset(binding)
+async function prepareShot(plan: ShotPlan, story: Story, model: FavoriteImageModel, visual: Awaited<ReturnType<typeof loadVisualNovelSettings>>) {
+  const inputs = await resolveReferences(plan, referenceLimit(model), async ref => {
+    if (ref.kind === 'codex') return discoveryPicture(await database(), plan, ref.entryId)
+    const binding = story.shots.find(shot => shot.assetId === ref.assetId)
+    return binding && readAsset(binding)
+  })
+  if (inputs.usesSlots) {
+    const latest = await loadVisualNovelSettings(plan.bookId)
+    if (JSON.stringify(latest.illustrationReferences) !== JSON.stringify(visual.illustrationReferences)
+      || latest.imageAlias !== visual.imageAlias || latest.illustrationRatio !== visual.illustrationRatio
+      || latest.automaticIllustrations !== visual.automaticIllustrations) {
+      throw new Error('Illustration settings changed while preparing the references. Review them before generating.')
     }
-    if (!row) continue
-    const { id, image, width, height } = row
-    const mime = image.type
-    if (!image.size || (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') || sources.some(source => source.id === id)) continue
-    sources.push({ id, mime, width, height, data: image })
   }
-  return sources
+  if (!inputs.sources.length && !modelTasks(model).includes('text-to-image')) {
+    throw new Error('This model requires a reference image. Add an eligible picture or choose a model that supports text-to-image in the Visual Novel profile.')
+  }
+  return inputs
 }
 
 // Only the new-turn commit path calls this. Reopening and advancing use the
@@ -167,8 +156,9 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
   const visual = await loadVisualNovelSettings(story.state.bookId)
   // The committed cap takes precedence over later profile edits. Plan before
   // deduplication so a second tab cannot start a skipped direction.
-  const plans = planShots(story, visual.imagePrompt, visual.illustrationFrequency)
-    .filter(plan => !story.shots.some(shot => shot.requestId === plan.requestId))
+  const plans = planShots(story, visual.imagePrompt, {
+    fallbackFrequency: visual.illustrationFrequency, preferences: visual.illustrationReferences,
+  }).filter(plan => !story.shots.some(shot => shot.requestId === plan.requestId))
   if (!plans.length) return
   const settings = await loadBookImageSettings(story.state.bookId)
   const { model, size, label } = selectedModel(settings, visual.imageAlias, visual.illustrationRatio)
@@ -178,8 +168,8 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
   let failure: unknown
   for (const plan of plans) {
     try {
-      const sources = await references(plan, story, model)
-      const spec = resolveImageSpec(plan.prompt, model.alias, size, undefined, settings,
+      const { sources, prompt } = await prepareShot(plan, story, model, visual)
+      const spec = resolveImageSpec(prompt, model.alias, size, undefined, settings,
         sources.length ? 'image-to-image' : 'text-to-image', sources)
       const { bookId, sceneId, draftId, turnId, elementIndex, requestId } = plan
       await enqueueImageJob(spec, { bookId, submissionId: requestId, vnShot: { bookId, sceneId, draftId, turnId, elementIndex, requestId } })
@@ -191,8 +181,7 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
   if (failure) throw failure
 }
 
-/** A separate, explicit paid action. Never call this when browsing or resuming. */
-export async function regenerateIllustration(shot: ShotBinding, approvedModel: string, direction: string) {
+async function prepareRegeneration(shot: ShotBinding, approvedModel?: string) {
   const { story } = await readPlay(shot)
   if (!story || story.opening.inputRevision === 'script-1'
     || !replay(story).shots.some(row => row.requestId === shot.requestId)) {
@@ -200,11 +189,30 @@ export async function regenerateIllustration(shot: ShotBinding, approvedModel: s
   }
   const [settings, visual] = await Promise.all([loadBookImageSettings(shot.bookId), loadVisualNovelSettings(shot.bookId)])
   const { model, size, label } = selectedModel(settings, visual.imageAlias, visual.illustrationRatio)
-  if (approvedModel !== label) throw new Error('The image model or size changed. Review it before regenerating.')
-  const plan = planShots(story, visual.imagePrompt, undefined, shot.turnId).find(row => row.requestId === shot.requestId)
+  if (approvedModel !== undefined && approvedModel !== label) throw new Error('The image model or size changed. Review it before regenerating.')
+  const plan = planShots(story, visual.imagePrompt, {
+    targetTurnId: shot.turnId, preferences: visual.illustrationReferences,
+  }).find(row => row.requestId === shot.requestId)
   if (!plan) throw new Error('This shot is no longer available.')
-  const sources = await references(plan, story, model)
-  const prompt = direction.trim() ? plan.prompt + '\n\n' + direction.trim() : plan.prompt
+  const inputs = await prepareShot(plan, story, model, visual)
+  return { settings, model, size, label, inputs }
+}
+
+// Review exposes only user-facing roles and a local comparison key. No
+// credentials or source blobs are retained by the gallery component.
+export async function reviewIllustration(shot: ShotBinding) {
+  const { label, inputs } = await prepareRegeneration(shot)
+  return { label, references: inputs.labels, version: inputs.version }
+}
+
+/** A separate, explicit paid action. Never call this when browsing or resuming. */
+export async function regenerateIllustration(shot: ShotBinding, approvedModel: string, direction: string, reviewedVersion?: string) {
+  const { settings, model, size, inputs } = await prepareRegeneration(shot, approvedModel)
+  if (reviewedVersion !== undefined && reviewedVersion !== inputs.version) {
+    throw new Error('The reference images changed. Cancel and reopen Regenerate image to review them.')
+  }
+  const { sources } = inputs
+  const prompt = direction.trim() ? inputs.prompt + '\n\n' + direction.trim() : inputs.prompt
   const spec = resolveImageSpec(prompt, model.alias, size, undefined, settings,
     sources.length ? 'image-to-image' : 'text-to-image', sources)
   return enqueueImageJob(spec, { bookId: shot.bookId, submissionId: shot.requestId, vnShot: shot, replaceShot: true })

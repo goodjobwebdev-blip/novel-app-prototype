@@ -25,11 +25,11 @@ Use **Manage entry slots** for one entry. Use **Manage lore types → Reference 
 
 Each occupied slot has one default. Select the star on another variation to change it. After removal or a move the oldest remaining image becomes the default if needed. Click a thumbnail to view the full image and description. The pencil opens metadata, replacement and removal controls. Reference removal is permanent. The separate primary illustration and its undo history stay intact.
 
-References retain the supplied file, including embedded metadata, and a fitted preview up to 240 px. The input limits are 20 MiB and 40 megapixels per still. A Gallery selection copies the available resolution, which may already be optimized. Deleting the Gallery source leaves this copy intact. Original files increase storage and sync size. Reference artwork, descriptions and tags stay separate from prompts, read-aloud, story checkpoints and Visual Novel generation.
+References retain the supplied file, including embedded metadata, and a fitted preview up to 240 px. The input limits are 20 MiB and 40 megapixels per still. A Gallery selection copies the available resolution, which may already be optimized. Deleting the Gallery source leaves this copy intact. Original files increase storage and sync size. Reference descriptions and tags stay out of AI prompts. Reference artwork stays separate from read-aloud and story checkpoints.
 
 IndexedDB v10 adds the visualReferences store without resetting data. Records follow the owning Book or World entry. Linked Books see shared changes, and independent copies receive independent image records. Archived entries are read-only. Permanent deletion releases the associated records.
 
-The [Visual Novel illustration proposal](VISUAL_NOVEL_ILLUSTRATION_REFERENCES.md) describes how authors could opt into using the default **Character sheet** and **Environment** images for new requests.
+In a [Visual Novel](VISUAL_NOVEL_ILLUSTRATION_REFERENCES.md), enable **Prefer character sheets when available** or **Prefer location environment references when available** to send a copy of the starred image to the selected image provider. Both preferences start off. Changing the star affects future requests, including manual regeneration.
 
 ## Storage and image processing
 

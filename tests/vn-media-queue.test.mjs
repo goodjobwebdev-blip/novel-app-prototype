@@ -3,12 +3,13 @@ assertTestResourceLimits()
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
-import { previewDeletion, regenerate, replay, respond, start } from '../src/features/interactive-story/index.ts'
+import { continueStory, previewDeletion, regenerate, replay, respond, start } from '../src/features/interactive-story/index.ts'
+import { parseTurn } from '../src/features/visual-novel/live/protocol.ts'
 import { scriptedScene } from '../src/features/interactive-story/scripted.ts'
 import { planShots, visibleBindings, visibleShot } from '../src/features/visual-novel/media/shots.ts'
 
 const { book, db, p } = await persistenceTestEnvironment()
-const { imageModelLabel, queueTurnShots, readShotAsset, readShotBindings, readShotStatus, regenerateIllustration } =
+const { imageModelLabel, queueTurnShots, readShotAsset, readShotBindings, readShotStatus, regenerateIllustration, reviewIllustration } =
   await import('../src/features/visual-novel/media/queue.ts')
 const { readSceneGallery, saveToGallery } = await import('../src/features/visual-novel/media/gallery.ts')
 const { advancePlay, choosePlayer, commitTurn, readPlay, removeTurns } = await import('../src/data/visual-novel.ts')
@@ -253,7 +254,7 @@ test('two tabs share one private job, early delivery waits for the shot and relo
 })
 
 for (const limit of [1, 2]) {
-  test('the character sheet precedes the previous still with a model limit of ' + limit, async t => {
+  test('the cover precedes the previous still with a model limit of ' + limit, async t => {
     const { story, label, jobs, key, kate, script } = await fixture(t, { limit })
     await queueTurnShots(story, label)
     assert.equal((await jobs())[0].task, 'text-to-image')
@@ -488,4 +489,238 @@ test('a finished scene can replace imported art and keep an independent copy wit
   assert.equal(picture.asset.id, after.result.discoveries[0].assetId)
   assert.equal((await store.listGalleryImages(bookId))[0].seed, undefined)
   await decodeBookArchive(encodeBookArchive(await p.readBookArchive(bookId)))
+})
+
+const { readReferences, changeReferences } = await import('../src/features/codex/visual-reference-service.ts')
+const { resolveReferences } = await import('../src/features/visual-novel/media/references.ts')
+const { defaultReferences } = await import('../src/features/settings/illustration-references.ts')
+const { readNovelProfiles, setIllustrationReferences } = await import('../src/features/settings/visual-novel-profiles.ts')
+const options = { ...defaultReferences, characterSheet: true, environment: true }
+const sheetSlot = 'lore-character:character-sheet'
+const environmentSlot = 'lore-place:environment'
+
+function mockImageEncoding(t) {
+  const prior = { document: globalThis.document, createImageBitmap: globalThis.createImageBitmap }
+  t.after(() => {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete globalThis[key]
+      else globalThis[key] = value
+    }
+  })
+  let decoded = 0
+  globalThis.createImageBitmap = async () => {
+    decoded++
+    return { width: 1, height: 1, close() {} }
+  }
+  globalThis.document = { createElement: () => ({ getContext: () => ({ drawImage() {} }), toBlob: callback => callback(png) }) }
+  return () => decoded
+}
+
+async function addDefault(bookId, entryId, slotId, name = 'Private notes') {
+  const load = () => readReferences(bookId, entryId)
+  const image = new Blob([png, 'embedded private metadata'], { type: 'image/png' })
+  await changeReferences(await load(), {
+    action: 'save', slotId, pixels: { ...output, image }, details: { name, description: 'private description', tags: ['secret'] },
+  })
+  const state = await load()
+  const row = state.images.find(item => item.name === name)
+  if (!row.isDefault) await changeReferences(state, { action: 'prefer', id: row.id })
+  return row.id
+}
+
+test('five café shots use the v2 reaction index, preserve continuity and review an earlier shot before charging', async t => {
+  configure(3)
+  const decoded = mockImageEncoding(t)
+  const { book: { id }, chapter } = await book(t)
+  await db.table('entities').update(id, { overview: 'The station café.' })
+  const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Meeting', 'visualNovel')
+  const key = sceneDraftKey(scene, 'original')
+  const player = await p.createCodexEntry(id, 'John')
+  const alice = await p.createCodexEntry(id, 'Alice')
+  const bob = await p.createCodexEntry(id, 'Bob')
+  const cafe = await p.createCodexEntry(id, 'Café', 'Place')
+  const street = await p.createCodexEntry(id, 'Street', 'Place')
+  const cover = entry => p.saveIllustration(entry.id, output, { caption: '', alt: '', cropX: 50, cropY: 50 })
+  const aliceCover = await cover(alice)
+  const bobCover = await cover(bob)
+  const streetCover = await cover(street)
+  const sheet = await addDefault(id, alice.id, sheetSlot)
+  const environment = await addDefault(id, cafe.id, environmentSlot)
+  const profile = (await readNovelProfiles(id)).selected('visualNovel')
+  await setIllustrationReferences(id, options, profile)
+  const label = await imageModelLabel(id)
+  const { state } = await choosePlayer((await readPlay(key)).state, player.id)
+  let story = structuredClone(scriptedScene(key, player.id, { entryId: alice.id, name: alice.title }).story)
+  story.state.revision = state.revision
+  story.opening.inputRevision = 'live-fixture'
+  const cast = { player, alice, bob, cafe, street }
+  story.entries = Object.values(cast).map(entry => ({ entryId: entry.id, loreTypeId: entry.typeId, title: entry.title }))
+  story.opening.referenceMap = Object.fromEntries(Object.entries(cast).map(([name, entry]) => [name, { kind: 'codex', entryId: entry.id }]))
+  const location = name => [{ kind: 'situation', location: name, present: ['player', 'alice', 'bob'] }]
+  const parts = [{ kind: 'do', text: 'glance at the door' }, { kind: 'say', text: 'Alice, look.' }]
+  const pictures = []
+  async function turn(speaker, shot, changes, reply = false) {
+    const request = reply ? respond(story, parts) : pictures.length ? continueStory(story) : start(story)
+    const raw = JSON.stringify({ schemaVersion: 2, elements: [{ speaker, text: 'The moment.', shot, changes }],
+      playerResponse: reply ? [{ speaker: 'narrator', text: 'You glance at the door.' }, { speaker: 'player', text: 'Alice, look.' }] : undefined })
+    const saved = await commitTurn(pictures.length ? story.state : state, story, request, crypto.randomUUID(), parseTurn(raw, story, request))
+    await queueTurnShots(saved.story, label)
+    const jobs = await db.table('imageJobs').where('bookId').equals(id).toArray()
+    const active = jobs.filter(row => row.vnShot.turnId === saved.state.headTurnId)
+    assert.equal(active.length, 1)
+    const job = active[0]
+    assert.equal(job.vnShot.elementIndex, reply ? 2 : 0)
+    assert.equal(job.task, 'image-to-image')
+    assert.doesNotMatch(job.prompt, /Private notes|private description|secret|Alice, look|glance at the door|reference-/)
+    if (reply) assert.equal(visibleShot(saved.story).target, pictures.at(-1).requestId)
+    await runImageQueue('openai', fake(async () => ({ image: png })))
+    story = await finishReading((await readPlay(key)).story)
+    const binding = story.shots.find(row => row.turnId === saved.state.headTurnId)
+    assert.ok(binding.assetId)
+    pictures.push(binding)
+    return job
+  }
+  const ids = job => job.sources.map(source => source.id)
+  const first = await turn('alice', { direction: 'At the window.' }, location('cafe'))
+  assert.deepEqual(ids(first), [sheet, environment])
+  assert.equal(first.sources[0].data.size, png.size, 'Send newly encoded pixels')
+  assert.ok((await db.table('visualReferences').get(sheet)).image.size > png.size, 'Keep the original file')
+  assert.match(first.prompt, /Image 1: Match the face.*Alice[\s\S]*Image 2: Use the architecture.*Café/)
+  assert.doesNotMatch(first.prompt, /Image 3/)
+  const second = await turn('alice', { direction: 'Alice stands up.' })
+  assert.deepEqual(ids(second), [sheet, pictures[0].assetId, environment])
+  assert.match(second.prompt, /Image 2: Keep the earlier scene[\s\S]*Image 3: Use the architecture/)
+  const third = await turn('alice', { focus: 'bob', direction: 'Bob stands in the doorway.' }, undefined, true)
+  assert.deepEqual(ids(third), [bobCover.id, pictures[1].assetId, environment])
+  assert.doesNotMatch(third.prompt, /sheet panels/)
+  const fourth = await turn('narrator', { direction: 'The whole café.' })
+  assert.deepEqual(ids(fourth), [environment, pictures[2].assetId])
+  const fifth = await turn('alice', { direction: 'Alice goes outside.' }, location('street'))
+  assert.deepEqual(ids(fifth), [sheet, streetCover.id])
+  assert.ok(decoded() > 0)
+
+  const before = await reviewIllustration(pictures[1])
+  assert.deepEqual(before.references, ['Character sheet · Alice', 'Previous illustration', 'Environment · Café'])
+  const other = await addDefault(id, alice.id, sheetSlot, 'New look')
+  await assert.rejects(regenerateIllustration(pictures[1], label, '', before.version), /reference images changed/)
+  assert.equal(await db.table('imageJobs').where('bookId').equals(id).count(), 5)
+  const after = await reviewIllustration(pictures[1])
+  await regenerateIllustration(pictures[1], label, 'Move the cup.', after.version)
+  const pending = (await db.table('imageJobs').where('bookId').equals(id).toArray()).find(row => row.status === 'queued')
+  assert.deepEqual(ids(pending), [other, pictures[0].assetId, environment])
+  assert.match(pending.prompt, /Move the cup\.$/)
+  assert.equal((await p.getIllustration(alice.id)).id, aliceCover.id)
+})
+
+test('dedicated references require consent, visibility and a matching type, with cover fallback and no unused uploads', async t => {
+  const { createWorld, setBookWorld, moveEntryToWorld, setWorldEntryHidden } = await import('../src/features/worlds/world-service.ts')
+  const decoded = mockImageEncoding(t)
+  const { book: { id } } = await book(t)
+  const world = await createWorld('Shared')
+  await setBookWorld(id, world.id)
+  const character = await p.createCodexEntry(id, 'Alice')
+  const cover = await p.saveIllustration(character.id, output, { caption: '', alt: '', cropX: 50, cropY: 50 })
+  const sheet = await addDefault(id, character.id, sheetSlot)
+  const role = { kind: 'codex', role: 'focus', entryId: character.id, subject: 'Alice' }
+  const resolve = (references, limit = 1) => resolveReferences({ bookId: id, prompt: 'Plain', references }, limit, async () => undefined)
+  const plain = await resolve([role])
+  assert.equal(plain.sources[0].id, cover.id)
+  assert.equal(plain.prompt, 'Plain')
+  const preferred = { ...role, slot: sheetSlot }
+  assert.equal((await resolve([preferred], 0)).sources.length, 0)
+  assert.equal(decoded(), 0)
+  assert.equal((await resolve([preferred])).sources[0].id, sheet)
+  await db.table('visualReferences').update(sheet, { image: new Blob(['broken']) })
+  assert.equal((await resolve([preferred])).sources[0].id, cover.id)
+  await db.table('visualReferences').update(sheet, { image: png })
+  await p.updateCodexCategory(character.id, 'Place')
+  assert.equal((await resolve([preferred])).sources[0].id, cover.id)
+  await p.updateCodexCategory(character.id, 'Character')
+  const moved = await moveEntryToWorld(id, character.id)
+  const shared = { ...preferred, entryId: moved.id }
+  const sharedOnly = await resolve([shared])
+  assert.match(sharedOnly.prompt, /Match the face/)
+  await assert.rejects(resolveReferences({
+    bookId: id, prompt: 'At the window.', references: [shared, { kind: 'asset', role: 'previous', assetId: 'earlier' }],
+  }, 2, async () => {
+    await setWorldEntryHidden(id, moved.id, true)
+    return undefined
+  }), /reference images changed/)
+  assert.equal((await resolve([shared])).sources.length, 0)
+  const { book: other } = await book(t)
+  const foreign = await p.createCodexEntry(other.id, 'Alice')
+  await addDefault(other.id, foreign.id, sheetSlot)
+  assert.equal((await resolve([{ ...preferred, entryId: foreign.id }])).sources.length, 0)
+})
+
+test('play references follow Book-only and shared edits without enabling automation or starting jobs', async t => {
+  const { book: a } = await book(t)
+  const { book: b } = await book(t)
+  const profile = createSettingsProfile('visualNovel', 'Shared pictures')
+  for (const owner of [a, b]) {
+    const current = await p.getBookProfileSelections(owner.id)
+    await p.saveBookProfileSelections(owner.id, { ...current, visualNovel: profile.id })
+  }
+  const get = async owner => (await readNovelProfiles(owner.id)).selected('visualNovel')
+  const baseline = await get(a)
+  assert.equal(baseline.visualNovel.illustrationReferences, undefined)
+  await setIllustrationReferences(a.id, options, baseline, await p.novelProfileLinks(baseline))
+  assert.deepEqual((await get(b)).visualNovel.illustrationReferences, options)
+  await assert.rejects(setIllustrationReferences(a.id, defaultReferences, baseline), /changed in another editor/)
+  await setIllustrationReferences(a.id, { ...options, previous: false }, await get(a))
+  assert.notEqual((await get(a)).id, (await get(b)).id)
+  assert.equal((await get(a)).visualNovel.illustrationReferences.previous, false)
+  assert.equal((await get(b)).visualNovel.illustrationReferences.previous, true)
+  assert.equal((await get(a)).visualNovel.automaticIllustrations, false)
+  assert.equal(await db.table('imageJobs').where('bookId').anyOf([a.id, b.id]).count(), 0)
+})
+
+test('model limits count only resolved inputs and renumber guidance when the focus is missing', async t => {
+  const decoded = mockImageEncoding(t)
+  const { book: { id } } = await book(t)
+  const cafe = await p.createCodexEntry(id, 'Café', 'Place')
+  const environment = await addDefault(id, cafe.id, environmentSlot)
+  const plan = { bookId: id, prompt: 'At dusk.', references: [
+    { role: 'focus', kind: 'codex', entryId: 'missing', slot: sheetSlot },
+    { role: 'previous', kind: 'asset', assetId: 'prior' },
+    { role: 'location', kind: 'codex', entryId: cafe.id, subject: 'Café', slot: environmentSlot },
+  ] }
+  const prior = async () => ({ ...output, id: 'prior', createdAt: 1 })
+  const one = await resolveReferences(plan, 1, prior)
+  assert.deepEqual(one.sources.map(row => row.id), ['prior'])
+  assert.equal(one.prompt, plan.prompt)
+  assert.equal(decoded(), 0)
+  const two = await resolveReferences(plan, 2, prior)
+  assert.deepEqual(two.sources.map(row => row.id), ['prior', environment])
+  assert.match(two.prompt, /Image 1: Keep the earlier scene[\s\S]*Image 2: Use the architecture/)
+  const pending = await resolveReferences(plan, 2, async () => undefined)
+  assert.deepEqual(pending.sources.map(row => row.id), [environment])
+  assert.match(pending.prompt, /Image 1: Use the architecture/)
+  assert.doesNotMatch(pending.prompt, /Image 2/)
+})
+
+test('a text-only model skips all images and a source-required model never queues a blind retry', async t => {
+  const { story, kate, key, jobs } = await fixture(t)
+  const decoded = mockImageEncoding(t)
+  const slot = await addDefault(key.bookId, kate.id, sheetSlot)
+  const visual = (await readNovelProfiles(key.bookId)).selected('visualNovel')
+  await setIllustrationReferences(key.bookId, options, visual)
+  const selections = await p.getBookProfileSelections(key.bookId)
+  const image = loadSettingsProfiles().profiles.find(row => row.id === selections.image)
+  const favorite = image.media.favorites[0]
+  const setTask = task => saveSettingsProfile({ ...image, media: { ...image.media, favorites: [{ ...favorite, tasks: [task] }] } })
+  setTask('text-to-image')
+  const label = await imageModelLabel(key.bookId)
+  assert.match(label, /cannot use reference images/)
+  await queueTurnShots(story, label)
+  assert.equal(decoded(), 0)
+  assert.equal((await jobs())[0].task, 'text-to-image')
+  assert.equal((await jobs())[0].sources.length, 0)
+  await runImageQueue('openai', fake(async () => ({ image: png })))
+  const revealed = await finishReading((await readPlay(key)).story)
+  await changeReferences(await readReferences(key.bookId, kate.id), { action: 'remove', id: slot })
+  setTask('image-to-image')
+  await assert.rejects(reviewIllustration(revealed.shots[0]), /requires a reference image/)
+  assert.equal((await jobs()).length, 1)
+  assert.equal(await readShotStatus(revealed.shots[0]), 'ready')
 })

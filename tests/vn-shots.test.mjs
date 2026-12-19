@@ -88,7 +88,7 @@ test('the first local portrait and location stay on their selected branch after 
   const [waitress] = planShots(arrival)
   assert.match(waitress.prompt, /Nina.*striped apron/)
   assert.match(waitress.prompt, /Station café/)
-  assert.deepEqual(waitress.references, [{ kind: 'asset', assetId: 'station' }])
+  assert.deepEqual(waitress.references, [{ kind: 'asset', role: 'previous', assetId: 'station' }])
   arrival.shots = [...arrival.shots, picture(waitress, 'first-nina')]
   const nina = cue({ kind: 'local', localId: 'local-waitress' }, 'Nina', 'Nina places the envelope on the table.')
   const later = acceptTurn(arrival, continueStory(arrival), 'later', candidate([nina]))
@@ -102,7 +102,7 @@ test('the first local portrait and location stay on their selected branch after 
   assert.equal(visibleShot(replacement).target, station.requestId, 'Narration holds the previous picture')
   const kate = cue(demo.story.opening.referenceMap.friend, 'Kate', 'Kate leans forward.')
   const next = acceptTurn(revealAll(replacement), continueStory(revealAll(replacement)), 'next', candidate([kate]))
-  assert.deepEqual(planShots(next)[0].references, [kate.speaker, { kind: 'asset', assetId: 'station' }])
+  assert.deepEqual(planShots(next)[0].references, [{ ...kate.speaker, role: 'focus' }, { kind: 'asset', role: 'previous', assetId: 'station' }])
 })
 
 test('speaker, previous still and location are prioritized, and moving drops the former setting', () => {
@@ -118,10 +118,21 @@ test('speaker, previous still and location are prioritized, and moving drops the
   }))
   const kate = cue(friend, 'Kate', 'A wry smile.')
   const scene = acceptTurn(story, start(story), 'scene', candidate([kate, kate, kate], changes))
-  scene.shots.push(picture(planShots(scene)[0], 'previous'))
+  scene.shots = [picture(planShots(scene)[0], 'previous')]
   const [, same, moved] = planShots(scene)
-  assert.deepEqual(same.references, [friend, { kind: 'asset', assetId: 'previous' }, cafe])
-  assert.deepEqual(moved.references, [friend, station])
+  const place = (ref, subject) => ({ ...ref, role: 'location', subject })
+  assert.deepEqual(same.references, [{ ...friend, role: 'focus' }, { kind: 'asset', role: 'previous', assetId: 'previous' }, place(cafe, 'The café')])
+  assert.deepEqual(moved.references, [{ ...friend, role: 'focus' }, place(station, 'The station')])
+  const options = { focus: true, previous: false, location: true, characterSheet: true, environment: true }
+  const [, withSlots] = planShots(scene, undefined, { preferences: options })
+  assert.deepEqual(withSlots.references.map(ref => ref.slot), ['lore-character:character-sheet', 'lore-place:environment'])
+  const [, noFocus] = planShots(scene, undefined, { preferences: { ...options, focus: false, previous: true } })
+  assert.deepEqual(noFocus.references.map(ref => ref.role), ['previous', 'location'])
+  const absent = acceptTurn(story, start(story), 'letter', candidate([
+    { ...cue('narrator', 'Narrator', 'A letter from Kate.'), shot: { direction: 'A letter.', focus: friend } },
+  ], [{ atElement: 0, value: { kind: 'situation', value: { location: cafe, present: [player] } } }]))
+  const [letter] = planShots(absent, undefined, { preferences: options })
+  assert.equal(letter.references[0].slot, undefined, 'A named but absent character cannot send a sheet')
   assert.match(moved.prompt, /The station/)
   assert.doesNotMatch(moved.prompt, /The café/)
 })

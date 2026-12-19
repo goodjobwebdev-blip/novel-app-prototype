@@ -1,6 +1,8 @@
 # Visual Novel illustration references
 
-**Design proposal · Documentation only.** Visual Novel already uses Codex covers and earlier illustrations. The named reference slots exist in the [Codex](CODEX_ILLUSTRATIONS.md#visual-references). The settings and automatic use of those slots described below are proposed.
+**[Issue #576](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/576) · [Codex setup](CODEX_ILLUSTRATIONS.md#visual-references) · [Live turn protocol](VISUAL_NOVEL_TURN_PROTOCOL.md#v2-example)**
+
+To use dedicated artwork, star a default **Character sheet** or **Environment** in the Codex. Choose a model that accepts image inputs and enable the corresponding preference in **Visual references**. Each preference starts off. You can try it on one revealed illustration through **Scene gallery → Regenerate image** without enabling automatic illustrations.
 
 ## What the author wants
 
@@ -24,9 +26,9 @@ Shot 3 uses Bob because the shot on Alice’s line names him as the focus. Alice
 
 ## Author controls
 
-In **Settings → Visual Novel profile**, group these options under **Visual references**, alongside the illustration model, aspect ratio and frequency. Offer the same controls in a collapsible section under **Play settings → Illustrate new turns automatically**. Keep them accessible when automatic illustrations are off because the reader can still regenerate a picture manually.
+Find **Visual references** in the Visual Novel profile beside the illustration settings, or expand the same section in Play settings. You can change these preferences with automatic illustrations off. In a finished live scene, Play settings still offers the reference controls for manual regeneration.
 
-| Proposed control | Default | Effect |
+| Control | Default | Effect |
 | --- | --- | --- |
 | Use focused entry references | On | Consider the resolved subject first, including its existing cover or discovery picture. |
 | Prefer character sheets when available | Off | For a focused Character present in the scene, try the default Character sheet before its cover. |
@@ -34,36 +36,45 @@ In **Settings → Visual Novel profile**, group these options under **Visual ref
 | Include current location reference | On | Consider the Place as setting after the previous illustration. |
 | Prefer location environment references when available | Off | Try the default Environment before the Place cover, whether the Place is subject or setting. |
 
-The three **On** defaults preserve the current candidate order. The two **Off** defaults prevent the app from sending dedicated Codex artwork to the image provider until the author opts in. Apply these defaults to missing fields in older profiles, including imported profiles. Preserve the existing automatic illustration switch, which starts off for new profiles. Changing a reference preference never starts a job.
+The three **On** defaults preserve the current candidate order. The two **Off** defaults prevent the app from sending dedicated Codex artwork to the image provider until the author opts in. Older profiles, including imported profiles, use these defaults for any missing fields. The separate **Illustrate new turns automatically** switch starts off for new profiles. Changing a reference preference never starts a job.
 
 Each inclusion switch governs a role. If the current Place is also the focus, turning off the setting role still allows it as the subject. Turning off focus still allows it in the setting role. With both off, neither role supplies the Place. A preference can only change the choice within an enabled role.
 
-Use the existing profile scope selector in play. Default to **This Book only** when a shared profile needs a private copy. Show the affected Books and Worlds before an author chooses **All linked Books**. Both settings surfaces read the same saved profile. Validate the selected model against each Book’s Images profile.
+In Play settings, editing a shared profile defaults to **This Book only**. The first change makes a private copy. Check the number of linked Books and Worlds before choosing **All linked Books** for an edit. Both settings surfaces read the same saved profile. Each Book uses the model configured in its Images profile.
 
-Show the active model, its input limit and a short explanation beside the switches. Here is an example for a two-input model.
-
-> This model accepts two images. The subject and previous illustration take priority over the location. Selected images are sent to your image provider. Generating a picture may cost credits.
+Play settings shows the active model and its input limit. For example, with two inputs the subject and previous illustration take priority over the location. Selected images go to the configured image provider. Generating a picture may cost credits.
 
 ## How to choose the inputs
 
 ### 1. Resolve the shot in story order
 
-Keep the existing [turn protocol](VISUAL_NOVEL_TURN_PROTOCOL.md#mapping-into-the-engine). The storytelling model supplies a direction and may name a focus using a known alias. For shot 3 it could return this element, assuming both characters are present.
+The [v2 turn protocol](VISUAL_NOVEL_TURN_PROTOCOL.md#mapping-into-the-engine) separates the player's contribution from the world's reaction. Only a world element can request a picture. For shot 3, assume the player chooses **Do** and then **Say**. Alice and Bob are both present. The model could return the following turn.
 
 ```json
 {
-  "speaker": "alice",
-  "text": "You came back.",
-  "shot": {
-    "focus": "bob",
-    "direction": "Bob pauses in the café doorway, rain dripping from his coat."
-  }
+  "schemaVersion": 2,
+  "playerResponse": [
+    { "speaker": "narrator", "text": "You glance toward the door." },
+    { "speaker": "player", "text": "Alice, look." }
+  ],
+  "elements": [
+    {
+      "speaker": "alice",
+      "text": "You came back.",
+      "shot": {
+        "focus": "bob",
+        "direction": "Bob pauses in the café doorway, rain dripping from his coat."
+      }
+    }
+  ]
 }
 ```
 
+The two player lines keep shot 2 on screen. Alice’s reaction is stored at index 2, the third line. The adapter has already counted the player lines. Use that saved index for planning, revealing and regenerating shot 3. Legacy v1 turns keep their existing indexes. Neither **Guide** text, suggested replies nor unsent drafts are added to the image prompt. One-time instructions in **Regenerate image** apply only to that picture.
+
 Apply changes at the element before resolving its location and cast. An explicit focus wins. If omitted, use the speaker during dialogue or the current location during narration. No shot means hold the picture. Keep the existing illustration frequency cap. No new shot type or file identifier is needed in the assistant response.
 
-Resolve aliases to the saved entry or scene-local identity. Never match names in prose. For the proposed sheet preference, check that the focused Character is present at that element. An absent character mentioned in a letter cannot trigger a sheet upload. Keep the existing cover and discovery rules for other eligible subjects.
+Resolve aliases to the saved entry or scene-local identity. Never match names in prose. Check that the focused Character is present at that element. An absent character mentioned in a letter cannot trigger a sheet upload. Keep the existing cover and discovery rules for other eligible subjects.
 
 ### 2. Build the ordered list
 
@@ -100,7 +111,7 @@ Use the approved illustration model and size. With one or more accepted sources,
 
 **Changing locations.** Clear the previous picture whenever the location identity changes, including entering or leaving an unknown location. A return to the café after visiting the street begins a new sequence. A different speaker, pose or camera angle alone keeps continuity. Exclude future shots, discarded branches and other drafts from the previous-picture search.
 
-**Scene gallery.** On **Regenerate image**, reconstruct the target’s focus, cast and location at that point in the saved story. Apply the current profile and the latest default images. For shot 3, the latest possible previous picture is shot 2, even if the reader has reached shot 5. Exclude the image being replaced. Show the model, size, selected references and cost warning before submission. Keep one-time directions scoped to that attempt. On failure retain the original. On success leave later shots and independent Gallery copies untouched.
+**Scene gallery.** On **Regenerate image**, reconstruct the target’s focus, cast and location at that point in the saved story. Apply the current profile and the latest default images. For shot 3, the latest possible previous picture is shot 2, even if the reader has reached shot 5. Exclude the image being replaced. Review the model, size, ordered reference list and cost warning before submission. If a selected file changes, cancel and reopen **Regenerate image** to review the new selection. Keep one-time directions scoped to that attempt. On failure retain the original. On success leave later shots and independent Gallery copies untouched.
 
 **Existing jobs.** Capture the final sources with the submitted job. Changing a default affects future requests, including explicit regeneration. It leaves queued and completed pictures intact. Opening a draft, advancing a line, browsing the gallery, changing a setting or restoring a backup must never initiate generation. Recheck the active path and model approval before enqueueing.
 
@@ -112,18 +123,23 @@ Keep the author’s image prompt template, shot direction, pose, expression, tim
 
 If a role drops out, renumber the remaining images and remove its instructions. A previous frame can guide composition without forcing an earlier character to appear again. Respect explicit changes in the new direction, such as a removed coat.
 
-Prepare a provider-compatible still from the selected artwork, preserving orientation and stripping embedded file metadata. Keep the original Codex file unchanged. Send only the needed image pixels and prompt to the approved image provider. Exclude reference filenames, tags, descriptions and database IDs from the provider prompt. Keep those details and image bytes out of the storytelling model’s history. Do not copy reference artwork into the Book’s Gallery or the transcript.
+For a Character sheet or Environment, the app redraws the full image with its correct orientation and strips embedded file metadata. It fits the copy to a maximum of 1,600 pixels on the longest edge without upscaling. The original Codex file stays unchanged. Send only the needed image pixels and prompt to the approved image provider. Exclude reference filenames, tags, descriptions and database IDs from the provider prompt. Keep those details and image bytes out of the storytelling model’s history. Do not copy reference artwork into the Book’s Gallery or the transcript.
 
 ## Implementation and review
 
-Use one selection path for automatic jobs and explicit regeneration. The [shot planner](../src/features/visual-novel/media/shots.ts) can retain the role and identity of each candidate. The [illustration queue](../src/features/visual-novel/media/queue.ts) can resolve artwork, apply the model limit and build the final prompt. The [Codex slot definitions](../src/features/codex/visual-references.ts) and [Visual Novel profile schema](../src/features/settings/visual-novel-profile-schema.ts) define the lookup keys and defaults.
+Use one selection path for automatic jobs and explicit regeneration. The [shot planner](../src/features/visual-novel/media/shots.ts) retains the role and identity of each candidate. The [illustration queue](../src/features/visual-novel/media/queue.ts) resolves artwork, applies the model limit and builds the final prompt. The [Codex slot definitions](../src/features/codex/visual-references.ts) supply the lookup keys. The [profile schema](../src/features/settings/visual-novel-profile-schema.ts) validates the [reference preferences and defaults](../src/features/settings/illustration-references.ts).
 
-### Acceptance checks for a future implementation
+<a id="acceptance-checks-for-a-future-implementation"></a>
+
+### Acceptance checks
+
+Use these regression checks for the initial implementation and subsequent changes to the turn protocol.
 
 - Load an existing profile with no new fields. Compare the selected sources and prompt with the current app. The illustration queue should skip dedicated slots.
 - Reproduce the five café shots. Repeat with one and two inputs, with the previous illustration switched off and with a location change on the shot’s own line.
 - Switch the default sheet, then remove the last sheet. Verify that the next request follows the new default, then the cover. Repeat for Environment. Neither action should change the cover itself.
 - Test an explicit listener focus, implicit speaker focus, narrator focus and a character absent from the scene. Verify the actual uploaded sources and the corresponding prompt instructions.
+- Submit Do followed by Say. Verify the first eligible picture starts at index 2. Regenerate the reaction and check that the locked player lines never request an illustration.
 - Exercise a shared World entry, a hidden entry, a stale slot and a local discovery. Confirm that another Book’s private files and sibling drafts never supply inputs.
 - Test a pending or failed predecessor, a model limited to text-to-image and a model that requires input images when none are available. Confirm that reading remains available and that each user action starts at most one job per eligible shot.
 - Regenerate an earlier revealed shot after changing locations and defaults. Check success, failure and reopening. Existing copies, later shots and reading position must survive.

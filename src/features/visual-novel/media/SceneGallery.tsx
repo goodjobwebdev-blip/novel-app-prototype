@@ -5,7 +5,7 @@ import Button, { IconButton } from '../../../shared/ui/Button'
 import { useImageUrl } from '../../images/image-hooks'
 import type { Story } from '../../interactive-story/types'
 import { readSceneGallery, saveToGallery, type ScenePicture } from './gallery'
-import { imageModelLabel, regenerateIllustration } from './queue'
+import { reviewIllustration, regenerateIllustration } from './queue'
 import './gallery.css'
 
 function caption(item: ScenePicture) {
@@ -26,7 +26,7 @@ function Thumbnail({ item, selected, select }: { item: ScenePicture; selected: b
 
 function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
   const [editing, setEditing] = useState(false)
-  const [model, setModel] = useState('')
+  const [review, setReview] = useState<Awaited<ReturnType<typeof reviewIllustration>>>()
   const [direction, setDirection] = useState('')
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
@@ -36,13 +36,13 @@ function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
   useEffect(() => {
     if (!editing) return
     let current = true
-    imageModelLabel(item.shot.bookId).then(name => {
-      if (current) setModel(name)
+    reviewIllustration(item.shot).then(result => {
+      if (current) setReview(result)
     }).catch(reason => {
       if (current) setError(reason instanceof Error ? reason.message : 'Check your Images profile.')
     })
     return () => { current = false }
-  }, [editing, item.shot.bookId])
+  }, [editing, item.shot.requestId])
 
   async function run(action: 'save' | 'regenerate') {
     if (locked.current || disabled) return
@@ -52,7 +52,8 @@ function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
     try {
       if (action === 'save') await saveToGallery(item.shot)
       else {
-        await regenerateIllustration(item.shot, model, direction)
+        if (!review) return
+        await regenerateIllustration(item.shot, review.label, direction, review.version)
         setEditing(false)
         setDirection('')
       }
@@ -78,18 +79,24 @@ function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
           placeholder="For example, move the train farther back."
           onChange={event => setDirection(event.target.value)} />
       </label>
-      {model && <small>{model}</small>}
+      {!review && !error && <small role="status">Checking model and reference images…</small>}
+      {review && <>
+        <small>{review.label}</small>
+        <small>{review.references.length
+          ? 'The image provider will receive these pictures in order — ' + review.references.join(' → ')
+          : 'Text only. No reference images will be sent.'}</small>
+      </>}
       <span>Generating one image may cost credits.{item.asset && ' This replaces the current image only if generation succeeds.'}</span>
       {item.asset && !item.saved && <small>To keep the original, cancel and choose Save to Gallery first.</small>}
       <div className="vn-gallery-buttons">
         <Button disabled={working} onClick={() => { setEditing(false); setError(''); setDirection('') }}>Cancel</Button>
-        <Button variant="primary" disabled={disabled || !model} onClick={() => void run('regenerate')}>Generate image</Button>
+        <Button variant="primary" disabled={disabled || !review} onClick={() => void run('regenerate')}>Generate image</Button>
       </div>
     </> : <div className="vn-gallery-buttons">
       {item.asset && <Button leadingIcon={item.saved ? <Check /> : <Plus />} disabled={disabled || item.saved}
         onClick={() => void run('save')}>{item.saved ? 'Saved to Gallery' : 'Save to Gallery'}</Button>}
       {!item.pending && <Button leadingIcon={<RotateCcw />} disabled={disabled}
-        onClick={() => { setError(''); setModel(''); setEditing(true) }}>Regenerate image</Button>}
+        onClick={() => { setError(''); setReview(undefined); setEditing(true) }}>Regenerate image</Button>}
     </div>}
   </div>
 }

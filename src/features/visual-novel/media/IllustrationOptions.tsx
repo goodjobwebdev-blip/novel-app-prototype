@@ -3,7 +3,9 @@ import type { NovelProfileLinks } from '../../../data/persistence'
 import Checkbox from '../../../shared/ui/Checkbox'
 import { NovelProfileScope } from '../../settings/NovelProfileScope'
 import type { SettingsProfile } from '../../settings/settings-profiles'
-import { readNovelProfiles, setAutomaticIllustrations } from '../../settings/visual-novel-profiles'
+import { readNovelProfiles, setAutomaticIllustrations, setIllustrationReferences } from '../../settings/visual-novel-profiles'
+import { IllustrationReferenceFields } from '../../settings/IllustrationReferenceFields'
+import type { IllustrationReferences } from '../../settings/illustration-references'
 import { imageModelLabel } from './queue'
 
 // Keep approval with the draft. Opening and closing the controls never changes
@@ -36,12 +38,13 @@ export function useIllustrationOptions(bookId: string, active: boolean, revision
     return () => { current = false; approved.current = null }
   }, [bookId, active, revision])
 
-  async function toggle(value: boolean, shared?: NovelProfileLinks) {
+  async function toggle(value: boolean | IllustrationReferences, shared?: NovelProfileLinks) {
     if (!profile || saving) return
     approved.current = null
     setSaving(true)
     try {
-      await setAutomaticIllustrations(bookId, value, profile, shared)
+      if (typeof value === 'boolean') await setAutomaticIllustrations(bookId, value, profile, shared)
+      else await setIllustrationReferences(bookId, value, profile, shared)
     } catch (reason) {
       // Fail closed until the user can review their saved settings.
       setError(reason instanceof Error ? reason.message : 'Could not save your illustration preference.')
@@ -56,19 +59,26 @@ export function useIllustrationOptions(bookId: string, active: boolean, revision
 type Props = {
   options: ReturnType<typeof useIllustrationOptions>
   busy: boolean
+  finished?: boolean
 }
 
-export function IllustrationOptions({ options, busy }: Props) {
+export function IllustrationOptions({ options, busy, finished }: Props) {
   const { model, enabled, error, saving, toggle, profile } = options
   const [shared, setShared] = useState<{ profile: SettingsProfile; links: NovelProfileLinks }>()
   const scope = shared?.profile === profile ? shared?.links : undefined
+  const [expanded, setExpanded] = useState(false)
   return <div className="vn-art-options">
-    {profile && (model || enabled) && <>
+    {profile && (model || enabled || error) && <>
       <NovelProfileScope profile={profile} shared={scope} disabled={busy || saving}
         onChange={links => setShared(links && { profile, links })} />
-      <Checkbox label="Illustrate new turns automatically" checked={enabled} disabled={busy || saving}
+      {!finished && <Checkbox label="Illustrate new turns automatically" checked={enabled} disabled={busy || saving || (!model && !enabled)}
         description="One turn can request multiple images. Each may cost credits."
-        onChange={event => { void toggle(event.target.checked, scope); setShared(undefined) }} />
+        onChange={event => { void toggle(event.target.checked, scope); setShared(undefined) }} />}
+      <details className="vn-quick-profiles" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+        <summary>Visual references</summary>
+        <IllustrationReferenceFields value={profile.visualNovel?.illustrationReferences} disabled={busy || saving}
+          onChange={value => { void toggle(value, scope); setShared(undefined) }} />
+      </details>
     </>}
     {model && <span>{model}</span>}
     {error ? <span role="alert">{error}</span> : !model && <span role="status">Reading image profile…</span>}

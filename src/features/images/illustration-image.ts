@@ -61,7 +61,9 @@ export async function prepareReferenceImage(blob: Blob): Promise<ImagePixels> {
   } finally { bitmap.close() }
 }
 
-export async function prepareIllustration(file: Blob): Promise<ImagePixels> {
+// Decode with the browser's image orientation and draw only the pixels. A
+// provider copy must never include the original upload's EXIF or other tags.
+export async function prepareIllustrationPixels(file: Blob): Promise<Omit<ImagePixels, 'thumbnail'>> {
   await assertImageFile(file)
   let bitmap: ImageBitmap
   try { bitmap = await createImageBitmap(file) } catch { throw new Error('This image could not be opened. Try another PNG, JPEG, or WebP file.') }
@@ -79,9 +81,13 @@ export async function prepareIllustration(file: Blob): Promise<ImagePixels> {
       image = await canvasBlob(canvas, quality)
     }
     // Encoding is a target, not a promise: preserve detail and transparency when larger.
-    const thumbnail = await makeThumbnail(image)
-    return { image, thumbnail, ...dimensions }
+    return { image, ...dimensions }
   } finally { bitmap.close() }
+}
+
+export async function prepareIllustration(file: Blob): Promise<ImagePixels> {
+  const pixels = await prepareIllustrationPixels(file)
+  return { ...pixels, thumbnail: await makeThumbnail(pixels.image) }
 }
 
 export function formatBytes(bytes: number) {
