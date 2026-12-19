@@ -12,6 +12,9 @@ export function chatEntityText(entity: ArcEntity) {
 }
 
 export function playableDetails(entity: ArcEntity) {
+  if (entity.type === 'codexEntry' && (entity.vnDiscovery || entity.vnProgressed)) {
+    return { readOnly: true, representation: entity.vnDiscovery ? 'Discovered in a playable scene' : 'Book story state' }
+  }
   return isPlayableMain(entity)
     ? { format: 'visualNovel', readOnly: true, transcriptStatus: playableStatus(entity) ?? 'unavailable' }
     : {}

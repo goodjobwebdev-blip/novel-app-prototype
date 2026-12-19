@@ -1,4 +1,7 @@
 import { database, isCodexEntryArchived, listEntitiesByBook, type CodexEntryEntity, type GenerationContextProfile } from '../../data/persistence'
+import type { SceneResult } from '../interactive-story/types'
+import { projectBookLore, readBookContinuity } from '../scene-drafts/continuity'
+import { applyContinuity } from '../scene-drafts/continuity-lore'
 import { isPlayableMain, playableStatus, projectBookScenes } from '../scene-drafts/scene-reader'
 import { chatEntityText } from './chat-search'
 import { characterAdditionalSources } from './character-context'
@@ -22,9 +25,15 @@ export const characterReadTools: ChatToolDefinition[] = [
 ]
 const hash = async (value: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))).map(byte => byte.toString(16).padStart(2, '0')).join('')
 export const opaqueCharacterId = async (id: string) => `source-${(await hash(id)).slice(0, 24)}`
-export async function listCharacterCandidates(bookId: string) { return (await listEntitiesByBook(bookId, 'codexEntry')).filter((entry): entry is CodexEntryEntity => !isCodexEntryArchived(entry) && (entry.typeId === 'lore-character' || entry.roleplayParticipant === true)) }
-async function validateParticipants(bookId: string, participants: Array<{ entryId: string; label: string }>) {
-  const available = await listCharacterCandidates(bookId), seen = new Set<string>(), labels = new Set<string>()
+export async function listCharacterCandidates(bookId: string, sceneId?: string) {
+  const entries = await listEntitiesByBook(bookId, 'codexEntry')
+  const hasPlayable = sceneId && (await listEntitiesByBook(bookId, 'scene')).some(isPlayableMain)
+  const visible = hasPlayable ? await projectBookLore(entries, bookId, sceneId) : entries
+  return visible.filter((entry): entry is CodexEntryEntity => entry.type === 'codexEntry'
+    && !isCodexEntryArchived(entry) && (entry.typeId === 'lore-character' || entry.roleplayParticipant === true))
+}
+async function validateParticipants(bookId: string, participants: Array<{ entryId: string; label: string }>, sceneId: string) {
+  const available = await listCharacterCandidates(bookId, sceneId), seen = new Set<string>(), labels = new Set<string>()
   if (!participants.length || participants.length > 8) throw new Error('Choose one to eight roleplay participants.')
   const result: CharacterParticipant[] = []
   for (const item of participants) {
@@ -39,7 +48,7 @@ function validCutoff(cutoff: StoryCutoff, world: TimelineWorld, bookId: string) 
   if (cutoff.bookId !== bookId || !scene || !Number.isInteger(cutoff.position) || cutoff.position! < 0 || cutoff.position! > (isPlayableMain(scene) ? 0 : String(scene.content ?? '').length)) throw new Error('Choose an existing scene and a position within its current text.')
 }
 export async function createCharacterChat(bookId: string, participants: Array<{ entryId: string; label: string }>, cutoff: StoryCutoff, composition?: PromptComposition, contextProfile?: GenerationContextProfile) {
-  const validated = await validateParticipants(bookId, participants), world = await readTimelineWorld(bookId)
+  const validated = await validateParticipants(bookId, participants, cutoff.sceneId), world = await readTimelineWorld(bookId)
   validCutoff(cutoff, world, bookId)
   const config: CharacterChatConfig = { sessionId: crypto.randomUUID(), participants: validated, cutoff: { ...cutoff } }
   return createChat(bookId, `Character chat · ${validated.map(p => p.label).join(', ')}`, 'character', {
@@ -62,7 +71,7 @@ export async function moveCharacterChat(chatId: string, cutoff: StoryCutoff, res
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('arc-chat-changed', { detail: { bookId: chat.bookId } }))
   return (await getChat(chatId))!
 }
-async function frameFor(config: CharacterChatConfig, entries: CodexEntryEntity[], world: TimelineWorld): Promise<CharacterFrame> {
+async function frameFor(config: CharacterChatConfig, entries: CodexEntryEntity[], world: TimelineWorld, results: SceneResult[]): Promise<CharacterFrame> {
   validCutoff(config.cutoff, world, config.cutoff.bookId)
   const scenes = timelineScenes(world, config.cutoff.bookId), index = scenes.findIndex(scene => scene.id === config.cutoff.sceneId)
   const sources: CharacterSource[] = []
@@ -85,9 +94,14 @@ async function frameFor(config: CharacterChatConfig, entries: CodexEntryEntity[]
     sources.push({ id: await opaqueCharacterId(scene.id), kind: 'scene', content })
   }
   const lore = new Map<string, { source: CharacterSource }>()
-  for (const entry of entries.filter(entry => !isCodexEntryArchived(entry))) {
-    const state = resolveCodexState(entry, config.cutoff, world, 'strict')
-    const source: CharacterSource = { id: await opaqueCharacterId(entry.id), kind: 'codex', content: state.content }
+  // Rebuild every historical frame at its own position. Current discoveries
+  // must never appear in a fingerprint for a conversation held before them.
+  const resolved = entries.filter(entry => !isCodexEntryArchived(entry)).map(entry => ({
+    ...entry, content: resolveCodexState(entry, config.cutoff, world, 'strict').content, timelineResolved: true,
+  }))
+  for (const entry of applyContinuity(resolved, config.cutoff, world, results, entries)) {
+    if (entry.type !== 'codexEntry') continue
+    const source: CharacterSource = { id: await opaqueCharacterId(entry.id), kind: 'codex', content: entry.content ?? '' }
     sources.push(source); lore.set(entry.id, { source })
   }
   for (const participant of config.participants) if (!lore.has(participant.entryId)) throw new Error('A selected participant is unavailable. Start a new character chat with available entries.')
@@ -107,8 +121,10 @@ export async function captureCharacterFrame(chat: ChatEntity, history: Array<Pic
   if (!chat.character) throw new Error('Character chat has no stored boundary.')
   const current = await getChat(chat.id)
   if (JSON.stringify(current?.character) !== JSON.stringify(chat.character)) throw new Error('The character chat position changed. Reload it before sending.')
-  const world = await readTimelineWorld(chat.bookId)
-  const entities = await projectBookScenes(await listEntitiesByBook(chat.bookId))
+  const raw = await listEntitiesByBook(chat.bookId)
+  const snapshot = raw.some(isPlayableMain) ? await readBookContinuity(chat.bookId) : undefined
+  const world = snapshot?.world ?? await readTimelineWorld(chat.bookId)
+  const entities = await projectBookScenes(raw, snapshot)
   const entries = entities.filter((entity): entity is CodexEntryEntity => entity.type === 'codexEntry')
   // Use the same main drafts and order for automatic history and explicit selections.
   world.outline = [
@@ -116,20 +132,21 @@ export async function captureCharacterFrame(chat: ChatEntity, history: Array<Pic
     ...entities.filter(row => row.bookId === chat.bookId && ['act', 'chapter', 'scene'].includes(row.type)),
   ]
   const frames = new Map<string, CharacterFrame>()
-  const frame = await frameFor(chat.character, entries, world)
+  const results = snapshot?.sources ?? []
+  const frame = await frameFor(chat.character, entries, world, results)
   frames.set(JSON.stringify(chat.character.cutoff), frame)
   for (const message of history.filter(message => message.role === 'assistant' && (message.characterBoundary || message.content.trim()))) {
     const previous = message.characterBoundary
     if (!previous || previous.sessionId !== chat.character.sessionId || compareStoryPositions(previous.cutoff, chat.character.cutoff, world) > 0) throw new Error('This history was informed by another or later story boundary. Start a new character chat at this position.')
     const key = JSON.stringify(previous.cutoff)
     let verified = frames.get(key)
-    if (!verified) { verified = await frameFor({ ...chat.character, cutoff: previous.cutoff }, entries, world); frames.set(key, verified) }
+    if (!verified) { verified = await frameFor({ ...chat.character, cutoff: previous.cutoff }, entries, world, results); frames.set(key, verified) }
     if (verified.boundary.fingerprint !== previous.fingerprint) throw new Error('The story or eligible lore changed since these replies. Restart at this position to use the revised story without old knowledge.')
   }
   // Selections supplement the captured story boundary. Changing them must not invalidate
   // existing conversations; earlier replies remain part of the visible chat history.
   const additional = []
-  for (const source of characterAdditionalSources(entities, profile, chat.character.cutoff, world)) {
+  for (const source of characterAdditionalSources(entities, profile, chat.character.cutoff, world, results)) {
     const automaticId = await opaqueCharacterId(source.entityId)
     const automatic = frame.sources.find(item => item.id === automaticId)
     // A deliberately selected full scene/baseline can differ from its automatic cutoff excerpt.

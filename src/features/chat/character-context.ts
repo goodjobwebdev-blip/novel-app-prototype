@@ -1,6 +1,8 @@
 import { isCodexEntryArchived, type ArcEntity, type CodexEntryEntity, type GenerationContextProfile, type SummaryEntity } from '../../data/persistence'
 import { proseEntities } from '../editor/document-projection'
 import { isPlayableMain } from '../scene-drafts/scene-format'
+import type { SceneResult } from '../interactive-story/types'
+import { applyContinuity } from '../scene-drafts/continuity-lore'
 import { chatEntityText } from './chat-search'
 import { structuralSelectionIds } from '../../shared/context/context-source-selection'
 import { entityAvailableInBook } from '../worlds/world-service'
@@ -10,12 +12,18 @@ import { resolveCodexState, timelineScenes, type StoryCutoff, type TimelineWorld
 export type CharacterAdditionalSource = { entityId: string; title: string; kind: 'scene' | 'codex' | 'note' | 'summary'; content: string }
 
 /** Explicit author selections may supplement the automatic story-position context. */
-export function characterAdditionalSources(entities: ArcEntity[], profile: GenerationContextProfile, cutoff: StoryCutoff, world: TimelineWorld): CharacterAdditionalSource[] {
+export function characterAdditionalSources(entities: ArcEntity[], profile: GenerationContextProfile, cutoff: StoryCutoff, world: TimelineWorld, results: SceneResult[] = []): CharacterAdditionalSource[] {
   const book = world.books.find(book => book.id === cutoff.bookId)
   // Selected scene bodies come from the projected timeline below. Keep literal
   // responses out of the editor's private-block detection for notes and summaries.
-  const available = proseEntities(entities.filter(entity => entityAvailableInBook(entity, book))
+  const raw = proseEntities(entities.filter(entity => entityAvailableInBook(entity, book))
     .map(entity => isPlayableMain(entity) ? { ...entity, content: '' } : entity))
+  const visible = raw.map(row => {
+    if (row.type !== 'codexEntry' || !profile.loreAtCurrentScene || !profile.codexEntryIds.includes(row.id) || isCodexEntryArchived(row)) return row
+    const state = resolveCodexState(row as CodexEntryEntity, cutoff, world, 'strict')
+    return { ...row, content: state.content, timelineResolved: true, timelineSummary: state.summary }
+  })
+  const available = applyContinuity(visible, cutoff, world, results, raw)
   const scenes = timelineScenes(world, cutoff.bookId)
   const selected = structuralSelectionIds(available, profile.structuralIds)
   const result: CharacterAdditionalSource[] = []
@@ -26,10 +34,7 @@ export function characterAdditionalSources(entities: ArcEntity[], profile: Gener
   for (const entity of available) {
     if (entity.type === 'note' && profile.noteIds.includes(entity.id)) add(entity, 'note')
     if (entity.type === 'codexEntry' && !isCodexEntryArchived(entity) && profile.codexEntryIds.includes(entity.id)) {
-      const entry = entity as CodexEntryEntity
-      const state = profile.loreAtCurrentScene ? resolveCodexState(entry, cutoff, world, 'strict') : undefined
-      const resolved = state ? { ...entry, content: state.content, timelineResolved: true, timelineSummary: state.summary } : entry
-      add(entity, 'codex', codexContextRepresentation(resolved, available).content)
+      add(entity, 'codex', codexContextRepresentation(entity as CodexEntryEntity, available).content)
     }
     if (entity.type !== 'summary' || profile.summaryRange === 'none') continue
     const source = available.find(item => item.id === (entity as SummaryEntity).sourceEntityId && ['act', 'chapter', 'scene'].includes(item.type))

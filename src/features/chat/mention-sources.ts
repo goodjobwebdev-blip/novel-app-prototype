@@ -1,7 +1,8 @@
 import { recentMentionKey } from './chat-mentions'
-import { getOwner, isCodexEntryArchived, listEntitiesByBook } from '../../data/persistence'
+import { getOwner, isCodexEntryArchived } from '../../data/persistence'
 import { buildContextValues, tokenEstimate, type PreparedContextValues } from '../../shared/context/context-service'
 import { isPlayableMain, playableStatus, projectBookScenes } from '../scene-drafts/scene-reader'
+import { chatLoreRows, checkCapturedLore } from './chat-lore'
 import { chatEntityText } from './chat-search'
 import { entityAvailableInOwner } from '../worlds/world-service'
 import { captureCharacterFrame, opaqueCharacterId, type CharacterFrame } from './character-chat'
@@ -46,7 +47,9 @@ async function availableSources(chat: ChatEntity, currentSceneId?: string | null
     context ??= await buildContextValues({ type: 'chat', bookId: chat.bookId, currentSceneId, profile: chat.contextProfile })
   }
   // Membership must still be valid at send time, even if a preview or snapshot exists.
-  const entities = await listEntitiesByBook(chat.bookId)
+  const anchor = frame?.boundary.cutoff.sceneId ?? context?.currentSceneId ?? currentSceneId
+  if (context?.temporalCodex) await checkCapturedLore(chat.bookId, anchor || undefined, context.temporalCodex)
+  const { rows: entities, snapshot } = await chatLoreRows(chat.bookId, anchor || undefined)
   const chapters = new Map(entities.filter(item => item.type === 'chapter').map(item => [item.id, item.title]))
   const temporal = context?.temporalCodex && new Map(context.temporalCodex.map(entry => [entry.id, entry]))
   const captured = frame && new Map(frame.sources.map((source, index) => [source.id, { source, index }]))
@@ -59,7 +62,7 @@ async function availableSources(chat: ChatEntity, currentSceneId?: string | null
     || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
 
   const result: MentionSource[] = []
-  for (const entity of captured ? candidates : await projectBookScenes(candidates)) {
+  for (const entity of captured ? candidates : await projectBookScenes(candidates, snapshot)) {
     const kind = entity.type as MentionSource['kind']
     const chapter = kind === 'scene' && chapters.get(entity.parentId ?? '')
     let title = (chapter ? chapter + ' — ' : '') + (entity.title?.trim() || 'Untitled')

@@ -35,3 +35,12 @@
   .codex-dashboard-filter-grid { grid-template-columns: 1fr; }
   .codex-view-controls > .arc-field { flex: 1; }
 }
+
+.codex-dashboard-results.list .codex-discovery { margin-block: 4px; }
+.codex-discovery { overflow-wrap: anywhere; }
+.codex-discovery .arc-disclosure__body {
+  white-space: pre-wrap;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.5;
+}

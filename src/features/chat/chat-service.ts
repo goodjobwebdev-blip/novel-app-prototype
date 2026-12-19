@@ -1,3 +1,5 @@
+import { playTables } from '../../data/visual-novel-tables.ts'
+import { projectBookLore } from '../scene-drafts/continuity.ts'
 import { isPlayableMain } from '../scene-drafts/scene-format'
 import { activeMemory, type ChatMemory } from './chat-memory'
 import { moveMentions, validMentions, type ChatMention } from './chat-mentions'
@@ -334,7 +336,9 @@ export async function createChatWithContextSource(bookId: string, title = 'New c
     updatedAt: now,
   }
   const db = await database()
-  const contextSourceTitle = await db.transaction('rw', db.table('entities'), async () => {
+  const generated = chat.character?.participants.some(item => item.entryId.startsWith('vn-'))
+  const tables = generated ? [db.table('entities'), ...playTables(db)] : [db.table('entities')]
+  const contextSourceTitle = await db.transaction('rw', tables, async () => {
     const book = await db.table('entities').get(bookId) as BookEntity | WorldEntity | undefined
     if (!book || !['book', 'world'].includes(book.type)) throw new Error('This workspace owner no longer exists.')
     let sourceTitle: string | undefined
@@ -356,8 +360,12 @@ export async function createChatWithContextSource(bookId: string, title = 'New c
       chat.contextProfile = { ...chat.contextProfile, includeLastScene: false, includePreviousSceneWhenEmpty: false, loreAtCurrentScene: false, structuralIds: [], summaryRange: 'none' }
     }
     if (chat.character) {
+      // A promotion between picking a participant and saving the chat can
+      // revoke that character. Resolve discoveries again under the write lock.
+      const discoveries = generated ? await projectBookLore([], bookId, chat.character.cutoff.sceneId) : []
       for (const participant of chat.character.participants) {
         const entry = await db.table('entities').get(participant.entryId)
+          ?? discoveries.find(row => row.id === participant.entryId)
         if (entry?.type !== 'codexEntry' || !entityAvailableInBook(entry, book.type === 'book' ? book : undefined) || entry.archivedAt || (entry.typeId !== 'lore-character' && entry.roleplayParticipant !== true)) throw new Error('A selected character is no longer available.')
       }
       const cutoff = chat.character.cutoff, scene = await db.table('entities').get(cutoff.sceneId)

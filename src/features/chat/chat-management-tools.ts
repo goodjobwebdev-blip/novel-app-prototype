@@ -1,7 +1,7 @@
 import { authorPlanning, applyAuthorPlanOperation, authorPlanChanges, type AuthorPlanOperation, type AuthorGoal, type AuthorTask } from '../author-planning/author-planning'
 import { readAuthorPlanning } from '../author-planning/author-planning-service'
 import { sceneBeats } from '../writing/scene-beats'
-import { isPlayableMain, playableStatus, playableSummary, projectBookScenes } from '../scene-drafts/scene-reader'
+import { isPlayableMain, playableStatus, playableSummary } from '../scene-drafts/scene-reader'
 import { proseEntities } from '../editor/document-projection.ts'
 import { sceneWritingFields, sceneWritingLabels, sceneWritingValues, validateSceneWritingPatch, resolveSceneWriting } from '../writing/scene-writing'
 import type { ChatToolCall, ChatToolDefinition } from './chat-api'
@@ -11,6 +11,7 @@ import { entityAvailableInBook } from '../worlds/world-service'
 import { bookMetadataFields, bookMetadataLabels, checkpointChanges, metadataValues, validateMetadataPatch, type ChatManagementOperation } from './chat-management-schema'
 import { applyChatCheckpoint, proposeCheckpoint, readChatCheckpoint, type CheckpointContext } from './chat-codex-checkpoints'
 import { normalizeCodexTriggerList } from '../codex/codex-trigger-service'
+import { chatReadRows, isStoryLore } from './chat-lore'
 import { searchBookEntities, searchableTypes } from './chat-search'
 import { summaryStateForSource, type SummarySourceEntity } from '../writing/summary-service'
 import { regenerateEntitySummary } from '../writing/summary-generation'
@@ -76,7 +77,7 @@ export async function executeChatManagementTool(bookId: string, call: ChatToolCa
     let item: ChatEntityActionProposal
     if (name === 'read_author_plan') { const value = await readAuthorPlanning(bookId); return { content: JSON.stringify({ ok: true, bookId, ...value.planning, manuscriptWords: value.words }) } }
     if (name === 'read_book_metadata') return { content: JSON.stringify({ ok: true, bookId, metadata: metadataValues(await bookEntity(bookId)), series: (await listSeries()).map(({ id, title }) => ({ id, title })) }) }
-    if (name === 'list_entities') return { content: JSON.stringify(searchBookEntities(await projectBookScenes(await listEntitiesByBook(bookId)), args, true)) }
+    if (name === 'list_entities') return { content: JSON.stringify(searchBookEntities(await chatReadRows(bookId, context.currentSceneId), args, true)) }
     if (name === 'propose_author_goal' || name === 'propose_author_task') {
       const book = await bookEntity(bookId), planning = authorPlanning(book), isGoal = name === 'propose_author_goal'
       const changes = args.changes
@@ -151,8 +152,17 @@ export async function executeChatManagementTool(bookId: string, call: ChatToolCa
       const includeWithSource = typeof args.include_with_source === 'boolean' ? args.include_with_source : before?.includeWithSource ?? true
       item = proposal(entry, 'update_dependency', { kind: 'dependency', action, targetId: target.id, relationLabel, includeWithSource, before }, args, [{ field: `${entry.title} → ${target.title}`, before: before ? `${before.relationLabel || 'Dependency'}; include: ${before.includeWithSource}` : 'No dependency', after: action === 'remove' ? 'No dependency' : `${relationLabel || 'Dependency'}; include: ${includeWithSource}` }])
     } else if (name === 'read_summary' || name === 'propose_summary_regeneration') {
+      const entities = await chatReadRows(bookId, context.currentSceneId)
+      const effective = entities.find(item => item.id === args.entity_id)
+      if (effective && isStoryLore(effective)) {
+        // A stored baseline article summary is not the selected ending's state.
+        if (name !== 'read_summary') throw new Error('Generated Book lore is read-only. Read the effective entry instead.')
+        return { content: JSON.stringify({
+          ok: true, entityId: effective.id, title: effective.title, state: 'missing',
+          content: '', summaryId: null, updatedAt: null, readOnly: true,
+        }) }
+      }
       const source = await summarySource(bookId, args.entity_id)
-      const entities = await projectBookScenes(await listEntitiesByBook(bookId))
       const entity = entities.find((item): item is SummarySourceEntity => item.id === source.id && item.type === source.type)
       if (!entity) throw new Error('The summary source is unavailable in this Book.')
       const status = playableStatus(entity)

@@ -112,6 +112,7 @@ type TurnRecord = DraftKey & {
 type ContextFrame = DraftKey & {
   id: string
   throughTurnId: string | null
+  continuityRevision?: string
   inputRevision: string
   orderedMessages: { role: 'system' | 'user' | 'assistant'; content: string }[]
   initialSituation: Situation
@@ -212,6 +213,14 @@ On finish, prepare one Book-local result per selected history. Derive consequenc
 Keep generated effects separate from the shared World article. A discovered NPC gets a stable Book-local draft entry with source provenance. Its visibility follows the eligible result. Before publication, keep the proposed discovery inside the playable result. Filter inactive discoveries at the common read boundary, including character search, automatic context and Chat tools. Explicitly preserving an NPC as independent authored lore is a separate future action.
 
 When the main draft changes, exclude its predecessor’s results immediately. Invalidate dependent scene, chapter and act summaries. Mark affected downstream playthroughs for review using an input revision derived from source IDs, order and content revisions. Never rewrite their saved dialogue automatically. The same check applies after reordering scenes, changing World links or deleting turns.
+
+### Book continuity implementation
+
+`readBookContinuity` reads the main drafts in outline order. A live opening saves an opaque `continuityRevision` for the preceding scenes, selected endings, effective authored lore, World visibility and setup at this position. It ignores other drafts, later scenes, cursor movements and image jobs. Two endings with the same summary still have different heads. Restoring the original inputs makes its dependent ending eligible again.
+
+An unfinished scene is a gap. A changed input or a live opening recorded before dependency tracking requires review. History stays readable. The Book reader withholds its transcript, summary and effects until the inputs match again or a new main draft replaces it. The player warns about gaps before a later scene.
+
+`applyContinuity` materializes discoveries as read-only Book drafts when reading. They use IDs reserved by the finished result and never enter the editable World or Book article tables. Role selection, prompts, Codex search and Chat use the same scene boundary. Earlier generated facts apply after their source scene and stop at the next authored checkpoint. A missing or no longer eligible image cannot become a reference for a new shot.
 
 **Example.** In scene 2A John reveals his occupation to Kate. In 2B he stays silent. The author finishes both. With A main, scene 3 knows Kate learned his occupation. Opening B changes nothing outside B. Making B main removes that knowledge from scene 3’s next request, including summaries. Regenerating the disclosure in A starts before Kate learned it.
 

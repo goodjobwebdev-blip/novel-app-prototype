@@ -1,80 +1,53 @@
 import type { ArcEntity, StructuralEntity, SummaryEntity } from '../../data/persistence.ts'
-import { readPlay } from '../../data/visual-novel.ts'
-import { replay } from '../interactive-story/engine.ts'
-import {
-  readSceneText, sceneDraftPromotion, type DraftKey,
-  type PublicTranscript, type SceneText, type TranscriptLine,
-} from './drafts.ts'
+import { readSceneText, sceneDraftPromotion, type SceneText } from './drafts.ts'
+import { isPlayableMain } from './scene-format.ts'
+import { readBookContinuity, type BookContinuity } from './continuity.ts'
 
-type Session = Awaited<ReturnType<typeof readPlay>>
+export { mapPublicTranscript } from './transcript.ts'
 
-function matches(key: DraftKey, row: DraftKey) {
-  return row.bookId === key.bookId && row.sceneId === key.sceneId && row.draftId === key.draftId
-}
-
-// replay validates ancestry and cursor position, then selects the visible path.
-// Whitelist fields a second time here: even visible elements carry private shots.
-export function mapPublicTranscript(key: DraftKey, { state, story, result }: Session): PublicTranscript {
-  const unavailable = { ...key, status: 'unavailable' } as const
-  if (!matches(key, state)) return unavailable
-  if (state.phase !== 'finished') return { ...key, status: 'unfinished' }
-  if (!story || !result || !matches(key, result) || !matches(key, story.state)
-    || story.state.phase !== 'finished' || story.state.revision !== state.revision
-    || story.state.playerEntryId !== state.playerEntryId || story.state.playerLocked !== state.playerLocked
-    || story.state.contextId !== state.contextId || story.state.headTurnId !== state.headTurnId
-    || story.state.cursor?.turnId !== state.cursor?.turnId || story.state.cursor?.elementIndex !== state.cursor?.elementIndex
-    || result.headTurnId !== state.headTurnId || result.inputRevision !== story.opening.inputRevision
-    || result.inputRevision === 'script-1' || typeof result.summary !== 'string' || !result.summary.trim()) return unavailable
-
-  const lines: TranscriptLine[] = []
-  try {
-    for (const { action, elements } of replay(story).history) {
-      if (action.kind === 'respond') lines.push({ kind: 'response', text: action.text })
-      for (const { speaker, speakerLabel, text } of elements) {
-        lines.push(speaker === 'narrator' ? { kind: 'narration', text } : { kind: 'dialogue', speakerLabel, text })
-      }
-    }
-  } catch {
-    return unavailable
-  }
-  return { ...key, status: 'ready', lines }
-}
-
-async function readMain(scene: StructuralEntity) {
+async function readMain(scene: StructuralEntity, snapshot?: BookContinuity) {
   let summary = ''
   let spoken = ''
+  let review = false
   const body = await readSceneText(scene, async key => {
     try {
-      // The snapshot used to build the outline might predate a promotion.
-      const play = await readPlay(key, { mainOnly: true })
-      const transcript = mapPublicTranscript(key, play)
-      if (transcript.status === 'ready') {
-        summary = play.result!.summary.trim()
-        spoken = transcript.lines.filter(line => line.kind !== 'response').map(line => line.text).join('\n')
+      const current = snapshot ?? await readBookContinuity(scene.bookId)
+      // readSceneText also verifies the exact draft key. An outline saved
+      // before a promotion must never be able to publish the former ending.
+      const transcript = current.transcripts.get(scene.id)
+      if (transcript?.draftId === key.draftId && transcript.bookId === key.bookId) {
+        review = current.review.has(scene.id)
+        if (transcript.status === 'ready') {
+          summary = current.sources.find(row => row.sceneId === scene.id)!.summary.trim()
+          spoken = transcript.lines.filter(line => line.kind !== 'response').map(line => line.text).join('\n')
+        }
+        return transcript
       }
-      return transcript
-    } catch {
-      return { ...key, status: 'unavailable' }
-    }
+    } catch { /* Missing or invalid gameplay data is never public. */ }
+    return { ...key, status: 'unavailable' }
   })
-  return { body, summary, spoken }
+  return { body, summary, spoken, review }
 }
 
-export async function readBookScene(scene: StructuralEntity): Promise<SceneText> {
-  return (await readMain(scene)).body
+export async function readBookScene(scene: StructuralEntity, snapshot?: BookContinuity): Promise<SceneText> {
+  return (await readMain(scene, snapshot)).body
 }
 
 // Keep the projection out of serialized Book data. Only use these copies for
 // reading. The content of a projected playable is literal text, never editor source.
 const publication = Symbol('scene publication')
 type Projected = ArcEntity & {
-  [publication]?: { status: SceneText['status']; summary: string; spoken: string }
+  [publication]?: { status: SceneText['status']; summary: string; spoken: string; review: boolean }
 }
 
-export { isPlayableMain } from './scene-format.ts'
+export { isPlayableMain }
 
 export function playableStatus(scene: ArcEntity) {
   return (scene as Projected)[publication]?.status
+}
+
+export function playableNeedsReview(scene: ArcEntity) {
+  return (scene as Projected)[publication]?.review === true
 }
 
 export function playableSpokenText(scene: ArcEntity) {
@@ -97,13 +70,18 @@ function isSummary(item: ArcEntity): item is SummaryEntity {
   return item.type === 'summary'
 }
 
-export async function projectBookScenes<T extends ArcEntity>(entities: T[]): Promise<T[]> {
+export async function projectBookScenes<T extends ArcEntity>(entities: T[], snapshot?: BookContinuity): Promise<T[]> {
   if (!entities.some(item => (item.type === 'scene' && item.sceneDrafts !== undefined) || typeof item.draftSummaryFloor === 'number')) return entities
+  const books = new Map<string, Promise<BookContinuity | undefined>>()
   const projected = await Promise.all(entities.map(async (item): Promise<T> => {
     if (!isScene(item) || item.sceneDrafts === undefined) return item
-    const { body, summary, spoken } = await readMain(playableStatus(item) ? { ...item, content: '' } : item)
+    if (isPlayableMain(item) && !books.has(item.bookId)) {
+      books.set(item.bookId, snapshot?.bookId === item.bookId ? Promise.resolve(snapshot)
+        : readBookContinuity(item.bookId).catch(() => undefined))
+    }
+    const { body, summary, spoken, review } = await readMain(playableStatus(item) ? { ...item, content: '' } : item, await books.get(item.bookId))
     if (body.status === 'ready' && body.format === 'manuscript') return item
-    return { ...item, content: body.status === 'ready' ? body.text : '', [publication]: { status: body.status, summary, spoken } }
+    return { ...item, content: body.status === 'ready' ? body.text : '', [publication]: { status: body.status, summary, spoken, review } }
   }))
 
   // A stale summary can disclose a private draft even when no scene text was

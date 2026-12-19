@@ -211,3 +211,57 @@ test('Codex Actions stays within a narrow viewport and flips above low triggers'
     delete visualViewport.offsetLeft
   }
 })
+
+test('Book Codex search shows read-only discoveries only after the selected scene and within the protected cutoff', async t => {
+  const { book, chapter } = await p.createBook(ai.initialAiSettings, 'Crossing')
+  const scene = await p.createStructuralEntity('scene', book.id, chapter.id, 'Midnight café', 'visualNovel')
+  const later = await p.createStructuralEntity('scene', book.id, chapter.id, 'Back home')
+  const player = await p.createCodexEntry(book.id, 'John')
+  const db = await p.database()
+  await db.table('entities').update(book.id, { overview: 'A meeting at the café.' })
+  const { choosePlayer, readPlay } = await moduleAt('data/visual-novel')
+  const { playLiveTurn } = await moduleAt('features/visual-novel/live/play')
+  const { finishLiveScene } = await moduleAt('features/visual-novel/live/finish')
+  const key = { bookId: book.id, sceneId: scene.id, draftId: 'original' }
+  const { state } = await choosePlayer((await readPlay(key)).state, player.id)
+  const signal = new AbortController().signal
+  const client = {
+    fits: () => true,
+    generate: async () => ({ raw: JSON.stringify({ schemaVersion: 1, elements: [
+      { speaker: 'narrator', text: 'Emily arrives.', changes: [
+        { kind: 'introduce', alias: 'guest', loreType: 'character', title: 'Emily', description: 'A violinist.' },
+      ] },
+    ] }) }),
+    summarize: async () => JSON.stringify({ summary: 'John met Emily.' }),
+  }
+  const { saved } = await playLiveTurn(state, { kind: 'start' }, signal, client)
+  await finishLiveScene(saved.state, signal, client)
+
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const props = { bookId: book.id, currentSceneId: later.id, entries: [player], summaryStates: {},
+    onOpen: () => assert.fail('A discovery cannot open in the article editor') }
+  const discovery = () => document.querySelector('.codex-discovery')
+  await act(async () => root.render(h(Dashboard, props)))
+  await settle(() => Boolean(discovery()))
+  const search = document.querySelector('[aria-label="Search Codex"]')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(search, 'violinist')
+    search.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+  assert.equal(document.querySelectorAll('.codex-dashboard-entry').length, 1)
+  assert.match(discovery().textContent, /Emily.*Midnight café.*Read only/)
+  await act(async () => discovery().querySelector('summary').click())
+  assert.match(discovery().textContent, /A violinist/)
+  assert.ok(!discovery().querySelector('button'))
+  await act(async () => root.render(h(Dashboard, { ...props, currentSceneId: scene.id })))
+  assert.ok(!discovery())
+  await act(async () => root.render(h(Dashboard, props)))
+  await settle(() => Boolean(discovery()))
+  const settings = await p.getBookContextSettings(book.id)
+  await act(async () => {
+    await p.saveBookContextSettings(book.id, { ...settings, lastOpenedSceneId: scene.id,
+      profiles: { ...settings.profiles, codex: { ...settings.profiles.codex, loreAtCurrentScene: true } } })
+  })
+  await settle(() => !discovery())
+})

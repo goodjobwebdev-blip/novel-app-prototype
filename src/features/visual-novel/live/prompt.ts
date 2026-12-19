@@ -11,6 +11,7 @@ import { proseText } from '../../editor/document-projection.ts'
 import {
   createStory, type ContextFrame, type PlayerAction, type PlayState, type Story, type TurnRequest,
 } from '../../interactive-story/index.ts'
+import { readBookContinuity } from '../../scene-drafts/continuity.ts'
 import { readDrafts } from '../../scene-drafts/drafts.ts'
 import { resolveSceneWriting } from '../../writing/scene-writing.ts'
 import { resolveVisualNovelSetup } from '../setup/setup.ts'
@@ -51,7 +52,9 @@ export async function createLiveOpening(state: PlayState): Promise<Story> {
 
   // Use the Book's existing checkpoint, visibility and prior-summary rules.
   // Never send the current manuscript, its alternate drafts or future scenes.
+  const continuity = await readBookContinuity(bookId)
   const context = await buildContextValues({
+    continuity,
     type: 'scene', bookId, currentSceneId: sceneId, currentSceneText: '',
     alternateDraft: true, profile: defaultGenerationContextProfile, previousScenesForCodexTriggers: 0,
   })
@@ -61,8 +64,10 @@ export async function createLiveOpening(state: PlayState): Promise<Story> {
   const player = entries.find(entry => entry.id === playerEntryId)
   if (!player || !setup.selected) throw new Error('Choose an available character for this scene.')
 
-  // The chosen player may be a draft. No other draft enters automatically.
-  const others = automaticCodexCandidates(entries).filter(entry => entry.id !== playerEntryId)
+  // Earlier discoveries are facts in the selected story. Ordinary private
+  // drafts still enter only when explicitly selected as the player.
+  const others = [...automaticCodexCandidates(entries), ...entries.filter(entry => entry.vnDiscovery)]
+    .filter(entry => entry.id !== playerEntryId)
   others.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const planned = new Set(scene.planCharacterIds)
   const referenceMap: ContextFrame['referenceMap'] = {}
@@ -94,11 +99,12 @@ export async function createLiveOpening(state: PlayState): Promise<Story> {
     priorSummaries: prior.map(source => ({ title: clean(source.title), content: clean(source.content) })),
   }
   const content = instructions + '\n\nOpening data\n' + JSON.stringify(opening)
+  const continuityRevision = await continuity.revision(sceneId, player.id)
   const inputRevision = 'live-1:' + await textFingerprint(JSON.stringify({
-    bookId, sceneId, referenceMap, prior: prior.map(source => source.sourceId), content,
+    bookId, sceneId, continuityRevision, referenceMap, prior: prior.map(source => source.sourceId), content,
   }))
   const story = createStory({
-    bookId, sceneId, draftId, id: crypto.randomUUID(), inputRevision, throughTurnId: null,
+    bookId, sceneId, draftId, id: crypto.randomUUID(), inputRevision, continuityRevision, throughTurnId: null,
     orderedMessages: [{ role: 'system', content }], referenceMap,
     initialSituation: { location: null, present: present.map(alias => referenceMap[alias]) },
   }, lore.map(item => item.snapshot), playerEntryId)

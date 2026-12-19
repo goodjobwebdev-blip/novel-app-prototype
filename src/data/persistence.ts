@@ -108,7 +108,11 @@ export type NoteEntity = ArcEntity & {
   compatibleLoreTypeIds?: string[]
   sourceChat?: { chatId: string; messageId: string }
 }
-export type CodexEntryEntity = ArcEntity & { type: 'codexEntry'; voiceProfile?: VoiceProfile; checkpoints?: CodexCheckpoint[]; timelineSummaries?: TimelineSummary[]; bookId: string; parentId: string; title: string; category: string; typeId?: string; content: string; primaryImageId?: string; worldId?: string; codexStatus?: 'draft' | 'active'; archivedAt?: number; preferSummaryForContext?: boolean; sourceRevision?: number; autoIncludeTriggers?: string[]; codexScope?: 'series' | 'inherited' | 'override'; seriesSourceId?: string; seriesSourceSeriesId?: string; seriesSnapshotSignature?: string; hiddenInBook?: boolean }
+export type CodexEntryEntity = ArcEntity & {
+  // Read-only projections of a selected playable ending. Never saved to entities.
+  vnDiscovery?: { sceneId: string; draftId: string; sourceTurnId: string; localId: string; assetId?: string }
+  vnProgressed?: boolean
+  type: 'codexEntry'; voiceProfile?: VoiceProfile; checkpoints?: CodexCheckpoint[]; timelineSummaries?: TimelineSummary[]; bookId: string; parentId: string; title: string; category: string; typeId?: string; content: string; primaryImageId?: string; worldId?: string; codexStatus?: 'draft' | 'active'; archivedAt?: number; preferSummaryForContext?: boolean; sourceRevision?: number; autoIncludeTriggers?: string[]; codexScope?: 'series' | 'inherited' | 'override'; seriesSourceId?: string; seriesSourceSeriesId?: string; seriesSnapshotSignature?: string; hiddenInBook?: boolean }
 export type SummaryEntity = ArcEntity & {
   type: 'summary'
   bookId: string

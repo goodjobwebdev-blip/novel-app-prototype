@@ -1211,7 +1211,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
               appendToolResult(call, search.content)
               continue
             }
-            const cutoffRead = await executeCodexCutoffRead(sourceBookId, call, prepared.context.temporalCodex)
+            const cutoffRead = await executeCodexCutoffRead(sourceBookId, call, prepared.context.temporalCodex, prepared.context.currentSceneId)
             if (cutoffRead !== undefined) {
               appendToolResult(call, cutoffRead)
             } else if (call.function.name === 'present_brainstorm') {
@@ -1244,7 +1244,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
               }
               appendToolResult(call, execution.content)
             } else {
-              const execution = await executeChatWorkspaceTool(sourceBookId, call)
+              const execution = await executeChatWorkspaceTool(sourceBookId, call, prepared.context)
               if (execution.proposal) {
                 roundProposals.push(execution.proposal)
                 activeRoundExtras.documentEdits = roundProposals

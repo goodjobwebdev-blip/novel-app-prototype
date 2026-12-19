@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Archive, ArchiveRestore, BookOpen, BookOpenText, Copy, EyeOff, Link, Pencil, Plus, LayoutGrid, List, Search, Trash2, WandSparkles, Network } from 'lucide-react'
 import CodexActionsMenu, { type CodexAction } from './CodexActionsMenu'
+import { useCodexDiscoveries } from './useCodexDiscoveries'
 import { useLoreTypes } from './LoreTypesControls'
 import { copyWorldEntryToBook, listBookCodexEntries, moveEntryToWorld, setWorldEntryHidden, worldTransferConflicts, type WorldTriggerConflict } from '../worlds/world-service'
 import TriggerConflictsDialog from '../worlds/TriggerConflictsDialog'
@@ -27,6 +28,7 @@ function countLabel(count: number, singular: string) {
 
 type DashboardProps = {
   ownerKind?: 'world' | 'book'
+  currentSceneId?: string
   onPreview?: (entry: CodexEntryEntity) => void
   bookId: string; entries: CodexEntryEntity[]; activeId: string | null; summaryStates: Record<string, SummaryState>; dependencies?: CodexDependencyEdge[]; management?: ReactNode
   onCreate: () => void; onOpen: (id: string) => void; onAutotitle: (entry: CodexEntryEntity) => void; onRename: (entry: CodexEntryEntity) => void; onArchive: (entry: CodexEntryEntity) => void; onRestore: (entry: CodexEntryEntity) => void; onDelete: (entry: CodexEntryEntity) => void; onBeforeChange: () => Promise<void>; onRefresh: () => Promise<void>
@@ -40,7 +42,7 @@ export default function CodexDashboard(props: DashboardProps) {
   return <BookCodexDashboard key={props.bookId} {...props} />
 }
 
-function BookCodexDashboard({ ownerKind = 'book', bookId, entries, activeId, summaryStates, dependencies = [], management, onCreate, onOpen, onPreview, onAutotitle, onRename, onArchive, onRestore, onDelete, onBeforeChange, onRefresh }: DashboardProps) {
+function BookCodexDashboard({ ownerKind = 'book', currentSceneId, bookId, entries, activeId, summaryStates, dependencies = [], management, onCreate, onOpen, onPreview, onAutotitle, onRename, onArchive, onRestore, onDelete, onBeforeChange, onRefresh }: DashboardProps) {
   const key = `arc-codex-dashboard-${bookId}`
   const [prefs, setPrefs] = useState(() => { try { return dashboardPreferences(JSON.parse(localStorage.getItem(key) ?? 'null')) } catch { return { ...defaultCodexDashboard } } })
   const [page, setPage] = useState(0), [error, setError] = useState(''), [saveError, setSaveError] = useState(false), [busy, setBusy] = useState(''), [world, setWorld] = useState<TimelineWorld>()
@@ -88,7 +90,8 @@ function BookCodexDashboard({ ownerKind = 'book', bookId, entries, activeId, sum
   const update = (patch: Partial<CodexDashboardPreferences>) => { setPrefs(value => ({ ...value, ...patch })); if (Object.keys(patch).some(key => key !== 'view')) setPage(0) }
   const hiddenIds = useMemo(() => new Set(currentData?.book.hiddenWorldEntryIds ?? []), [currentData])
   const visibleEntries = useMemo(() => entries.filter(entry => !hiddenIds.has(entry.id)), [entries, hiddenIds])
-  const filtered = useMemo(() => queryCodexDashboard(visibleEntries, ownerKind === 'world' ? { ...prefs, scope: 'all' } : prefs, summaryStates), [visibleEntries, prefs, summaryStates, ownerKind])
+  const discoveries = useCodexDiscoveries(ownerKind === 'book' ? bookId : undefined, currentSceneId)
+  const filtered = useMemo(() => queryCodexDashboard([...visibleEntries, ...discoveries.entries], ownerKind === 'world' ? { ...prefs, scope: 'all' } : prefs, summaryStates), [visibleEntries, discoveries, prefs, summaryStates, ownerKind])
   const pages = Math.max(1, Math.ceil(filtered.length / CODEX_PAGE_SIZE)), currentPage = Math.min(page, pages - 1), visible = filtered.slice(currentPage * CODEX_PAGE_SIZE, (currentPage + 1) * CODEX_PAGE_SIZE)
   const entryIds = useMemo(() => new Set(visibleEntries.map(entry => entry.id)), [visibleEntries])
   const worldEntries = useMemo(() => visibleEntries.filter(entry => entry.worldId && !entry.hiddenInBook), [visibleEntries])
@@ -127,6 +130,13 @@ function BookCodexDashboard({ ownerKind = 'book', bookId, entries, activeId, sum
     <p className="codex-results-count" role="status">{filtered.length} entries · Page {currentPage + 1} of {pages}</p>
     <div className={`codex-dashboard-results ${prefs.view}`}>
       {visible.map(entry => {
+        if (entry.vnDiscovery) {
+          const source = discoveries.titles.get(entry.vnDiscovery.sceneId) || 'Visual Novel'
+          return <Disclosure key={entry.id} className="codex-dashboard-entry codex-discovery"
+            title={entry.title} eyebrow={entry.category + ' · Draft'} description={'From ' + source + ' · Read only'}>
+            {entry.content}
+          </Disclosure>
+        }
         const isWorld = Boolean(entry.worldId), scope = isWorld ? 'World' : 'Book-only'
         const status = entry.archivedAt ? 'Archived' : entry.codexStatus === 'draft' ? 'Draft' : 'Active'
         const globalLabel = isWorld ? ' in World' : ''

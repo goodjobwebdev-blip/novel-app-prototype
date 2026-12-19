@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { proseText } from '../features/editor/document-projection'
-import { readBookScene, sceneGap } from '../features/scene-drafts/scene-reader.ts'
+import { readBookContinuity } from '../features/scene-drafts/continuity.ts'
+import { isPlayableMain, readBookScene, sceneGap } from '../features/scene-drafts/scene-reader.ts'
 import { orderedBookOutline } from './outline-order'
 import { database, type ArcEntity, type BookEntity, type StructuralEntity } from './persistence'
 
@@ -107,9 +108,12 @@ export async function exportManuscript(bookId: string, chapterId: string, format
   const warnings: string[] = []
   const scenesByChapter = new Map<string, ManuscriptScene[]>()
   const selectedIds = new Set(selected.map(chapter => chapter.id))
-  for (const scene of ordered) {
-    if (scene.type !== 'scene' || !selectedIds.has(scene.parentId)) continue
-    const body = await readBookScene(scene)
+  // One snapshot for the export prevents two chapters from using different
+  // endings and avoids loading every playable history once per exported scene.
+  const scenes = ordered.filter(row => row.type === 'scene' && selectedIds.has(row.parentId))
+  const continuity = scenes.some(isPlayableMain) ? await readBookContinuity(bookId) : undefined
+  for (const scene of scenes) {
+    const body = await readBookScene(scene, continuity)
     const siblings = scenesByChapter.get(scene.parentId) ?? []
     if (body.status !== 'ready') {
       const text = sceneGap(body.status)

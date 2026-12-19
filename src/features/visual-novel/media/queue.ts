@@ -1,6 +1,9 @@
 import type Dexie from 'dexie'
 import { database, type BookEntity, type CodexEntryEntity, type Illustration } from '../../../data/persistence'
 import { readPlay } from '../../../data/visual-novel'
+import { playCleanupTables } from '../../../data/visual-novel-tables'
+import { timelineScenes } from '../../codex/codex-timeline'
+import { readBookContinuity } from '../../scene-drafts/continuity'
 import { entityAvailableInBook } from '../../worlds/world-service'
 import { loadBookImageSettings } from '../../images/book-image-settings'
 import { captureImageCredentials } from '../../images/image-connection'
@@ -12,7 +15,7 @@ import { resolveImageSpec } from '../../images/image-settings'
 import { enqueueImageJob } from '../../images/image-store'
 import { replay, type ShotBinding, type Story } from '../../interactive-story/index'
 import { activeShot, shotKey, shotTables } from './bindings'
-import { planShots, type ShotPlan } from './shots'
+import { planShots, shotRequestId, type ShotPlan } from './shots'
 
 function selectedModel(settings: ImageSettings) {
   const alias = settings.defaultAliases?.['text-to-image'] || settings.defaultAliases?.['image-to-image'] || settings.defaultAlias
@@ -82,6 +85,36 @@ export async function readShotAsset(shot: ShotBinding): Promise<Blob | undefined
   return (await readAsset(shot))?.image
 }
 
+// A discovered character or place has a reserved Book ID, but its picture
+// remains a private scene still. A frozen opening alone cannot authorize it.
+async function discoveryPicture(db: Dexie, { bookId, sceneId }: ShotPlan, entryId: string) {
+  const { world, sources } = await readBookContinuity(bookId)
+  if (!world || !sources.length) return
+  const order = timelineScenes(world, bookId).map(scene => scene.id)
+  const cutoff = order.indexOf(sceneId)
+  if (cutoff < 1) return
+  const earlier = new Set(order.slice(0, cutoff))
+  const source = sources.find(row => row.bookId === bookId && earlier.has(row.sceneId)
+    && row.discoveries.some(item => item.entryId === entryId && item.assetId))
+  if (!source) return
+  const assetId = source.discoveries.find(item => item.entryId === entryId)?.assetId
+  if (!assetId) return
+
+  // Recheck the selected ending and the actual shot in one read. Promotion
+  // or deletion between planning and this read must revoke the reference.
+  return db.transaction('r', [db.table('entities'), ...playCleanupTables(db)], async () => {
+    const { story, result } = await readPlay(source, { mainOnly: true })
+    if (!story || !result || result.headTurnId !== source.headTurnId || result.inputRevision !== source.inputRevision
+      || !result.discoveries.some(item => item.entryId === entryId && item.assetId === assetId)) return
+    const shot = story.shots.find(row => row.assetId === assetId
+      && row.requestId === shotRequestId(source, row.turnId, row.elementIndex))
+    return shot && readAsset(shot)
+  }).catch(reason => {
+    if (reason?.code !== 'DOCUMENT_CONFLICT') throw reason
+    return undefined
+  })
+}
+
 async function references(plan: ShotPlan, story: Story, model: FavoriteImageModel) {
   const limit = modelTasks(model).includes('image-to-image') ? model.maxSourceImages ?? 0 : 0
   const sources: GenerationSource[] = []
@@ -93,14 +126,18 @@ async function references(plan: ShotPlan, story: Story, model: FavoriteImageMode
     let row: Illustration | GalleryImage | undefined
     if (ref.kind === 'codex') {
       const entry = await db.table<CodexEntryEntity>('entities').get(ref.entryId)
-      if (entry?.type !== 'codexEntry' || entry.hiddenInBook || entry.archivedAt || !entityAvailableInBook(entry, book) || !entry.primaryImageId) continue
-      row = await db.table<Illustration>('illustrations').get(entry.primaryImageId)
-      if (row?.entryId !== entry.id || row.bookId !== entry.bookId) continue
+      if (!entry && ref.entryId.startsWith('vn-')) {
+        row = await discoveryPicture(db, plan, ref.entryId)
+      } else {
+        if (entry?.type !== 'codexEntry' || entry.hiddenInBook || entry.archivedAt || !entityAvailableInBook(entry, book) || !entry.primaryImageId) continue
+        row = await db.table<Illustration>('illustrations').get(entry.primaryImageId)
+        if (row?.entryId !== entry.id || row.bookId !== entry.bookId) continue
+      }
     } else {
       const binding = story.shots.find(shot => shot.assetId === ref.assetId)
       row = binding && await readAsset(binding)
-      if (!row) continue
     }
+    if (!row) continue
     const { id, image, width, height } = row
     const mime = image.type
     if (!image.size || (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') || sources.some(source => source.id === id)) continue
