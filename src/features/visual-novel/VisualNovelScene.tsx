@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sceneDisplayTitle } from '../../data/outline-order'
 import type { BookEntity, CodexEntryEntity, StructuralEntity } from '../../data/persistence'
 import { advancePlay, choosePlayer, finishPlay, readPlay, removeTurns, type PlaySession } from '../../data/visual-novel'
@@ -11,6 +11,9 @@ import { readingView, readSceneSetup, type TurnAction } from './session'
 import { playLiveTurn } from './live/play'
 import { liveModelLabel, requestLiveJson } from './live/provider'
 import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
+import { IllustrationOptions } from './media/IllustrationOptions'
+import { queueTurnShots } from './media/queue'
+import { useSceneArt } from './media/useSceneArt'
 import './scene.css'
 
 type Props = {
@@ -48,6 +51,13 @@ function PlayDraft(props: Props) {
   const [refresh, setRefresh] = useState(0)
   const [cached, setCached] = useState<{ head: string | null; tokens: number }>()
   const request = useRef<AbortController | null>(null)
+  const imageModel = useRef<string | null>(null)
+  const [artError, setArtError] = useState<{ head: string | null; message: string }>()
+  const { image } = useSceneArt(live ? session?.story ?? null : null)
+  const approveArt = useCallback((model: string | null) => {
+    imageModel.current = model
+    if (model) setArtError(undefined)
+  }, [])
   const active = useRef(false)
   const pending = useRef<Promise<boolean> | null>(null)
   const [retry, setRetry] = useState<Command>()
@@ -130,6 +140,7 @@ function PlayDraft(props: Props) {
     if (live) {
       run(async () => {
         if (!model) throw new Error('Refresh the Book’s Main model before generating.')
+        const approved = imageModel.current
         const controller = new AbortController()
         request.current = controller
         try {
@@ -137,6 +148,16 @@ function PlayDraft(props: Props) {
             (id, messages, signal) => requestLiveJson(id, messages, signal, model))
           if (active.current) {
             setCached(cachedTokens === undefined ? undefined : { head: saved.state.headTurnId, tokens: cachedTokens })
+          }
+          // Queue only after the new head is durable. Navigation, resume and
+          // individual line changes never enter this path or wait on a job.
+          if (approved && saved.story && active.current) {
+            void queueTurnShots(saved.story, approved).catch(reason => {
+              if (active.current) setArtError({
+                head: saved.state.headTurnId,
+                message: reason instanceof Error ? reason.message : 'Could not queue the scene illustration.',
+              })
+            })
           }
           return saved
         } catch (reason) {
@@ -188,6 +209,9 @@ function PlayDraft(props: Props) {
           setRefresh(value => value + 1)
         }}>Refresh model</Button>}
     </div>}
+    {live && !finished && <IllustrationOptions bookId={book.id} busy={busy} onApproval={approveArt} />}
+    {artError && artError.head === state.headTurnId &&
+      <p role="status">Text saved. {artError.message}</p>}
     {!entries && <Button disabled={busy} onClick={() => run(async () => {
       const current = await readSceneSetup(key)
       if (active.current) setEntries(current.entries)
@@ -209,7 +233,7 @@ function PlayDraft(props: Props) {
       {!live && !finished && view.elementIndex === view.turn.elementCount - 1 &&
         <p>{first ? 'Try replying “' + exampleReply + '” or choose Continue.' : 'End of demo. Finish to save this ending locally.'}</p>}
       {error && <p role="alert">{error}</p>}
-      <VisualNovelPlayer title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
+      <VisualNovelPlayer image={image} title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
         status={busy ? 'pending' : finished ? 'finished' : retry ? 'failed' : 'idle'} canExtend={live || first}
         onNext={() => run(() => advancePlay(state))}
         onRespond={text => generate({ kind: 'respond', text })}

@@ -1,0 +1,133 @@
+import { replay } from '../../interactive-story/engine.ts'
+import type { DraftKey, LoreRef, ShotBinding, Story, TurnChange } from '../../interactive-story/types.ts'
+import { validateStory } from '../../interactive-story/validation.ts'
+
+type Reference = { kind: 'codex'; entryId: string } | { kind: 'asset'; assetId: string }
+export type ShotPlan = ShotBinding & { prompt: string; references: Reference[] }
+
+export function shotRequestId({ bookId, sceneId, draftId }: DraftKey, turnId: string, elementIndex: number) {
+  // IDs may themselves contain punctuation. A tuple also distinguishes the
+  // same draft ID reused in another scene, and each regenerated version.
+  return JSON.stringify([bookId, sceneId, draftId, turnId, elementIndex])
+}
+
+function loreKey(ref: LoreRef | null) {
+  return ref === null ? '' : ref.kind === 'codex' ? 'entry:' + ref.entryId : 'local:' + ref.localId
+}
+
+function byRequest(key: DraftKey, rows: ShotBinding[]) {
+  const result = new Map<string, ShotBinding>()
+  for (const row of rows) {
+    if (row.bookId === key.bookId && row.sceneId === key.sceneId && row.draftId === key.draftId
+      && row.requestId === shotRequestId(key, row.turnId, row.elementIndex)) result.set(row.requestId, row)
+  }
+  return result
+}
+
+// Queue planning may see the whole accepted turn. It walks the selected
+// ancestry in order, never the database order or a discarded sibling path.
+export function planShots(story: Story): ShotPlan[] {
+  const { path } = validateStory(story)
+  const { bookId, sceneId, draftId, headTurnId } = story.state
+  const bindings = byRequest(story.state, story.shots)
+  const names = new Map(story.entries.map(entry => [entry.entryId, entry.title]))
+  const locals = new Map<string, Extract<TurnChange, { kind: 'introduce' }>>()
+  const firstPicture = new Map<string, string>()
+  let previous: string | undefined
+  let situation = story.opening.initialSituation
+  const plans: ShotPlan[] = []
+
+  function describe(ref: LoreRef | null) {
+    if (!ref) return
+    if (ref.kind === 'codex') return names.get(ref.entryId)
+    const local = locals.get(ref.localId)
+    if (local) return local.title + ' — ' + (local.appearance || local.description)
+  }
+
+  for (const turn of path) {
+    let next = 0
+    for (const [elementIndex, element] of turn.elements.entries()) {
+      while (turn.changes[next]?.atElement === elementIndex) {
+        const { value } = turn.changes[next++]
+        if (value.kind === 'introduce') locals.set(value.localId, value)
+        if (value.kind === 'situation') {
+          if (loreKey(value.value.location) !== loreKey(situation.location)) previous = undefined
+          situation = value.value
+        }
+      }
+      if (!element.shot) continue
+      const { location, time } = situation
+      const focus = element.shot.focus ?? (element.speaker === 'narrator' ? location : element.speaker)
+      const requestId = shotRequestId(story.state, turn.id, elementIndex)
+      if (turn.id === headTurnId) {
+        const references: Reference[] = []
+        function addAsset(assetId?: string) {
+          if (assetId && !references.some(ref => ref.kind === 'asset' && ref.assetId === assetId)) {
+            references.push({ kind: 'asset', assetId })
+          }
+        }
+        function addReference(ref: LoreRef | null) {
+          if (ref?.kind === 'codex') references.push(ref)
+          if (ref?.kind === 'local') addAsset(firstPicture.get(ref.localId))
+        }
+        // The queue resolves these in priority order, skipping missing images
+        // before applying the selected model's reference limit.
+        addReference(focus)
+        addAsset(previous)
+        if (loreKey(location) !== loreKey(focus)) addReference(location)
+
+        const subject = describe(focus) ?? (element.speaker === 'narrator' ? undefined : element.speakerLabel)
+        const setting = describe(location)
+        const prompt = [
+          'Illustrate one full scene, without text, captions or interface elements.',
+          element.shot.direction,
+          subject && 'Focus on ' + subject + '.',
+          setting && 'Setting: ' + setting + '.',
+          time && 'Time: ' + time + '.',
+          element.expression, element.pose,
+        ].filter(Boolean).join('\n')
+        plans.push({ bookId, sceneId, draftId, turnId: turn.id, elementIndex, requestId, prompt, references })
+      }
+
+      // Only earlier, completed pictures can serve as references. Record the
+      // first focused picture of a local guest, never a future or sibling image.
+      const asset = bindings.get(requestId)?.assetId
+      if (!asset) continue
+      previous = asset
+      for (const ref of [focus, location]) {
+        if (ref?.kind === 'local' && !firstPicture.has(ref.localId)) firstPicture.set(ref.localId, asset)
+      }
+    }
+  }
+  return plans
+}
+
+// Display follows the revealed prefix only. The target changes as soon as
+// the next shot is reached, even if its queue row has not been written yet.
+export function visibleShot(story: Story) {
+  const { history, shots } = replay(story)
+  const snapshot = byRequest(story.state, shots)
+  const visible = new Set<string>()
+  let target: string | undefined
+  let fallback: ShotBinding | undefined
+  for (const turn of history) {
+    for (const [index, line] of turn.elements.entries()) {
+      if (!line.shot) continue
+      const prior = target && snapshot.get(target)
+      if (prior && prior.assetId) fallback = prior
+      target = shotRequestId(story.state, turn.id, index)
+      visible.add(target)
+    }
+  }
+  if (target) return { target, visible, fallback }
+}
+
+export function visibleBindings(story: Story, view: NonNullable<ReturnType<typeof visibleShot>>, rows: ShotBinding[]) {
+  const bindings = byRequest(story.state, rows)
+  const current = bindings.get(view.target)
+  // Never bring a late result for an earlier shot onto the screen. On
+  // resume, allow only a prior still already saved at the reading position.
+  const prior = view.fallback && bindings.get(view.fallback.requestId)
+  const fallback = prior?.assetId === view.fallback?.assetId ? prior : undefined
+  return { current, fallback }
+}

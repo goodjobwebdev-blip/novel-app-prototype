@@ -1,0 +1,85 @@
+import { liveQuery } from 'dexie'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ShotBinding, Story } from '../../interactive-story/types.ts'
+import type { PlayerImage } from '../player/index'
+import { readShotAsset, readShotBindings, readShotStatus } from './queue.ts'
+import { visibleBindings, visibleShot } from './shots.ts'
+
+type Picture = { requestId: string; assetId: string; blob: Blob }
+type Frame = { target: string; status?: PlayerImage['status']; picture?: Picture }
+
+async function readPicture(row: ShotBinding): Promise<Picture | undefined> {
+  if (!row.assetId) return
+  const blob = await readShotAsset(row)
+  if (blob) return { requestId: row.requestId, assetId: row.assetId, blob }
+}
+
+/** Subscribe only to saved work. A render, resume or navigation cannot start an image job. */
+export function useSceneArt(story: Story | null): { image?: PlayerImage } {
+  const view = useMemo(() => story ? visibleShot(story) : undefined, [story])
+  const [frame, setFrame] = useState<Frame>()
+  const snapshot = useRef<typeof view>(undefined)
+
+  useLayoutEffect(() => {
+    if (!story || !view) {
+      snapshot.current = undefined
+      setFrame(undefined)
+      return
+    }
+
+    // Pin which previous images were already ready when this shot began.
+    // Advancing through narration must not admit a late, older result.
+    if (snapshot.current?.target !== view.target) snapshot.current = view
+    const pinned = snapshot.current
+    let disposed = false
+    const query = liveQuery(async (): Promise<Frame | undefined> => {
+      const bindings = await readShotBindings(story)
+      // Another tab can remove this path, including a held previous still.
+      if (!bindings.length) return
+      const { current, fallback } = visibleBindings(story, pinned, bindings)
+      const status = current && await readShotStatus(current)
+      if (current && status === 'ready') {
+        const picture = await readPicture(current)
+        if (picture) return { target: view.target, picture }
+      }
+      return {
+        target: view.target,
+        picture: fallback && await readPicture(fallback),
+        status: !current ? undefined : status === 'pending' ? 'pending' : 'unavailable',
+      }
+    })
+    function show(next: Frame | undefined) {
+      if (disposed || !view) return
+      if (!next) { setFrame(undefined); return }
+      setFrame(previous => {
+        const prior = previous?.picture
+        if (!prior || !view.visible.has(prior.requestId)) return next
+        // Keep the displayed frame while the next shot is loading, including
+        // when it completed just after the cursor transaction took its snapshot.
+        const waiting = prior.requestId !== view.target && next.picture?.requestId !== view.target
+        const unchanged = next.picture?.requestId === prior.requestId && next.picture.assetId === prior.assetId
+        if (waiting || unchanged) return { ...next, picture: prior }
+        return next
+      })
+    }
+    const sub = query.subscribe({
+      next: show,
+      error: () => show({ target: view.target, status: 'unavailable' }),
+    })
+    return () => { disposed = true; sub.unsubscribe() }
+  }, [story, view])
+
+  // Filter on render, before effects run. A regenerated or deleted branch and
+  // a different draft cannot display an old URL, even for one animation frame.
+  const picture = frame?.picture && view?.visible.has(frame.picture.requestId) ? frame.picture : undefined
+  const status = frame?.target === view?.target ? frame?.status : undefined
+  const [source, setSource] = useState<{ picture: Picture; url: string }>()
+  useLayoutEffect(() => {
+    if (!picture) { setSource(undefined); return }
+    const url = URL.createObjectURL(picture.blob)
+    setSource({ picture, url })
+    return () => URL.revokeObjectURL(url)
+  }, [picture])
+  const src = source?.picture === picture ? source?.url : undefined
+  return { image: src || status ? { src, alt: 'Scene illustration', status } : undefined }
+}

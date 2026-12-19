@@ -1,4 +1,4 @@
-import { clearPlayDraft, playTables } from '../../data/visual-novel-tables.ts'
+import { clearPlayDraft, playCleanupTables } from '../../data/visual-novel-tables.ts'
 import { database, saveDocumentContent, touchAncestors, type BookEntity, type StructuralEntity, type SummaryEntity } from '../../data/persistence.ts'
 
 export type DraftKey = { bookId: string; sceneId: string; draftId: string }
@@ -155,7 +155,7 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
   if (scene.type !== 'scene' || !baseline) conflict()
   const db = await database()
   const entities = db.table('entities')
-  const cleanup = action.type === 'delete' ? playTables(db) : []
+  const cleanup = action.type === 'delete' ? playCleanupTables(db) : []
   return db.transaction('rw', entities, ...cleanup, async () => {
     const owner = await entities.get(bookId) as BookEntity | undefined
     const current = await entities.get(id) as StructuralEntity | undefined

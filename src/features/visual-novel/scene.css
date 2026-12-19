@@ -52,3 +52,25 @@
   font-size: 13px;
 }
 .vn-model > [role="status"] { color: var(--ink); }
+.vn-art-options {
+  width: min(100%, 560px);
+  margin-inline: auto;
+  font-size: 13px;
+}
+.vn-art-options > summary {
+  width: fit-content;
+  margin-inline: auto;
+  color: var(--accent-bright);
+  cursor: pointer;
+  padding-block: 4px;
+}
+.vn-art-options[open] {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  padding: var(--space-2);
+}
+.vn-art-options[open] > summary { margin-bottom: var(--space-2); }
+@media (max-width: 720px) {
+  .vn-art-options > summary { min-height: 44px; line-height: 36px; }
+}
