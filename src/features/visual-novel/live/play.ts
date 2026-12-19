@@ -5,6 +5,7 @@ import { loadVisualNovelSettings } from '../../settings/visual-novel-profiles.ts
 import { prepareTurn, readSceneSetup, type TurnAction } from '../session.ts'
 import { resolveVisualNovelSetup } from '../setup/setup.ts'
 import { createLiveOpening } from './prompt.ts'
+import { readLiveContext } from './story-context.ts'
 import { parseTurn } from './protocol.ts'
 import { prepareMemory } from './memory.ts'
 import { liveClient, withPlayRequest, type LiveClient, type TurnStatus } from './operation.ts'
@@ -27,7 +28,8 @@ export function playLiveTurn(
     }
     const opening = story ?? await createLiveOpening(state)
     const request = prepareTurn(opening, action)
-    const setup = await readSceneSetup(state)
+    const { context, continuity } = await readLiveContext(state, request.memory.turns)
+    const setup = await readSceneSetup(state, undefined, continuity)
     const { selected, missingOverview } = resolveVisualNovelSetup({
       ...setup, playerEntryId: state.playerEntryId, playerLocked: state.playerLocked,
     })
@@ -40,7 +42,9 @@ export function playLiveTurn(
       story ? readMemoryFrames(state) : [],
       loadVisualNovelSettings(state.bookId),
     ])
-    const { messages, frame } = await prepareMemory(opening, request, frames, client.fits, client.summarize, preferences)
+    const { messages, frame } = await prepareMemory(opening, request, frames, client.fits, client.summarize, {
+      ...preferences, storyContext: context,
+    })
     const { raw, cachedTokens } = await client.generate(messages)
     const candidate = parseTurn(raw, opening, request)
     const saved = await commitTurn(state, opening, request, crypto.randomUUID(), candidate, signal, {

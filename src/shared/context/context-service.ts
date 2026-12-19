@@ -96,7 +96,10 @@ function summaryMap(entities: ArcEntity[], outline: StructuralEntity[], alternat
       // Only a result for the selected finished history can stand for this scene.
       // Retain a visible gap at its position when building earlier-story context.
       summaries.set(item.id, {
-        id: item.id, sourceEntityId: item.id, parentId: item.id, bookId: item.bookId,
+        // A published summary and its full transcript are different sources,
+        // just like a prose summary and its manuscript. A gap has only one form.
+        id: status === 'ready' ? 'vn-summary:' + item.id : item.id,
+        sourceEntityId: item.id, parentId: item.id, bookId: item.bookId,
         type: 'summary', sourceType: 'scene', title: `${item.title} — Visual Novel`,
         content: status === 'ready' ? playableSummary(item) : sceneGap(status),
         createdAt: item.createdAt, updatedAt: item.updatedAt, summarizedSourceRevision: item.updatedAt,
