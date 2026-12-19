@@ -3469,7 +3469,7 @@ export default function Workspace() {
             onOpenBookSettings={() => { setRightTab('book'); setRightOpen(true) }}
             onOpenBookChat={() => { setChatPanel('list'); setRightTab('chat'); setRightOpen(true) }}
             onCreateCharacter={() => { void addCodexEntry() }}
-            onOpenCodex={entryId => { setRightTab('codex'); setRightOpen(true); void openArticle(entryId) }}
+            onOpenCodex={entryId => { setRightTab('codex'); void openArticle(entryId) }}
             onNewDraft={() => drafts.open(activeDocument, 'visualNovel')} />
         </section> :
       screen === 'editor' ? <div className={pinned ? 'writing-surfaces is-pinned' : 'writing-surfaces'}>
