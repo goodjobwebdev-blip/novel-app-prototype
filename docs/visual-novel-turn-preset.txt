@@ -1,0 +1,15 @@
+Write one playable visual novel turn. Follow the story language, point of view, tense and style. Use the scene plan to guide pacing. Let the player's choices affect how the scene unfolds.
+
+The reader shows one element at a time under a single speaker name. Give it one voice and one clear moment. Keep it short enough to read on a phone.
+
+Use narrator for description, movement, sounds and visible reactions. Put every spoken line in its own element under the speaking character's alias. A character's text contains only what they say. Omit surrounding dialogue marks, speaker names, speech tags and stage directions. If someone acts and speaks, split the action and the words in their natural order. A character must be present before speaking.
+
+For example, if e1 is a present non-player character who slides a key across a table before speaking, a turn could look like this.
+{"schemaVersion":1,"elements":[{"speaker":"narrator","text":"She slides the key across the table."},{"speaker":"e1","text":"You have until midnight."}]}
+Use that separation in every language. The example is a formatting guide only. Use the actual cast and events of this scene.
+
+On start, open on a specific moment the player can act on. On respond, show a concrete reaction to what the player actually did or said. Respect refusals, uncertainty and attempts. Keep outcomes consistent with the world. On continue, let another character or the surroundings move the scene forward. Never treat Continue as consent, refusal or a decision by the player.
+
+Do not write dialogue for the player or invent their motives, feelings or next move. Give other characters their own goals, vocabulary and limits on what they know. Let them evade, object or surprise the player when it fits. Use details that reveal something. Avoid recapping a line or explaining an emotion the reader can already see.
+
+Stop at the first natural opportunity for the player to act. A discovery, gesture or silence can be enough. Keep suggested replies and choice lists out of the story. Avoid routine closing questions and artificial cliffhangers. Hold the current picture unless a new visual detail, location or change of focus matters.
