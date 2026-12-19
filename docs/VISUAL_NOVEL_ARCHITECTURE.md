@@ -118,13 +118,24 @@ type ContextFrame = DraftKey & {
   referenceMap: Record<string, LoreRef>
 }
 
+type MemoryFrame = ContextFrame & {
+  openingId: string
+  throughTurnId: string
+  summary: string
+  unresolved: string[]
+}
+
 type SceneResult = DraftKey & {
   headTurnId: string
   inputRevision: string
   summary: string
   closingSituation: Situation
   progressions: { target: LoreRef; change: string; sourceTurnIds: string[] }[]
-  discoveries: { localId: string; entryId: string; sourceTurnId: string }[]
+  discoveries: {
+    localId: string; entryId: string; sourceTurnId: string
+    loreTypeId: string; title: string; description: string
+    appearance?: string; assetId?: string
+  }[]
 }
 
 type ShotBinding = DraftKey & {
@@ -175,6 +186,8 @@ Freeze stable instructions, model-facing character aliases, scene setup, effecti
 
 When space runs low, create a new frame covering an older complete sequence of turns. Keep recent exchanges verbatim and preserve the situation, discoveries, unresolved promises and progressions at the boundary. Reserve room for a response. Keep the original turns locally. Use a frame only if its covered history still belongs to the active path. Changing an old turn invalidates dependent frames.
 
+The original opening remains the draft’s `contextId`. Each compacted frame records its `openingId`, the opening’s input revision and the last covered turn. Reconstruct the frozen prefix from validated changes and the saved recap before reuse. Prefer the newest matching prefix that fits. An older frame with more verbatim turns can be shorter than a newer recap. Commit a new frame only with the next accepted turn. A cancelled request leaves both the previous frame and the selected turn intact.
+
 ## 5. What the rest of the Book sees
 
 **One rule governs publication.** A playable draft contributes consequences only while it is the finished, current main draft of its scene. An alternate can be played to completion privately. A new playable main may be unfinished. Mark that gap in the outline and warn before using it as prior story context.
@@ -194,7 +207,7 @@ Implement a shared scene reader before enabling playable main drafts. Audit cons
 
 During play, attach changes to their source turns. For the next turn, use all accepted prior changes. For a replacement, stop at its parent. Keep baseline entries intact.
 
-On finish, prepare one Book-local result per selected history. A prepared discovery may reserve a future entry ID. Materialize the visible Book draft only when its result becomes eligible. Keep repeat publication idempotent. Resolve changes in outline order, **after** the source scene. Existing authored Story Checkpoints become effective at the start of their named scene. Use that authored state as the new baseline for the entry at that point. A generated consequence from an earlier scene cannot silently override a later author decision.
+On finish, prepare one Book-local result per selected history. Derive consequences from validated replay of the entire selected path, even if a model used a shorter memory frame. The only model-generated result field is the narrative summary. Save the first suitable illustration available on that path at commit time. A pending illustration never delays finishing. A prepared discovery may reserve a future entry ID. Materialize the visible Book draft only when its result becomes eligible. Keep repeat publication idempotent. Resolve changes in outline order, **after** the source scene. Existing authored Story Checkpoints become effective at the start of their named scene. Use that authored state as the new baseline for the entry at that point. A generated consequence from an earlier scene cannot silently override a later author decision.
 
 Keep generated effects separate from the shared World article. A discovered NPC gets a stable Book-local draft entry with source provenance. Its visibility follows the eligible result. Before publication, keep the proposed discovery inside the playable result. Filter inactive discoveries at the common read boundary, including character search, automatic context and Chat tools. Explicitly preserving an NPC as independent authored lore is a separate future action.
 

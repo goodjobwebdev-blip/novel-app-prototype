@@ -114,6 +114,12 @@ test('compaction preserves exact facts, aliases, commitments and a reusable verb
   assert.deepEqual(second.messages.slice(1), liveMessages(next, later).slice(7))
   const reused = await prepareMemory(next, later, [frame, second.frame], twoRecent, noCall)
   assert.deepEqual(reused, { messages: second.messages })
+
+  // Only the earlier frame fits. Neither full replay nor paying for a new
+  // request is necessary after the budget changes.
+  const fitsEarlier = messages => messages.length <= 8 && !messages[0].content.includes('The station closed.')
+  const earlier = await prepareMemory(next, later, [second.frame, frame], fitsEarlier, noCall)
+  assert.deepEqual(earlier, cached)
 })
 
 function remove(story, id) {
