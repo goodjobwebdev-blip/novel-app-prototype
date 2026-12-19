@@ -6,6 +6,8 @@ Implementation checklist · [Architecture and data model](VISUAL_NOVEL_ARCHITECT
 
 **19 December 2026.** Issues #521–#533 are on main. The checks below track implemented behavior and its coverage. See #548 for the latest guarded suite and build results for #534. The playtest uses scripted responses and private sample images. Live provider quality and physical devices remain unverified.
 
+**Post-MVP review.** [Issue #549](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/549) tracks six regressions and the cost of computing deletion counts. [PR #550](https://github.com/goodjobwebdev-blip/novel-app-prototype/pull/550) includes fixes and regression coverage. See the [follow-up playtest](VISUAL_NOVEL_PLAYTEST.md#review-follow-up--19-december-2026) for the observed results.
+
 **The release test is one Book with three scenes.** Write a prose introduction, play a meeting with Kate, then write the next prose scene. The AI should remember exactly what happened in the chosen version of the meeting. Switching versions should change what the AI knows.
 
 ## How the parts fit together
