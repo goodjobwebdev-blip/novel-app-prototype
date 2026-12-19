@@ -157,3 +157,36 @@ test('mixed exports mark gaps and escape player markup, unfinished scenes never 
     assert.doesNotMatch(html, privateFields)
   }
 })
+
+test('a v4 prose backup reopens with its profiles, remains editable and exports the new text', async t => {
+  const network = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider request'))
+  const { decodeBookArchive, encodeBookArchive, prepareBookCopy } = await import('../src/data/book-archive.ts')
+  const { book: { id }, scene } = await book(t)
+  await p.saveDocumentContent(scene.id, 'Before the journey.')
+  const profiles = await p.getBookProfileSelections(id)
+  const file = encodeBookArchive(await p.readBookArchive(id))
+  const length = new DataView(await file.slice(8, 12).arrayBuffer()).getUint32(0)
+  assert.equal(JSON.parse(await file.slice(12, 12 + length).text()).version, 4)
+  const { data, bookId } = await prepareBookCopy(await decodeBookArchive(file))
+  await p.writeBookArchive(data)
+  t.after(() => p.deleteEntityTree(bookId))
+  const restored = await p.getBookProfileSelections(bookId)
+  assert.deepEqual(restored, data.entities.find(row => row.settingsType === 'profiles-book').value)
+  assert.notEqual(restored.text, profiles.text)
+  const settings = await p.getBookAiSettings(bookId, [])
+  const original = await p.getBookAiSettings(id, [])
+  for (const kind of ['chat', 'character']) {
+    const field = kind + 'PromptPresetId'
+    assert.equal(settings[field], data.settingsProfiles.find(row => row.kind === kind).id)
+    assert.notEqual(settings[field], original[field])
+  }
+  assert.deepEqual(settings.promptCompositions, original.promptCompositions)
+  const [copy] = await p.listEntitiesByBook(bookId, 'scene')
+  assert.equal(copy.content, 'Before the journey.')
+  await saveSceneDraft(copy, 'original', 'After the journey.')
+  const exported = await exportManuscript(bookId, '', 'md')
+  assert.deepEqual(exported.warnings, [])
+  assert.match(await exported.file.text(), /After the journey\./)
+  assert.equal((await p.getEntity(scene.id)).content, 'Before the journey.')
+  assert.equal(network.mock.callCount(), 0)
+})

@@ -28,7 +28,8 @@ const outfile = directory + '/workspace.mjs'
 buildSync({
   stdin: { contents: [
     "export { default as Workspace } from './src/app/Workspace'",
-    "export { sceneDraftKey, sceneDrafts } from './src/features/scene-drafts/drafts'",
+    "export { changeSceneDrafts, sceneDraftKey, sceneDrafts } from './src/features/scene-drafts/drafts'",
+    "export { createPlaytestBook } from './scripts/vn-playtest.mjs'",
     "export * as p from './src/data/persistence'",
     "export { readPlay } from './src/data/visual-novel'",
     "export { initialAiSettings } from './src/shared/ai/ai-settings'",
@@ -36,7 +37,7 @@ buildSync({
   bundle: true, platform: 'node', packages: 'external', format: 'esm', jsx: 'automatic',
   outfile, loader: { '.css': 'empty' }, logLevel: 'silent',
 })
-const { Workspace, p, initialAiSettings, readPlay, sceneDrafts, sceneDraftKey } = await import(pathToFileURL(outfile))
+const { Workspace, p, createPlaytestBook, changeSceneDrafts, initialAiSettings, readPlay, sceneDrafts, sceneDraftKey } = await import(pathToFileURL(outfile))
 after(async () => (await p.database()).close())
 const React = await import('react')
 const { act } = React
@@ -84,14 +85,20 @@ async function press(element, key) {
 }
 
 async function openBook(t, width = 1280) {
+  await p.ensurePrototypeSeed('demo')
+  const { book, scene, chapter } = await p.createBook(initialAiSettings, t.name)
+  await p.updateEntityAtomically(scene.id, row => ({ ...row, content: manuscript, pov: 'Third person limited' }))
+  const mounted = await mountBook(t, width, book)
+  await waitFor(() => source() === manuscript, 'Existing manuscript opens')
+  return { book, chapter, scene, ...mounted }
+}
+
+async function mountBook(t, width, book) {
   window.innerWidth = width
   window.matchMedia = query => ({
     matches: width <= Number(query.match(/max-width:\s*(\d+)px/)?.[1]), addEventListener() {}, removeEventListener() {},
   })
   const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected request in the offline demo') })
-  await p.ensurePrototypeSeed('demo')
-  const { book, scene, chapter } = await p.createBook(initialAiSettings, t.name)
-  await p.updateEntityAtomically(scene.id, row => ({ ...row, content: manuscript, pov: 'Third person limited' }))
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -101,9 +108,8 @@ async function openBook(t, width = 1280) {
     await click(await waitFor(() => [...host.querySelectorAll('.library-book')].find(row => row.textContent.includes(book.title)), 'Book appears'))
   }
   await reopen()
-  await waitFor(() => source() === manuscript, 'Existing manuscript opens')
   return {
-    book, chapter, scene, fetch,
+    fetch,
     reload: async () => { await act(async () => root.render(null)); await reopen() },
   }
 }
@@ -275,5 +281,63 @@ test('phone-width Outline creates a new playable main and keeps one row per scen
   await click(labels.find(item => item.querySelector('strong').textContent === scene.title))
   await waitFor(() => source() === manuscript, 'Prose remains intact')
   assert.deepEqual(await p.listSnapshots(next.id), snapshots)
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('the open Play as menu, Codex search and a locked reader follow a change of ending', async t => {
+  await p.ensurePrototypeSeed('demo')
+  const id = await createPlaytestBook(t.name)
+  const { fetch, reload } = await mountBook(t, 390, await p.getBook(id))
+  await waitFor(() => editor(), 'Manuscript opens')
+  await outline()
+  await click([...document.querySelectorAll('.outline-row .tree-label')].find(row => row.querySelector('strong')?.textContent === 'Platform'))
+  await waitFor(() => source() === 'Kate waited on the platform.', 'Third scene opens')
+  let cafe = (await p.listEntitiesByBook(id, 'scene')).find(row => row.title === 'Café')
+  // Simulate an earlier promotion in another tab without remounting the active surface.
+  async function promote(name) {
+    const draft = sceneDrafts(cafe).find(row => row.name === name)
+    await act(async () => { cafe = await changeSceneDrafts(cafe, { type: 'promote', id: draft.id }) })
+  }
+  await openDraft('Casting')
+  await click(await waitFor(trigger, 'Play as is available'))
+  const names = () => [...document.querySelectorAll('dialog[open] [role="option"] strong')].map(node => node.textContent)
+  await waitFor(() => names().includes('Emily'), 'Emily is a selectable discovery')
+  await promote('Quiet')
+  await waitFor(() => names().length === 2, 'The same open dropdown removes Emily')
+  assert.deepEqual(names(), ['John', 'Kate'])
+  await promote('Original')
+  await waitFor(() => names().includes('Emily'), 'Restoring the ending restores the choice')
+  assert.deepEqual(names(), ['Emily', 'John', 'Kate'])
+  await press(document.querySelector('dialog[open] input[type="search"]'), 'Escape')
+
+  await openDraft('Night watch')
+  await waitFor(() => line() === 'The porter waved.', 'Selected player resumes the third element')
+  await reload()
+  await waitFor(() => line() === 'The porter waved.', 'Restart keeps the current element')
+  assert.ok(!trigger() && !control('.vn-player button', 'Respond') && !document.querySelector('.vn-still'))
+  await promote('Quiet')
+  await waitFor(() => document.querySelector('.vn-continuity')?.textContent.includes('Needs review')
+    && document.querySelector('.vn-demo')?.textContent.includes('draft that introduced'), 'Explain how to restore a discovery')
+  assert.ok(!control('.vn-demo button', 'Restore character in Codex'))
+  await click(control('.vn-player button', 'History'))
+  const history = document.querySelector('.vn-history')
+  assert.match(history.textContent, /I will return it/)
+  assert.doesNotMatch(history.textContent, /Discarded departure|ticket changed hands/)
+  await click('Close history')
+  await promote('Original')
+  await waitFor(() => document.querySelector('.vn-demo-bar')?.textContent.includes('Playing as Emily')
+    && !document.querySelector('.vn-continuity'), 'The original player returns without losing position')
+  assert.equal(line(), 'The porter waved.')
+
+  await click('Open book workspace')
+  await click(control('.book-panel nav button', 'codex'))
+  await type(await waitFor(() => document.querySelector('[aria-label="Search Codex"]'), 'Codex search opens'), 'Emily')
+  const discoveries = () => document.querySelectorAll('.codex-discovery')
+  await waitFor(() => discoveries().length === 1, 'One search result')
+  assert.match(discoveries()[0].textContent, /From Café · Read only/)
+  await promote('Letter')
+  await waitFor(() => document.querySelector('.codex-results-count')?.textContent.startsWith('0 entries'), 'Prose removes Emily')
+  await promote('Original')
+  await waitFor(() => discoveries().length === 1, 'The same search restores one result')
   assert.equal(fetch.mock.callCount(), 0)
 })

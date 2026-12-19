@@ -1,0 +1,64 @@
+# Visual Novel release playtest
+
+[MVP checklist](VISUAL_NOVEL_MVP.md) · [Delivery plan](VISUAL_NOVEL_ARCHITECTURE.md#6-delivery-plan-and-verification) · [Issue #534](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/534) · [PR #548 and CI results](https://github.com/goodjobwebdev-blip/novel-app-prototype/pull/548)
+
+**Release question.** Can the author switch between two meetings with identical summaries and get the correct facts in scene 3? Both meetings end with “John and Kate met for coffee at the station.” Only one gives Kate knowledge of John’s job and introduces Emily.
+
+## Prepare a disposable Book
+
+1. Use a fresh browser profile with no provider credentials or sync connection. Run `npm install --no-package-lock` and `npm run dev`. Open the printed app URL ending in `/novel-app-prototype/`. Wait for the Library.
+2. In the browser console, create one sample Book using the [development fixture](../scripts/vn-playtest.mjs). The fixture supplies model replies to the live turn and finish services and saves two small private PNGs. It does not configure providers or connect to a server.
+
+   ```js
+   await (await import('./scripts/vn-playtest.mjs')).createPlaytestBook()
+   location.reload()
+   ```
+
+3. Open **Station playtest**. Watch Network for external requests throughout. Use 390 × 844 with touch emulation and 1366 × 900 with a mouse. Use a second, empty profile for the desktop import. The exported backup works on the production build as well.
+4. Keep **Text only** selected. The saved playthroughs say **Live AI** because they passed through the normal turn parser. Use **Scripted demo** for new turns. Demo endings stay private.
+
+## Walk through the Book on both layouts
+
+- [ ] **Outline** shows one chapter and three scenes. Open **Scene 1** and read “John arrived on the morning train.” Check the Book Overview and first-person default. The **Café** scene overrides the POV to third person limited.
+- [ ] Open **Café → Original**. John is locked as player. History includes his detective reply and Emily’s question. Expand **Scene summary** and check for one discovery and two progressions. Open **Quiet** as Kate. It has the same summary and zero discoveries or progressions. Opening it alone leaves Original main.
+- [ ] From **Platform**, open **Scene drafts → Night watch**. Emily is locked. Stop on “The porter waved.” at line 3 of 4. History includes the promise to return the ticket. There is no reply action, future line, discarded departure or illustration yet. Reload the page and reopen the same Book. Check the same line and History.
+- [ ] **Before advancing on the phone**, use **Book workspace → Book → Export book backup**. In the empty desktop Library, use **Import book backup**. Open the imported Book and select **Platform → Night watch**. Check line 3 again. Press **Next** on both layouts. The private test image appears with “The ticket changed hands.” The four actions should be visible. Check **Images → Gallery** and the generation queue. Neither should contain the private shots. With no model configured, **Continue** should report the missing model and send nothing.
+- [ ] Return to **Platform → Original** and edit the prose. Switch away and back. Check the saved text. For each row below, use **Scene drafts → Make main** in Café, then return to Platform. Open **Casting → Play as**, search the Codex for Emily, and open **Chat → Character** with Platform selected. Cancel without starting a chat. At the Café cutoff itself, Emily must always be absent.
+- [ ] In **Night watch**, check the review message and History after each change. In **Book → Export manuscript**, check the middle section. Only the main draft belongs between the two prose scenes. Exclude private versions, model instructions and shot directions.
+- [ ] After restoring Original, open **Casting** and choose John in **Scripted demo**. Generate, advance twice and reload on line 3. Finish reading and respond with “I work as a detective.” Read to the end and regenerate with a one-time direction. The whistle replaces the answer. In History, delete from turn 2 after checking the count. The first turn remains and John stays locked. Return to the manuscript.
+
+| Café main | Published text | Platform prose context | Emily in Play as, Codex and Character Chat | Night watch |
+| --- | --- | --- | --- | --- |
+| Original | Detective reply and two coffees | Kate knows his job. Emily saw the badge. | Once in each | Readable as Emily |
+| Quiet | Talk about trains | Neither fact | Absent | Needs review. History stays readable. |
+| Letter | A letter replaces the meeting | Neither fact | Absent | Needs review. History stays readable. |
+| Original again | Original transcript | Each fact once | Once in each | Same player and position |
+
+## Automated checks
+
+Follow [AGENTS.md](../AGENTS.md). Run each command to completion in a supported environment. The full suite uses the same guard as the focused checks.
+
+```sh
+npm test -- tests/vn-*.test.mjs
+npm test
+npm run build
+```
+
+| Topics | Reproducible evidence |
+| --- | --- |
+| 01–04 | [Workspace](../tests/vn-workspace.test.mjs), [player](../tests/vn-player.test.mjs) and [setup](../tests/vn-setup.test.mjs) cover real controls, draft isolation, cursor recovery, the lock and missing setup. |
+| 05–07 | [Live turns](../tests/vn-live-play.test.mjs), [provider](../tests/vn-provider.test.mjs), [shots](../tests/vn-shots.test.mjs) and [queue](../tests/vn-media-queue.test.mjs) cover exact prefixes, cache reports, malformed JSON, cancellation, delayed and failed images, retries and late results after regeneration. |
+| 08–09 | [Finishing](../tests/vn-finish-play.test.mjs), [memory](../tests/vn-memory.test.mjs), [continuity](../tests/vn-continuity.test.mjs) and [release](../tests/vn-release.test.mjs) check the actual prose context, Character Chat and private later history. Repeat the matrix on the source, an independently remapped copy and a connected replacement. Compare the next compressed request and delete a two-turn suffix. |
+| 10 | [Round-trip](../tests/vn-archive-roundtrip.test.mjs) checks stale endings, a detached World and rollback. [Sync](../tests/vn-archive-sync.test.mjs) races a local reveal against a pull, checks the separate recovery copy and preserves a running illustration until retry. [Reader](../tests/vn-reader.test.mjs) restores a v4 manuscript, follows remapped profiles, edits and exports the copy. [Discovery](../tests/vn-discovery.test.mjs) checks search and word counts. |
+
+## Results on 19 December 2026
+
+Chromium 158 on [98ea23c](https://github.com/goodjobwebdev-blip/novel-app-prototype/commit/98ea23ce8e3899d376f8cae3717acf3f8c6dd9cb), with a phone backup created using the same sample data on [3977469](https://github.com/goodjobwebdev-blip/novel-app-prototype/commit/3977469423ece5a01acaeaf443f6827ed6504c17). The [focused CI step](https://github.com/goodjobwebdev-blip/novel-app-prototype/actions/runs/50483938876/job/155771795680) passed and the production build succeeded. The local guarded test command stopped before execution because the systemd user bus was unavailable. The PR records the final full-suite result.
+
+| Layout | Observations |
+| --- | --- |
+| Phone, 390 × 844 | Reload preserved line 3 and the revealed History. Next was 44 px tall. Line 4 displayed the image and four actions in two rows. With no Main model, Continue showed a retry message and made no request. The Outline had three rows and 30 chapter words. The exported Markdown contained the selected transcript between the two prose scenes. |
+| Desktop, 1366 × 900 | Import preserved the player and third line. The image decoded on line 4 and stayed out of Gallery. The queue was empty. Before the fix, Next began at y=911. After the fix, Next and the final actions fit at y=824–868. The scripted turn resumed on line 3 after reload, regenerated, then returned to turn 1 after confirmed deletion. An edit to Platform survived switching drafts. |
+| Both | No horizontal page overflow or unexpected provider requests. Switching to Quiet removed Emily from the picker and Codex. The dependent reader retained History and explained how to restore the earlier ending. Letter opened in the prose editor. Restoring Original returned one Emily. Character Chat respected the scene boundary. |
+
+These observations cover browser viewports and synthetic media. The cloud transport and provider responses were simulated. Physical device gestures, real provider quality, billing and a deployed sync server were outside this run.

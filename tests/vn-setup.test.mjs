@@ -155,7 +155,7 @@ test('keyboard selection preserves POV and draft status, and a failed first requ
 })
 
 test('a reopened lock needs no turns, follows a rename by ID and never substitutes an unavailable discovery', async t => {
-  const discovery = { ...kate, id: 'discovery' }
+  const discovery = { ...kate, id: 'vn-discovery' }
   const { actions, update } = await mount(t, { entries: [discovery], playerEntryId: discovery.id, playerLocked: true })
   assert.ok(!trigger(), 'The locked player is read-only')
   assert.match(document.body.textContent, /Kate.*Draft/)
@@ -166,12 +166,16 @@ test('a reopened lock needs no turns, follows a rename by ID and never substitut
   // is absent from the scene-start snapshot, even if a namesake remains.
   await update({ entries: [{ ...kate, title: renamed.title }], previousPlayerEntryId: kate.id })
   assert.doesNotMatch(document.body.textContent, /Katherine/)
-  assert.match(document.body.textContent, /Character unavailable.*Restore the original Codex entry/)
+  assert.match(document.body.textContent, /Character unavailable.*draft that introduced/)
+  assert.ok(!button('Open Codex'), 'Discoveries have no editable article')
   assert.ok(!trigger() && button('Generate').disabled)
-  await click(button('Open Codex'))
   await click(button('New draft'))
-  assert.deepEqual(actions, [['codex', draft, discovery.id], ['new', draft]])
-  await update({ entries: [renamed] })
+  assert.deepEqual(actions, [['new', draft]])
+  await update({ playerEntryId: john.id })
+  assert.match(document.body.textContent, /Restore the original Codex entry/)
+  await click(button('Open Codex'))
+  assert.deepEqual(actions.at(-1), ['codex', draft, john.id])
+  await update({ entries: [renamed], playerEntryId: renamed.id })
   assert.ok(!trigger() && !button('Generate').disabled)
 })
 

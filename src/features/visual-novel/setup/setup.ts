@@ -32,6 +32,10 @@ function repeated(values: string[]) {
   return duplicates
 }
 
+// A discovered player belongs to a prior result and has no editable Codex article.
+export const discoveryHelp = 'This character comes from an earlier scene. In that scene, choose Make main on the draft that introduced them.'
+export const isDiscoveryPlayer = (id?: string | null) => !!id?.startsWith('vn-')
+
 /** Recheck with the current snapshot before generation. A suggestion only
  * affects ordering, including when a previously selected entry disappears. */
 export function resolveVisualNovelSetup(input: VisualNovelSetupInput) {
@@ -74,6 +78,7 @@ export function resolveVisualNovelSetup(input: VisualNovelSetupInput) {
     draft: { bookId: book.id, sceneId: scene.id, draftId: input.draftId },
     narration: resolveSceneWriting({ pov: book.pointOfView }, scene).pov.value,
     options, selected, missingOverview, unavailable,
+    missingDiscovery: unavailable && isDiscoveryPlayer(playerEntryId),
     canGenerate: !missingOverview && !!selected,
   }
 }

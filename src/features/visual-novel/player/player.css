@@ -48,7 +48,8 @@
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
-  min-height: min(100dvh, clamp(28rem, 70cqi, 46rem));
+  /* Fill the reader below the model controls. Long lines may still grow and scroll. */
+  min-height: 100%;
   background:
     radial-gradient(ellipse at 68% 28%, #ba8f6755, transparent 46%),
     linear-gradient(150deg, #1d2c3c, #34394a 45%, var(--vn-night));
