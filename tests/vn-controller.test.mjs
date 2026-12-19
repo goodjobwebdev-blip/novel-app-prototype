@@ -497,7 +497,9 @@ test('live retry belongs only to the unchanged action, including a one-time dire
   await click('Next')
   await interrupt('Continue')
   await twice('Retry')
-  assert.deepEqual(sent.at(-1), { action: { kind: 'continue' } })
+  assert.deepEqual(sent.at(-1), {
+    action: { kind: 'continue' }, currentSituation: { location: null, present: ['player'], remote: [] },
+  })
   assert.deepEqual(sent.at(-1), sent.at(-2))
   await click('Actions for turn')
   await click('Finish scene')

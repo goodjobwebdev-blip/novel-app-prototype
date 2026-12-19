@@ -220,8 +220,9 @@ test('Guide applies once, unsuccessful edits preserve the old turn and only acce
   const first = await play(state, start, async () => ({ raw: opening }))
   const ready = await advancePlay(first.saved.state)
   const direction = 'PRIVATE_GUIDE'
+  const currentSituation = { location: null, present: ['player', 'ada'], remote: [] }
   const guided = await play(ready.state, { kind: 'guide', direction }, async (_, messages) => {
-    assert.deepEqual(JSON.parse(messages.at(-1).content), { action: next, direction })
+    assert.deepEqual(JSON.parse(messages.at(-1).content), { action: next, direction, currentSituation })
     return { raw: second }
   })
   assert.doesNotMatch(JSON.stringify(guided.saved.story), /PRIVATE_GUIDE/)
@@ -251,7 +252,70 @@ test('Guide applies once, unsuccessful edits preserve the old turn and only acce
   await play(read.state, next, async (_, messages) => {
     assert.equal(JSON.stringify(messages).split('No.').length, 2)
     assert.doesNotMatch(JSON.stringify(messages), /PRIVATE_GUIDE|I might go|Will you/)
-    assert.deepEqual(JSON.parse(messages.at(-3).content), { action: { kind: 'respond' } })
+    assert.deepEqual(JSON.parse(messages.at(-3).content), { action: { kind: 'respond' }, currentSituation })
     return { raw: second }
+  })
+})
+
+test('Guide can start a private call, retain the room and keep its shots local across a reply and replacement', async t => {
+  const { planShots } = await import('../src/features/visual-novel/media/shots.ts')
+  const { replay, editReply, regenerate } = await import('../src/features/interactive-story/engine.ts')
+  const { liveMessages } = await import('../src/features/visual-novel/live/prompt.ts')
+  const state = await fixture(t)
+  const anna = await p.createCodexEntry(state.bookId, 'Anna')
+  const kate = await p.createCodexEntry(state.bookId, 'Kate')
+  await db.table('entities').update(state.sceneId, { planCharacterIds: [anna.id, kate.id] })
+  const wire = elements => JSON.stringify({ schemaVersion: 2, elements })
+  const last = messages => JSON.parse(messages.at(-1).content)
+  let caller, bystander
+  const { saved: initial } = await play(state, start, async (_, messages) => {
+    const data = JSON.parse(messages[0].content.split('\n\nOpening data\n').at(-1))
+    caller = data.lore.find(item => item.title === 'Kate').alias
+    bystander = data.lore.find(item => item.title === 'Anna').alias
+    assert.match(messages[0].content, /"kind":"connect"/)
+    return { raw: wire([
+      { speaker: caller, text: 'I will call you.', shot: { direction: 'Kate in the doorway.' } },
+      { speaker: 'narrator', text: 'Kate leaves.', changes: [{ kind: 'leave', target: caller }] },
+    ]) }
+  })
+  const ready = await advancePlay(initial.state)
+  const local = { location: null, present: ['player', bystander], remote: [] }
+  const connected = { ...local, remote: [{ character: caller, channel: 'phone' }] }
+  const guide = { kind: 'guide', direction: 'PRIVATE_CALL_REQUEST' }
+  await assert.rejects(play(ready.state, guide, async () => ({ raw: wire([{ speaker: caller, text: 'Too early.' }]) })), /entrance or call/)
+  assert.deepEqual((await readPlay(state)).state, ready.state)
+  const { saved: ringing } = await play(ready.state, guide, async (_, messages) => {
+    assert.deepEqual(last(messages), { action: next, direction: guide.direction, currentSituation: local })
+    return { raw: wire([
+      { speaker: caller, text: 'Are you alone?', changes: [{ kind: 'connect', target: caller, channel: 'phone' }],
+        shot: { direction: 'Wrong default focus.' } },
+      { speaker: 'narrator', text: 'The line crackles.', shot: { direction: 'Wrong explicit focus.', focus: caller } },
+      { speaker: caller, text: 'Hello?', expression: 'PRIVATE_CALLER_EXPRESSION',
+        shot: { direction: 'John listens.', focus: 'player' } },
+    ]) }
+  })
+  assert.equal(readingView(ringing.story).turn.elements[0].speakerLabel, 'Kate · Phone')
+  assert.deepEqual(replay(ringing.story).situation.present.map(ref => ref.entryId), [state.playerEntryId, anna.id])
+  const [old] = planShots(initial.story)
+  const { references, prompt, ...binding } = old
+  const plans = planShots({ ...ringing.story, shots: [{ ...binding, assetId: 'old-portrait' }] })
+  assert.deepEqual(plans.map(plan => plan.elementIndex), [2])
+  assert.doesNotMatch(JSON.stringify(plans), /old-portrait|Kate|PRIVATE_CALLER_EXPRESSION|Wrong/)
+  assert.match(plans[0].prompt, /John listens/)
+  const readyToReply = await advancePlay((await advancePlay(ringing.state)).state)
+  assert.deepEqual(last(liveMessages(readyToReply.story, regenerate(readyToReply.story))).currentSituation, local)
+  const parts = [{ kind: 'say', text: 'no' }]
+  const { saved: answer } = await play(readyToReply.state, { kind: 'respond', parts }, async (_, messages) => {
+    assert.deepEqual(last(messages).currentSituation, connected)
+    assert.doesNotMatch(JSON.stringify(messages), /PRIVATE_CALL_REQUEST/)
+    return { raw: JSON.stringify({ schemaVersion: 2, playerResponse: [{ speaker: 'player', text: 'No.' }],
+      elements: [{ speaker: 'narrator', text: 'The call ends.', changes: [{ kind: 'disconnect', target: caller }] }] }) }
+  })
+  assert.deepEqual(last(liveMessages(answer.story, editReply(answer.story, parts))).currentSituation, connected)
+  const ended = await advancePlay(answer.state)
+  assert.deepEqual(last(liveMessages(ended.story, regenerate(ended.story))).currentSituation, connected)
+  await play(ended.state, next, async (_, messages) => {
+    assert.deepEqual(last(messages).currentSituation, local)
+    return { raw: wire([{ speaker: bystander, text: 'Who was it?' }]) }
   })
 })

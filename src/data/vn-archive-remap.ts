@@ -46,6 +46,7 @@ export function remapVisualNovelArchive(
       : { kind: 'local', localId: local(value.localId) }
     const situation = (value: Situation): Situation => ({
       ...value, location: value.location && ref(value.location), present: value.present.map(ref),
+      ...(value.remote && { remote: value.remote.map(({ character, channel }) => ({ character: ref(character), channel })) }),
     })
     function change(value: TurnChange): TurnChange {
       switch (value.kind) {

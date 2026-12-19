@@ -342,3 +342,56 @@ test('mixed v2 replies survive a mid-reply backup with legacy history and no pri
   assert.deepEqual(transcript.lines.map(line => line.text),
     ['A train arrives.', 'A letter lands.', 'You turn it over.', 'Who saw it?', 'A whistle blows.'])
 })
+
+test('a newly introduced caller survives compaction, rename, mid-call import and a published transcript', async t => {
+  const { mapPublicTranscript } = await import('../src/features/scene-drafts/transcript.ts')
+  const { updateDiscovery } = await import('../src/data/visual-novel.ts')
+  const { book: { id }, chapter } = await book(t)
+  await db.table('entities').update(id, { overview: 'A private investigation.' })
+  const john = await p.createCodexEntry(id, 'John')
+  const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Call', 'visualNovel')
+  const first = await play(await select(scene, john.id), start, [narration('The phone rings.')])
+  const remote = [{ character: 'detective', channel: 'phone' }]
+  const connection = { kind: 'connect', target: 'detective', channel: 'phone' }
+  const intro = { kind: 'introduce', alias: 'detective', loreType: 'character', title: 'Miller', description: 'A detective.' }
+  const raw = JSON.stringify({ schemaVersion: 2, elements: [{ speaker: 'detective', text: 'John?', changes: [intro, connection] }] })
+  const call = await play(first, { kind: 'guide', direction: 'PRIVATE_CALL' }, [], { generate: async () => ({ raw }) })
+  const localId = call.story.turns.find(turn => turn.id === call.state.headTurnId).elements[0].speaker.localId
+  const renamed = await updateDiscovery(call.state, { sourceTurnId: call.state.headTurnId, localId, title: 'Detective Miller' })
+  assert.equal(readingView(renamed.story).turn.elements[0].speakerLabel, 'Detective Miller · Phone')
+  const more = await play(renamed, { kind: 'continue' }, [narration('The signal fades.')])
+  await play(more, { kind: 'continue' }, [{ speaker: 'detective', text: 'Can you hear me?' }], {
+    fits: messages => messages.length <= 4,
+    summarize: async messages => {
+      const exchanges = JSON.parse(messages.at(-1).content).exchanges
+      assert.equal(exchanges.at(-1).elements[0].channel, 'phone')
+      return JSON.stringify({ summary: 'The detective called.', unresolved: [] })
+    },
+  })
+  const copy = await restore(t, id)
+  const target = key(copy.scene('Call'))
+  const resumed = await readPlay(target)
+  const [frame] = await readMemoryFrames(resumed.state)
+  assert.deepEqual(JSON.parse(frame.orderedMessages[0].content.split('\n').at(-1)).situation.remote, remote)
+  const caller = frame.initialSituation.remote[0].character
+  assert.notEqual(caller.localId, localId)
+  assert.deepEqual(caller, frame.referenceMap.detective)
+  assert.equal(readingView(resumed.story).turn.elements[0].speakerLabel, 'Detective Miller · Phone')
+  const continued = await play(resumed, { kind: 'continue' }, [], { generate: async messages => {
+    assert.deepEqual(JSON.parse(messages.at(-1).content).currentSituation.remote, remote)
+    assert.doesNotMatch(JSON.stringify(messages), /PRIVATE_CALL/)
+    return { raw: JSON.stringify({ schemaVersion: 2, elements: [{ speaker: 'detective', text: 'Good.' }] }) }
+  } })
+  await finishLiveScene(continued.state, signal, { fits: () => true, summarize: async messages => {
+    assert.match(messages.at(-1).content, /Detective Miller · Phone/)
+    return JSON.stringify({ summary: 'John took the call.' })
+  } })
+  const finished = await readPlay(target)
+  assert.deepEqual(finished.result.closingSituation.remote, [{ character: caller, channel: 'phone' }])
+  const transcript = mapPublicTranscript(target, finished)
+  assert.deepEqual(transcript.lines.filter(line => line.kind === 'dialogue').map(line => line.speakerLabel),
+    Array(3).fill('Detective Miller · Phone'))
+  const finalCopy = await restore(t, copy.bookId)
+  const final = await readPlay(key(finalCopy.scene('Call')))
+  assert.equal(final.result.closingSituation.remote[0].character.localId, final.result.discoveries[0].localId)
+})

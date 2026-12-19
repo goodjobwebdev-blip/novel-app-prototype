@@ -1,5 +1,6 @@
 import { replay } from '../../interactive-story/engine.ts'
 import { applyDiscoveryChoice, discoveryChoices } from '../../interactive-story/discoveries.ts'
+import { remoteChannel } from '../../interactive-story/participants.ts'
 import { lastShotIndex } from '../../interactive-story/illustrations.ts'
 import { shotRequestId } from '../../interactive-story/result.ts'
 import type { DraftKey, LoreRef, ShotBinding, Story, TurnChange, TurnRecord } from '../../interactive-story/types.ts'
@@ -50,6 +51,7 @@ export function planShots(
   const locals = new Map<string, Extract<TurnChange, { kind: 'introduce' }>>()
   const choices = discoveryChoices(story.state)
   const firstPicture = new Map<string, string>()
+  const pictureFocus = new Map<string, LoreRef>()
   let previous: string | undefined
   let situation = story.opening.initialSituation
   const plans: ShotPlan[] = []
@@ -83,6 +85,8 @@ export function planShots(
       if (turn.id === (targetTurnId ?? headTurnId)) {
         const references: Reference[] = []
         function addAsset(role: Reference['role'], assetId?: string) {
+          const subject = assetId && pictureFocus.get(assetId)
+          if (subject && remoteChannel(situation, subject)) return
           if (assetId && !references.some(ref => ref.kind === 'asset' && ref.assetId === assetId)) {
             references.push({ kind: 'asset', assetId, role })
           }
@@ -111,7 +115,8 @@ export function planShots(
         const setting = describe(location)
         const prompt = renderImagePrompt(imagePrompt, {
           direction: element.shot.direction, focus: subject, setting, time,
-          expression: element.expression, pose: element.pose,
+          // The caller's expression and pose do not belong to the local listener.
+          ...(!element.channel && { expression: element.expression, pose: element.pose }),
         })
         plans.push({ bookId, sceneId, draftId, turnId: turn.id, elementIndex, requestId, prompt, references })
       }
@@ -121,6 +126,7 @@ export function planShots(
       const asset = bindings.get(requestId)?.assetId
       if (!asset) continue
       previous = asset
+      if (focus) pictureFocus.set(asset, focus)
       for (const ref of [focus, location]) {
         if (ref?.kind === 'local' && !firstPicture.has(ref.localId)) firstPicture.set(ref.localId, asset)
       }

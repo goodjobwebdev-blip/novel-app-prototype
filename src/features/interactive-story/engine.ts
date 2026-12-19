@@ -3,6 +3,7 @@ import type {
   StoryFacts, StoryVersion, TurnCandidate, TurnRecord, TurnRequest,
 } from './types.ts'
 import { candidateFields, check, fields, nonEmpty, sameDraft, validateAction, validateStory } from './validation.ts'
+import { channelLabels } from './participants.ts'
 import { applyDiscoveryChoice, discoveryChoices } from './discoveries.ts'
 
 function key({ bookId, sceneId, draftId }: DraftKey): DraftKey {
@@ -90,14 +91,13 @@ export function replay(story: Story): Replay {
   })
   // The current element and its copy in history share one cloned record.
   // Keep the original labels in the wire-validated, immutable turns.
-  if (story.state.discoveryChoices?.length) {
-    const choices = discoveryChoices(story.state)
-    for (const turn of view.history) for (const element of turn.elements) {
-      if (element.speaker !== 'narrator' && element.speaker.kind === 'local') {
-        const title = choices.get(element.speaker.localId)?.title
-        if (title) element.speakerLabel = title
-      }
+  const choices = discoveryChoices(story.state)
+  for (const turn of view.history) for (const element of turn.elements) {
+    if (element.speaker !== 'narrator' && element.speaker.kind === 'local') {
+      const title = choices.get(element.speaker.localId)?.title
+      if (title) element.speakerLabel = title
     }
+    if (element.channel) element.speakerLabel += ' · ' + channelLabels[element.channel]
   }
   return view
 }

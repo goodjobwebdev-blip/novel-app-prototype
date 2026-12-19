@@ -60,6 +60,57 @@ Store the contribution followed by the reaction in one indexed sequence. Effects
 
 **Original input** in History shows what was submitted. **Edit reply** replaces the current reply from the same parent on success. **Regenerate reaction** supplies the accepted prefix as `fixedResponse` and rejects changes to that wording. The current version stays selected until commit. A later model exchange pairs a short respond marker with the original assistant JSON. Only accepted lines enter summaries and public transcripts for structured replies.
 
+### Who is here and who is connected
+
+Each turn request includes `currentSituation` for the selected parent. It contains the location, time when known, physical cast and active connections, all using story aliases. Edit and Regenerate use the state before the reply being replaced. Old turns retain their original JSON. The app supplies the snapshot again after reload or memory compression.
+
+Suppose John and Anna are at home. The player chooses **Guide** and asks for a phone call from Kate, who is already known as `e2`. The app sends this final user message.
+
+```json
+{
+  "action": {"kind":"continue"},
+  "currentSituation": {"location":"home","present":["player","e1"],"remote":[],"time":"Evening"},
+  "direction": "Have Kate call John."
+}
+```
+
+Kate can speak on the same line that connects her.
+
+```json
+{
+  "schemaVersion": 2,
+  "elements": [
+    {"speaker":"narrator","text":"Your phone buzzes."},
+    {"speaker":"e2","text":"Are you alone?","changes":[{"kind":"connect","target":"e2","channel":"phone"}]}
+  ]
+}
+```
+
+The reader shows **Kate · Phone**. Anna is still in the room. A private caller hears what reaches the phone. Anna cannot automatically hear Kate. The model follows those limits in prose. The engine tracks participation and validates speaker eligibility on each line. It carries the connection into the next turn as `"remote":[{"character":"e2","channel":"phone"}]`. Guide text is excluded from subsequent turns.
+
+For a new caller, put both changes in order before their first words. This example also ends the call.
+
+```json
+{
+  "schemaVersion": 2,
+  "elements": [
+    {
+      "speaker": "detective",
+      "text": "Meet me at the station.",
+      "changes": [
+        {"kind":"introduce","alias":"detective","loreType":"character","title":"Miller","description":"A detective."},
+        {"kind":"connect","target":"detective","channel":"phone"}
+      ]
+    },
+    {"speaker":"narrator","text":"The line goes dead.","changes":[{"kind":"disconnect","target":"detective"}]}
+  ]
+}
+```
+
+Miller remains known after hanging up. Use `{"kind":"enter","target":"detective"}` if Miller later arrives in person. Use `leave` when Miller walks out. A person can participate in one way at a time. End the old participation before switching. Repeating an entrance or an identical connection leaves the list unchanged. A disconnected character cannot speak again until they enter or reconnect.
+
+Each change applies before its line. Keep the final spoken words before the hang-up or departure. An explicit local shot can frame John while Kate speaks. A shot focused on a remote character is skipped, including when a remote speaker would have been the default focus. A previous portrait focused on an active caller is excluded from room references.
+
 ### Legacy v1 example
 
 At the start of this example, the frozen context identifies John as the player, Kate as a character and the café as their location. The alias map contains `john`, `kate` and `cafe`. John and Kate are present. The player has just typed “I show Kate my detective badge.”
@@ -124,7 +175,7 @@ In this example, Kate learns the secret on the first line. Emily becomes visible
 |---|---|---|
 | May the model speak for the selected character? | Only to polish submitted Say text in the matching playerResponse slot. | The author retains control of choices and dialogue. |
 | Must every element request an image? | No. An omitted shot keeps the current picture. | Several lines can share one paid illustration. |
-| How are entrances and exits recorded? | Supply the entire updated cast only when it changes. | Replaying a turn has one unambiguous resulting cast. |
+| How are entrances and exits recorded? | Use enter and leave for physical changes, connect and disconnect for remote ones. | Replaying a turn has one unambiguous resulting cast. |
 | When does a change take effect? | Just before the element carrying it appears. | No spoilers from later lines or off-by-one turn indexes. |
 | Who finishes a scene? | The player chooses Finish after reading the last element. | Model text alone cannot publish consequences to the Book. |
 
@@ -160,12 +211,14 @@ The shape is valid. The adapter rejects the unknown alias because Emily has yet 
 |---|---|
 | `schemaVersion` | Use 2. Accept 1 for actions without structured parts. Reject unknown versions. |
 | `playerResponse` | V2 only. One or two text-only lines matching the submitted modes. No effects, poses or shots. |
-| `elements[].speaker` | Resolve a present, non-player character or the reserved narrator. Derive and store the display label from the entry at this point in the story. |
+| `elements[].speaker` | Resolve a physically present or connected non-player character or the reserved narrator. Derive and store the display label from the entry at this point in the story. |
 | `text`, `pose`, `expression` | Plain display text and optional presentation cues. Never interpret text as HTML, tool actions or commands. |
 | `shot` | Attach visual direction to this element. Default focus to the speaker when possible. A narrator shot needs explicit focus or a location. The application assembles the reference images within provider limits. |
 | `changes` | Flatten in element order to records with zero-based `atElement` and a typed value. Reject duplicate introductions and unresolved or forward references. |
 | `introduce` | Allocate a stable local ID for a fresh alias. Map `character`, `place`, `object`, `event`, `group` and `other` to their `lore-` type IDs. Derive a missing appearance from the description and keep the first suitable image reference. |
-| `situation` | Replace location and cast. Require a place or null and unique character aliases. Omitted time preserves the prior time. Keep cast membership independent from who is speaking. |
+| `enter`, `leave` | Add or remove one physical character by `target` alias. Preserve everyone else. |
+| `connect`, `disconnect` | Start or end one remote connection by `target`. Only connect takes a channel. Valid channels are phone, video, radio, intercom and telepathy. |
+| `situation` | Replace location and physical cast. Preserve active remote connections. Require a place or null and unique character aliases. Omitted time preserves the prior time. Keep cast membership independent from who is speaking. |
 | `progress` | Store the change against the resolved entry with its source turn. A progression applies to any lore type. Keep the authored baseline intact. |
 
 Resolve each element’s changes in listed order before validating the speaker and shot. An introduction may be followed by a situation change and speech in the same element. Use explicit lookups, reject aliases outside the current path, and never resolve by display name. Assign permanent IDs outside the prompt. After an import, update only the alias-to-ID map and typed references.

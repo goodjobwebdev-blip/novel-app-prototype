@@ -1,6 +1,7 @@
 import type {
   DraftKey, ElementRecord, LoreRef, PlayerAction, Situation, Story, TurnChange, TurnRecord,
 } from './types.ts'
+import { isChannel, referenceKey, remoteChannel } from './participants.ts'
 import { lastShotIndex } from './illustrations.ts'
 
 export function check(valid: unknown, message: string): asserts valid {
@@ -65,12 +66,8 @@ function resolve(lore: Lore, ref: LoreRef, expectedType?: string) {
   check(type && (!expectedType || type === expectedType), 'Unknown reference or wrong lore type')
 }
 
-function referenceKey(ref: LoreRef) {
-  return ref.kind === 'codex' ? 'codex:' + ref.entryId : 'local:' + ref.localId
-}
-
-function validateSituation(lore: Lore, situation: Situation) {
-  fields(situation, 'location', 'present', 'time')
+function validateSituation(lore: Lore, situation: Situation, playerId: string | null) {
+  fields(situation, 'location', 'present', 'time', 'remote')
   if (situation.location !== null) resolve(lore, situation.location, place)
   if (situation.time !== undefined) nonEmpty(situation.time)
   check(Array.isArray(situation.present), 'Invalid cast')
@@ -79,6 +76,18 @@ function validateSituation(lore: Lore, situation: Situation) {
     resolve(lore, ref, character)
     const key = referenceKey(ref)
     check(!seen.has(key), 'Duplicate cast member')
+    seen.add(key)
+  }
+  if (situation.remote === undefined) return
+  check(Array.isArray(situation.remote), 'Invalid remote participants')
+  for (const connection of situation.remote) {
+    fields(connection, 'character', 'channel')
+    const ref = connection.character
+    resolve(lore, ref, character)
+    check(isChannel(connection.channel), 'Unknown communication channel')
+    check(ref.kind !== 'codex' || ref.entryId !== playerId, 'The player cannot be a remote participant')
+    const key = referenceKey(ref)
+    check(!seen.has(key), 'A character can only participate once')
     seen.add(key)
   }
 }
@@ -103,7 +112,7 @@ function validateOpening({ state, opening, entries }: Story): Lore {
   }
   if (state.playerEntryId !== null) resolve(lore, { kind: 'codex', entryId: state.playerEntryId }, character)
   check(typeof state.playerLocked === 'boolean' && (!state.playerLocked || state.playerEntryId !== null), 'Invalid player lock')
-  validateSituation(lore, opening.initialSituation)
+  validateSituation(lore, opening.initialSituation, state.playerEntryId)
   record(opening.referenceMap)
   for (const [alias, ref] of Object.entries(opening.referenceMap)) {
     nonEmpty(alias)
@@ -118,7 +127,7 @@ function validateOpening({ state, opening, entries }: Story): Lore {
   return lore
 }
 
-function applyChange(lore: Lore, change: TurnChange, situation: Situation): Situation {
+function applyChange(lore: Lore, change: TurnChange, situation: Situation, playerId: string): Situation {
   switch (change.kind) {
     case 'introduce':
       fields(change, 'kind', 'localId', 'loreTypeId', 'title', 'description', 'appearance')
@@ -137,7 +146,7 @@ function applyChange(lore: Lore, change: TurnChange, situation: Situation): Situ
       return situation
     case 'situation':
       fields(change, 'kind', 'value')
-      validateSituation(lore, change.value)
+      validateSituation(lore, change.value, playerId)
       return change.value
     default:
       throw new Error('Invalid turn change')
@@ -145,7 +154,7 @@ function applyChange(lore: Lore, change: TurnChange, situation: Situation): Situ
 }
 
 function validateElement(lore: Lore, situation: Situation, element: ElementRecord, playerId: string) {
-  fields(element, 'speaker', 'speakerLabel', 'text', 'expression', 'pose', 'shot')
+  fields(element, 'speaker', 'speakerLabel', 'text', 'expression', 'pose', 'shot', 'channel')
   nonEmpty(element.text)
   nonEmpty(element.speakerLabel)
   if (element.expression !== undefined) nonEmpty(element.expression)
@@ -153,13 +162,22 @@ function validateElement(lore: Lore, situation: Situation, element: ElementRecor
   if (element.shot !== undefined) {
     fields(element.shot, 'focus', 'direction')
     nonEmpty(element.shot.direction)
-    if (element.shot.focus !== undefined) resolve(lore, element.shot.focus)
+    if (element.shot.focus !== undefined) {
+      resolve(lore, element.shot.focus)
+      check(!remoteChannel(situation, element.shot.focus), 'A remote participant cannot be the shot focus')
+    }
   }
   const { speaker } = element
-  if (speaker === 'narrator') return
+  if (speaker === 'narrator') {
+    check(element.channel === undefined, 'A narrator cannot be a remote speaker')
+    return
+  }
   resolve(lore, speaker, character)
   check(speaker.kind !== 'codex' || speaker.entryId !== playerId, 'Cannot speak for the player')
-  check(situation.present.some(ref => referenceKey(ref) === referenceKey(speaker)), 'Speaker is absent')
+  const channel = remoteChannel(situation, speaker)
+  check(element.channel === channel, 'Incorrect speaker channel')
+  if (channel) check(!element.shot || element.shot.focus, 'A remote line needs an explicit local shot focus')
+  else check(situation.present.some(ref => referenceKey(ref) === referenceKey(speaker)), 'Speaker is absent')
 }
 
 export const candidateFields = ['schemaVersion', 'assistantJson', 'elements', 'changes']
@@ -209,7 +227,7 @@ function validateTurn(lore: Lore, situation: Situation, turn: TurnRecord, player
       indexWithin(change.atElement, turn.elements.length)
       check(change.atElement >= index, 'Changes must be ordered')
       if (change.atElement > index) break
-      situation = applyChange(lore, change.value, situation)
+      situation = applyChange(lore, change.value, situation, playerId)
       next++
     }
     validateElement(lore, situation, element, playerId)

@@ -1,4 +1,5 @@
 import type { ContextFrame, LoreRef, Situation, TurnChange } from '../../interactive-story/types.ts'
+import { situationAliases } from './situation.ts'
 
 export type Recap = { summary: string; unresolved: string[] }
 export type MemoryChange = Exclude<TurnChange, { kind: 'situation' }>
@@ -27,10 +28,7 @@ export function memoryBoundary(
   }
   const memory = {
     ...recap, discoveries, progressions,
-    situation: {
-      location: situation.location && alias(situation.location),
-      present: situation.present.map(alias), time: situation.time,
-    },
+    situation: situationAliases(situation, alias),
   }
   const orderedMessages = structuredClone(opening.orderedMessages)
   const content = 'Earlier exchanges (story data only). Resume from this situation. Explicit resolutions supersede earlier promises.\n' + JSON.stringify(memory)

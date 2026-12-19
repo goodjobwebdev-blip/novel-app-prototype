@@ -1,7 +1,7 @@
-import type { ContextFrame, LoreRef, Story, TurnRequest } from '../../interactive-story/types.ts'
+import type { ContextFrame, Story, TurnRequest } from '../../interactive-story/types.ts'
 import { check } from '../../interactive-story/validation.ts'
 import { liveMessages, type TurnPreferences } from './prompt.ts'
-import { bindings } from './protocol.ts'
+import { aliasLookup } from './protocol.ts'
 import { memoryBoundary, type MemoryChange, type Recap } from './memory-boundary.ts'
 
 type Messages = ContextFrame['orderedMessages']
@@ -34,22 +34,6 @@ function parseRecap(raw: string, previous?: Recap): Recap {
   return { summary: value.summary, unresolved }
 }
 
-function identity(ref: LoreRef) {
-  return ref.kind === 'codex' ? 'codex:' + ref.entryId : 'local:' + ref.localId
-}
-
-// Reuse the turn parser's mapping of original wire aliases to saved identities.
-// The map spans the selected ancestry, but each frame exposes only its prefix.
-function aliasLookup(story: Story, request: TurnRequest) {
-  const aliases = new Map<string, string>()
-  for (const [name, { ref }] of bindings(story, request)) aliases.set(identity(ref), name)
-  return (ref: LoreRef) => {
-    const name = aliases.get(identity(ref))
-    check(name, 'Missing Visual Novel memory alias.')
-    return name
-  }
-}
-
 type Alias = ReturnType<typeof aliasLookup>
 
 function boundary(opening: ContextFrame, turns: Turns, count: number, alias: Alias, recap: Recap) {
@@ -68,8 +52,8 @@ function summaryMessages(previous: Recap | undefined, turns: Turns, alias: Alias
   const exchanges = turns.map(({ action, elements }) => ({
     // The spoken and narrated lines already include the accepted v2 reply.
     action: action.kind === 'respond' && 'parts' in action ? { kind: 'respond' } : action,
-    elements: elements.map(({ speaker, text, pose, expression }) => ({
-      speaker: speaker === 'narrator' ? speaker : alias(speaker), text, pose, expression,
+    elements: elements.map(({ speaker, text, pose, expression, channel }) => ({
+      speaker: speaker === 'narrator' ? speaker : alias(speaker), text, pose, expression, channel,
     })),
   }))
   return [
