@@ -29,7 +29,15 @@ export function useReadingPages(turnId: string, elementIndex: number, advance: (
     box.scrollTop = 0
     measure()
     if (typeof ResizeObserver === 'undefined') return cancel
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(() => {
+      // The on-screen keyboard can shrink the reader just after autofocus.
+      // Keep Send in view if the focused composer still fits as a whole.
+      const composer = box.querySelector<HTMLElement>('.vn-composer')
+      if (composer?.contains(document.activeElement) && composer.offsetHeight <= box.clientHeight) {
+        box.scrollTop = Math.max(0, box.scrollHeight - box.clientHeight)
+      }
+      measure()
+    })
     observer.observe(box)
     observer.observe(text)
     // Header, artwork status and actions can change the layout around the same text.
@@ -50,7 +58,8 @@ export function useReadingPages(turnId: string, elementIndex: number, advance: (
       return more
     }
     // Leave the previous page's last lines in view, including the area behind More.
-    const step = Math.max(box.clientHeight / 2, box.clientHeight - 108)
+    const cue = box.querySelector('.vn-more')?.clientHeight || 44
+    const step = Math.max(box.clientHeight / 2, box.clientHeight - cue - 96)
     box.scrollTop = Math.min(box.scrollTop + step, box.scrollHeight - box.clientHeight)
     measure()
     return true

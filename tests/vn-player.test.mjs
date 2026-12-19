@@ -260,7 +260,7 @@ test('tap, More and keyboard page through one line before advancing once', async
   assert.equal(box.scrollTop, 0)
 })
 
-test('resize, manual scrolling and text selection do not consume a line', async t => {
+function observeResize(t) {
   let resize
   const previous = globalThis.ResizeObserver
   t.after(() => {
@@ -273,15 +273,20 @@ test('resize, manual scrolling and text selection do not consume a line', async 
     observe() {}
     disconnect() {}
   }
+  return () => act(async () => resize())
+}
+
+test('resize, manual scrolling and text selection do not consume a line', async t => {
+  const resizeReader = observeResize(t)
   const { actions } = await mount(t)
   const { layout, scroll } = readingLayout(526, 619)
-  await act(async () => resize())
+  await resizeReader()
   assert.ok(button('More'))
   layout.height = 730
-  await act(async () => resize())
+  await resizeReader()
   assert.ok(!button('More'))
   layout.end = 830
-  await act(async () => resize())
+  await resizeReader()
   assert.ok(button('More'))
   await scroll(180)
   assert.ok(!button('More'))
@@ -314,6 +319,7 @@ test('resize, manual scrolling and text selection do not consume a line', async 
 })
 
 test('the final passage pages locally and accepts a reply without any implicit generation', async t => {
+  const resizeReader = observeResize(t)
   const { actions } = await mount(t, { elementIndex: 3 })
   const { box, layout, scroll } = readingLayout(526, 619, 160)
   await scroll(0)
@@ -324,7 +330,8 @@ test('the final passage pages locally and accepts a reply without any implicit g
   await press(box, 'Enter')
   await click('Respond')
   layout.height = 270
-  await scroll(509)
+  await resizeReader()
+  assert.equal(box.scrollTop + box.clientHeight, box.scrollHeight, 'Keep the focused reply and Send in view')
   await type('At the platform.')
   await press(find('textarea'), ' ')
   assert.equal(actions.length, 0)
