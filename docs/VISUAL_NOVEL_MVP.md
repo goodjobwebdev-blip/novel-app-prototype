@@ -30,6 +30,16 @@ Implementation checklist · [Architecture and data model](VISUAL_NOVEL_ARCHITECT
 - [x] Tap the eye in the top-right of an illustration to hide the text and controls. Tap it again to return to the same place with any unsent reply intact. [Issue #566](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/566) · [PR #567](https://github.com/goodjobwebdev-blip/novel-app-prototype/pull/567)
 - [x] Under **UI → Typography → Visual Novel**, preview the font, size, weight and line height for story text and History. Reset to restore automatic sizing. The editor and reply fields keep their own styles.
 
+## Post-MVP · Scene illustrations
+
+[Issue #572](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/572) · [PR #573](https://github.com/goodjobwebdev-blip/novel-app-prototype/pull/573) · [Playtest steps](VISUAL_NOVEL_PLAYTEST.md#scene-gallery)
+
+- [x] Open **Scene gallery** beside **Playing as** in a live draft to see revealed pictures in reading order. Selecting a picture leaves the player at the current line.
+- [x] Use **Save to Gallery** to keep an independent copy of the full image in the Book’s Gallery. Save the original first if you want to keep it after regeneration.
+- [x] Choose **Regenerate image**, optionally add instructions, review the model and size, then choose **Generate image**. A successful request replaces only that picture. The old one stays visible while waiting and survives failure.
+
+Illustrated History, choosing between image versions and a full-screen viewer remain open in #572.
+
 ## How the parts fit together
 
 The app already supports [alternate scene drafts](../src/features/scene-drafts/drafts.ts), [scene summaries](../src/features/writing/summary-service.ts), [Story Checkpoints](../src/features/codex/codex-timeline.ts) and an [image queue](../src/features/images/image-queue.ts). A playable draft stores its own history. Only a finished main draft with current story context can contribute consequences to later scenes.

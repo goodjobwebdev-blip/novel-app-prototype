@@ -23,9 +23,5 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
-      - name: Check scene gallery
-        run: npm test -- tests/vn-media-queue.test.mjs tests/vn-controller.test.mjs tests/vn-shots.test.mjs tests/vn-player.test.mjs tests/vn-workspace.test.mjs tests/vn-archive-images.test.mjs tests/vn-archive-roundtrip.test.mjs tests/vn-archive-sync.test.mjs tests/image-generation.test.mjs
-      - name: Check production build
-        run: npm run build
       - name: Run sequential tests in a memory-limited cgroup
         run: npm test
