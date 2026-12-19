@@ -29,6 +29,8 @@ References retain the supplied file, including embedded metadata, and a fitted p
 
 IndexedDB v10 adds the visualReferences store without resetting data. Records follow the owning Book or World entry. Linked Books see shared changes, and independent copies receive independent image records. Archived entries are read-only. Permanent deletion releases the associated records.
 
+The [Visual Novel illustration proposal](VISUAL_NOVEL_ILLUSTRATION_REFERENCES.md) describes how authors could opt into using the default **Character sheet** and **Environment** images for new requests.
+
 ## Storage and image processing
 
 - Database schema v4 adds an `illustrations` table with a unique entry ID index; v5 adds a per-entry `illustrationUndo` table. Existing books, text, chats, snapshots, and dependencies are preserved.
