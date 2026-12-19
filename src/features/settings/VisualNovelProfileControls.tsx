@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
-import { saveBookProfileSelections } from '../../data/persistence'
+import { saveBookProfileSelections, type NovelProfileLinks } from '../../data/persistence'
 import Button from '../../shared/ui/Button'
 import Select from '../../shared/ui/Select'
 import { SETTINGS_PROFILES_EVENT, SETTINGS_PROFILES_STORAGE_KEY, BOOK_PROFILE_SELECTIONS_STORAGE_KEY, type SettingsProfile } from './settings-profiles'
 import { readNovelProfiles, saveNovelPrompt } from './visual-novel-profiles'
 import { templateError, visualNovelKinds, type VisualNovelKind, type VisualNovelPromptKind } from './visual-novel-profile-schema'
 import { NovelPromptFields } from './VisualNovelProfileFields'
+import { NovelProfileScope } from './NovelProfileScope'
 
 type Props = { bookId: string; onChange: () => void; disabled?: boolean }
-type Edit = { baseline: SettingsProfile; kind: VisualNovelPromptKind; template: string }
+type Edit = { baseline: SettingsProfile; kind: VisualNovelPromptKind; template: string; shared?: NovelProfileLinks }
 const labels = { visualNovel: 'Visual Novel profile', vnPrompt: 'Turn prompt', vnImagePrompt: 'Image prompt' }
 
 export function VisualNovelProfileControls(props: Props) {
@@ -79,11 +80,13 @@ function QuickSelectors({ bookId, onChange, disabled }: Props) {
       <small>Selections apply to this Book from the next generation. Manage shared profiles in Settings.</small>
     </>}
     {edit && <>
-      <small>Saving “{edit.baseline.name}” changes future generations in every Book using it.</small>
+      <NovelProfileScope profile={edit.baseline} shared={edit.shared} onChange={shared => setEdit({ ...edit, shared })} />
       <NovelPromptFields kind={edit.kind} value={edit.template} onChange={template => setEdit({ ...edit, template })} />
       <div className="vn-template-tokens">
         <Button size="small" variant="primary" disabled={edit.template === edit.baseline.template || Boolean(templateError(edit.kind, edit.template))}
-          onClick={() => void save(() => saveNovelPrompt(bookId, edit.baseline, edit.template))}>Save shared prompt</Button>
+          onClick={() => void save(() => saveNovelPrompt(bookId, edit.baseline, edit.template, edit.shared))}>
+          {edit.shared ? 'Save shared prompt' : 'Save Book prompt'}
+        </Button>
         <Button size="small" onClick={() => { setEdit(undefined); setError('') }}>Cancel</Button>
       </div>
     </>}

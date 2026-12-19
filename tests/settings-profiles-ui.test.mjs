@@ -23,7 +23,7 @@ window.Range.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, bott
 window.confirm = () => true
 const { createRoot } = await import('react-dom/client')
 const compiled = await build({
-  stdin: { contents: `export { VisualNovelProfileControls } from './src/features/settings/VisualNovelProfileControls.tsx'; export { default as App } from './src/app/App.tsx'; export { default as Panel, BookProfilesPanel, profileLabels, profileCatalogSettings, withoutProfileCredentials } from './src/features/settings/SettingsProfilesPanel.tsx'; export { UiSettingsPanel } from './src/features/settings/UiSettingsPortal.tsx'; export * as profiles from './src/features/settings/settings-profiles.ts'; export * as ai from './src/shared/ai/ai-settings.ts'; export * as ui from './src/features/settings/ui-settings.ts'; export * as media from './src/features/images/image-settings.ts'; export * as persistence from './src/data/persistence.ts'; export * as chats from './src/features/chat/chat-service.ts'; export * as catalog from './src/shared/ai/model-catalog.ts'; export * as fake from './src/shared/ai/fake-provider.ts';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
+  stdin: { contents: `export { VisualNovelProfileControls } from './src/features/settings/VisualNovelProfileControls.tsx'; export { IllustrationOptions } from './src/features/visual-novel/media/IllustrationOptions.tsx'; export { default as App } from './src/app/App.tsx'; export { default as Panel, BookProfilesPanel, profileLabels, profileCatalogSettings, withoutProfileCredentials } from './src/features/settings/SettingsProfilesPanel.tsx'; export { UiSettingsPanel } from './src/features/settings/UiSettingsPortal.tsx'; export * as profiles from './src/features/settings/settings-profiles.ts'; export * as ai from './src/shared/ai/ai-settings.ts'; export * as ui from './src/features/settings/ui-settings.ts'; export * as media from './src/features/images/image-settings.ts'; export * as persistence from './src/data/persistence.ts'; export * as chats from './src/features/chat/chat-service.ts'; export * as catalog from './src/shared/ai/model-catalog.ts'; export * as fake from './src/shared/ai/fake-provider.ts';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', format: 'cjs', write: false, external: ['react', 'react-dom', 'react-dom/client', 'react-dom/server'], jsx: 'automatic', loader: { '.css': 'empty' },
 })
 const module = { exports: {} }
@@ -1600,13 +1600,82 @@ test('Visual Novel model profiles and both prompt editors are accessible during 
     await settle()
     await click(host.querySelector(`button[aria-label="Edit ${label.toLowerCase()}"]`))
     await change(host.querySelector('textarea'), '{{unknown}}')
-    assert.equal(button(host, 'Save shared prompt').disabled, true)
+    assert.equal(button(host, 'Save Book prompt').disabled, true)
     await change(host.querySelector('textarea'), template)
-    await click(button(host, 'Save shared prompt'))
+    await click(button(host, 'Save Book prompt'))
     assert.equal(profile(selected.id).template, template)
     assert.equal(field(host, label).value, selected.id)
   }
   assert.equal(changes, 5)
+})
+
+test('in-play edits default to a Book copy, support explicit shared saves and preserve stale drafts', async t => {
+  const { book } = await persistence.createBook(ai.initialAiSettings, 'Platform')
+  const { book: linked } = await persistence.createBook(ai.initialAiSettings, 'Concourse')
+  const turn = profiles.createSettingsProfile('vnPrompt', 'Shared turn')
+  const image = profiles.createSettingsProfile('vnImagePrompt', 'Shared art')
+  const model = profiles.createSettingsProfile('visualNovel', 'Shared generation')
+  const initial = { ...defaults(), vnPrompt: turn.id, vnImagePrompt: image.id, visualNovel: model.id }
+  await persistence.saveBookProfileSelections(book.id, initial)
+  await persistence.saveBookProfileSelections(linked.id, initial)
+  const { host } = await mount(t, VisualNovelProfileControls, { bookId: book.id, onChange() {} })
+  await click(host.querySelector('summary'))
+  const edit = kind => click(host.querySelector('button[aria-label="Edit ' + kind + ' prompt"]'))
+  await edit('turn')
+  assert.equal(field(host, 'Save prompt for').value, 'book')
+  assert.match(host.textContent, /used by 2 Books/)
+  const before = library().profiles.length
+  await change(host.querySelector('textarea'), 'Cancelled')
+  await click(button(host, 'Cancel'))
+  assert.equal(library().profiles.length, before)
+  await edit('turn')
+  await change(host.querySelector('textarea'), 'Platform only')
+  await click(button(host, 'Save Book prompt'))
+  const privateId = (await persistence.getBookProfileSelections(book.id)).vnPrompt
+  assert.notEqual(privateId, turn.id)
+  assert.equal(profile(privateId).template, 'Platform only')
+  assert.equal(profile(turn.id).template, turn.template)
+  await edit('image')
+  assert.equal(field(host, 'Save prompt for').value, 'book')
+  await change(field(host, 'Save prompt for'), 'shared')
+  assert.match(host.textContent, /illustration can cost credits/)
+  await change(host.querySelector('textarea'), 'Sketch {{direction}}')
+  await click(button(host, 'Save shared prompt'))
+  assert.equal(profile(image.id).template, 'Sketch {{direction}}')
+  assert.equal(library().profiles.length, before + 1)
+
+  await edit('turn')
+  await change(host.querySelector('textarea'), 'Keep these words')
+  const original = window.Storage.prototype.setItem
+  window.Storage.prototype.setItem = function (key, value) {
+    if (key === profiles.SETTINGS_PROFILES_STORAGE_KEY) throw new Error('Storage full')
+    return original.call(this, key, value)
+  }
+  try {
+    await click(button(host, 'Save Book prompt'))
+    assert.equal(host.querySelector('textarea').value, 'Keep these words')
+    assert.match(host.textContent, /Storage full/)
+  } finally { window.Storage.prototype.setItem = original }
+  await act(async () => persistence.saveBookProfileSelections(book.id, initial))
+  await click(button(host, 'Save Book prompt'))
+  assert.match(host.textContent, /changed in another editor/)
+  assert.equal(host.querySelector('textarea').value, 'Keep these words')
+  assert.equal(profile(privateId).template, 'Platform only')
+  assert.equal(profile(turn.id).template, turn.template)
+
+  const toggles = []
+  const options = { model: 'Local model', profile: model, enabled: false, saving: false, error: '',
+    toggle: (enabled, scope) => { toggles.push([enabled, scope?.books.length]) } }
+  const art = await mount(t, module.exports.IllustrationOptions, { options, busy: false })
+  const scope = field(art.host, 'Illustration setting applies to')
+  assert.equal(scope.value, 'book')
+  assert.match(art.host.textContent, /used by 2 Books/)
+  assert.match(art.host.textContent, /cost credits/)
+  await click(art.host.querySelector('input'))
+  await change(scope, 'shared')
+  await click(art.host.querySelector('input'))
+  assert.deepEqual(toggles, [[true, undefined], [true, 2]])
+  assert.equal(scope.value, 'book', 'shared changes require a fresh choice')
 })
 
 test.beforeEach(t => {
