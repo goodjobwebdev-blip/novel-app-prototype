@@ -158,3 +158,80 @@ test('v2 keeps the ordered player contribution separate from world events and pr
   assert.throws(() => respond(story, [parts[0], parts[0]]))
   assert.throws(() => respond(story, [{ kind: 'guide', text: 'Skip ahead.' }]))
 })
+
+test('a remote caller can speak, hang up and return without changing the physical cast', () => {
+  const story = opening()
+  const request = start(story)
+  const connect = { kind: 'connect', target: 'guest', channel: 'phone' }
+  const disconnect = { kind: 'disconnect', target: 'guest' }
+  const raw = JSON.stringify({ schemaVersion: 2, elements: [
+    { speaker: 'narrator', text: 'A ringtone.' },
+    { speaker: 'guest', text: 'Are you alone?', changes: [intro, connect] },
+    { speaker: 'e1', text: 'Who is it?' },
+    { speaker: 'narrator', text: 'The line goes dead.', changes: [disconnect] },
+  ] })
+  const parsed = parseTurn(raw, story, request)
+  const guest = parsed.elements[1].speaker
+  const first = acceptTurn(story, request, 'first', parsed)
+  assert.equal(replay(first).situation.remote, undefined)
+  assert.equal(replay(first).discoveries.length, 0)
+  const caller = revealNext(first)
+  const live = replay(caller)
+  assert.equal(live.currentElement.speakerLabel, 'Эмили · Phone')
+  assert.deepEqual(live.situation.remote, [{ character: guest, channel: 'phone' }])
+  assert.deepEqual(live.situation.present, [player, kate])
+  const ended = revealNext(revealNext(caller))
+  assert.equal(replay(ended).situation.remote, undefined)
+  assert.equal(replay(ended).history[0].elements[1].speakerLabel, 'Эмили · Phone')
+  assert.equal(replay(ended).discoveries.length, 1)
+  assert.equal(ended.turns[0].assistantJson, raw)
+  const next = continueStory(ended)
+  const speak = { speaker: 'guest', text: 'Hello again.' }
+  assert.throws(() => parseTurn(turn(speak), ended, next), /entrance or call/)
+  assert.throws(() => parseTurn(turn({ ...speak, changes: [connect, disconnect] }), ended, next), /entrance or call/)
+  for (const channel of ['phone', 'radio', 'video', 'intercom', 'telepathy']) {
+    const again = parseTurn(turn({ ...speak, changes: [{ ...connect, channel }] }), ended, next)
+    const result = replay(acceptTurn(ended, next, 'again', again))
+    assert.equal(result.currentElement.channel, channel)
+    assert.deepEqual(result.currentElement.speaker, guest)
+    assert.deepEqual(result.situation.present, [player, kate])
+  }
+  const enters = parseTurn(turn({ ...speak, changes: [{ kind: 'enter', target: 'guest' }] }), ended, next)
+  assert.deepEqual(replay(acceptTurn(ended, next, 'visit', enters)).situation.present, [player, kate, guest])
+  const forged = structuredClone(parsed)
+  forged.elements[1].channel = 'radio'
+  assert.throws(() => acceptTurn(story, request, 'bad', forged), /channel/)
+  const overlap = structuredClone(parsed)
+  overlap.changes[1].value.value.present.push(guest)
+  assert.throws(() => acceptTurn(story, request, 'bad', overlap), /participate once/)
+})
+
+test('cast operations preserve unrelated people, connections, location and time and reject invalid transitions', () => {
+  const story = opening()
+  const request = start(story)
+  const leave = { kind: 'leave', target: 'e1' }
+  const connect = { kind: 'connect', target: 'e1', channel: 'radio' }
+  const enter = { kind: 'enter', target: 'e1' }
+  const disconnect = { kind: 'disconnect', target: 'e1' }
+  const guest = { kind: 'connect', target: 'guest', channel: 'video' }
+  const parse = changes => parseTurn(turn({ ...line, changes }), story, request)
+  const call = parse([leave, connect, intro, guest, { kind: 'situation', location: 'e2', present: ['player'] }])
+  const live = acceptTurn(story, request, 'first', call)
+  const view = replay(live)
+  assert.deepEqual(view.situation.present, [player])
+  assert.equal(view.situation.remote.length, 2)
+  assert.equal(view.currentElement.speakerLabel, 'Kate · Radio')
+  const next = continueStory(live)
+  const back = parseTurn(turn({ ...line, changes: [disconnect, enter] }), live, next)
+  const result = replay(acceptTurn(live, next, 'back', back))
+  assert.equal(result.currentElement.speakerLabel, 'Kate')
+  assert.deepEqual(result.situation, { location: cafe, present: [player, kate], time: 'Dusk', remote: [view.situation.remote[1]] })
+  assert.equal(view.situation.remote.length, 2)
+  for (const invalid of [
+    [leave], [connect], [disconnect], [leave, connect, enter], [leave, connect, { ...connect, channel: 'phone' }],
+    [leave, { ...connect, channel: 'unknown' }], [leave, { ...connect, channel: 'constructor' }],
+    [leave, { ...connect, channel: null }], [leave, connect, { kind: 'situation', location: null, present: ['e1'] }],
+    [{ ...connect, target: 'player' }], [{ ...connect, target: 'e2' }], [guest, intro],
+    [{ ...enter, channel: 'phone' }], [intro, guest, { ...enter, target: 'guest' }],
+  ]) assert.throws(() => parse(invalid))
+})

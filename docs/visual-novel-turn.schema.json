@@ -235,9 +235,61 @@
               },
               {
                 "$ref": "#/definitions/situation"
+              },
+              {
+                "$ref": "#/definitions/participation"
+              },
+              {
+                "$ref": "#/definitions/connect"
               }
             ]
           }
+        }
+      }
+    },
+    "participation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "enter",
+            "leave",
+            "disconnect"
+          ]
+        },
+        "target": {
+          "$ref": "#/definitions/alias"
+        }
+      }
+    },
+    "connect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "target",
+        "channel"
+      ],
+      "properties": {
+        "kind": {
+          "const": "connect"
+        },
+        "target": {
+          "$ref": "#/definitions/alias"
+        },
+        "channel": {
+          "enum": [
+            "phone",
+            "video",
+            "radio",
+            "intercom",
+            "telepathy"
+          ]
         }
       }
     }

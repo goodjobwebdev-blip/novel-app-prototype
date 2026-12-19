@@ -1,4 +1,6 @@
 import type { ElementRecord, LoreRef, PlayerAction, Situation, Story, TurnCandidate, TurnChange, TurnRequest } from '../../interactive-story/types.ts'
+import { referenceKey, remoteChannel } from '../../interactive-story/participants.ts'
+import { changeParticipation } from './situation.ts'
 import { check, fields, nonEmpty } from '../../interactive-story/validation.ts'
 
 type Binding = { ref: LoreRef; loreTypeId: string; title: string }
@@ -85,8 +87,15 @@ export function bindings(story: Story, request: TurnRequest) {
   return known
 }
 
-function identity(ref: LoreRef) {
-  return ref.kind === 'codex' ? 'codex:' + ref.entryId : 'local:' + ref.localId
+// Only expose aliases from the requested parent to model-facing snapshots.
+export function aliasLookup(story: Story, request: TurnRequest) {
+  const aliases = new Map<string, string>()
+  for (const [name, { ref }] of bindings(story, request)) aliases.set(referenceKey(ref), name)
+  return (ref: LoreRef) => {
+    const name = aliases.get(referenceKey(ref))
+    check(name, 'Missing Visual Novel memory alias.')
+    return name
+  }
 }
 
 /** Translate only the model's wire fields. The engine validates the resulting candidate again on commit. */
@@ -106,7 +115,7 @@ export function parseBoundTurn(
 
   function resolve(value: unknown, type?: string) {
     const binding = known.get(alias(value))
-    check(binding && (!type || binding.loreTypeId === type), 'Unknown alias or wrong lore type.')
+    check(binding && (!type || binding.loreTypeId === type), 'Unknown alias or wrong lore type. Introduce a new character before using them.')
     return binding
   }
 
@@ -131,13 +140,25 @@ export function parseBoundTurn(
         const item = object(change, 'kind', 'target', 'change')
         return { kind: 'progress', target: resolve(item.target).ref, change: text(item.change) }
       }
+      case 'enter':
+      case 'leave':
+      case 'connect':
+      case 'disconnect': {
+        const item = object(change, 'kind', 'target', ...(change.kind === 'connect' ? ['channel'] : []))
+        const target = resolve(item.target, 'lore-character').ref
+        check(change.kind !== 'connect' || target.kind !== 'codex' || target.entryId !== playerEntryId,
+          'Connect the other party to the call, not the player.')
+        situation = changeParticipation(situation, change.kind, target, item.channel)
+        return { kind: 'situation', value: situation }
+      }
       case 'situation': {
         const item = object(change, 'kind', 'location', 'present', 'time')
         const location = item.location === null ? null : resolve(item.location, 'lore-place').ref
         const present = list(item.present).map(name => resolve(name, 'lore-character').ref)
-        check(new Set(present.map(identity)).size === present.length, 'Duplicate cast member.')
+        check(new Set(present.map(referenceKey)).size === present.length, 'Duplicate cast member.')
+        check(!present.some(ref => remoteChannel(situation, ref)), 'End a call before adding its participant to the room.')
         const time = item.time === undefined ? situation.time : text(item.time)
-        situation = { location, present, ...(time === undefined ? {} : { time }) }
+        situation = { ...situation, location, present, ...(time === undefined ? {} : { time }) }
         return { kind: 'situation', value: situation }
       }
       default:
@@ -151,21 +172,27 @@ export function parseBoundTurn(
       for (const change of list(item.changes)) candidate.changes.push({ atElement, value: apply(change) })
     }
     const speaker = item.speaker === 'narrator' ? null : resolve(item.speaker, 'lore-character')
+    const channel = speaker && remoteChannel(situation, speaker.ref)
     if (speaker) {
       const isPlayer = speaker.ref.kind === 'codex' && speaker.ref.entryId === playerEntryId
       check(isPlayer === (atElement < prefixLength), 'Cannot speak for the player.')
-      check(situation.present.some(ref => identity(ref) === identity(speaker.ref)), 'The speaker is absent.')
+      check(channel || situation.present.some(ref => referenceKey(ref) === referenceKey(speaker.ref)),
+        'A speaker has neither entered nor connected. Retry or use Guide to describe their entrance or call.')
     }
     const line: ElementRecord = {
       speaker: speaker?.ref ?? 'narrator', speakerLabel: speaker?.title ?? 'Narrator', text: text(item.text),
     }
+    if (channel) line.channel = channel
     if (item.expression !== undefined) line.expression = text(item.expression)
     if (item.pose !== undefined) line.pose = text(item.pose)
     if (item.shot !== undefined) {
       const shot = object(item.shot, 'focus', 'direction')
       const focus = shot.focus === undefined ? speaker?.ref ?? situation.location : resolve(shot.focus).ref
       check(focus, 'A narrator shot needs a focus or current location.')
-      line.shot = { focus, direction: text(shot.direction) }
+      const direction = text(shot.direction)
+      // Hold the previous picture if the model tries to frame a caller as
+      // physically present. An explicit local focus can still show the listener.
+      if (!remoteChannel(situation, focus)) line.shot = { focus, direction }
     }
     candidate.elements.push(line)
   }

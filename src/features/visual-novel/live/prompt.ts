@@ -9,7 +9,7 @@ import { automaticCodexCandidates } from '../../codex/codex-trigger-service.ts'
 import { BUILTIN_LORE_TYPES, resolveLoreType } from '../../codex/lore-types.ts'
 import { proseText } from '../../editor/document-projection.ts'
 import {
-  createStory, type ContextFrame, type PlayerAction, type PlayState, type Story, type TurnRequest,
+  createStory, type ContextFrame, type PlayerAction, type PlayState, type Situation, type Story, type TurnRequest,
 } from '../../interactive-story/index.ts'
 import { discoveryChoices } from '../../interactive-story/discoveries.ts'
 import type { VisualNovelModels } from '../../settings/visual-novel-profile-schema.ts'
@@ -17,7 +17,8 @@ import { readBookContinuity } from '../../scene-drafts/continuity.ts'
 import { readDrafts } from '../../scene-drafts/drafts.ts'
 import { resolveSceneWriting } from '../../writing/scene-writing.ts'
 import { resolveVisualNovelSetup } from '../setup/setup.ts'
-import { bindings } from './protocol.ts'
+import { aliasLookup } from './protocol.ts'
+import { situationAliases } from './situation.ts'
 import { defaultTurnPrompt, interpolate } from './templates.ts'
 
 // Keep the protocol and all opening data in one system message. Model-facing
@@ -30,12 +31,20 @@ For respond with parts, render exactly one playerResponse item per part, in orde
 Each element appears under one name. Narrate movement and observable detail separately. Never embed spoken lines in narration. Give each speaking character their own element containing only their words, without surrounding quotes, speech tags or stage directions. Make the first consequence specific to the player's choice without repeating it. Let the reaction reflect what that character could perceive. Length guidance applies to elements only. Stop early at the next decision.
 Format example only for do then say with a present character e1. Use the actual story and aliases.
 {"schemaVersion":2,"playerResponse":[{"speaker":"narrator","text":"You turn the envelope over."},{"speaker":"player","text":"Who else saw this?"}],"elements":[{"speaker":"narrator","text":"She folds the receipt."},{"speaker":"e1","text":"The porter. He knew your name."}]}
-Each element requires speaker and text. Optional fields are expression, pose, shot and changes. Use speaker "narrator" or the alias of a present non-player character. An optional shot is {"direction":"full-scene visual description","focus":"alias"}. Omit focus for the current speaker or, for narration, the current location. Without a location a narrator shot requires focus. Omit shot to hold the previous picture.
-The optional changes array applies in order before the element speaks. Each change must follow one of these shapes.
+Each element requires speaker and text. Optional fields are expression, pose, shot and changes. Use speaker "narrator" or the alias of a physically present or remotely connected non-player character. An optional shot is {"direction":"full-scene visual description","focus":"alias"}. Omit focus for the current speaker or, for narration, the current location. Without a location a narrator shot requires focus. Omit shot to hold the previous picture.
+The latest currentSituation is the starting state for this turn. present lists people physically here. remote lists active connections. You may introduce new characters. A name in lore alone does not make someone a participant. Apply changes in order BEFORE the line where they take effect. Use only these shapes.
 {"kind":"introduce","alias":"fresh_alias","loreType":"character","title":"name","description":"description","appearance":"optional visual details"}
+{"kind":"enter","target":"alias"}
+{"kind":"leave","target":"alias"}
+{"kind":"connect","target":"alias","channel":"phone"}
+{"kind":"disconnect","target":"alias"}
 {"kind":"situation","location":null,"present":["player"],"time":"optional time"}
 {"kind":"progress","target":"alias","change":"new fact"}
-Use aliases from the opening or introduce a fresh alias matching ^[a-z][a-z0-9_]*$ before first use. Reserve narrator. Allowed loreType values are character, place, object, event, group and other. When location or cast changes, supply the full situation including a place alias or null and unique character aliases. Introduce newcomers before listing them as present. Omitted time stays unchanged. Record progress against existing lore without rewriting it.`
+Use aliases from the opening or introduce a fresh alias matching ^[a-z][a-z0-9_]*$ before first use. Reserve narrator. Allowed loreType values are character, place, object, event, group and other. Record progress against existing lore without rewriting it.
+For a new person use introduce, then enter or connect, then let them speak. For someone already known, reuse their alias. Change only affected participants. Use situation for a location or time change with the full physical cast and place alias or null. It leaves connections alone. Omitted time stays unchanged.
+For calls use connect on the OTHER party before their first words, never enter. Channels: phone, video, radio, intercom, telepathy. Keep them connected across turns until disconnect on a line AFTER their last words. Do not reconnect on every line. A remote character cannot touch the room or be a shot focus. Respect what the channel conveys. A private caller and bystanders cannot automatically hear each other. Keep the shot on a local listener or omit it.
+Example for a phone call from a known offsite character e1. The caller speaks directly under their alias. The app supplies the channel label.
+{"schemaVersion":2,"elements":[{"speaker":"e1","text":"Are you alone?","changes":[{"kind":"connect","target":"e1","channel":"phone"}]}]}`
 
 const standardLength = 'Aim for three to six short elements.'
 
@@ -149,7 +158,7 @@ function renderTurnPrompt(story: Story, preferences: TurnPreferences) {
 
 // Only send edits for discoveries retained by the requested parent. Use the
 // original wire alias even when a player changed the character's name.
-function discoveryCorrections(story: Story, request: TurnRequest) {
+function discoveryCorrections(story: Story, request: TurnRequest, alias: ReturnType<typeof aliasLookup>) {
   if (!story.state.discoveryChoices?.length) return
   const choices = discoveryChoices(story.state)
   const edits = request.memory.discoveries.filter(({ sourceTurnId, localId }) => {
@@ -158,18 +167,9 @@ function discoveryCorrections(story: Story, request: TurnRequest) {
       && (choice.title !== undefined || choice.description !== undefined || choice.appearance !== undefined)
   })
   if (!edits.length) return
-  const names = new Map<string, string>()
-  for (const [name, { ref }] of bindings(story, request)) {
-    if (ref.kind === 'local') names.set(ref.localId, name)
-  }
   return edits.map(({ localId, title, description, appearance }) => ({
-    alias: names.get(localId), title, description, appearance: appearance ?? '',
+    alias: alias({ kind: 'local', localId }), title, description, appearance: appearance ?? '',
   }))
-}
-
-function userAction(action: PlayerAction | { kind: 'respond' }, direction?: string, corrections?: ReturnType<typeof discoveryCorrections>,
-  fixedResponse?: TurnRequest['fixedResponse']) {
-  return { role: 'user' as const, content: JSON.stringify({ action, direction, discoveryCorrections: corrections, fixedResponse }) }
 }
 
 export function liveMessages(story: Story, request: TurnRequest, preferences?: TurnPreferences): ContextFrame['orderedMessages'] {
@@ -180,7 +180,17 @@ export function liveMessages(story: Story, request: TurnRequest, preferences?: T
     throw new Error('This playthrough changed. Reopen it before generating.')
   }
   const messages = structuredClone(opening.orderedMessages)
-  const corrections = discoveryCorrections(story, request)
+  const alias = aliasLookup(story, request)
+  const corrections = discoveryCorrections(story, request, alias)
+
+  function userAction(action: PlayerAction | { kind: 'respond' }, situation: Situation, current = false) {
+    const currentSituation = { remote: [], ...situationAliases(situation, alias) }
+    const content = JSON.stringify({
+      action, currentSituation,
+      ...(current && { direction: request.direction, discoveryCorrections: corrections, fixedResponse: request.fixedResponse }),
+    })
+    return { role: 'user' as const, content }
+  }
   // Upgrade rules on the outgoing copy only. Keep the frozen opening data
   // byte-for-byte, including when a saved v1 recap is appended later.
   const system = messages[0]
@@ -192,13 +202,15 @@ export function liveMessages(story: Story, request: TurnRequest, preferences?: T
       protocol,
     ].filter(Boolean).join('\n') + system.content.slice(split)
   }
-  // Engine memory is the selected path up to the requested parent. The raw
-  // response already carries introductions and changes in their original order.
+  // Reconstruct each historical snapshot from its own parent. This preserves
+  // the cacheable prefix and keeps later arrivals out of earlier requests.
+  let situation = opening.initialSituation
   for (const turn of request.memory.turns) {
     // The assistant message already contains the accepted wording for a structured reply.
     const action = turn.action.kind === 'respond' && 'parts' in turn.action ? { kind: 'respond' as const } : turn.action
-    messages.push(userAction(action), { role: 'assistant', content: turn.assistantJson })
+    messages.push(userAction(action, situation), { role: 'assistant', content: turn.assistantJson })
+    for (const { value } of turn.changes) if (value.kind === 'situation') situation = value.value
   }
-  messages.push(userAction(request.action, request.direction, corrections, request.fixedResponse))
+  messages.push(userAction(request.action, request.memory.situation, true))
   return messages
 }

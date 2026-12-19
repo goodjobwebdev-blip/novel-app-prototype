@@ -4,9 +4,12 @@ export type LoreRef =
   | { kind: 'codex'; entryId: string }
   | { kind: 'local'; localId: string }
 
+export type RemoteChannel = 'phone' | 'video' | 'radio' | 'intercom' | 'telepathy'
+
 export type Situation = {
   location: LoreRef | null
   present: LoreRef[]
+  remote?: { character: LoreRef; channel: RemoteChannel }[]
   time?: string
 }
 
@@ -37,6 +40,8 @@ export type PlayState = DraftKey & {
 export type ElementRecord = {
   speaker: LoreRef | 'narrator'
   speakerLabel: string
+  /** Derived from the connection at this line, never taken from the speaker's name. */
+  channel?: RemoteChannel
   text: string
   expression?: string
   pose?: string
