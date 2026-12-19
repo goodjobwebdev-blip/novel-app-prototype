@@ -29,7 +29,7 @@ buildSync({
   stdin: { contents: [
     "export { default as Workspace } from './src/app/Workspace'",
     "export { changeSceneDrafts, sceneDraftKey, sceneDrafts } from './src/features/scene-drafts/drafts'",
-    "export { createPlaytestBook } from './scripts/vn-playtest.mjs'",
+    "export { createPlaytestBook, addDiscoveryDraft } from './scripts/vn-playtest.mjs'",
     "export * as p from './src/data/persistence'",
     "export { readPlay } from './src/data/visual-novel'",
     "export { initialAiSettings } from './src/shared/ai/ai-settings'",
@@ -37,7 +37,7 @@ buildSync({
   bundle: true, platform: 'node', packages: 'external', format: 'esm', jsx: 'automatic',
   outfile, loader: { '.css': 'empty' }, logLevel: 'silent',
 })
-const { Workspace, p, createPlaytestBook, changeSceneDrafts, initialAiSettings, readPlay, sceneDrafts, sceneDraftKey } = await import(pathToFileURL(outfile))
+const { Workspace, p, createPlaytestBook, addDiscoveryDraft, changeSceneDrafts, initialAiSettings, readPlay, sceneDrafts, sceneDraftKey } = await import(pathToFileURL(outfile))
 after(async () => (await p.database()).close())
 const React = await import('react')
 const { act } = React
@@ -345,5 +345,40 @@ test('with legacy discoveries the open Play as menu, Codex search and a locked r
   await waitFor(() => document.querySelector('.codex-results-count')?.textContent.startsWith('0 entries'), 'Prose removes Emily')
   await promote('Original')
   await waitFor(() => discoveries().length === 1, 'The same search restores one result')
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('restoring an archived discovery returns to the same line without an error or obscured controls', async t => {
+  await p.ensurePrototypeSeed('demo')
+  const id = await createPlaytestBook(t.name)
+  const key = await addDiscoveryDraft(id)
+  const { fetch } = await mountBook(t, 390, await p.getBook(id))
+  await waitFor(() => editor(), 'Manuscript opens')
+  await outline()
+  await click([...document.querySelectorAll('.outline-row .tree-label')].find(row => row.querySelector('strong')?.textContent === 'Platform'))
+  await waitFor(() => source() === 'Kate waited on the platform.', 'Third scene opens')
+  await openDraft('Last train')
+  await click(await waitFor(() => control('.vn-player button', 'Next'), 'Reveal Ada'))
+  await waitFor(() => line() === 'Last train to the coast!', 'Ada speaks')
+  const openDiscoveries = async () => {
+    await click(document.querySelector('.vn-play-toggle'))
+    await click(document.querySelector('.vn-discoveries summary'))
+  }
+  await openDiscoveries()
+  await click('Save now · Ada')
+  await waitFor(() => button('Open Codex · Ada') && !button('Open Codex · Ada').disabled, 'Ada saved')
+  const saved = await readPlay(key)
+  const entryId = saved.state.discoveryChoices.find(choice => choice.entryId).entryId
+  await act(async () => { await p.archiveCodexEntry(entryId) })
+  await waitFor(() => document.querySelector('.vn-discoveries').textContent.includes('Archived in Codex'), 'Archived link')
+  await click('Open Codex · Ada')
+  await click(await waitFor(() => control('button', 'Restore'), 'Restore available on the article'))
+  await waitFor(() => document.querySelector('.arc-toast--success')?.textContent.includes('Restored'), 'Successful restore')
+  await click('Return to Visual Novel')
+  await waitFor(() => line() === 'Last train to the coast!', 'Original passage restored')
+  assert.ok(!document.querySelector('.arc-toast--fixed'))
+  await openDiscoveries()
+  await waitFor(() => document.querySelector('.vn-discoveries').textContent.includes('Saved to Codex'), 'Restored link')
+  assert.deepEqual((await readPlay(key)).state, saved.state)
   assert.equal(fetch.mock.callCount(), 0)
 })

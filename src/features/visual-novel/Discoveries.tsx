@@ -6,6 +6,7 @@ import Disclosure from '../../shared/ui/Disclosure'
 import Input from '../../shared/ui/Input'
 import { BUILTIN_LORE_TYPES } from '../codex/lore-types'
 import type { DiscoveryChoice, listDiscoveries } from '../interactive-story/index'
+import { useDiscoveryLinks, type Destination } from './useDiscoveryLinks'
 import './discoveries.css'
 
 type Props = {
@@ -16,10 +17,10 @@ type Props = {
   onOpenCodex: (entryId: string) => void
 }
 
-type RowProps = Omit<Props, 'discoveries'> & { item: Props['discoveries'][number] }
+type RowProps = Omit<Props, 'discoveries'> & { item: Props['discoveries'][number]; destination?: Destination }
 type Edits = Pick<DiscoveryChoice, 'title' | 'description' | 'appearance'>
 
-function DiscoveryRow({ item, session, disabled, run, onOpenCodex }: RowProps) {
+function DiscoveryRow({ item, session, disabled, run, onOpenCodex, destination }: RowProps) {
   const [edits, setEdits] = useState<Edits | null>(null)
   const { sourceTurnId, localId, title, description, appearance, entryId } = item
   const type = BUILTIN_LORE_TYPES.find(type => type.id === item.loreTypeId)?.name ?? 'Other'
@@ -76,19 +77,23 @@ function DiscoveryRow({ item, session, disabled, run, onOpenCodex }: RowProps) {
       <Button size="small" aria-label={'Save now · ' + title} disabled={disabled || invalid}
         onClick={() => { void apply(true) }}>Save now</Button>
     </div> : entryId ? <div className="vn-discovery-actions">
-      <span role="status">Saved to Codex</span>
-      <Button size="small" disabled={disabled} aria-label={'Open Codex · ' + title}
-        onClick={() => onOpenCodex(entryId)}>Open Codex</Button>
+      <span role="status">{destination === undefined ? 'Checking Codex…'
+        : destination === null ? 'Codex entry unavailable'
+        : <>{destination.archived ? 'Archived in Codex' : 'Saved to Codex'}
+          {destination.title !== title && <> · <strong>{destination.title}</strong></>}</>}</span>
+      {destination && <Button size="small" disabled={disabled} aria-label={'Open Codex · ' + destination.title}
+        onClick={() => onOpenCodex(entryId)}>Open Codex</Button>}
     </div> : session.state.discoveryChoices && <span>Kept in this scene</span>}
   </article>
 }
 
 export function Discoveries({ discoveries, ...props }: Props) {
+  const { links, open } = useDiscoveryLinks(props.session.state.bookId, discoveries, props.disabled, props.onOpenCodex)
   if (!discoveries.length) return null
   return <Disclosure className="vn-discoveries" title={'Discoveries · ' + discoveries.length}>
     {props.session.state.phase === 'playing' && discoveries.some(item => !item.entryId) &&
       <p>Checked discoveries become Codex drafts when you finish the scene. Saved entries stay in the Codex even if you delete a turn.</p>}
     {discoveries.map(item => <DiscoveryRow key={JSON.stringify([item.sourceTurnId, item.localId])}
-      {...props} item={item} />)}
+      {...props} item={item} destination={item.entryId ? links?.get(item.entryId) : undefined} onOpenCodex={open} />)}
   </Disclosure>
 }

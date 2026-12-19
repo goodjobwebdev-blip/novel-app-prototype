@@ -17,6 +17,7 @@ const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts
 const { prepareMemory } = await import('../src/features/visual-novel/live/memory.ts')
 const { readShotAsset } = await import('../src/features/visual-novel/media/queue.ts')
 const { prepareTurn, readingView, readSceneSetup } = await import('../src/features/visual-novel/session.ts')
+const { readDiscoveryLinks } = await import('../src/features/visual-novel/useDiscoveryLinks.ts')
 const { createWorld, deleteWorld, setBookWorld } = await import('../src/features/worlds/world-service.ts')
 
 const signal = new AbortController().signal
@@ -122,6 +123,9 @@ test('a detached World player, private ending and later discovery player survive
   assert.equal(emily.sourceTurnId, restored.state.headTurnId)
   assert.equal(emily.localId, restored.result.discoveries[0].localId)
   assert.equal((await p.getEntity(emily.entryId)).codexStatus, 'draft')
+  const links = await readDiscoveryLinks(copy.bookId, [emily.entryId, guest.entryId])
+  assert.deepEqual(links.get(emily.entryId), { title: 'Emily', archived: false })
+  assert.equal(links.get(guest.entryId), null, 'A copy cannot open or reveal the source Book’s article')
   const picture = await readShotAsset(restored.story.shots[0])
   assert.deepEqual(await picture.arrayBuffer(), await image.arrayBuffer())
   assert.equal((await db.table('galleryImages').get(assetId)).kept, false)

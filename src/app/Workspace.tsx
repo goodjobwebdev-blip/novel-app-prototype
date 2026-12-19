@@ -2251,7 +2251,7 @@ export default function Workspace() {
       const updated = await archiveCodexEntry(entity.id)
       applyArchiveChange(updated, revision)
       await reloadBookContent(currentBook.id)
-      showToast(`Archived “${entity.title}”.`)
+      showToast(`Archived “${entity.title}”.`, 'success')
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not archive the Codex entry.')
     }
@@ -2265,7 +2265,7 @@ export default function Workspace() {
       const updated = await restoreCodexEntry(entity.id)
       applyArchiveChange(updated, revision)
       await reloadBookContent(currentBook.id)
-      showToast(`Restored “${entity.title}”.`)
+      showToast(`Restored “${entity.title}”.`, 'success')
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not restore the Codex entry.')
     }
@@ -3402,7 +3402,10 @@ export default function Workspace() {
           {(screen === 'chat' || activeDocument?.type === 'codexEntry') && activeSceneId &&
             lastDraft.current?.bookId === currentBook?.id && lastDraft.current?.sceneId === activeSceneId &&
             lastDraft.current.format === 'visualNovel' &&
-            <IconButton aria-label="Return to Visual Novel" title="Return to Visual Novel" onClick={() => { void loadScene(activeSceneId) }}><CornerUpLeft /></IconButton>}
+            <IconButton aria-label="Return to Visual Novel" title="Return to Visual Novel" onClick={() => {
+              if (toast?.variant === 'success') setToast(null)
+              void loadScene(activeSceneId)
+            }}><CornerUpLeft /></IconButton>}
           {focus.enter && <IconButton aria-label="Enter focus mode" onPointerDown={event => event.preventDefault()} onClick={() => {
             editorRef.current?.focus()
             focus.enter?.()
@@ -3469,7 +3472,7 @@ export default function Workspace() {
             onOpenBookSettings={() => { setRightTab('book'); setRightOpen(true) }}
             onOpenBookChat={() => { setChatPanel('list'); setRightTab('chat'); setRightOpen(true) }}
             onCreateCharacter={() => { void addCodexEntry() }}
-            onOpenCodex={entryId => { setRightTab('codex'); setRightOpen(true); void openArticle(entryId) }}
+            onOpenCodex={entryId => { setRightTab('codex'); void openArticle(entryId) }}
             onNewDraft={() => drafts.open(activeDocument, 'visualNovel')} />
         </section> :
       screen === 'editor' ? <div className={pinned ? 'writing-surfaces is-pinned' : 'writing-surfaces'}>
