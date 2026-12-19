@@ -37,7 +37,7 @@ export type VisualNovelPlayerProps = {
   onRespond: (text: string) => void
   onContinue: () => void
   onRegenerate: (direction?: string) => void
-  onFinish: () => void
+  onFinish?: () => void
   onDeleteFromHere: (turnId: string) => void
   onRetry: () => void
 }

@@ -18,7 +18,7 @@ export function SceneFormat({ value, onChange, warningId, disabled }: {
         { value: 'visualNovel', label: 'Visual Novel' },
       ]} />
     {value === 'visualNovel' && <p id={warningId} role="status">
-      <strong>Scripted demo.</strong> Start a fresh playthrough and choose a character.
+      <strong>Scripted demo or live AI.</strong> Choose a character before the first turn.
       {' '}Book backup and sync are unavailable until you remove all Visual Novel drafts.
     </p>}
   </>

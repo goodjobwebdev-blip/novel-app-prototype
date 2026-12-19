@@ -5,7 +5,11 @@ import { advancePlay, choosePlayer, finishPlay, readPlay, removeTurns, type Play
 import Button from '../../shared/ui/Button'
 import { sceneDraftKey } from '../scene-drafts/drafts'
 import { VisualNovelPlayer } from './player/index'
-import { exampleReply, playDemoTurn, readingView, readSceneSetup, type DemoAction } from './scripted-demo'
+import SegmentedControl from '../../shared/ui/SegmentedControl'
+import { exampleReply, playDemoTurn } from './scripted-demo'
+import { readingView, readSceneSetup, type TurnAction } from './session'
+import { playLiveTurn } from './live/play'
+import { liveModelLabel, requestLiveJson } from './live/provider'
 import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import './scene.css'
 
@@ -25,10 +29,10 @@ type Command = () => Promise<PlaySession>
 
 export default function VisualNovelScene(props: Props) {
   // Reset the composer, confirmation dialog and outstanding work together on a draft switch.
-  return <Demo key={JSON.stringify(sceneDraftKey(props.scene, props.draftId))} {...props} />
+  return <PlayDraft key={JSON.stringify(sceneDraftKey(props.scene, props.draftId))} {...props} />
 }
 
-function Demo(props: Props) {
+function PlayDraft(props: Props) {
   const { book, scene, draftId, registerFlush, onNewDraft } = props
   const [key] = useState(() => sceneDraftKey(scene, draftId))
   const [session, setSession] = useState<PlaySession>()
@@ -36,6 +40,14 @@ function Demo(props: Props) {
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [mode, setMode] = useState<'demo' | 'live'>('demo')
+  // An accepted opening fixes both the player and the meaning of its history.
+  const live = session?.story ? session.story.opening.inputRevision !== 'script-1' : mode === 'live'
+  const [model, setModel] = useState('')
+  const [modelError, setModelError] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const [cached, setCached] = useState<{ head: string | null; tokens: number }>()
+  const request = useRef<AbortController | null>(null)
   const active = useRef(false)
   const pending = useRef<Promise<boolean> | null>(null)
   const [retry, setRetry] = useState<Command>()
@@ -46,6 +58,7 @@ function Demo(props: Props) {
     registerFlush(() => pending.current ?? Promise.resolve(true))
     return () => {
       active.current = false
+      request.current?.abort()
       registerFlush(null)
     }
   }, [registerFlush])
@@ -64,6 +77,19 @@ function Demo(props: Props) {
     return () => { cancelled = true }
   }, [key, reload])
 
+  useEffect(() => {
+    if (!live) return
+    let disposed = false
+    setModel('')
+    setModelError('')
+    liveModelLabel(book.id).then(name => {
+      if (!disposed) setModel(name)
+    }).catch(reason => {
+      if (!disposed) setModelError(reason instanceof Error ? reason.message : 'Check the Book’s Text profile.')
+    })
+    return () => { disposed = true }
+  }, [live, book.id, book.updatedAt, refresh])
+
   // Only one command can be in flight. Navigation awaits the same durable save as the reader.
   function run(command: Command, deleting = false) {
     if (pending.current || !active.current) return
@@ -75,7 +101,9 @@ function Demo(props: Props) {
       return true
     }).catch(async reason => {
       if (!active.current) return false
-      if (reason?.code === 'DOCUMENT_CONFLICT') {
+      if (reason?.name === 'AbortError') {
+        setError('Generation cancelled. The saved story is unchanged.')
+      } else if (reason?.code === 'DOCUMENT_CONFLICT') {
         // Opening this same draft keeps the component mounted. Refresh from
         // storage now, without replaying a rejected command against a new head.
         const latest = await readPlay(key).catch(() => undefined)
@@ -97,8 +125,29 @@ function Demo(props: Props) {
     })
   }
 
-  function generate(action: DemoAction) {
+  function generate(action: TurnAction) {
     if (!session) return
+    if (live) {
+      run(async () => {
+        if (!model) throw new Error('Refresh the Book’s Main model before generating.')
+        const controller = new AbortController()
+        request.current = controller
+        try {
+          const { saved, cachedTokens } = await playLiveTurn(session.state, action, controller.signal,
+            (id, messages, signal) => requestLiveJson(id, messages, signal, model))
+          if (active.current) {
+            setCached(cachedTokens === undefined ? undefined : { head: saved.state.headTurnId, tokens: cachedTokens })
+          }
+          return saved
+        } catch (reason) {
+          controller.signal.throwIfAborted()
+          throw reason
+        } finally {
+          request.current = null
+        }
+      })
+      return
+    }
     run(async () => {
       const current = await readSceneSetup(key)
       if (!active.current) throw new Error('The draft was closed.')
@@ -121,17 +170,34 @@ function Demo(props: Props) {
 
   return <div className="vn-demo">
     <div className="vn-demo-bar">
-      <span><strong>Scripted demo</strong> · {view ? 'Playing as ' + (selected?.title ?? 'unavailable character') : title}</span>
+      <span><strong>{live ? 'Live AI' : 'Scripted demo'}</strong> · {view ? 'Playing as ' + (selected?.title ?? 'unavailable character') : title}</span>
       {view && <Button size="small" variant="ghost" disabled={busy} onClick={onNewDraft}>Play as someone else</Button>}
     </div>
+    {!playerLocked && <div className="vn-mode">
+      <SegmentedControl label="Turn source" value={mode} disabled={busy} fullWidth
+        options={[{ value: 'demo', label: 'Scripted demo' }, { value: 'live', label: 'Live AI' }]}
+        onChange={value => { setError(''); setRetry(undefined); setMode(value) }} />
+    </div>}
+    {live && <div className="vn-model">
+      <span role="status">{model || modelError || 'Reading the Book’s Text profile…'}</span>
+      {cached && cached.head === state.headTurnId && <span>{cached.tokens.toLocaleString()} cached tokens</span>}
+      {busy && request.current
+        ? <Button size="small" onClick={() => request.current?.abort()}>Cancel generation</Button>
+        : <Button size="small" disabled={busy} variant="ghost" onClick={() => {
+          setRetry(undefined)
+          setRefresh(value => value + 1)
+        }}>Refresh model</Button>}
+    </div>}
     {!entries && <Button disabled={busy} onClick={() => run(async () => {
       const current = await readSceneSetup(key)
       if (active.current) setEntries(current.entries)
       return session
     })}>Reload characters</Button>}
     {!view ? <>
-      <p>Two scripted turns. No AI calls or changes to the Book’s story.</p>
-      <VisualNovelSetup {...setup} generating={busy} generationError={error}
+      <p className="vn-intro">{live
+        ? 'Generate sends the scene, visible lore and player actions to the selected model. Each turn may cost credits. Progress stays in this draft.'
+        : 'Two scripted turns. No AI calls or changes to the Book’s story.'}</p>
+      <VisualNovelSetup {...setup} generating={busy} generationBlocked={live && !model} generationError={error}
         onPlayerChange={(_, id) => run(() => choosePlayer(state, id))}
         onGenerate={() => generate({ kind: 'start' })}
         onOpenBookSettings={props.onOpenBookSettings} onCreateCharacter={props.onCreateCharacter}
@@ -140,16 +206,16 @@ function Demo(props: Props) {
     </> : <>
       {!finished && missingOverview && <Button onClick={props.onOpenBookSettings}>Add a Book Overview</Button>}
       {!finished && unavailable && playerEntryId && <Button onClick={() => props.onOpenCodex(playerEntryId)}>Restore character in Codex</Button>}
-      {!finished && view.elementIndex === view.turn.elementCount - 1 &&
+      {!live && !finished && view.elementIndex === view.turn.elementCount - 1 &&
         <p>{first ? 'Try replying “' + exampleReply + '” or choose Continue.' : 'End of demo. Finish to save this ending locally.'}</p>}
       {error && <p role="alert">{error}</p>}
       <VisualNovelPlayer title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
-        status={busy ? 'pending' : finished ? 'finished' : retry ? 'failed' : 'idle'} canExtend={first}
+        status={busy ? 'pending' : finished ? 'finished' : retry ? 'failed' : 'idle'} canExtend={live || first}
         onNext={() => run(() => advancePlay(state))}
         onRespond={text => generate({ kind: 'respond', text })}
         onContinue={() => generate({ kind: 'continue' })}
         onRegenerate={direction => generate({ kind: 'regenerate', direction })}
-        onFinish={() => run(() => finishPlay(state))}
+        onFinish={live ? undefined : () => run(() => finishPlay(state))}
         onDeleteFromHere={id => {
           const preview = view.previews.get(id)!
           run(() => removeTurns({ ...preview, confirmed: true }), true)

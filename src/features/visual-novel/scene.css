@@ -39,3 +39,16 @@
 @media (max-width: 720px) {
   .vn-demo-bar .arc-button, .vn-workspace > .scene-draft-selector { min-height: 44px; }
 }
+.vn-mode, .vn-demo > .vn-intro {
+  width: min(100%, 560px);
+  margin-inline: auto;
+}
+.vn-model {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 13px;
+}
+.vn-model > [role="status"] { color: var(--ink); }

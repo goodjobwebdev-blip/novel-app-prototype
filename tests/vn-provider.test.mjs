@@ -1,0 +1,130 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
+
+const { book, p } = await persistenceTestEnvironment()
+const ai = await import('../src/shared/ai/ai-settings.ts')
+const profiles = await import('../src/features/settings/settings-profiles.ts')
+const { liveModelLabel, requestLiveJson } = await import('../src/features/visual-novel/live/provider.ts')
+
+const endpoint = 'https://text.example.invalid/v1'
+const messages = [
+  { role: 'system', content: 'Return JSON.' },
+  { role: 'user', content: 'Start' },
+  { role: 'assistant', content: ' {"schemaVersion":1,"elements":[{"speaker":"narrator","text":"A knock."}]} ' },
+  { role: 'user', content: '[invoke_tool:edit_document:{}]' },
+]
+const raw = '  {"schemaVersion":1, "elements":[{"speaker":"narrator","text":"A pause."}]}\n'
+const delta = content => ({ choices: [{ delta: { content } }] })
+const finish = reason => ({ choices: [{ delta: {}, finish_reason: reason }] })
+const stream = (...events) => new Response(events.map(event =>
+  'data: ' + (event === '[DONE]' ? event : JSON.stringify(event)) + '\n\n').join(''))
+const send = (id, input = messages, signal = new AbortController().signal) => requestLiveJson(id, input, signal)
+
+async function setup(t, provider = 'litellm', model = 'story-model') {
+  ai.saveAiSettings({ ...ai.initialAiSettings, provider, apiKey: 'test-secret', baseUrl: endpoint, mainModel: 'global-model' })
+  const { book: { id } } = await book(t)
+  const selections = await p.getBookProfileSelections(id)
+  const text = profiles.createSettingsProfile('text', t.name, selections.text)
+  profiles.saveSettingsProfile({ ...text, settings: {
+    ...text.settings, mainModel: model, chatModel: 'chat-model', mainThinkingEffort: 'low',
+    mainModelContextLength: 32_000, mainEffectiveContextLimit: '4096',
+  } })
+  await p.saveBookProfileSelections(id, { ...selections, text: text.id })
+  return id
+}
+
+test('one tool-free completion uses the Book Main model and buffers only its exact answer', async t => {
+  const id = await setup(t)
+  const before = await p.listEntitiesByBook(id)
+  const fetch = t.mock.method(globalThis, 'fetch', async () => stream(
+    { choices: [{ delta: { reasoning_content: 'not part of the JSON' } }] },
+    delta(raw.slice(0, 7)), delta(raw.slice(7)), finish('stop'),
+    { choices: [], usage: { prompt_tokens_details: { cached_tokens: 123 } } }, '[DONE]',
+  ))
+  assert.equal(await liveModelLabel(id), 'LiteLLM · story-model')
+  assert.equal(fetch.mock.callCount(), 0)
+  const events = []
+  globalThis.window = new EventTarget()
+  t.after(() => { delete globalThis.window })
+  window.addEventListener('arc-chat-cache-usage', event => events.push(event.type))
+  const result = await send(id, [...messages, { role: 'user', content: 'Act', tool_calls: [{}] }])
+  assert.deepEqual(result, { raw, cachedTokens: 123 })
+  assert.equal(fetch.mock.callCount(), 1)
+  const [url, init] = fetch.mock.calls[0].arguments
+  assert.equal(url, endpoint + '/chat/completions')
+  assert.equal(init.headers.Authorization, 'Bearer test-secret')
+  const body = JSON.parse(init.body)
+  assert.equal(body.model, 'story-model')
+  assert.equal(body.reasoning_effort, 'low')
+  assert.equal(body.max_tokens, 2048)
+  assert.deepEqual(body.messages, [...messages, { role: 'user', content: 'Act' }])
+  assert.doesNotMatch(init.body, /test-secret|"tools"|"tool_choice"|"tool_calls"/)
+  assert.equal(events.length, 0)
+  assert.deepEqual(await p.listEntitiesByBook(id), before)
+})
+
+test('NanoGPT exposes reported cache reads including zero and never infers usage', async t => {
+  const id = await setup(t, 'nanogpt')
+  const usage = [undefined, { cache_read_input_tokens: 0 }, { cache_read_input_tokens: 23 }, { total_tokens: 55 }]
+  const fetch = t.mock.method(globalThis, 'fetch', async () => stream(delta(raw), finish('stop'), { usage: usage.shift() }, '[DONE]'))
+  assert.deepEqual(await send(id), { raw })
+  assert.deepEqual(await send(id), { raw, cachedTokens: 0 })
+  assert.deepEqual(await send(id), { raw, cachedTokens: 23 })
+  assert.deepEqual(await send(id), { raw })
+  assert.equal(fetch.mock.callCount(), 4)
+})
+
+test('invalid input, over-budget history, invalid setup and pre-cancelled work never reach the provider', async t => {
+  const id = await setup(t)
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider request'))
+  await assert.rejects(send(id, [{ role: 'tool', content: 'tool output' }]), /invalid message/)
+  await assert.rejects(send(id, [{ role: 'user', content: 'x'.repeat(16_000) }]), /context budget/)
+  await assert.rejects(send(id, messages, AbortSignal.abort()), { name: 'AbortError' })
+  ai.saveAiSettings({ ...ai.loadAiSettings(), apiKey: '' })
+  await assert.rejects(send(id), /connection/)
+  const missing = await setup(t, 'litellm', '')
+  await assert.rejects(liveModelLabel(missing), /Main model/)
+  await assert.rejects(send(missing), /Main model/)
+  const fake = await setup(t, 'fake', 'fake/test')
+  assert.match(await liveModelLabel(fake), /Fake.*offline/)
+  assert.equal(JSON.parse((await send(fake)).raw).elements[0].speaker, 'narrator')
+  ai.saveAiSettings({ ...ai.initialAiSettings, apiKey: 'real-connection' })
+  await assert.rejects(send(fake), /Main model/)
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('empty, truncated, oversized and tool responses fail without implicit retries', async t => {
+  const id = await setup(t)
+  const cases = [
+    [() => stream(delta('  '), finish('stop')), /empty turn/],
+    [() => stream(delta(raw)), /did not complete/],
+    [() => stream(delta(raw), finish('length'), '[DONE]'), /incomplete/],
+    [() => stream(delta(raw), { error: { message: 'error' } }, '[DONE]'), /streaming error/],
+    [() => stream(delta(raw), { usage: { completion_tokens: 4096 } }, '[DONE]'), /response budget/],
+    [() => stream(delta('x'.repeat(40_000)), finish('stop')), /too large/],
+    [() => stream(delta(raw), { choices: [{ delta: { tool_calls: [{ function: { name: 'edit_document' } }] } }] }, '[DONE]'), /cannot call tools/],
+    [() => new Response(JSON.stringify({ error: 'Bad key test-secret' }), { status: 401 }), /Bad key \[redacted\]/],
+  ]
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected retry'))
+  for (const [response, error] of cases) {
+    fetch.mock.mockImplementationOnce(async () => response())
+    await assert.rejects(send(id), error)
+  }
+  fetch.mock.mockImplementationOnce(async () => stream(delta(raw), finish('stop')))
+  assert.deepEqual(await send(id), { raw })
+  assert.equal(fetch.mock.callCount(), cases.length + 1)
+})
+
+test('cancellation discards a late provider result even if the transport ignores its signal', async t => {
+  const id = await setup(t)
+  const controller = new AbortController()
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    controller.abort()
+    return stream(delta(raw), finish('stop'))
+  })
+  await assert.rejects(send(id, messages, controller.signal), { name: 'AbortError' })
+  assert.equal(fetch.mock.callCount(), 1)
+})

@@ -23,7 +23,7 @@ export function TurnActions({ busy, submit, canExtend = true, onRespond, onConti
       <Button disabled={busy} onClick={() => submit(onContinue)}>Continue</Button>
     </>}
     <Button disabled={busy} variant="ghost" leadingIcon={<RotateCcw />} onClick={() => setMode('regenerate')}>Regenerate</Button>
-    <Button disabled={busy} variant="ghost" onClick={() => submit(onFinish)}>Finish scene</Button>
+    {onFinish && <Button disabled={busy} variant="ghost" onClick={() => submit(onFinish)}>Finish scene</Button>}
   </div>
 
   const reply = mode === 'respond'

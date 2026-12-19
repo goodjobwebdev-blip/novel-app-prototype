@@ -38,6 +38,8 @@ export type ChatCompletionRequest = {
   model: string
   maxTokens?: number
   requireComplete?: boolean
+  /** Other consumers of this transport report usage in their own UI. */
+  suppressChatUsage?: boolean
   /** Opt in to chat-specific response validation; defaults to false. */
   validateChatResponse?: boolean
   /** Include safe per-request diagnostics in chat errors. */
@@ -365,7 +367,7 @@ async function streamChatCompletionRequest(
     }))
     .filter((call) => call.function.name)
   if (request.validateChatResponse && !receivedContent && !toolCalls.length) throw new Error('The provider completed without returning an answer or a tool call (only reasoning or empty content).')
-  if (hasUsage(usage) && typeof window !== 'undefined') {
+  if (!request.suppressChatUsage && hasUsage(usage) && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('arc-chat-cache-usage', { detail: usage }))
   }
   return { toolCalls, finishReason, ...(hasUsage(usage) ? { usage } : {}) }

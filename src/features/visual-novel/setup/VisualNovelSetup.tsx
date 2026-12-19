@@ -10,6 +10,7 @@ type DraftAction = (draft: DraftKey) => void
 
 export type VisualNovelSetupProps = VisualNovelSetupInput & {
   generating?: boolean
+  generationBlocked?: boolean
   generationError?: string
   onPlayerChange: (draft: DraftKey, entryId: string) => void
   onOpenBookSettings: DraftAction
@@ -72,8 +73,8 @@ export default function VisualNovelSetup(props: VisualNovelSetupProps) {
     {generationError && <p role="alert">{generationError}</p>}
     <footer>
       <Button leadingIcon={<Plus />} onClick={() => props.onNewDraft(draft)}>New draft</Button>
-      <Button variant="primary" loading={generating} disabled={!canGenerate} aria-describedby={statusId}
-        onClick={() => { if (canGenerate && selected) props.onGenerate(draft, selected.value) }}>
+      <Button variant="primary" loading={generating} disabled={!canGenerate || props.generationBlocked} aria-describedby={statusId}
+        onClick={() => { if (canGenerate && selected && !props.generationBlocked) props.onGenerate(draft, selected.value) }}>
         Generate
       </Button>
     </footer>

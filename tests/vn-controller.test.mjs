@@ -24,7 +24,8 @@ const outfile = directory + '/controller.mjs'
 buildSync({
   stdin: { resolveDir: fileURLToPath(new URL('../src', import.meta.url)), contents: `
     export { default as Scene } from './features/visual-novel/VisualNovelScene'
-    export { playDemoTurn, readSceneSetup } from './features/visual-novel/scripted-demo'
+    export { readSceneSetup } from './features/visual-novel/session'
+    export { playDemoTurn } from './features/visual-novel/scripted-demo'
     export { changeSceneDrafts, sceneDraftKey, sceneDrafts } from './features/scene-drafts/drafts'
     export { createBook, database } from './data/persistence'
     export { advancePlay, readPlay } from './data/visual-novel'
