@@ -26,6 +26,8 @@ function DiscoveryRow({ item, session, disabled, run, onOpenCodex }: RowProps) {
   const editable = session.state.phase === 'playing' && !entryId
   const editing = editable && edits !== null
   const invalid = !(edits?.title ?? title).trim() || !(edits?.description ?? description).trim()
+  const dirty = editing && ((edits.title ?? title) !== title || (edits.description ?? description) !== description ||
+    (edits.appearance ?? appearance ?? '') !== (appearance ?? ''))
 
   function update(patch: Edits & Pick<DiscoveryChoice, 'saveOnFinish'>, saveNow = false) {
     return run(() => updateDiscovery(session.state, { sourceTurnId, localId, ...patch }, saveNow))
@@ -37,26 +39,20 @@ function DiscoveryRow({ item, session, disabled, run, onOpenCodex }: RowProps) {
   }
 
   return <article className="vn-discovery" aria-label={title}>
-    {editing ? <form onSubmit={event => {
+    {editing ? <form data-unsaved={dirty || undefined} onSubmit={event => {
       event.preventDefault()
       void apply(false)
-    }} onKeyDown={event => {
-      if (event.key === 'Escape' && !event.nativeEvent.isComposing && !disabled) {
-        event.preventDefault()
-        event.stopPropagation()
-        setEdits(null)
-      }
     }}>
-      <Input label="Name" autoFocus required value={edits.title ?? title} disabled={disabled}
+      <Input label="Name" autoFocus required value={edits.title ?? title} readOnly={disabled}
         onChange={event => setEdits({ ...edits, title: event.target.value })} />
       <label className="arc-field">
         <span className="arc-field__label">Description</span>
-        <textarea className="arc-input" rows={3} required value={edits.description ?? description} disabled={disabled}
+        <textarea className="arc-input" rows={3} required value={edits.description ?? description} readOnly={disabled}
           onChange={event => setEdits({ ...edits, description: event.target.value })} />
       </label>
       <label className="arc-field">
         <span className="arc-field__label">Appearance (optional)</span>
-        <textarea className="arc-input" rows={2} value={edits.appearance ?? appearance ?? ''} disabled={disabled}
+        <textarea className="arc-input" rows={2} value={edits.appearance ?? appearance ?? ''} readOnly={disabled}
           onChange={event => setEdits({ ...edits, appearance: event.target.value })} />
       </label>
       {invalid && <span role="alert">Enter a name and description.</span>}
