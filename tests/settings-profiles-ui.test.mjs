@@ -1573,6 +1573,10 @@ test('checking or failed linked-book usage never invents a count and keeps Delet
 
 test('Visual Novel model profiles and both prompt editors are accessible during play', async t => {
   const { book } = await persistence.createBook(ai.initialAiSettings, 'Profile controls')
+  const pictures = profiles.createSettingsProfile('image', 'Novel art')
+  const favorite = { ...media.imageFavorite(media.documentedImageModels.find(model => model.id === 'gpt-image-1'), []),
+    alias: 'Station scenes', enabledSizes: ['1024x1024', '1024x1536'] }
+  profiles.saveSettingsProfile({ ...pictures, media: { favorites: [favorite], defaultAlias: favorite.alias } })
   const models = profiles.createSettingsProfile('visualNovel', 'Novel models')
   const turn = profiles.createSettingsProfile('vnPrompt', 'Adventure')
   const image = profiles.createSettingsProfile('vnImagePrompt', 'Wide angles')
@@ -1581,10 +1585,18 @@ test('Visual Novel model profiles and both prompt editors are accessible during 
   assert.equal(field(editor.host, 'Model profile type').value, 'visualNovel')
   await change(field(editor.host, 'Exact model ID'), 'custom/novel')
   await change(field(editor.host, 'Turn length'), 'short')
+  await change(field(editor.host, 'Illustration model'), favorite.alias)
+  const ratio = field(editor.host, 'Illustration aspect ratio')
+  assert.equal(ratio.value, '')
+  assert.match(ratio.textContent, /Portrait · 2:3 · 1024 × 1536/)
+  assert.doesNotMatch(ratio.textContent, /Landscape/)
+  await change(ratio, '2:3')
   await change(field(editor.host, 'Illustration frequency'), 'first')
   await click(button(editor.host, 'Save profile'))
   assert.equal(profile(models.id).visualNovel.textModel, 'custom/novel')
   assert.equal(profile(models.id).visualNovel.turnLength, 'short')
+  assert.equal(profile(models.id).visualNovel.illustrationRatio, '2:3')
+  assert.equal(profile(pictures.id).media.favorites[0].defaultSize, '1024x1024')
   assert.equal(profile(models.id).visualNovel.illustrationFrequency, 'first')
   await editor.close()
 

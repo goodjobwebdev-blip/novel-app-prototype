@@ -17,11 +17,11 @@ import { resolveImageSpec } from '../../images/image-settings'
 import { enqueueImageJob } from '../../images/image-store'
 import { replay, type ShotBinding, type Story } from '../../interactive-story/index'
 import { activeShot, shotKey, shotTables } from './bindings'
+import { illustrationModel, illustrationSizes } from './illustrationSizes'
 import { planShots, shotRequestId, type ShotPlan } from './shots'
 
-function selectedModel(settings: ImageSettings, override: string) {
-  const alias = override || settings.defaultAliases?.['text-to-image'] || settings.defaultAliases?.['image-to-image'] || settings.defaultAlias
-  const model = settings.favorites.find(item => item.alias === alias)
+function selectedModel(settings: ImageSettings, override: string, ratio?: string) {
+  const model = illustrationModel(settings, override)
   if (!model || !modelTasks(model).some(task => task.endsWith('-image'))) {
     if (override) throw new Error('The Visual Novel image model is missing from this Book’s image profile. Check the selected alias in Settings.')
     throw new Error('Choose an image model in the Book’s image profile to enable illustrations.')
@@ -30,17 +30,15 @@ function selectedModel(settings: ImageSettings, override: string) {
   if (!(typeof credentials === 'string' ? credentials : credentials.key && credentials.gatewayUrl)) {
     throw new Error('Set up the ' + model.provider + ' connection in Settings to enable illustrations.')
   }
-  return model
-}
-
-function label(model: FavoriteImageModel) {
-  const options = [model.provider, model.id, model.defaultSize, model.quality].filter(Boolean).join(' · ')
-  return model.alias + ' (' + options + ')'
+  const size = ratio ? illustrationSizes(model).get(ratio)?.value : model.defaultSize
+  if (!size) throw new Error(`No enabled ${ratio} size for ${model.alias}. Change the Visual Novel aspect ratio or enable a matching size in Images.`)
+  const options = [model.provider, model.id, ratio, size, model.quality].filter(Boolean).join(' · ')
+  return { model, size, label: model.alias + ' (' + options + ')' }
 }
 
 export async function imageModelLabel(bookId: string) {
   const [settings, visual] = await Promise.all([loadBookImageSettings(bookId), loadVisualNovelSettings(bookId)])
-  return label(selectedModel(settings, visual.imageAlias))
+  return selectedModel(settings, visual.imageAlias, visual.illustrationRatio).label
 }
 
 export async function readShotBindings(story: Story): Promise<ShotBinding[]> {
@@ -170,15 +168,15 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
     .filter(plan => !story.shots.some(shot => shot.requestId === plan.requestId))
   if (!plans.length) return
   const settings = await loadBookImageSettings(story.state.bookId)
-  const model = selectedModel(settings, visual.imageAlias)
-  if (approvedModel !== label(model)) throw new Error('The image model changed. Review it before enabling illustrations again.')
+  const { model, size, label } = selectedModel(settings, visual.imageAlias, visual.illustrationRatio)
+  if (approvedModel !== label) throw new Error('The image model changed. Review it before enabling illustrations again.')
   // Resolve one set of reference images at a time. The shared queue handles
   // provider concurrency independently, without blocking the next line.
   let failure: unknown
   for (const plan of plans) {
     try {
       const sources = await references(plan, story, model)
-      const spec = resolveImageSpec(plan.prompt, model.alias, model.defaultSize, undefined, settings,
+      const spec = resolveImageSpec(plan.prompt, model.alias, size, undefined, settings,
         sources.length ? 'image-to-image' : 'text-to-image', sources)
       const { bookId, sceneId, draftId, turnId, elementIndex, requestId } = plan
       await enqueueImageJob(spec, { bookId, submissionId: requestId, vnShot: { bookId, sceneId, draftId, turnId, elementIndex, requestId } })

@@ -8,9 +8,45 @@ import Input from '../../shared/ui/Input'
 import Checkbox from '../../shared/ui/Checkbox'
 import Button from '../../shared/ui/Button'
 import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
+import { illustrationModel, illustrationSizes } from '../visual-novel/media/illustrationSizes'
 import { templateError, type VisualNovelModels, type VisualNovelPromptKind } from './visual-novel-profile-schema'
 import type { SettingsProfileLibrary } from './settings-profiles'
 import './visual-novel-profiles.css'
+
+function IllustrationRatioField({ library, value, onChange }: {
+  library: SettingsProfileLibrary
+  value: VisualNovelModels
+  onChange: (value: VisualNovelModels) => void
+}) {
+  // The same Visual Novel profile can serve Books with different Images profiles.
+  // Offer their enabled ratios, then validate against the actual Book in play.
+  const choices = new Map<string, Set<string>>()
+  for (const profile of library.profiles) {
+    if (profile.kind !== 'image' || !profile.media) continue
+    const model = illustrationModel(profile.media, value.imageAlias)
+    if (!model) continue
+    for (const [ratio, size] of illustrationSizes(model)) {
+      const sizes = choices.get(ratio) ?? new Set<string>()
+      sizes.add(`${size.width} × ${size.height}`)
+      choices.set(ratio, sizes)
+    }
+  }
+  const selected = value.illustrationRatio
+  const unavailable = selected && !choices.has(selected)
+  return <Select label="Illustration aspect ratio" value={selected ?? ''} disabled={!choices.size && !selected}
+    description={unavailable ? 'No matching size is enabled. Choose another ratio or enable a size in Images to resume illustrations.'
+      : !choices.size ? 'Set up an image model and enable sizes in Images to choose a ratio.'
+      : 'Portrait suits phones. Each Book uses an enabled size from its Images profile. If none matches, illustrations pause.'}
+    onChange={event => onChange({ ...value, illustrationRatio: event.target.value || undefined })}>
+    <option value="">Model default</option>
+    {unavailable && <option value={selected}>{selected} · Unavailable</option>}
+    {Array.from(choices, ([ratio, sizes]) => {
+      const [width, height] = ratio.split(':').map(Number)
+      const shape = width < height ? 'Portrait' : width > height ? 'Landscape' : 'Square'
+      return <option key={ratio} value={ratio}>{shape} · {ratio}{sizes.size === 1 && ' · ' + [...sizes][0]}</option>
+    })}
+  </Select>
+}
 
 export function NovelModelFields({ library, connection, value, onChange }: {
   library: SettingsProfileLibrary
@@ -44,6 +80,7 @@ export function NovelModelFields({ library, connection, value, onChange }: {
       <option value="">Use the Book’s default image model</option>
       {aliases.map(alias => <option key={alias} value={alias}>{alias}</option>)}
     </Select>
+    <IllustrationRatioField library={library} value={value} onChange={onChange} />
     <Select label="Illustration frequency" value={value.illustrationFrequency} onChange={event => onChange({ ...value, illustrationFrequency: event.target.value as VisualNovelModels['illustrationFrequency'] })}>
       <option value="all">All requested shots</option><option value="first">First shot per turn</option>
     </Select>

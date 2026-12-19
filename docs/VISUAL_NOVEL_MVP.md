@@ -21,6 +21,14 @@ Implementation checklist · [Architecture and data model](VISUAL_NOVEL_ARCHITECT
 - [x] Keep saved articles across changes to the draft, its turns and the main ending. Keep the original read-only projection for older completed playthroughs.
 - [x] Check phone and desktop layouts in Chromium with the disposable Book. Physical devices and paid provider quality remain unverified.
 
+## Post-MVP · Mobile reading
+
+[Issue #564](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/564) · [PR #565](https://github.com/goodjobwebdev-blip/novel-app-prototype/pull/565) · [Playtest steps](VISUAL_NOVEL_PLAYTEST.md#mobile-reading)
+
+- [x] Under **Book settings → Profiles → Visual Novel**, choose an illustration aspect ratio for new shots. Portrait options depend on the enabled sizes in **Images**. The default keeps the model’s preferred size.
+- [x] Anchor the artwork to the player while a passage scrolls or advances with **More**. Preserve the crop when switching between short and long lines.
+- [x] Under **UI → Typography → Visual Novel**, preview the font, size, weight and line height for story text and History. Reset to restore automatic sizing. The editor and reply fields keep their own styles.
+
 ## How the parts fit together
 
 The app already supports [alternate scene drafts](../src/features/scene-drafts/drafts.ts), [scene summaries](../src/features/writing/summary-service.ts), [Story Checkpoints](../src/features/codex/codex-timeline.ts) and an [image queue](../src/features/images/image-queue.ts). A playable draft stores its own history. Only a finished main draft with current story context can contribute consequences to later scenes.

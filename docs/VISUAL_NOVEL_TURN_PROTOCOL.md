@@ -6,7 +6,7 @@ Live adapter · v1 · [JSON Schema](visual-novel-turn.schema.json) · [Architect
 
 ## Playing a live draft
 
-Select **Live AI** before generating the opening. The Visual Novel profile can override the Book’s Main text model or default image model. It also controls turn length, illustration frequency and automatic illustration requests. **Scripted demo** remains the default. The first saved turn fixes the draft’s source and player. To try the other mode, create a sibling draft. A saved opening never makes a request merely because it was reopened.
+Select **Live AI** before generating the opening. The Visual Novel profile can override the Book’s Main text model or default image model. It also controls turn length, illustration frequency, aspect ratio and automatic illustration requests. A chosen ratio must match an enabled size on the Book’s image model. It applies to future shots, including those with reference images. **Scripted demo** remains the default. The first saved turn fixes the draft’s source and player. To try the other mode, create a sibling draft. A saved opening never makes a request merely because it was reopened.
 
 The live adapter freezes all eligible active lore and the chosen player in the opening, ordered by entry ID after the player. New discoveries come from the original assistant JSON. Corrections for discoveries present at the requested parent travel with the next user action as `discoveryCorrections`, keyed by the original alias. Regenerating an introduction excludes its corrections.
 

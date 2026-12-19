@@ -630,6 +630,27 @@ select {
 .ui-range-number > span { color: var(--soft); font-size: 12px; }
 .ui-type-preview p { margin: 0 0 .8em; }.ui-type-preview p:last-child { margin-bottom: 0; }
 .ui-type-preview small { display: block; color: var(--soft); font: 12px/1.5 ui-sans-serif, system-ui; margin-bottom: 8px; }
+.ui-typography-card--novel .card-heading {
+  display: grid;
+  margin-bottom: 0;
+}
+.ui-settings-panel .ui-typography-card--novel .card-heading > p {
+  display: block;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ui-typography-card--novel .ui-type-preview {
+  color: #fff9f0;
+  background: linear-gradient(160deg, #34394a, #0c111b);
+  overflow-wrap: anywhere;
+}
+.ui-typography-card--novel .ui-type-preview small {
+  color: #ffda9d;
+  font-weight: 650;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
 .ui-secondary-action { justify-self: start; }
 .ui-color-group { border: 0; padding: 0; margin: 20px 0; min-width: 0; }.ui-color-group legend { margin-bottom: 10px; color: var(--soft); font-size: 14px; }
 .ui-color-field { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); min-width: 0; }

@@ -70,6 +70,8 @@ export type UiSettings = {
   saveArcAsBeat?: boolean
   editor: UiTypography
   inputs: UiTypography
+  /** Omitted until customized so the player can size its text to the viewport. */
+  visualNovel?: UiTypography
   activeThemeId: string
   customThemes: CustomUiTheme[]
 }
@@ -187,6 +189,10 @@ export const builtInThemes: BuiltInTheme[] = [
   },
 ]
 
+export const initialNovelTypography: UiTypography = {
+  fontFamily: 'Iowan Old Style', fontSize: 21, lineHeight: 1.4, fontWeight: 400,
+}
+
 export const defaultUiSettings: UiSettings = {
   typewriter: readTypewriter()!,
   focusMode: readFocusMode()!,
@@ -284,6 +290,7 @@ export function loadUiSettings(): UiSettings {
       saveArcAsBeat: stored.saveArcAsBeat ?? (stored.sceneBeats !== false),
       editor: sanitizeTypography(stored.editor, defaultUiSettings.editor),
       inputs: sanitizeTypography(stored.inputs, defaultUiSettings.inputs),
+      ...(stored.visualNovel && { visualNovel: sanitizeTypography(stored.visualNovel, initialNovelTypography) }),
       activeThemeId,
       customThemes,
     }
@@ -319,6 +326,7 @@ export function saveUiSettings(settings: UiSettings) {
     saveArcAsBeat: settings.saveArcAsBeat !== false,
     editor: sanitizeTypography(settings.editor, defaultUiSettings.editor),
     inputs: sanitizeTypography(settings.inputs, defaultUiSettings.inputs),
+    ...(settings.visualNovel && { visualNovel: sanitizeTypography(settings.visualNovel, initialNovelTypography) }),
     activeThemeId: settings.activeThemeId,
     customThemes: settings.customThemes.map((theme) => ({ ...theme, name: theme.name.slice(0, 80), palette: sanitizePalette(theme.palette, builtInThemes[0].palette) })),
   }
@@ -360,6 +368,13 @@ export function applyUiSettings(settings: UiSettings) {
   root.style.setProperty('--input-font-size', `${settings.inputs.fontSize}px`)
   root.style.setProperty('--input-line-height', String(settings.inputs.lineHeight))
   root.style.setProperty('--input-font-weight', String(settings.inputs.fontWeight))
+
+  // Empty values clear overrides when moving to a Book using adaptive typography.
+  const novel = settings.visualNovel
+  root.style.setProperty('--vn-font-family', novel ? fontStack(novel.fontFamily) : '')
+  root.style.setProperty('--vn-font-size', novel ? `${novel.fontSize}px` : '')
+  root.style.setProperty('--vn-line-height', novel ? String(novel.lineHeight) : '')
+  root.style.setProperty('--vn-font-weight', novel ? String(novel.fontWeight) : '')
 }
 
 export function applyStoredUiSettings() {

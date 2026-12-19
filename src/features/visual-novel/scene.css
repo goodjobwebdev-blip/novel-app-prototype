@@ -130,7 +130,7 @@
   font-size: 13px;
 }
 .vn-continuity strong { color: var(--accent-bright); }
-.vn-demo > .vn-player { flex: 1; min-height: min(22rem, 55dvh); border-radius: var(--radius); }
+.vn-demo > .vn-stage { flex: 1; min-height: min(22rem, 55dvh); border-radius: var(--radius); }
 @media (max-width: 720px) {
   .vn-demo-bar .arc-button, .vn-workspace > .scene-draft-selector { min-height: 44px; }
   .vn-play-panel {
