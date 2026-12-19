@@ -9,6 +9,18 @@ import { acceptTurn, continueStory, regenerate, replay, revealNext, start } from
 import { scriptedScene } from '../src/features/interactive-story/scripted.ts'
 import { planShots, shotRequestId, visibleBindings, visibleShot } from '../src/features/visual-novel/media/shots.ts'
 
+// Install the TypeScript resolver and finish async setup before registering
+// any cases. Otherwise the file's cleanup can race the hook's imports.
+const { db } = await persistenceTestEnvironment()
+const { useSceneArt } = await import('../src/features/visual-novel/media/useSceneArt.ts')
+const dom = new JSDOM('<div id="root"></div>', { url: 'https://arc.test/' })
+after(() => dom.window.close())
+globalThis.window = dom.window
+globalThis.document = dom.window.document
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+const { act, createElement } = await import('react')
+const { createRoot } = await import('react-dom/client')
+
 function revealAll(story) {
   while (replay(story).canReveal) story = revealNext(story)
   return story
@@ -103,16 +115,6 @@ test('speaker, previous still and location are prioritized, and moving drops the
   assert.match(moved.prompt, /The station/)
   assert.doesNotMatch(moved.prompt, /The café/)
 })
-
-const { db } = await persistenceTestEnvironment()
-const { useSceneArt } = await import('../src/features/visual-novel/media/useSceneArt.ts')
-const dom = new JSDOM('<div id="root"></div>', { url: 'https://arc.test/' })
-after(() => dom.window.close())
-globalThis.window = dom.window
-globalThis.document = dom.window.document
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-const { act, createElement } = await import('react')
-const { createRoot } = await import('react-dom/client')
 
 function Display({ story }) {
   const { image } = useSceneArt(story)
