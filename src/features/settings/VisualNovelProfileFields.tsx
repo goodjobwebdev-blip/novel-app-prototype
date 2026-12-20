@@ -125,7 +125,7 @@ export function NovelModelFields({ library, connection, value, onChange }: {
             onChange={patch => onChange({ ...value, suggestions: { ...value.suggestions, ...patch } })} />
         </>}
         <Checkbox label="Show turn details" checked={value.showTurnDetails ?? false}
-          description="Play settings can show usage and any reasoning the provider shares for the last turn. Details may reveal spoilers and are never saved."
+          description="Inspect the latest turn’s prompt, response, usage and any provider reasoning in play controls. These details may reveal spoilers and stay in memory only."
           onChange={event => onChange({ ...value, showTurnDetails: event.target.checked })} />
       </div>
     </details>

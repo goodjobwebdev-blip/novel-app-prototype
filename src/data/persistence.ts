@@ -1053,7 +1053,8 @@ export type NovelProfileLinks = Awaited<ReturnType<typeof novelProfileLinks>>
 
 // A shared edit must match the exact set the player reviewed. Book-only
 // changes fork shared/default profiles once, then edit the private copy.
-export async function saveBookNovelProfile(bookId: string, baseline: SettingsProfile, value: string | boolean | IllustrationReferences | IllustrationTiming, shared?: NovelProfileLinks) {
+export async function saveBookNovelProfile(bookId: string, baseline: SettingsProfile,
+  value: string | boolean | IllustrationReferences | IllustrationTiming | { showTurnDetails: boolean }, shared?: NovelProfileLinks) {
   const { id } = baseline
   return withProfileReferenceLock(async () => {
     const db = await database()
@@ -1073,6 +1074,7 @@ export async function saveBookNovelProfile(bookId: string, baseline: SettingsPro
       const patch = typeof value === 'string' ? { template: value } : {
         visualNovel: { ...current.visualNovel!, ...(typeof value === 'boolean'
           ? { automaticIllustrations: value }
+          : 'showTurnDetails' in value ? { showTurnDetails: value.showTurnDetails }
           : 'illustrationFrequency' in value
             ? { illustrationMode: value.illustrationMode, illustrationFrequency: value.illustrationFrequency }
             : { illustrationReferences: value }) },

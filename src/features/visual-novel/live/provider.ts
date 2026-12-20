@@ -10,8 +10,13 @@ import { loadVisualNovelSettings } from '../../settings/visual-novel-profiles'
 
 type Messages = ContextFrame['orderedMessages']
 export type TurnDetails = {
-  reasoning: string
-  elapsedMs: number
+  provider: string
+  model: string
+  messages: Messages
+  response?: string
+  finishReason?: string
+  reasoning?: string
+  elapsedMs?: number
   inputTokens?: number
   outputTokens?: number
 }
@@ -71,8 +76,9 @@ export async function liveBudget(bookId: string, approvalKey?: string) {
 
 export async function requestLiveJson(
   bookId: string, messages: Messages, signal: AbortSignal, approvalKey?: string, onFirstToken?: () => void,
+  onDetails?: (details: TurnDetails) => void,
 ): Promise<TurnResponse> {
-  return requestJson(bookId, messages, signal, approvalKey, 'turn', onFirstToken)
+  return requestJson(bookId, messages, signal, approvalKey, 'turn', onFirstToken, onDetails)
 }
 
 export async function requestNarrativeJson(
@@ -83,7 +89,7 @@ export async function requestNarrativeJson(
 
 async function requestJson(
   bookId: string, messages: Messages, signal: AbortSignal, approvalKey: string | undefined, purpose: 'turn' | NarrativePurpose,
-  onFirstToken?: () => void,
+  onFirstToken?: () => void, onDetails?: (details: TurnDetails) => void,
 ): Promise<TurnResponse> {
   signal.throwIfAborted()
   const ordered = orderedText(messages)
@@ -101,6 +107,21 @@ async function requestJson(
   if (!fits) {
     throw new Error('The turn exceeds the selected text model’s context budget. Choose a larger context or start a new scene.')
   }
+  // Capture the actual ordered messages after memory compaction. Only these
+  // display fields may leave the transport, never headers or connection data.
+  const clean = (text: string) => redactCompletionKey(text, apiKey)
+  const inspection: TurnDetails | undefined = purpose === 'turn' && plan.showTurnDetails ? {
+    provider, model: clean(model), messages: ordered.map(({ role, content }) => ({ role, content: clean(content) })),
+  } : undefined
+  const started = Date.now()
+  if (inspection) onDetails?.(inspection)
+  function complete(response: TurnResponse, metrics?: Pick<TurnDetails, 'inputTokens' | 'outputTokens' | 'finishReason' | 'reasoning'>) {
+    if (inspection) {
+      response.details = { ...inspection, ...metrics, response: clean(response.raw), elapsedMs: Date.now() - started }
+      onDetails?.(response.details)
+    }
+    return response
+  }
   if (provider === 'fake') {
     if (purpose === 'memory') return { raw: JSON.stringify({ summary: 'A sound broke the silence.', unresolved: [] }) }
     if (purpose === 'finish') return { raw: JSON.stringify({ summary: 'A sound broke the silence.' }) }
@@ -113,12 +134,10 @@ async function requestJson(
     const playerResponse = input?.fixedResponse ?? input?.action?.parts?.map(part => ({
       speaker: part.kind === 'say' ? 'player' : 'narrator', text: part.text,
     }))
-    return { raw: JSON.stringify({ schemaVersion: 2, playerResponse,
-      elements: [{ speaker: 'narrator', text: 'A new sound breaks the silence.' }] }) }
+    return complete({ raw: JSON.stringify({ schemaVersion: 2, playerResponse,
+      elements: [{ speaker: 'narrator', text: 'A new sound breaks the silence.' }] }) })
   }
 
-  const showDetails = purpose === 'turn' && plan.showTurnDetails
-  const started = Date.now()
   let reasoning = ''
   let raw = ''
   // Reuse only the OpenAI-compatible SSE transport. No Chat thread, tools,
@@ -129,7 +148,7 @@ async function requestJson(
     thinkingEffort: effort, requireComplete: true, suppressChatUsage: true,
   }, ({ content, thoughts }) => {
     // Separate, bounded display-only data. Never mix it into the JSON parser.
-    if (showDetails && thoughts && reasoning.length < 16_384) reasoning += thoughts.slice(0, 16_384 - reasoning.length)
+    if (inspection && thoughts && reasoning.length < 16_384) reasoning += thoughts.slice(0, 16_384 - reasoning.length)
     if (!content) return
     if (!raw && !signal.aborted) onFirstToken?.()
     // Bound buffering even if a provider ignores max_tokens.
@@ -143,9 +162,8 @@ async function requestJson(
   const cachedTokens = result.usage?.cachedTokens ?? result.usage?.cacheReadInputTokens
   const response: TurnResponse = { raw }
   if (cachedTokens !== undefined && Number.isSafeInteger(cachedTokens) && cachedTokens >= 0) response.cachedTokens = cachedTokens
-  if (showDetails) response.details = {
-    reasoning: redactCompletionKey(reasoning, apiKey), elapsedMs: Date.now() - started,
+  return complete(response, {
+    reasoning: clean(reasoning).slice(0, 16_384), finishReason: result.finishReason,
     inputTokens: result.usage?.promptTokens, outputTokens: result.usage?.completionTokens,
-  }
-  return response
+  })
 }

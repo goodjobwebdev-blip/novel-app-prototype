@@ -2,6 +2,7 @@ import type Dexie from 'dexie'
 import { database } from '../../../data/persistence'
 import { readPlay } from '../../../data/visual-novel'
 import { playCleanupTables } from '../../../data/visual-novel-tables'
+import { redactCompletionKey } from '../../../shared/ai/completion-stream'
 import { timelineScenes } from '../../codex/codex-timeline'
 import { readBookContinuity } from '../../scene-drafts/continuity'
 import { publishedResult } from '../../scene-drafts/continuity-lore'
@@ -16,7 +17,7 @@ import {
 import { resolveImageSpec } from '../../images/image-settings'
 import { enqueueImageJob } from '../../images/image-store'
 import { replay, type ShotBinding, type Story } from '../../interactive-story/index'
-import { activeShot, shotKey, shotTables } from './bindings'
+import { activeShot, shotJobMatches, shotKey, shotTables } from './bindings'
 import { illustrationModel, illustrationSizes, referenceCapacity, referenceLimit } from './illustrationSizes'
 import { planShots, shotRequestId, type ShotPlan } from './shots'
 
@@ -57,7 +58,15 @@ export async function readShotBindings(story: Story): Promise<ShotBinding[]> {
   })
 }
 
-type ShotMedia = { status: 'pending' | 'failed'; asset?: never } | { status: 'ready'; asset: GalleryImage }
+export type ImageRequest = Pick<ImageJob, 'provider' | 'model' | 'status' | 'error'> & {
+  size: string
+  prompt?: string
+  references: number
+  replacement: boolean
+}
+type ShotMedia = ({ status: 'pending' | 'failed'; asset?: never } | { status: 'ready'; asset: GalleryImage }) & {
+  request?: ImageRequest
+}
 
 // A restored shot has no device job. Local images must match their original job.
 export function boundMedia(shot: ShotBinding, job?: ImageJob, asset?: GalleryImage): ShotMedia {
@@ -72,7 +81,7 @@ export function boundMedia(shot: ShotBinding, job?: ImageJob, asset?: GalleryIma
   return { status: 'ready', asset }
 }
 
-export async function readShotMedia(shot: ShotBinding): Promise<ShotMedia> {
+export async function readShotMedia(shot: ShotBinding, inspect?: { showPrompt: boolean }): Promise<ShotMedia> {
   const db: Dexie = await database()
   const failed = { status: 'failed' } as const
   return db.transaction('r', [db.table('imageJobs'), db.table('galleryImages'), ...shotTables(db)], async (): Promise<ShotMedia> => {
@@ -80,9 +89,25 @@ export async function readShotMedia(shot: ShotBinding): Promise<ShotMedia> {
     if (!stored || stored.requestId !== shotRequestId(shot, shot.turnId, shot.elementIndex)
       || stored.jobId !== shot.jobId || stored.assetId !== shot.assetId || !await activeShot(db, stored, 'display')) return failed
 
-    const job = stored.jobId ? await db.table<ImageJob>('imageJobs').get(stored.jobId) : undefined
+    const jobs = db.table<ImageJob>('imageJobs')
+    const job = stored.jobId ? await jobs.get(stored.jobId) : undefined
     const asset = stored.assetId ? await db.table<GalleryImage>('galleryImages').get(stored.assetId) : undefined
-    return boundMedia(stored, job, asset)
+    const media = boundMedia(stored, job, asset)
+    if (!inspect) return media
+    // A replacement may be pending or failed while the original is still on
+    // screen. Report that attempt without exposing the job or source images.
+    const attempt = stored.replacementJobId ? await jobs.get(stored.replacementJobId) : job
+    if (!attempt?.size || !shotJobMatches(attempt, stored)) return media
+    const { provider, model, status, error, size, sources } = attempt
+    const request: ImageRequest = {
+      provider, model, status, error, size: size.value, references: sources?.length ?? 0,
+      replacement: !!stored.replacementJobId,
+    }
+    if (inspect.showPrompt && attempt.prompt) {
+      const credentials = captureImageCredentials(provider)
+      request.prompt = redactCompletionKey(attempt.prompt, typeof credentials === 'string' ? credentials : credentials.key)
+    }
+    return { ...media, request }
   })
 }
 

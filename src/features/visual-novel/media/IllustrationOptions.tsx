@@ -76,7 +76,7 @@ export function IllustrationOptions({ options, busy, finished }: Props) {
       <NovelProfileScope profile={profile} shared={scope} disabled={busy || saving}
         onChange={links => setShared(links && { profile, links })} />
       {!finished && <Checkbox label="Illustrate new turns automatically" checked={enabled} disabled={busy || saving || (!model && !enabled)}
-        description="Every new scene opens with an image request. Each image may cost credits."
+        description="Request images when a new AI turn is saved, starting with the opening line. This won’t illustrate existing lines or cancel queued images. Each image may cost credits."
         onChange={event => { void toggle(event.target.checked, scope); setShared(undefined) }} />}
       {!finished && profile.visualNovel && <IllustrationTimingFields value={profile.visualNovel} disabled={busy || saving}
         onChange={value => { void toggle(value, scope); setShared(undefined) }} />}
