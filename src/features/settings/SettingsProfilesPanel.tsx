@@ -1,3 +1,4 @@
+import { THINKING_EFFORT_OPTIONS } from '../../shared/ai/thinking-effort'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { loadAiSettings, normalizeAutocompleteSettings, autocompleteDelayInputError, type AiSettings, type AiProvider } from '../../shared/ai/ai-settings'
 import { loadImageSettings } from '../images/image-settings'
@@ -65,7 +66,11 @@ function profileSummary(profile?: SettingsProfile) {
     const autocomplete = normalizeAutocompleteSettings(settings.autocomplete)
     return `Main: ${settings.mainModel || 'not selected'} · Support: ${settings.supportModel || 'not selected'} · Codex: ${settings.codexModel || 'Main'} · Chat: ${settings.chatModel || 'Main'} · Character: ${settings.characterModel || 'Main'} · Autocomplete: ${autocomplete.enabled ? 'On' : 'Off'} · ${autocomplete.model || 'model not selected'}`
   }
-  if (profile.kind === 'visualNovel') return `${profile.visualNovel!.textModel || 'Main model'} · ${profile.visualNovel!.imageAlias || 'Default image model'} · Automatic illustrations ${profile.visualNovel!.automaticIllustrations ? 'on' : 'off'}`
+  if (profile.kind === 'visualNovel') {
+    const visual = profile.visualNovel!
+    const effort = THINKING_EFFORT_OPTIONS.find(option => option.value === visual.thinkingEffort)?.label ?? 'Inherit from Main'
+    return `${visual.textModel || 'Main model'} · Thinking effort: ${effort} · ${visual.imageAlias || 'Default image model'} · Automatic illustrations ${visual.automaticIllustrations ? 'on' : 'off'}`
+  }
   if (profile.kind === 'tts') return `${settings.speech.model} · ${settings.speech.voice}`
   if (profile.kind === 'stt') return settings.speech.transcriptionModel
   if (profile.kind === 'image' || profile.kind === 'video') return `${profile.media?.favorites.length ?? 0} favorite models`
@@ -322,6 +327,10 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
       if (dirty && draft) {
         const current = loadSettingsProfiles().profiles.find(profile => profile.id === draft.id)
         if (JSON.stringify(current) !== baseline) throw new Error('This profile changed in another editor. Your draft is retained; Discard to load the latest saved version before editing again.')
+        if (draft.kind === 'visualNovel') {
+          const capError = contextLimitInputError(draft.visualNovel?.contextLimit)
+          if (capError) throw new Error(capError)
+        }
         if (draft.kind === 'text') {
           const capError = contextLimitInputError(draft.settings.mainEffectiveContextLimit) || contextLimitInputError(draft.settings.codexEffectiveContextLimit)
           if (capError) throw new Error(capError)

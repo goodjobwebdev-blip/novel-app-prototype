@@ -56,6 +56,6 @@ export function ReplySuggestions({ request, choose }: Props) {
     </Button>)}
     {pending || rows ? <Button variant="ghost" onClick={dismiss}>{pending ? 'Cancel suggestions' : 'Dismiss suggestions'}</Button>
       : <div><Button variant="ghost" leadingIcon={<Sparkles />} onClick={load}>Suggest replies</Button>
-        <small>{failed ? 'Unavailable. Type your own reply or try again.' : 'Uses the turn model. May cost credits.'}</small></div>}
+        <small>{failed ? 'Unavailable. Type your own reply or try again.' : 'Uses AI and may cost credits.'}</small></div>}
   </div>
 }

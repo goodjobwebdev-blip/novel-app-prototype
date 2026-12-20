@@ -44,12 +44,12 @@ export function playLiveTurn(
     ])
     const { messages, frame } = await prepareMemory(opening, request, frames, client.fits, client.summarize, {
       ...preferences, storyContext: context,
-    })
-    const { raw, cachedTokens } = await client.generate(messages)
+    }, client.summaryFits)
+    const { raw, cachedTokens, details } = await client.generate(messages)
     const candidate = parseTurn(raw, opening, request)
     const saved = await commitTurn(state, opening, request, crypto.randomUUID(), candidate, signal, {
       frame, illustrationFrequency: preferences.illustrationFrequency,
     })
-    return { saved, cachedTokens }
+    return { saved, cachedTokens, details }
   })
 }

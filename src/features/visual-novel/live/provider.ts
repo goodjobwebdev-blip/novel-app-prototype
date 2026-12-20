@@ -1,5 +1,7 @@
 import { getBookAiSettings } from '../../../data/persistence'
 import { initialAiSettings, loadAiSettings, textAiIsConfigured } from '../../../shared/ai/ai-settings'
+import { redactCompletionKey } from '../../../shared/ai/completion-stream'
+import { generationLabels, resolveGeneration, type GenerationRole } from './generation'
 import { FAKE_PROVIDER_MODEL } from '../../../shared/ai/fake-provider'
 import { generationContextDiagnostics } from '../../../shared/context/context-service'
 import { streamChatCompletion } from '../../chat/chat-api'
@@ -7,38 +9,34 @@ import type { ContextFrame, ReplyAction, TurnRequest } from '../../interactive-s
 import { loadVisualNovelSettings } from '../../settings/visual-novel-profiles'
 
 type Messages = ContextFrame['orderedMessages']
-type TurnResponse = { raw: string; cachedTokens?: number }
+export type TurnDetails = {
+  reasoning: string
+  elapsedMs: number
+  inputTokens?: number
+  outputTokens?: number
+}
+type TurnResponse = { raw: string; cachedTokens?: number; details?: TurnDetails }
 type NarrativePurpose = 'memory' | 'finish' | 'suggestions'
-type ModelBudget = Pick<Awaited<ReturnType<typeof connection>>, 'model' | 'limit' | 'mainEffectiveContextLimit'>
 
-async function connection(bookId: string, approvedModel?: string) {
+async function connection(bookId: string, approvalKey?: string) {
   const [settings, visual] = await Promise.all([
     getBookAiSettings(bookId, loadAiSettings().favorites), loadVisualNovelSettings(bookId),
   ])
-  const { provider, mainThinkingEffort, mainEffectiveContextLimit } = settings
-  const model = visual.textModel.trim() || settings.mainModel.trim()
-  if (!textAiIsConfigured({ ...settings, mainModel: model }) || (provider !== 'fake' && model === FAKE_PROVIDER_MODEL.id)) {
+  const plan = resolveGeneration(settings, visual)
+  const { provider, turn } = plan
+  if (!textAiIsConfigured({ ...settings, mainModel: turn.model }) || (provider !== 'fake' && turn.model === FAKE_PROVIDER_MODEL.id)) {
     throw new Error('Choose a Visual Novel text model or a Main model in the Book’s Text profile and configure its text connection in Settings.')
   }
   const baseUrl = settings.baseUrl.trim() || (provider === 'nanogpt' ? initialAiSettings.baseUrl : '')
   if (provider !== 'fake' && !/^https?:\/\//i.test(baseUrl)) throw new Error('Check the text connection URL in Settings.')
-  const limit = provider === 'fake' ? FAKE_PROVIDER_MODEL.context_length
-    : model === settings.mainModel.trim() ? settings.mainModelContextLength ?? visual.textModelContextLength
-      : visual.textModelContextLength
-  const current = { suggestions: visual.aiSuggestedResponses === true, provider, model, baseUrl, apiKey: settings.apiKey.trim(), mainThinkingEffort, limit, mainEffectiveContextLimit }
-  if (approvedModel !== undefined && approvedModel !== modelLabel(current)) {
-    throw new Error('The Book’s model changed. Refresh the model and submit the turn again.')
+  if (approvalKey !== undefined && approvalKey !== plan.approval) {
+    throw new Error('The Book’s model changed or its generation settings were updated. Refresh models and try again.')
   }
-  return current
+  return { plan, baseUrl, apiKey: settings.apiKey.trim() }
 }
 
-function modelLabel({ provider, model }: { provider: string; model: string }) {
-  if (provider === 'fake') return `Fake · ${model} (offline)`
-  return `${provider === 'nanogpt' ? 'NanoGPT' : 'LiteLLM'} · ${model}`
-}
-
-export async function liveModelLabel(bookId: string) {
-  return modelLabel(await connection(bookId))
+export async function liveGenerationSettings(bookId: string) {
+  return generationLabels((await connection(bookId)).plan)
 }
 
 function orderedText(messages: Messages) {
@@ -53,47 +51,53 @@ function orderedText(messages: Messages) {
   return ordered
 }
 
-function measure({ model, limit, mainEffectiveContextLimit }: ModelBudget, ordered: Messages) {
+function measure({ model, limit, contextLimit }: GenerationRole, ordered: Messages) {
   // Use the Book's saved catalog metadata and cap. Preparing a turn never
   // starts a model lookup, edits settings or silently trims accepted history.
-  const budget = generationContextDiagnostics(model, limit, mainEffectiveContextLimit, JSON.stringify({ messages: ordered }))
+  const budget = generationContextDiagnostics(model, limit, contextLimit, JSON.stringify({ messages: ordered }))
   if (!budget.limitValid) throw new Error(budget.limitError)
   const exceedsModel = limit !== undefined && limit < budget.requestTokens + budget.responseReserveTokens
   return { fits: budget.fits && !exceedsModel, maxTokens: budget.responseReserveTokens }
 }
 
-export async function liveBudget(bookId: string, approvedModel?: string) {
-  const { provider, model, limit, mainEffectiveContextLimit } = await connection(bookId, approvedModel)
-  const budget = { model, limit, mainEffectiveContextLimit }
+export async function liveBudget(bookId: string, approvalKey?: string) {
+  const { plan: { turn, summary, approval } } = await connection(bookId, approvalKey)
   return {
-    model: modelLabel({ provider, model }),
-    fits: (messages: Messages) => measure(budget, orderedText(messages)).fits,
+    approval,
+    fits: (messages: Messages) => measure(turn, orderedText(messages)).fits,
+    summaryFits: (messages: Messages) => measure(summary, orderedText(messages)).fits,
   }
 }
 
 export async function requestLiveJson(
-  bookId: string, messages: Messages, signal: AbortSignal, approvedModel?: string, onFirstToken?: () => void,
+  bookId: string, messages: Messages, signal: AbortSignal, approvalKey?: string, onFirstToken?: () => void,
 ): Promise<TurnResponse> {
-  return requestJson(bookId, messages, signal, approvedModel, 'turn', onFirstToken)
+  return requestJson(bookId, messages, signal, approvalKey, 'turn', onFirstToken)
 }
 
 export async function requestNarrativeJson(
-  bookId: string, messages: Messages, signal: AbortSignal, approvedModel?: string, purpose: NarrativePurpose = 'memory',
+  bookId: string, messages: Messages, signal: AbortSignal, approvalKey?: string, purpose: NarrativePurpose = 'memory',
 ): Promise<string> {
-  return (await requestJson(bookId, messages, signal, approvedModel, purpose)).raw
+  return (await requestJson(bookId, messages, signal, approvalKey, purpose)).raw
 }
 
 async function requestJson(
-  bookId: string, messages: Messages, signal: AbortSignal, approvedModel: string | undefined, purpose: 'turn' | NarrativePurpose,
+  bookId: string, messages: Messages, signal: AbortSignal, approvalKey: string | undefined, purpose: 'turn' | NarrativePurpose,
   onFirstToken?: () => void,
 ): Promise<TurnResponse> {
   signal.throwIfAborted()
   const ordered = orderedText(messages)
-  const current = await connection(bookId, approvedModel)
+  const current = await connection(bookId, approvalKey)
   signal.throwIfAborted()
-  const { provider, model, baseUrl, apiKey, mainThinkingEffort } = current
-  if (purpose === 'suggestions' && !current.suggestions) throw new Error('AI-suggested responses are off.')
-  const { fits, maxTokens } = measure(current, ordered)
+  const { plan, baseUrl, apiKey } = current
+  const { provider } = plan
+  const role = purpose === 'turn' ? plan.turn : purpose === 'suggestions' ? plan.suggestions : plan.summary
+  if (!role) throw new Error('AI-suggested responses are off.')
+  const { model, effort } = role
+  if ((provider === 'fake') !== (model === FAKE_PROVIDER_MODEL.id)) {
+    throw new Error('Choose a Visual Novel model that matches the active text connection.')
+  }
+  const { fits, maxTokens } = measure(role, ordered)
   if (!fits) {
     throw new Error('The turn exceeds the selected text model’s context budget. Choose a larger context or start a new scene.')
   }
@@ -113,14 +117,19 @@ async function requestJson(
       elements: [{ speaker: 'narrator', text: 'A new sound breaks the silence.' }] }) }
   }
 
+  const showDetails = purpose === 'turn' && plan.showTurnDetails
+  const started = Date.now()
+  let reasoning = ''
   let raw = ''
   // Reuse only the OpenAI-compatible SSE transport. No Chat thread, tools,
   // history compression or Chat usage notifications participate in gameplay.
   const result = await streamChatCompletion({
     provider, apiKey, baseUrl, model, messages: ordered, maxTokens,
-    thinking: provider === 'nanogpt' || mainThinkingEffort !== 'default',
-    thinkingEffort: mainThinkingEffort, requireComplete: true, suppressChatUsage: true,
-  }, ({ content }) => {
+    thinking: provider === 'nanogpt' || effort !== 'default',
+    thinkingEffort: effort, requireComplete: true, suppressChatUsage: true,
+  }, ({ content, thoughts }) => {
+    // Separate, bounded display-only data. Never mix it into the JSON parser.
+    if (showDetails && thoughts && reasoning.length < 16_384) reasoning += thoughts.slice(0, 16_384 - reasoning.length)
     if (!content) return
     if (!raw && !signal.aborted) onFirstToken?.()
     // Bound buffering even if a provider ignores max_tokens.
@@ -132,6 +141,11 @@ async function requestJson(
   if (!raw.trim()) throw new Error('The model returned an empty turn.')
   if ((result.usage?.completionTokens ?? 0) > maxTokens) throw new Error('The turn exceeded its response budget.')
   const cachedTokens = result.usage?.cachedTokens ?? result.usage?.cacheReadInputTokens
-  return cachedTokens !== undefined && Number.isSafeInteger(cachedTokens) && cachedTokens >= 0
-    ? { raw, cachedTokens } : { raw }
+  const response: TurnResponse = { raw }
+  if (cachedTokens !== undefined && Number.isSafeInteger(cachedTokens) && cachedTokens >= 0) response.cachedTokens = cachedTokens
+  if (showDetails) response.details = {
+    reasoning: redactCompletionKey(reasoning, apiKey), elapsedMs: Date.now() - started,
+    inputTokens: result.usage?.promptTokens, outputTokens: result.usage?.completionTokens,
+  }
+  return response
 }

@@ -3,7 +3,7 @@ import { BookOpen, ChevronDown, Image, X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 
 const stages = {
-  thinking: 'Thinking',
+  waiting: 'Waiting',
   generating: 'Generating',
   summarizing: 'Summarizing',
   visualizing: 'Visualizing',
