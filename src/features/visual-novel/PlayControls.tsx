@@ -6,11 +6,13 @@ const stages = {
   waiting: 'Waiting',
   generating: 'Generating',
   summarizing: 'Summarizing',
+  queued: 'Image queued',
   visualizing: 'Visualizing',
 }
 
 type Props = {
   label: string
+  progress?: string
   activity?: keyof typeof stages
   hint?: string
   illustrated: boolean
@@ -21,7 +23,7 @@ type Props = {
   children: (leave: (next: () => void) => void) => ReactNode
 }
 
-export function PlayControls({ label, activity, hint, illustrated, gallery, discoveryCount, open, onChange, children }: Props) {
+export function PlayControls({ label, progress, activity, hint, illustrated, gallery, discoveryCount, open, onChange, children }: Props) {
   const panelId = useId()
   const heading = useId()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -30,7 +32,7 @@ export function PlayControls({ label, activity, hint, illustrated, gallery, disc
   const keep = useRef<HTMLButtonElement>(null)
   const [confirm, setConfirm] = useState<() => void>()
   const [elapsed, setElapsed] = useState(0)
-  const work = activity === 'visualizing' ? 'art' : activity ? 'text' : undefined
+  const work = activity === 'visualizing' || activity === 'queued' ? 'art' : activity ? 'text' : undefined
 
   // Keep the text timer running across preparation, memory and streaming.
   useEffect(() => {
@@ -87,8 +89,8 @@ export function PlayControls({ label, activity, hint, illustrated, gallery, disc
   return <div className="vn-demo-bar">
     <button className="vn-play-toggle" ref={toggle} type="button" aria-expanded={open} aria-haspopup="dialog"
       aria-controls={open ? panelId : undefined} onClick={() => onChange(true)}>
-      <span className="vn-play-label">{label}</span>
-      {status || (hint && <span className="vn-activity">{hint}</span>)}
+      <span className="vn-play-label">{label}{progress && <small>{progress}</small>}</span>
+      {status || (hint && <span className="vn-play-hint">{hint}</span>)}
       {!activity && illustrated && <Image size={16} aria-label="Automatic illustrations on" />}
       {discoveryCount > 0 && <span className="vn-found-count">
         <BookOpen size={16} aria-label="Discoveries" /> {discoveryCount}

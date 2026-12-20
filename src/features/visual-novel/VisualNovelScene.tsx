@@ -1,7 +1,7 @@
 import { liveQuery } from 'dexie'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sceneDisplayTitle } from '../../data/outline-order'
-import type { BookEntity, StructuralEntity } from '../../data/persistence'
+import { saveBookNovelProfile, type BookEntity, type StructuralEntity } from '../../data/persistence'
 import { advancePlay, choosePlayer, finishPlay, keepEnding, readPlay, removeTurns, type PlaySession } from '../../data/visual-novel'
 import Button from '../../shared/ui/Button'
 import { draftContinuity } from '../scene-drafts/continuity'
@@ -20,7 +20,8 @@ import { readingView, readSceneSetup, type TurnAction } from './session'
 import { finishLiveScene, regenerateEndingSummary } from './live/finish'
 import { playLiveTurn } from './live/play'
 import { suggestReplies } from './live/suggestions'
-import { liveGenerationSettings, type TurnDetails } from './live/provider'
+import { liveGenerationSettings } from './live/provider'
+import { TurnInspector, type TurnAttempt } from './TurnInspector'
 import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import { IllustrationOptions, useIllustrationOptions } from './media/IllustrationOptions'
 import { queueTurnShots } from './media/queue'
@@ -65,7 +66,7 @@ function PlayDraft(props: Props) {
   const suggestions = !!generation?.suggestions
   const [modelError, setModelError] = useState('')
   const [refresh, setRefresh] = useState(0)
-  const [lastTurn, setLastTurn] = useState<{ head: string | null; approval: string; cachedTokens?: number; details?: TurnDetails }>()
+  const [lastTurn, setLastTurn] = useState<TurnAttempt>()
   const request = useRef<AbortController | null>(null)
   const [stage, setStage] = useState<TurnStatus>()
   const [panel, setPanel] = useState<'settings' | 'changes'>()
@@ -73,7 +74,9 @@ function PlayDraft(props: Props) {
   const [panelConflict, setPanelConflict] = useState(false)
   const art = useIllustrationOptions(book.id, live, refresh)
   const [artError, setArtError] = useState<{ head: string | null; message: string }>()
-  const { image } = useSceneArt(live ? session?.story ?? null : null)
+  const [preparing, setPreparing] = useState<string | null>(null)
+  const showDetails = !!art.profile?.visualNovel?.showTurnDetails
+  const { image, request: imageRequest } = useSceneArt(live ? session?.story ?? null : null, panelOpen && showDetails)
   const active = useRef(false)
   const pending = useRef<Promise<boolean> | null>(null)
   const [retry, setRetry] = useState<{ command: Command; message: string }>()
@@ -239,16 +242,28 @@ function PlayDraft(props: Props) {
     if (live) {
       runLive(async signal => {
         const approved = art.approved.current
-        const { saved, cachedTokens, details } = await playLiveTurn(session.state, action, signal, approval, setStage)
-        if (active.current) setLastTurn({ head: saved.state.headTurnId, approval, cachedTokens, details })
+        const attempt = { head: session.state.headTurnId, approval, action: action.kind }
+        setLastTurn(undefined)
+        const { saved, cachedTokens, details } = await playLiveTurn(session.state, action, signal, approval, setStage, snapshot => {
+          if (active.current && !signal.aborted) setLastTurn({ ...attempt, status: 'Sending', details: snapshot })
+        }).catch(reason => {
+          if (active.current) setLastTurn(previous => previous && {
+            ...previous, status: signal.aborted ? 'Cancelled' : 'Failed',
+          })
+          throw reason
+        })
+        if (active.current) setLastTurn({ ...attempt, head: saved.state.headTurnId, status: 'Saved', cachedTokens, details })
         // Queue only after the new head is durable. Navigation, resume and
         // individual line changes never enter this path or wait on a job.
         if (approved && approved === art.approved.current && saved.story && active.current) {
+          setPreparing(saved.state.headTurnId)
           void queueTurnShots(saved.story, approved).catch(reason => {
             if (active.current) setArtError({
               head: saved.state.headTurnId,
               message: reason instanceof Error ? reason.message : 'Could not queue the scene illustration.',
             })
+          }).finally(() => {
+            if (active.current) setPreparing(head => head === saved.state.headTurnId ? null : head)
           })
         }
         return saved
@@ -284,6 +299,17 @@ function PlayDraft(props: Props) {
   const reviewId = review && continuity.noticeId
 
   const last = lastTurn?.approval === approval && lastTurn.head === state.headTurnId ? lastTurn : undefined
+  const imageError = artError?.head === state.headTurnId ? artError.message : undefined
+  const imageActivity = imageRequest?.status === 'queued' ? 'queued'
+    : imageRequest?.status === 'running' || image?.status === 'pending' ? 'visualizing' : undefined
+  const imageStatus = imageActivity === 'queued' ? 'Image queued'
+    : imageActivity === 'visualizing' ? 'Generating image'
+    : imageRequest?.replacement ? 'Replacement failed'
+    : image?.status === 'unavailable' ? 'Image failed'
+    : image?.src ? 'Image ready'
+    : preparing && preparing === state.headTurnId ? 'Preparing images'
+    : imageError ? 'Image failed' : 'No image'
+  const progress = live && view ? `Turn ${view.history.length + 1} · Line ${view.elementIndex + 1} of ${view.turn.elementCount}` : undefined
   const pendingSaves = discoveries.filter(item => !item.entryId && item.saveOnFinish).length
   return <div className="vn-demo">
     {!view && <div className="vn-setup-title">{title}</div>}
@@ -304,13 +330,20 @@ function PlayDraft(props: Props) {
     </div>}
     {(view || live) && <PlayControls
       label={view ? 'Playing as ' + (selected?.title ?? 'unavailable character') : 'Play settings'}
-      activity={stage ?? (image?.status === 'pending' ? 'visualizing' : undefined)}
-      hint={live && view && !finished ? modelError ? 'Set up AI' : art.enabled && art.error ? 'Art paused' : undefined : undefined}
+      progress={progress}
+      activity={stage ?? imageActivity}
+      hint={live && view ? !finished && modelError ? 'Set up AI' : !finished && art.enabled && art.error ? 'Art paused' : imageStatus : undefined}
       gallery={live && session.story && <SceneGallery story={session.story} busy={busy} />}
       illustrated={!finished && art.enabled && !!art.model} discoveryCount={discoveries.length}
       open={panelOpen} onChange={open => setPanel(open ? 'settings' : undefined)}>{leave => <>
       {stage && <Button onClick={() => request.current?.abort()}>Cancel generation</Button>}
       {error && <span role="alert">{error}</span>}
+      {live && <TurnInspector story={session.story} last={last} image={imageRequest} imageStatus={imageStatus}
+        imageError={imageError} enabled={showDetails} disabled={busy || art.saving || panelConflict}
+        onChange={art.profile && !finished ? value => run(async () => {
+          await saveBookNovelProfile(book.id, art.profile!, { showTurnDetails: value })
+          return session
+        }) : undefined} />}
       {reviewId && session.story && <ReviewDetails key={reviewId} story={session.story}
         expanded={panel === 'changes'} restart={!!staleRestart}>
         {finished && session.result && <EndingActions main={!!continuity?.main} disabled={busy || panelConflict}
@@ -347,7 +380,6 @@ function PlayDraft(props: Props) {
           {generation.suggestions && <span><strong>Suggested replies</strong> · {generation.suggestions}</span>}
           <span><strong>Context cap</strong> · {generation.context}</span>
         </div>}
-        {last?.details && <LastTurnDetails details={last.details} />}
         <small>Each turn may cost credits. Long scenes may use extra credits to summarize earlier turns. History keeps every line.</small>
       </>}
     </>}</PlayControls>}
@@ -398,17 +430,4 @@ function PlayDraft(props: Props) {
         onRetry={() => { if (retry) run(retry.command, 'turn') }} />
     </>}
   </div>
-}
-
-function LastTurnDetails({ details }: { details: TurnDetails }) {
-  return <details className="vn-turn-details">
-    <summary>Last turn details</summary>
-    <p>{(details.elapsedMs / 1000).toFixed(1)} s for the turn request
-      {details.inputTokens !== undefined && ` · ${details.inputTokens.toLocaleString()} input tokens`}
-      {details.outputTokens !== undefined && ` · ${details.outputTokens.toLocaleString()} output tokens`}</p>
-    {details.reasoning ? <details>
-      <summary>Provider reasoning · May contain spoilers</summary>
-      <pre>{details.reasoning}</pre>
-    </details> : <p>The provider shared no reasoning for this turn.</p>}
-  </details>
 }

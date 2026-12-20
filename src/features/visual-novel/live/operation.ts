@@ -1,6 +1,6 @@
 import { readPlay } from '../../../data/visual-novel.ts'
 import type { ContextFrame, PlayState } from '../../interactive-story/types.ts'
-import { liveBudget, requestLiveJson, requestNarrativeJson } from './provider.ts'
+import { liveBudget, requestLiveJson, requestNarrativeJson, type TurnDetails } from './provider.ts'
 
 type Messages = ContextFrame['orderedMessages']
 export type LiveClient = {
@@ -35,13 +35,13 @@ export async function withPlayRequest<T>(state: PlayState, work: () => Promise<T
 
 export async function liveClient(
   expected: PlayState, signal: AbortSignal, approved: string | LiveClient, purpose: 'memory' | 'finish',
-  onStatus?: (status: TurnStatus) => void,
+  onStatus?: (status: TurnStatus) => void, onDetails?: (details: TurnDetails) => void,
 ): Promise<Required<LiveClient>> {
   const { bookId } = expected
   const client = typeof approved === 'string' ? {
     ...await liveBudget(bookId, approved),
     summarize: (messages: Messages) => requestNarrativeJson(bookId, messages, signal, approved, purpose),
-    generate: (messages: Messages) => requestLiveJson(bookId, messages, signal, approved, () => onStatus?.('generating')),
+    generate: (messages: Messages) => requestLiveJson(bookId, messages, signal, approved, () => onStatus?.('generating'), onDetails),
   } : approved
   // The head can change between summary batches, e.g. a deletion in another
   // tab. Recheck before each send, then again inside the final transaction.

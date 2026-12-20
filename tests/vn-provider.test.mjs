@@ -318,3 +318,28 @@ test('opt-in turn diagnostics stay separate, bounded and do not require a reason
   fetch.mock.mockImplementationOnce(async () => stream(delta(raw), finish('stop'), '[DONE]'))
   assert.equal((await send(id)).details.reasoning, '')
 })
+
+test('only opted-in turn requests expose ordered text and a complete redacted response', async t => {
+  const id = await setup(t)
+  const input = [...messages, { role: 'user', content: 'New test-secret message', metadata: 'private' }]
+  const answer = raw.replace('A pause.', 'A test-secret pause.')
+  const snapshots = []
+  const request = () => requestLiveJson(id, input, new AbortController().signal, undefined, undefined,
+    details => snapshots.push(details))
+  const transport = t.mock.method(globalThis, 'fetch', async () => {
+    assert.ok(snapshots.every(item => !item.response), 'No streamed partial content is exposed')
+    return stream(delta(answer.slice(0, 9)), delta(answer.slice(9)), finish('stop'), '[DONE]')
+  })
+  assert.equal((await request()).details, undefined)
+  assert.equal(snapshots.length, 0)
+  await configureNovel(id, { showTurnDetails: true })
+  const result = await request()
+  assert.equal(snapshots.length, 2)
+  assert.deepEqual(snapshots[0].messages, [...messages, { role: 'user', content: 'New [redacted] message' }])
+  assert.equal(snapshots[0].response, undefined)
+  assert.equal(snapshots[1].response, answer.replace('test-secret', '[redacted]'))
+  assert.equal(snapshots[1].finishReason, 'stop')
+  assert.doesNotMatch(JSON.stringify(snapshots), /private|test-secret|text.example.invalid|Authorization/)
+  assert.equal(result.raw, answer)
+  assert.equal(JSON.parse(transport.mock.calls.at(-1).arguments[1].body).messages.at(-1).content, input.at(-1).content)
+})

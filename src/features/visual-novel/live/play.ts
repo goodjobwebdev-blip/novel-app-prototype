@@ -8,12 +8,13 @@ import { createLiveOpening } from './prompt.ts'
 import { readLiveContext } from './story-context.ts'
 import { parseTurn } from './protocol.ts'
 import { prepareMemory } from './memory.ts'
+import type { TurnDetails } from './provider.ts'
 import { liveClient, withPlayRequest, type LiveClient, type TurnStatus } from './operation.ts'
 
 /** One explicit intent. Any new context frame is committed with its turn. */
 export function playLiveTurn(
   expected: PlayState, action: TurnAction, signal: AbortSignal, approved: string | LiveClient,
-  onStatus?: (status: TurnStatus) => void,
+  onStatus?: (status: TurnStatus) => void, onDetails?: (details: TurnDetails) => void,
 ) {
   return withPlayRequest(expected, async () => {
     signal.throwIfAborted()
@@ -38,7 +39,7 @@ export function playLiveTurn(
 
     signal.throwIfAborted()
     const [client, frames, preferences] = await Promise.all([
-      liveClient(state, signal, approved, 'memory', onStatus),
+      liveClient(state, signal, approved, 'memory', onStatus, onDetails),
       story ? readMemoryFrames(state) : [],
       loadVisualNovelSettings(state.bookId),
     ])

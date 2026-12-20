@@ -60,14 +60,22 @@
   text-overflow: ellipsis;
   font-weight: 600;
 }
-.vn-found-count, .vn-activity {
+.vn-play-label small {
+  display: block;
+  color: var(--soft);
+  font-weight: 400;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vn-found-count, .vn-activity, .vn-play-hint {
   flex: none;
   white-space: nowrap;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 .vn-found-count { display: flex; align-items: center; gap: var(--space-1); }
-.vn-activity { color: var(--ink); }
+.vn-activity, .vn-play-hint { color: var(--ink); }
 .vn-play-panel {
   width: min(94vw, 36rem);
   max-height: 88dvh;
@@ -110,10 +118,43 @@
   font-size: 13px;
 }
 .vn-model > [role="status"] { color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
-.vn-generation-summary, .vn-turn-details { font-size: 13px; overflow-wrap: anywhere; line-height: 1.5; }
+.vn-generation-summary, .vn-inspector { font-size: 13px; overflow-wrap: anywhere; line-height: 1.5; }
 .vn-generation-summary { display: grid; gap: var(--space-1); }
-.vn-turn-details summary { color: var(--accent); cursor: pointer; padding-block: var(--space-1); }
-.vn-turn-details pre { white-space: pre-wrap; font: inherit; max-height: 16rem; overflow: auto; }
+.vn-inspector {
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.vn-inspector strong { color: var(--ink); }
+.vn-turn-position {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  color: var(--accent-bright);
+  margin-bottom: var(--space-1);
+}
+.vn-turn-details summary { color: var(--accent-bright); cursor: pointer; padding-block: var(--space-2); }
+.vn-turn-details > section, .vn-turn-details > .arc-choice {
+  border-top: 1px solid var(--line);
+  padding: var(--space-2) 0;
+}
+.vn-turn-details p, .vn-turn-details ul { margin-block: var(--space-1); }
+.vn-turn-details ul { padding-inline-start: var(--space-4); }
+.vn-messages, .vn-turn-details pre {
+  max-height: min(45dvh, 24rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--deep);
+  border-radius: var(--radius);
+  padding: var(--space-2);
+  margin: 0;
+}
+.vn-turn-details pre { white-space: pre-wrap; color: var(--ink); font: 12px/1.6 monospace; }
+.vn-messages pre { max-height: none; overflow: visible; padding-inline: 0; }
+.vn-messages strong { text-transform: capitalize; color: var(--accent-bright); }
 .vn-art-options {
   display: grid;
   gap: var(--space-1);

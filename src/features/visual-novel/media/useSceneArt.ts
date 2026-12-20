@@ -2,11 +2,11 @@ import { liveQuery } from 'dexie'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ShotBinding, Story } from '../../interactive-story/types.ts'
 import type { PlayerImage } from '../player/index'
-import { readShotBindings, readShotMedia } from './queue.ts'
+import { readShotBindings, readShotMedia, type ImageRequest } from './queue.ts'
 import { visibleBindings, visibleShot } from './shots.ts'
 
 type Picture = { requestId: string; assetId: string; createdAt: number; blob: Blob }
-type Frame = { target: string; status?: PlayerImage['status']; picture?: Picture }
+type Frame = { target: string; status?: PlayerImage['status']; picture?: Picture; request?: ImageRequest }
 
 async function readPicture(row: ShotBinding): Promise<Picture | undefined> {
   if (!row.assetId) return
@@ -15,7 +15,7 @@ async function readPicture(row: ShotBinding): Promise<Picture | undefined> {
 }
 
 /** Subscribe only to saved work. A render, resume or navigation cannot start an image job. */
-export function useSceneArt(story: Story | null): { image?: PlayerImage } {
+export function useSceneArt(story: Story | null, showPrompt = false): { image?: PlayerImage; request?: ImageRequest } {
   const view = useMemo(() => story ? visibleShot(story) : undefined, [story])
   const [frame, setFrame] = useState<Frame>()
   const snapshot = useRef<typeof view>(undefined)
@@ -37,13 +37,14 @@ export function useSceneArt(story: Story | null): { image?: PlayerImage } {
       // Another tab can remove this path, including a held previous still.
       if (!bindings.length) return
       const { current, fallback } = visibleBindings(story, pinned, bindings)
-      const media = current && await readShotMedia(current)
+      const media = current && await readShotMedia(current, { showPrompt })
       if (current && media?.status === 'ready') {
         const { id: assetId, image: blob, createdAt } = media.asset
-        return { target: view.target, picture: { requestId: current.requestId, assetId, createdAt, blob } }
+        return { target: view.target, request: media.request, picture: { requestId: current.requestId, assetId, createdAt, blob } }
       }
       return {
         target: view.target,
+        request: media?.request,
         picture: fallback && await readPicture(fallback),
         status: !current ? undefined : media?.status === 'pending' ? 'pending' : 'unavailable',
       }
@@ -67,7 +68,7 @@ export function useSceneArt(story: Story | null): { image?: PlayerImage } {
       error: () => show({ target: view.target, status: 'unavailable' }),
     })
     return () => { disposed = true; sub.unsubscribe() }
-  }, [story, view])
+  }, [story, view, showPrompt])
 
   // Filter on render, before effects run. A regenerated or deleted branch and
   // a different draft cannot display an old URL, even for one animation frame.
@@ -81,5 +82,8 @@ export function useSceneArt(story: Story | null): { image?: PlayerImage } {
     return () => URL.revokeObjectURL(url)
   }, [picture])
   const src = source?.picture === picture ? source?.url : undefined
-  return { image: src || status ? { src, alt: 'Scene illustration', status } : undefined }
+  return {
+    image: src || status ? { src, alt: 'Scene illustration', status } : undefined,
+    request: frame?.target === view?.target ? frame?.request : undefined,
+  }
 }

@@ -89,7 +89,8 @@ In **Global Settings → AI → Models → Visual Novel**, choose a shared profi
 - **Inherit from Main** follows the Book’s current Text profile, even with a different turn model. **Provider default** omits the explicit effort level. The provider may still reason. Existing profiles keep their original inheritance.
 - Under **More settings**, memory and ending summaries can use their own model and effort. Enable **AI-suggested responses** to see equivalent settings for suggestions. Each unset choice follows the turn independently. All use the active text connection.
 - The context cap initially follows Main. Uncheck **Inherit the Main context cap** to enter a separate limit (for example 32k) or leave it blank for the model maximum. The app respects each known model limit. A small cap can cause extra summary requests.
-- **Waiting** means the player is waiting for output. Enable **Show turn details** to inspect the last successful live turn in Play settings. The app shows request time, available token counts and up to 16,384 characters of any provider reasoning. Reasoning may contain spoilers. Details stay in memory while playing and never enter saved turns, future prompts or backups.
+- **Waiting** means the player is waiting for output. Open the bar above the illustration to see the current line, speaker, image status and why the picture changes or stays in place. **Turn details** lists scene changes through the line you have reached.
+- Turn on **Show turn details** in that panel before generating to inspect the actual ordered messages, model response, timing, reported usage and up to 16,384 characters of provider reasoning. The response and reasoning for a saved turn unlock after its last line. The diagnostic copy of the latest text request stays in memory and closes with the draft. Image prompts come from the corresponding local jobs. Reading details never submits an AI request.
 
 ### Sensory detail
 

@@ -651,3 +651,98 @@ test('phone gallery saves private artwork, reviews credit use, and queues only o
   assert.deepEqual((await read()).state, state)
   assert.equal(calls, 1)
 })
+
+test('play controls explain the visible line, inspect actual requests and keep unread lines private', async t => {
+  const changes = ['Anna', 'Rose'].flatMap(title => [
+    { kind: 'introduce', alias: title.toLowerCase(), title, loreType: 'character', description: 'A traveler.' },
+    { kind: 'enter', target: title.toLowerCase() },
+  ])
+  const raw = JSON.stringify({ schemaVersion: 2, elements: [
+    { speaker: 'anna', text: 'Which train?', changes },
+    { speaker: 'rose', text: 'The midnight train.', changes: [{ kind: 'progress', target: 'rose', change: 'Found a ticket.' }] },
+    { speaker: 'anna', text: 'Hurry!' },
+  ] })
+  const requests = []
+  const { key, read, click, select, perform, render } = await mount(t, 378, async (_, init) => {
+    requests.push(JSON.parse(init.body).messages)
+    const events = [
+      { choices: [{ delta: { reasoning_content: 'PRIVATE_NOTES' } }] },
+      { choices: [{ delta: { content: requests.length === 1 ? raw : '{"schemaVersion":2,"elements":[]}' } }] },
+      { choices: [{ delta: {}, finish_reason: 'stop' }] },
+    ]
+    return new Response(events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('') + 'data: [DONE]\n\n')
+  })
+  app.saveAiSettings({ ...app.initialAiSettings, provider: 'litellm', apiKey: 'secret-key', baseUrl: 'https://text.invalid/v1' })
+  const refs = await app.getBookProfileSelections(key.bookId)
+  const model = app.createSettingsProfile('visualNovel', 'Inspection test', refs.visualNovel)
+  app.saveSettingsProfile({ ...model, visualNovel: { ...model.visualNovel, textModel: 'inspect-story',
+    automaticIllustrations: true, illustrationMode: 'speaker', illustrationFrequency: 'all', showTurnDetails: false } })
+  const favorite = app.imageFavorite(app.documentedImageModels.find(row => row.id === 'gpt-image-1'), [])
+  const media = { defaultAlias: favorite.alias, favorites: [favorite] }
+  localStorage.setItem(app.IMAGE_SETTINGS_KEY, JSON.stringify({ ...media, keys: { openai: 'fake-key' } }))
+  const image = app.createSettingsProfile('image', 'Inspector images', refs.image)
+  app.saveSettingsProfile({ ...image, media })
+  await app.saveBookProfileSelections(key.bookId, { ...refs, visualNovel: model.id, image: image.id })
+  const open = () => perform(() => find('.vn-play-toggle').click())
+  const inspect = async label => {
+    const summary = [...document.querySelectorAll('.vn-inspector summary')].find(item => item.textContent === label)
+    assert.ok(summary, 'Missing ' + label)
+    await perform(() => summary.click())
+    return summary.parentElement
+  }
+  const jobs = () => db.table('imageJobs').where('bookId').equals(key.bookId).toArray()
+  await select('John')
+  await click('Live AI')
+  await waitFor(() => button('Generate') && !button('Generate').disabled, 'Wait for the profile')
+  await open()
+  await inspect('Turn details')
+  assert.equal(find('.vn-inspector input').checked, false)
+  await perform(() => find('.vn-inspector input').click())
+  await waitFor(() => find('.vn-inspector input')?.checked && !button('Generate').disabled, 'Enable details in play')
+  assert.equal(requests.length, 0)
+  await click('Close play controls')
+  await click('Generate')
+  const saved = await read()
+  assert.doesNotMatch(JSON.stringify(saved), /PRIVATE_NOTES/)
+  assert.match(find('.vn-play-toggle').textContent, /Turn 1 · Line 1 of 3/)
+  await open()
+  await waitFor(() => find('.vn-inspector').textContent.includes('Image prompt'), 'Show the queued shot')
+  const panel = await inspect('Turn details')
+  assert.match(panel.textContent, /Introduced Anna/)
+  assert.match(find('.vn-inspector').textContent, /Image queued.*Speaker focused.*Focus on Anna/)
+  assert.doesNotMatch(panel.textContent, /Found a ticket|midnight train|PRIVATE_NOTES|Model response/)
+  const prompt = await inspect('Prompt sent')
+  await waitFor(() => prompt.querySelector('pre'), 'Expand ordered messages')
+  assert.deepEqual([...prompt.querySelectorAll('pre')].map(item => item.textContent), requests[0].map(item => item.content))
+  const art = await inspect('Image prompt')
+  await waitFor(() => art.querySelector('pre'), 'Expand the actual job prompt')
+  const first = (await jobs()).find(job => job.vnShot.elementIndex === 0)
+  assert.equal(art.querySelector('pre').textContent, first.prompt)
+  assert.doesNotMatch(panel.textContent, /secret-key|fake-key|text.invalid|PRIVATE_NOTES/)
+  await act(async () => { await db.table('imageJobs').update(first.id, { status: 'failed', error: 'Offline' }) })
+  await waitFor(() => find('.vn-inspector').textContent.includes('Offline'), 'Show job failures in place')
+  await click('Close play controls')
+  await click('Next')
+  await click('Next')
+  await open()
+  assert.match(find('.vn-inspector').textContent, /Reusing the portrait from line 1/)
+  await inspect('Turn details')
+  assert.match(find('.vn-inspector').textContent, /Found a ticket/)
+  const answer = await inspect('Model response')
+  await waitFor(() => answer.querySelector('pre'), 'Expand the completed answer')
+  assert.equal(answer.querySelector('pre').textContent, raw)
+  assert.equal(requests.length, 1)
+  assert.equal((await jobs()).length, 2)
+  await click('Close play controls')
+  await click('Continue', false)
+  await open()
+  assert.match(find('.vn-request').textContent, /Continue · Failed/)
+  assert.equal((await read()).state.headTurnId, saved.state.headTurnId)
+  await render(null)
+  await render()
+  await open()
+  await waitFor(() => find('.vn-inspector input')?.checked, 'Saved preference survives reload')
+  assert.ok(!find('.vn-request'), 'Private text request details do not survive reload')
+  assert.equal(requests.length, 2)
+  assert.equal((await jobs()).length, 2)
+})
