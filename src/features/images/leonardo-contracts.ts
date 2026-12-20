@@ -21,7 +21,7 @@ export function leonardoContract(model: string): Contract {
 }
 export function validateLeonardoSize(model: string, size: ImageSize) {
   const c = leonardoContract(model), { width, height } = size
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 64 || height < 64 || width > c.widthMax || height > c.heightMax || width * height > 40_000_000 || width % 8 || height % 8 || size.value !== `${width}x${height}` || (c.dimensions && (!c.dimensions.includes(width) || !c.dimensions.includes(height)))) throw new Error('Unsupported Leonardo image dimensions/size; values are not rounded.')
+  if (width === undefined || height === undefined || !Number.isInteger(width) || !Number.isInteger(height) || width < 64 || height < 64 || width > c.widthMax || height > c.heightMax || width * height > 40_000_000 || width % 8 || height % 8 || size.value !== `${width}x${height}` || (c.dimensions && (!c.dimensions.includes(width) || !c.dimensions.includes(height)))) throw new Error('Unsupported Leonardo image dimensions/size; values are not rounded.')
 }
 const squareSize: ImageSize = { value: '1024x1024', width: 1024, height: 1024 }
 // Exact aspect ratios; all dimensions stay within the Lucid Origin contract.

@@ -121,10 +121,11 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
     const excerpt = prompt.length > 90 ? prompt.slice(0, 89) + '…' : prompt
     const expanded = expandedJobs.has(job.id)
     const bodyId = `${idPrefix}-${job.id}`
+    const size = job.size.kind ? job.size.value : `${job.size.width} × ${job.size.height}`
     return <article className="image-job" key={job.id}>
       <header><button type="button" className="image-job-toggle" aria-expanded={expanded} aria-controls={bodyId} onClick={() => toggleJob(job.id)}>
         {expanded ? <ChevronDown aria-hidden="true" size={18} /> : <ChevronRight aria-hidden="true" size={18} />}
-        <span className="image-job-heading"><strong>#{job.requestNumber ?? '…'} {excerpt}</strong><small>{job.modelAlias} · {job.task?.endsWith('video') ? `${job.video?.resolution ?? `${job.size.width} × ${job.size.height}`}${job.video?.duration ? ` · ${job.video.duration} s` : ''}` : `${job.size.width} × ${job.size.height}`}{!chat && job.bookTitle ? ` · ${job.bookTitle}` : ''}</small></span>
+        <span className="image-job-heading"><strong>#{job.requestNumber ?? '…'} {excerpt}</strong><small>{job.modelAlias} · {job.task?.endsWith('video') ? `${job.video?.resolution ?? size}${job.video?.duration ? ` · ${job.video.duration} s` : ''}` : size}{!chat && job.bookTitle ? ` · ${job.bookTitle}` : ''}</small></span>
         <span className="image-job-status">{job.status === 'running' ? `Generating · ${Math.max(0, Math.floor((now - (job.startedAt ?? now)) / 1000))} s` : job.status === 'queued' ? `Queued · position ${jobs.filter((item) => item.provider === job.provider && item.status === 'queued').findIndex((item) => item.id === job.id) + 1}` : job.decision === 'kept' ? 'Saved' : job.status}</span>
       </button></header>
       {expanded && <div id={bodyId} className="image-job-body">

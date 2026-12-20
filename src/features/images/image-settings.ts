@@ -1,6 +1,6 @@
 import { loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
 import { buildLeonardoRequest, leonardoModels, leonardoDefaults, validateLeonardoOptions, validateLeonardoSize, LEONARDO_CONTRACT_VERSION } from './leonardo-contracts'
-import { generationTask, modelTasks, type FavoriteImageModel, type GenerationSource, type GenerationTask, type ImageGenerationSpec, type ImageModel, type ImageProvider, type ImageSettings, type ImageSize, type VideoGenerationOptions } from './image-generation-types'
+import { generationTask, isImageRatio, modelTasks, type FavoriteImageModel, type GenerationSource, type GenerationTask, type ImageGenerationSpec, type ImageModel, type ImageProvider, type ImageSettings, type ImageSize, type VideoGenerationOptions } from './image-generation-types'
 export const IMAGE_SETTINGS_KEY = 'arc-image-settings-v1'
 export const IMAGE_SETTINGS_CHANGED = 'arc-image-settings-changed'
 export const IMAGE_PROVIDERS: ImageProvider[] = ['nanogpt', 'pruna', 'openai', 'leonardo']
@@ -11,7 +11,8 @@ export const generationTaskNames: Record<GenerationTask, string> = {
   'text-to-video': 'Text to video',
   'image-to-video': 'Image to video',
 }
-export function imageRatio(size: Pick<ImageSize, 'width' | 'height'>, model?: Pick<ImageModel, 'provider' | 'id'>) {
+export function imageRatio(size: ImageSize, model?: Pick<ImageModel, 'provider' | 'id'>) {
+  if (size.kind) return size.kind === 'ratio' ? size.value : undefined
   if (model?.provider === 'pruna') {
     const contract = prunaImageModels.find(candidate => candidate.id === model.id)
     const index = contract?.sizes.findIndex(candidate => candidate.width === size.width && candidate.height === size.height) ?? -1
@@ -22,9 +23,16 @@ export function imageRatio(size: Pick<ImageSize, 'width' | 'height'>, model?: Pi
   const divisor = gcd(size.width, size.height)
   return `${size.width / divisor}:${size.height / divisor}`
 }
-export function imageSize(value: string): ImageSize | undefined {
-  const match = /^(\d{2,5})[x*×](\d{2,5})$/.exec(value.trim())
-  if (!match) return
+export function imageSize(value: string, provider?: ImageProvider): ImageSize | undefined {
+  value = value.trim()
+  const match = /^(\d{2,5})[x*×](\d{2,5})$/.exec(value)
+  if (!match) {
+    if (provider !== 'nanogpt') return
+    // The OpenAI-compatible endpoint takes the catalog token verbatim as `size`.
+    if (isImageRatio(value)) return { value, kind: 'ratio' }
+    if (/^(?:auto|source|default|scale|[1-9]|(?:auto_)?\d{1,4}(?:\.\d{1,2})?(?:k|mp|p)|square(?:_hd)?|(?:portrait|landscape)_\d{1,2}_\d{1,2})$/i.test(value)) return { value, kind: 'preset' }
+    return
+  }
   const width = Number(match[1]), height = Number(match[2])
   if (width < 64 || height < 64 || width * height > 40_000_000) return
   return { value: `${width}x${height}`, width, height }
@@ -77,7 +85,7 @@ export function validateImageSettings(settings: ImageSettings): ImageSettings {
     if (!alias || alias.length > 64 || aliases.has(alias.toLowerCase())) throw new Error('Give every favorite a unique alias, up to 64 characters.')
     aliases.add(alias.toLowerCase())
     if (!IMAGE_PROVIDERS.includes(favorite.provider) || !favorite.id?.trim() || !Array.isArray(favorite.sizes)) throw new Error('Choose a supported generation model.')
-    const validSizes = favorite.sizes.map((size) => imageSize(size.value)).filter((size): size is ImageSize => Boolean(size))
+    const validSizes = favorite.sizes.map((size) => imageSize(size.value, favorite.provider)).filter((size): size is ImageSize => Boolean(size))
     const enabled = [...new Set(favorite.enabledSizes ?? [])].filter((size) => validSizes.some((valid) => valid.value === size))
     if (!enabled.length || !enabled.includes(favorite.defaultSize)) throw new Error(`Enable at least one size and a valid default for ${alias}.`)
     const tasks = normalizedTasks(favorite)
@@ -144,8 +152,8 @@ export function resolveImageSpec(prompt: string, alias?: string, size?: string, 
   if (!needsSource && sources.length) throw new Error(`${generationTaskNames[task]} does not accept a source image.`)
   if (sources.length > (model.maxSourceImages ?? 0)) throw new Error(`${model.alias} accepts up to ${model.maxSourceImages ?? 0} source images.`)
   const enabled = model.sizes.filter((candidate) => model.enabledSizes.includes(candidate.value))
-  const explicit = size ? imageSize(size)?.value : undefined
-  if (size && !explicit) throw new Error('Use a size such as 1024x1024.')
+  const explicit = size ? imageSize(size, model.provider)?.value : undefined
+  if (size && !explicit) throw new Error('Choose a supported size for the selected model.')
   const chosen = explicit ? enabled.find((candidate) => candidate.value === explicit) : ratio ? enabled.find((candidate) => imageRatio(candidate, model) === ratio) : enabled.find((candidate) => candidate.value === model.defaultSize)
   if (!chosen || (ratio && imageRatio(chosen, model) !== ratio)) throw new Error('That size or ratio is not enabled for the selected model.')
   const isVideo = task.endsWith('video')
@@ -166,7 +174,7 @@ export function imageFavorite(model: ImageModel, used: FavoriteImageModel[]): Fa
   const base = `${model.provider}/${model.id}`.slice(0, 58)
   let alias = base, suffix = 2
   while (used.some((favorite) => favorite.alias.toLowerCase() === alias.toLowerCase())) alias = `${base}-${suffix++}`
-  const defaultSize = model.sizes.find((size) => size.value === '1024x1024')?.value ?? model.sizes[0]?.value ?? ''
+  const defaultSize = model.sizes.find((size) => size.value === '1024x1024')?.value ?? model.sizes.find((size) => size.value === '1:1')?.value ?? model.sizes[0]?.value ?? ''
   return { ...model, tasks: normalizedTasks(model), alias, enabledSizes: model.sizes.map((size) => size.value), defaultSize, ...(model.provider === 'leonardo' ? { leonardoOptions: leonardoDefaults(model.id) } : {}), ...(model.provider === 'openai' ? { quality: /^gpt-image-2\.5-/.test(model.id) ? 'auto' : 'low', moderation: 'low' } : {}) }
 }
 export function imageModelInstructions(settings: ImageSettings = loadImageSettings()) {

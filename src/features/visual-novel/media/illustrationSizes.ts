@@ -21,7 +21,7 @@ const ratios = ['9:21', '9:16', '2:3', '3:4', '4:5', '5:4', '4:3', '3:2', '16:9'
 
 function illustrationRatio(size: ImageSize, model: FavoriteImageModel) {
   const exact = imageRatio(size, model)
-  if (ratios.includes(exact)) return exact
+  if (size.kind || !exact || ratios.includes(exact)) return exact
   return ratios.find(ratio => {
     const [width, height] = ratio.split(':').map(Number)
     return Math.abs(size.width * height / (size.height * width) - 1) <= 0.02
@@ -33,6 +33,7 @@ export function illustrationSizes(model: FavoriteImageModel) {
   for (const size of model.sizes) {
     if (!model.enabledSizes.includes(size.value)) continue
     const ratio = illustrationRatio(size, model)
+    if (!ratio) continue
     // Keep the model's preferred resolution when several sizes share a ratio.
     if (!options.has(ratio) || size.value === model.defaultSize) options.set(ratio, size)
   }
