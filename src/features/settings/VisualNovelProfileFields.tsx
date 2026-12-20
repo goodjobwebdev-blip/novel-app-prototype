@@ -13,6 +13,7 @@ import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } 
 import { illustrationModel, illustrationSizes, referenceCapacity, referenceLimit } from '../visual-novel/media/illustrationSizes'
 import { templateError, type NovelTextOptions, type VisualNovelModels, type VisualNovelPromptKind } from './visual-novel-profile-schema'
 import type { SettingsProfileLibrary } from './settings-profiles'
+import { IllustrationTimingFields } from './IllustrationTimingFields'
 import { IllustrationReferenceFields } from './IllustrationReferenceFields'
 import './visual-novel-profiles.css'
 
@@ -134,11 +135,9 @@ export function NovelModelFields({ library, connection, value, onChange }: {
       {aliases.map(alias => <option key={alias} value={alias}>{alias}</option>)}
     </Select>
     <IllustrationRatioField library={library} value={value} onChange={onChange} />
-    <Select label="Illustration frequency" value={value.illustrationFrequency} onChange={event => onChange({ ...value, illustrationFrequency: event.target.value as VisualNovelModels['illustrationFrequency'] })}>
-      <option value="all">All requested shots</option><option value="first">First shot per turn</option>
-    </Select>
+    <IllustrationTimingFields value={value} onChange={timing => onChange({ ...value, ...timing })} />
     <Checkbox label="Illustrate new turns automatically" checked={value.automaticIllustrations}
-      description="Applies to all linked Books. A new turn may request multiple images. Each can cost credits."
+      description="Applies to all linked Books. Every new scene opens with an image request. Each image may cost credits."
       onChange={event => onChange({ ...value, automaticIllustrations: event.target.checked })} />
     <details className="vn-quick-profiles">
       <summary>Visual references</summary>

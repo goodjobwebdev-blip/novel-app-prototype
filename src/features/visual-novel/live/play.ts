@@ -46,9 +46,10 @@ export function playLiveTurn(
       ...preferences, storyContext: context,
     }, client.summaryFits)
     const { raw, cachedTokens, details } = await client.generate(messages)
-    const candidate = parseTurn(raw, opening, request)
+    const illustrationMode = preferences.automaticIllustrations ? preferences.illustrationMode ?? 'cinematic' : undefined
+    const candidate = parseTurn(raw, opening, request, illustrationMode)
     const saved = await commitTurn(state, opening, request, crypto.randomUUID(), candidate, signal, {
-      frame, illustrationFrequency: preferences.illustrationFrequency,
+      frame, illustrationFrequency: preferences.illustrationFrequency, illustrationMode,
     })
     return { saved, cachedTokens, details }
   })

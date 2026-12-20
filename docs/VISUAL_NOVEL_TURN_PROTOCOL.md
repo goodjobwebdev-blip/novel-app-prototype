@@ -22,6 +22,25 @@ The live adapter freezes all eligible active lore and the chosen player in the o
 
 **Cancel generation** discards a pending response. A provider may still charge for work it already performed. A failed response leaves the prior turn selected, and only an explicit retry sends another request. A cached-token count appears only if the provider reports it.
 
+## Illustration timing
+
+Turn on **Illustrate new turns automatically** in Play settings or the Visual Novel profile. The app starts preparing images in the background as soon as the full Live AI turn passes validation and is saved. Partial text never starts a paid request. The first line of a new scene gets a picture even if the model supplies no direction. You can read while the images are in progress. Reopening a draft or advancing a line never starts a job.
+
+With **Every line** and **All requested shots**, the app prepares up to three lines in parallel and queues each image as soon as its references are ready. The image queue shares three generation slots per provider across the app. A later image can finish first, but the reader and **Scene gallery** only show images for lines you have reached. The gallery also shows pending and failed requests.
+
+| Illustration mode | After the opening |
+| --- | --- |
+| Cinematic (default) | Follow the story model’s shots. Lines without shots hold the last picture. |
+| Every turn | Keep the model’s shots and add one on the first world line when a turn has none. |
+| Speaker focused | Frame the first local speaker in each turn and switch when another local speaker talks. Hold through narration and consecutive lines. A new setting gets a fresh shot. |
+| Every line | Request a picture for every world line, including narration. A caller stays off screen. |
+
+For a dialogue scene, use **Speaker focused** with **All requested shots**. Anna → Anna → Kate → Anna needs only two requests when Anna’s framing, pose and expression match and the situation stays the same. The gallery lists each original once. Regenerating a reused portrait updates every line that displays it.
+
+**First shot per turn** limits every mode to one request, including the opening. Each new image can cost credits. The player's own reply stays text-only. Changes to the mode or limit apply to future turns.
+
+The saved turn keeps the original assistant JSON. For automatic illustrations the app also records the mode, applies the timing rules to the parsed lines, and checks them again on import. Older turns retain their original shots. Fallback directions use the current subject, setting and visual cues without copying dialogue or player input into the image prompt.
+
 ## Replies and one-time directions
 
 At the end of a Live AI turn, tap **Say** to write dialogue or use the chevron to open **Do** or **Guide**. Each mode has a separate draft. Add the other kind of input to combine speech and action. The order of entry is the order of presentation. **Continue** advances the world without deciding for the player.
@@ -174,7 +193,7 @@ In this example, Kate learns the secret on the first line. Emily becomes visible
 | Question | Default | Reason |
 |---|---|---|
 | May the model speak for the selected character? | Only to polish submitted Say text in the matching playerResponse slot. | The author retains control of choices and dialogue. |
-| Must every element request an image? | No. An omitted shot keeps the current picture. | Several lines can share one paid illustration. |
+| Must every element request an image? | No. The app fills omissions according to the illustration mode. | Several lines can share one paid illustration. |
 | How are entrances and exits recorded? | Use enter and leave for physical changes, connect and disconnect for remote ones. | Replaying a turn has one unambiguous resulting cast. |
 | When does a change take effect? | Just before the element carrying it appears. | No spoilers from later lines or off-by-one turn indexes. |
 | Who finishes a scene? | The player chooses Finish after reading the last element. | Model text alone cannot publish consequences to the Book. |

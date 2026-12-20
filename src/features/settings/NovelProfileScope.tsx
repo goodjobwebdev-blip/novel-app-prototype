@@ -32,7 +32,7 @@ export function NovelProfileScope({ profile, shared, onChange, disabled }: Props
     + (links.worlds.length ? ` and ${links.worlds.length} World${links.worlds.length === 1 ? '' : 's'}` : '')
   const impact = `“${profile.name}” is used by ${count}.` + (links.isDefault ? ' It is also the default for new Books.' : '')
   const automatic = profile.kind === 'visualNovel'
-  const action = automatic ? ' Changing the switch' : ' Saving'
+  const action = automatic ? ' Changing an illustration setting' : ' Saving'
   return <Select disabled={disabled} label={automatic ? 'Illustration setting applies to' : 'Save prompt for'}
     value={shared ? 'shared' : 'book'} onChange={event => onChange(event.target.value === 'shared' ? links : undefined)}
     description={impact + action + (shared ? ' updates this shared profile.' : ' makes a copy for this Book.')

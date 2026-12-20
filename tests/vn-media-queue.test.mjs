@@ -499,7 +499,7 @@ const options = { ...defaultReferences, characterSheet: true, environment: true 
 const sheetSlot = 'lore-character:character-sheet'
 const environmentSlot = 'lore-place:environment'
 
-function mockImageEncoding(t) {
+function mockImageEncoding(t, beforeDecode) {
   const prior = { document: globalThis.document, createImageBitmap: globalThis.createImageBitmap }
   t.after(() => {
     for (const [key, value] of Object.entries(prior)) {
@@ -510,6 +510,7 @@ function mockImageEncoding(t) {
   let decoded = 0
   globalThis.createImageBitmap = async () => {
     decoded++
+    if (beforeDecode) await beforeDecode(decoded)
     return { width: 1, height: 1, close() {} }
   }
   globalThis.document = { createElement: () => ({ getContext: () => ({ drawImage() {} }), toBlob: callback => callback(png) }) }
@@ -723,4 +724,126 @@ test('a text-only model skips all images and a source-required model never queue
   await assert.rejects(reviewIllustration(revealed.shots[0]), /requires a reference image/)
   assert.equal((await jobs()).length, 1)
   assert.equal(await readShotStatus(revealed.shots[0]), 'ready')
+})
+
+test('Every line prepares and generates up to three images in parallel before the reader advances', async t => {
+  configure()
+  const { book: { id }, chapter } = await book(t)
+  await db.table('entities').update(id, { overview: 'The station café.' })
+  const john = await p.createCodexEntry(id, 'John')
+  const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Meeting', 'visualNovel')
+  const { state } = await choosePlayer((await readPlay(sceneDraftKey(scene, 'original'))).state, john.id)
+  const sheet = await addDefault(id, john.id, sheetSlot)
+  const profiles = await readNovelProfiles(id)
+  const profile = createSettingsProfile('visualNovel', 'Parallel images')
+  const select = illustrationMode => saveSettingsProfile({ ...profile, visualNovel: {
+    ...profile.visualNovel, illustrationMode, automaticIllustrations: true, illustrationReferences: options,
+  } })
+  select('line')
+  await p.saveBookProfileSelections(id, { ...profiles.selections, visualNovel: profile.id })
+  const approved = await imageModelLabel(id)
+  const elements = ['The train stops.', 'A door opens.', 'John boards.', 'The train leaves.']
+    .map(text => ({ speaker: 'narrator', text }))
+  const { saved } = await playLiveTurn(state, { kind: 'start' }, new AbortController().signal, {
+    fits: () => true, summarize: async () => assert.fail('Unexpected summary'),
+    generate: async () => ({ raw: JSON.stringify({ schemaVersion: 2, elements }) }),
+  })
+  select('cinematic') // The saved turn still uses Every line.
+  const jobs = () => db.table('imageJobs').where('bookId').equals(id).toArray()
+  const release = Promise.withResolvers()
+  const fourth = Promise.withResolvers()
+  mockImageEncoding(t, async index => {
+    if (index === 4) fourth.resolve()
+    if (index !== 3) await release.promise
+  })
+  // Hold two decodes. The third must enqueue its job and start the fourth
+  // without waiting for either slow reference or a click on Next.
+  const timer = setTimeout(release.resolve, 5000)
+  const queued = queueTurnShots(saved.story, approved)
+  try {
+    await Promise.race([fourth.promise, queued])
+    assert.equal((await jobs()).length, 1)
+  } finally {
+    clearTimeout(timer)
+    release.resolve()
+    await queued
+  }
+  const requests = await jobs()
+  assert.equal(requests.length, 4)
+  assert.ok(requests.every(job => job.sources[0]?.id === sheet))
+
+  const ready = Promise.withResolvers()
+  const deadline = setTimeout(ready.resolve, 5000)
+  let active = 0, peak = 0
+  try {
+    await runImageQueue('openai', fake(async () => {
+      peak = Math.max(peak, ++active)
+      if (active === 3) ready.resolve()
+      await ready.promise
+      active--
+      return { image: png }
+    }))
+  } finally { clearTimeout(deadline) }
+  assert.equal(peak, 3)
+  assert.deepEqual((await readSceneGallery(saved.story)).map(row => row.line), [1])
+  const pictures = await readSceneGallery(await finishReading(saved.story))
+  assert.deepEqual(pictures.map(row => row.line), [1, 2, 3, 4])
+  assert.ok(pictures.every(row => row.asset))
+})
+
+test('speaker mode binds two local portraits, returns to the first, and restores them without new jobs', async t => {
+  configure()
+  const { book: { id }, chapter } = await book(t)
+  await db.table('entities').update(id, { overview: 'The station café.' })
+  const john = await p.createCodexEntry(id, 'John')
+  const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Meeting', 'visualNovel')
+  const key = sceneDraftKey(scene, 'original')
+  const { state } = await choosePlayer((await readPlay(key)).state, john.id)
+  const { setIllustrationTiming, setAutomaticIllustrations } = await import('../src/features/settings/visual-novel-profiles.ts')
+  const profile = async () => (await readNovelProfiles(id)).selected('visualNovel')
+  await setIllustrationTiming(id, { illustrationMode: 'speaker', illustrationFrequency: 'all' }, await profile())
+  assert.equal((await profile()).visualNovel.automaticIllustrations, false)
+  await setAutomaticIllustrations(id, true)
+  const approved = await imageModelLabel(id)
+  const changes = ['Anna', 'Kate'].flatMap(title => [
+    { kind: 'introduce', alias: title.toLowerCase(), title, loreType: 'character', description: 'A traveler.' },
+    { kind: 'enter', target: title.toLowerCase() },
+  ])
+  const raw = JSON.stringify({ schemaVersion: 2, elements: [
+    { speaker: 'anna', text: 'Which train?', changes },
+    { speaker: 'kate', text: 'The last one.' },
+    { speaker: 'anna', text: 'Hurry!' },
+  ] })
+  const { saved } = await playLiveTurn(state, { kind: 'start' }, new AbortController().signal, {
+    fits: () => true, summarize: async () => assert.fail('Unexpected summary'),
+    generate: async messages => {
+      assert.match(messages[0].content, /in-room speaker/)
+      return { raw }
+    },
+  })
+  await queueTurnShots(saved.story, approved)
+  assert.equal((await readSceneGallery(saved.story)).length, 1)
+  let calls = 0
+  await runImageQueue('openai', fake(async () => { calls++; return { image: png } }))
+  const second = await advancePlay(saved.state)
+  const pictures = await readSceneGallery(second.story)
+  assert.deepEqual(pictures.map(row => row.line), [1, 2])
+  assert.equal(visibleShot(second.story).target, pictures[1].shot.requestId)
+  const last = await advancePlay(second.state)
+  assert.equal(visibleShot(last.story).target, pictures[0].shot.requestId)
+  assert.equal(calls, 2)
+  await setIllustrationTiming(id, { illustrationMode: 'line', illustrationFrequency: 'first' }, await profile())
+  const { decodeBookArchive, encodeBookArchive, prepareBookCopy } = await import('../src/data/book-archive.ts')
+  const file = encodeBookArchive(await p.readBookArchive(id))
+  const { bookId, data } = await prepareBookCopy(await decodeBookArchive(file))
+  await p.writeBookArchive(data)
+  t.after(() => p.deleteEntityTree(bookId))
+  const { story } = await readPlay(data.visualNovel.states[0])
+  assert.equal(story.turns[0].assistantJson, raw)
+  assert.equal(story.turns[0].illustrationMode, 'speaker')
+  const restored = await readSceneGallery(story)
+  assert.equal(restored.length, 2)
+  assert.equal(visibleShot(story).target, restored[0].shot.requestId)
+  assert.equal(await readShotStatus(restored[0].shot), 'ready')
+  assert.equal(await db.table('imageJobs').where('bookId').equals(bookId).count(), 0)
 })

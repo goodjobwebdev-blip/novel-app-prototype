@@ -104,6 +104,8 @@ test('graph validation checks all versions, ownership, context, cursor, revision
     vn => { vn.turns[3].draftId = 'alternate' },
     vn => { vn.turns[3].sceneId = 'other' },
     vn => { vn.turns[3].illustrationFrequency = 'invalid' },
+    vn => { vn.turns[3].illustrationMode = 'invalid' },
+    vn => { vn.turns[3].illustrationMode = 'line' },
     vn => { vn.frames[0].entries[0].apiKey = 'forbidden' },
     vn => { vn.states[0].cursor.localConnectionFingerprint = 'forbidden' },
     vn => { vn.imageJobs = [] },

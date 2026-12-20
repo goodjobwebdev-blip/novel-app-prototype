@@ -1,6 +1,8 @@
 import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import { contextLimitInputError } from '../../shared/context/context-limit'
 import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
+import { illustrationModes } from '../interactive-story/illustrations.ts'
+import type { IllustrationMode } from '../interactive-story/types.ts'
 import { validateReferences, type IllustrationReferences } from './illustration-references'
 
 export const visualNovelKinds = ['visualNovel', 'vnPrompt', 'vnImagePrompt'] as const
@@ -31,8 +33,11 @@ export type VisualNovelModels = NovelTextOptions & {
   illustrationReferences?: IllustrationReferences
   aiSuggestedResponses?: boolean
   turnLength: 'standard' | 'short' | 'long'
+  illustrationMode?: IllustrationMode
   illustrationFrequency: 'all' | 'first'
 }
+
+export type IllustrationTiming = Pick<VisualNovelModels, 'illustrationMode' | 'illustrationFrequency'>
 
 export function initialNovelFields(kind: VisualNovelKind) {
   if (kind === 'visualNovel') {
@@ -66,6 +71,7 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
     || (value.aiSuggestedResponses !== undefined && typeof value.aiSuggestedResponses !== 'boolean')
     || (value.showTurnDetails !== undefined && typeof value.showTurnDetails !== 'boolean')
     || typeof value.automaticIllustrations !== 'boolean'
+    || (value.illustrationMode !== undefined && !illustrationModes.includes(value.illustrationMode))
     || !['standard', 'short', 'long'].includes(value.turnLength)
     || !['all', 'first'].includes(value.illustrationFrequency)) throw new Error('Invalid Visual Novel profile.')
   const { contextLimit, imageAlias, illustrationRatio, automaticIllustrations, turnLength, illustrationFrequency } = value
@@ -88,6 +94,7 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
     ...(value.showTurnDetails && { showTurnDetails: true }),
     imageAlias: imageAlias.trim(), ...(illustrationRatio ? { illustrationRatio } : {}),
     ...(value.aiSuggestedResponses && { aiSuggestedResponses: true }),
+    ...(value.illustrationMode && value.illustrationMode !== 'cinematic' && { illustrationMode: value.illustrationMode }),
     ...(illustrationReferences && { illustrationReferences }),
     automaticIllustrations, turnLength, illustrationFrequency,
   }

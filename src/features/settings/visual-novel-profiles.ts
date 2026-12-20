@@ -1,6 +1,7 @@
 import { getBookProfileSelections, saveBookNovelProfile, type NovelProfileLinks } from '../../data/persistence'
 import { loadSettingsProfiles, type SettingsProfile } from './settings-profiles'
 import type { VisualNovelKind } from './visual-novel-profile-schema'
+import type { IllustrationTiming } from './visual-novel-profile-schema.ts'
 import type { IllustrationReferences } from './illustration-references'
 
 export async function readNovelProfiles(bookId: string) {
@@ -15,7 +16,10 @@ export async function readNovelProfiles(bookId: string) {
 }
 
 export async function loadVisualNovelSettings(bookId: string) {
-  const { selected } = await readNovelProfiles(bookId)
+  return resolveVisualNovelSettings(await readNovelProfiles(bookId))
+}
+
+export function resolveVisualNovelSettings({ selected }: Awaited<ReturnType<typeof readNovelProfiles>>) {
   return {
     ...selected('visualNovel').visualNovel!,
     turnPrompt: selected('vnPrompt').template!,
@@ -32,6 +36,11 @@ export async function setAutomaticIllustrations(bookId: string, enabled: boolean
 export async function saveNovelPrompt(bookId: string, baseline: SettingsProfile, template: string, shared?: NovelProfileLinks) {
   if (baseline.kind !== 'vnPrompt' && baseline.kind !== 'vnImagePrompt') throw new Error('Choose a Visual Novel prompt.')
   await saveBookNovelProfile(bookId, baseline, template, shared)
+}
+
+export async function setIllustrationTiming(bookId: string, value: IllustrationTiming, baseline: SettingsProfile, shared?: NovelProfileLinks) {
+  if (baseline.kind !== 'visualNovel') throw new Error('Choose a Visual Novel model profile.')
+  await saveBookNovelProfile(bookId, baseline, value, shared)
 }
 
 export async function setIllustrationReferences(bookId: string, value: IllustrationReferences, baseline: SettingsProfile, shared?: NovelProfileLinks) {

@@ -1605,7 +1605,14 @@ test('Visual Novel model profiles and both prompt editors are accessible during 
   assert.match(ratio.textContent, /Portrait · 2:3 · 1024 × 1536/)
   assert.doesNotMatch(ratio.textContent, /Landscape/)
   await change(ratio, '2:3')
+  // Match exactly so the adjacent Illustration model selector cannot win a prefix match.
+  const mode = [...editor.host.querySelectorAll('label')]
+    .find(label => label.querySelector('.arc-field__label')?.textContent === 'Illustration mode').querySelector('select')
+  assert.equal(mode.value, 'cinematic')
+  assert.deepEqual([...mode.options].map(option => option.value), ['cinematic', 'turn', 'speaker', 'line'])
+  await change(mode, 'speaker')
   await change(field(editor.host, 'Illustration frequency'), 'first')
+  assert.match(editor.host.textContent, /Only the first shot is generated/)
   const sheet = field(editor.host, 'Prefer character sheets')
   assert.equal(sheet.checked, false)
   assert.equal(field(editor.host, 'Include previous illustration').checked, true)
@@ -1622,6 +1629,7 @@ test('Visual Novel model profiles and both prompt editors are accessible during 
   assert.equal(profile(models.id).visualNovel.aiSuggestedResponses, true)
   assert.equal(profile(models.id).visualNovel.illustrationRatio, '2:3')
   assert.equal(profile(pictures.id).media.favorites[0].defaultSize, '1024x1024')
+  assert.equal(profile(models.id).visualNovel.illustrationMode, 'speaker')
   assert.equal(profile(models.id).visualNovel.illustrationFrequency, 'first')
   await editor.close()
 
@@ -1716,6 +1724,8 @@ test('in-play edits default to a Book copy, support explicit shared saves and pr
   await click(field(art.host, 'Prefer location environment'))
   assert.equal(toggles[2][0].environment, true)
   assert.equal(toggles[2][1], undefined)
+  await change(field(art.host, 'Illustration mode'), 'speaker')
+  assert.deepEqual(toggles[3], [{ illustrationMode: 'speaker', illustrationFrequency: 'all' }, undefined])
 })
 
 test.beforeEach(t => {

@@ -30,7 +30,10 @@ export async function activeShot(db: Dexie, shot: ShotBinding, mode: 'enqueue' |
     seen.add(id)
     const turn: TurnRecord | undefined = await db.table<TurnRecord>('vnTurns').get(id)
     if (!turn || !sameDraft(turn, shot)) return false
-    if (turn.id === shot.turnId) return Boolean(turn.elements[shot.elementIndex]?.shot) && shot.elementIndex <= lastShotIndex(turn)
+    if (turn.id === shot.turnId) {
+      const direction = turn.elements[shot.elementIndex]?.shot
+      return !!direction && direction.reuse === undefined && shot.elementIndex <= lastShotIndex(turn)
+    }
     id = turn.parentTurnId
   }
   return false

@@ -1,4 +1,5 @@
 import type { ReferenceSlot, VisualReference } from '../features/codex/visual-references.ts'
+import type { IllustrationTiming } from '../features/settings/visual-novel-profile-schema.ts'
 import type { IllustrationReferences } from '../features/settings/illustration-references.ts'
 import { playSchema, playTables, clearPlayOwners } from './visual-novel-tables.ts'
 import { forgetBookActivity } from '../features/chat/chat-activity.ts'
@@ -1052,7 +1053,7 @@ export type NovelProfileLinks = Awaited<ReturnType<typeof novelProfileLinks>>
 
 // A shared edit must match the exact set the player reviewed. Book-only
 // changes fork shared/default profiles once, then edit the private copy.
-export async function saveBookNovelProfile(bookId: string, baseline: SettingsProfile, value: string | boolean | IllustrationReferences, shared?: NovelProfileLinks) {
+export async function saveBookNovelProfile(bookId: string, baseline: SettingsProfile, value: string | boolean | IllustrationReferences | IllustrationTiming, shared?: NovelProfileLinks) {
   const { id } = baseline
   return withProfileReferenceLock(async () => {
     const db = await database()
@@ -1071,7 +1072,10 @@ export async function saveBookNovelProfile(bookId: string, baseline: SettingsPro
       }
       const patch = typeof value === 'string' ? { template: value } : {
         visualNovel: { ...current.visualNovel!, ...(typeof value === 'boolean'
-          ? { automaticIllustrations: value } : { illustrationReferences: value }) },
+          ? { automaticIllustrations: value }
+          : 'illustrationFrequency' in value
+            ? { illustrationMode: value.illustrationMode, illustrationFrequency: value.illustrationFrequency }
+            : { illustrationReferences: value }) },
       }
       if (JSON.stringify(profileConfiguration({ ...current, ...patch })) === JSON.stringify(profileConfiguration(current))) return false
       const copy = !shared && (links.isDefault || links.books.length > 1 || links.worlds.length > 0)
