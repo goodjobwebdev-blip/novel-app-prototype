@@ -10,3 +10,5 @@
 .vn-art-options { min-width: 0; overflow-wrap: anywhere; }
 .vn-profile-row { display: flex; align-items: flex-end; gap: var(--control-gap); min-width: 0; }
 .vn-profile-row .arc-field { flex: 1; }
+.vn-quick-profiles .vn-generation-options { gap: var(--field-stack-gap); padding-block: var(--space-2); }
+.vn-generation-options h3 { margin: 0; border-top: 1px solid var(--line); padding-top: var(--space-3); }

@@ -7,7 +7,7 @@ import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 const { book, p } = await persistenceTestEnvironment()
 const ai = await import('../src/shared/ai/ai-settings.ts')
 const profiles = await import('../src/features/settings/settings-profiles.ts')
-const { liveBudget, liveModelLabel, requestLiveJson, requestNarrativeJson } = await import('../src/features/visual-novel/live/provider.ts')
+const { liveBudget, liveGenerationSettings, requestLiveJson, requestNarrativeJson } = await import('../src/features/visual-novel/live/provider.ts')
 
 const endpoint = 'https://text.example.invalid/v1'
 const messages = [
@@ -44,7 +44,11 @@ test('one tool-free completion uses the Book Main model and buffers only its exa
     delta(raw.slice(0, 7)), delta(raw.slice(7)), finish('stop'),
     { choices: [], usage: { prompt_tokens_details: { cached_tokens: 123 } } }, '[DONE]',
   ))
-  assert.equal(await liveModelLabel(id), 'LiteLLM · story-model')
+  const preview = await liveGenerationSettings(id)
+  assert.equal(preview.turn, 'LiteLLM · story-model (from Main) · Thinking effort: Low (from Main)')
+  assert.equal(preview.context, '4096 (from Main)')
+  assert.equal(preview.suggestions, undefined)
+  assert.doesNotMatch(JSON.stringify(preview), /test-secret|text.example.invalid/)
   assert.equal(fetch.mock.callCount(), 0)
   const events = []
   globalThis.window = new EventTarget()
@@ -68,7 +72,7 @@ test('one tool-free completion uses the Book Main model and buffers only its exa
 
 test('a Visual Novel text override is budgeted, approved and streamed independently of the Main model', async t => {
   const id = await setup(t)
-  const old = await liveModelLabel(id)
+  const { approval: old } = await liveGenerationSettings(id)
   const selections = await p.getBookProfileSelections(id)
   const profile = profiles.createSettingsProfile('visualNovel', 'Play')
   profiles.saveSettingsProfile({ ...profile, visualNovel: {
@@ -77,11 +81,11 @@ test('a Visual Novel text override is budgeted, approved and streamed independen
   await p.saveBookProfileSelections(id, { ...selections, visualNovel: profile.id })
   const fetch = t.mock.method(globalThis, 'fetch', async () => stream(delta(raw.slice(0, 3)), delta(raw.slice(3)), finish('stop'), '[DONE]'))
   await assert.rejects(liveBudget(id, old), /model changed/)
-  const { fits, model } = await liveBudget(id)
-  assert.equal(model, 'LiteLLM · play-model')
+  const { fits, approval } = await liveBudget(id)
+  assert.equal((await liveGenerationSettings(id)).turn, 'LiteLLM · play-model · Thinking effort: Low (from Main)')
   assert.equal(fits([{ role: 'user', content: 'a'.repeat(5000) }]), false)
   let started = 0
-  await requestLiveJson(id, messages, new AbortController().signal, model, () => started++)
+  await requestLiveJson(id, messages, new AbortController().signal, approval, () => started++)
   assert.equal(started, 1)
   assert.equal(fetch.mock.callCount(), 1)
   assert.equal(JSON.parse(fetch.mock.calls[0].arguments[1].body).model, 'play-model')
@@ -103,9 +107,9 @@ test('budget lookup, turns and summaries agree on the approved model and text bu
   const id = await setup(t)
   const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider request'))
   const signal = new AbortController().signal
-  const approved = await liveModelLabel(id)
-  const { fits, model } = await liveBudget(id, approved)
-  assert.equal(model, approved)
+  const { approval: approved } = await liveGenerationSettings(id)
+  const { fits, approval } = await liveBudget(id, approved)
+  assert.equal(approval, approved)
   const tooLarge = [{ role: 'user', content: 'x'.repeat(16_000) }]
   assert.equal(fits(messages), true)
   assert.equal(fits(tooLarge), false)
@@ -122,30 +126,30 @@ test('budget lookup, turns and summaries agree on the approved model and text bu
 
 test('narrative summaries use the same tool-free Main transport and preserve exact output', async t => {
   const id = await setup(t)
-  const { model } = await liveBudget(id)
+  const { approval } = await liveBudget(id)
   const signal = new AbortController().signal
   const summary = '  {"summary":"A pause."}\n'
   const fetch = t.mock.method(globalThis, 'fetch', async () => stream(delta(summary), finish('stop'), '[DONE]'))
-  assert.equal(await requestNarrativeJson(id, messages, signal, model, 'finish'), summary)
+  assert.equal(await requestNarrativeJson(id, messages, signal, approval, 'finish'), summary)
   const body = JSON.parse(fetch.mock.calls[0].arguments[1].body)
   assert.equal(body.model, 'story-model')
   assert.equal(body.max_tokens, 2048)
   assert.deepEqual(body.messages, messages)
   assert.equal(body.tools, undefined)
   fetch.mock.mockImplementationOnce(async () => stream(delta(summary), finish('length'), '[DONE]'))
-  await assert.rejects(requestNarrativeJson(id, messages, signal, model), /incomplete/)
+  await assert.rejects(requestNarrativeJson(id, messages, signal, approval), /incomplete/)
   fetch.mock.mockImplementationOnce(async () => stream(delta(summary), { usage: { completion_tokens: 2049 } }, '[DONE]'))
-  await assert.rejects(requestNarrativeJson(id, messages, signal, model), /response budget/)
+  await assert.rejects(requestNarrativeJson(id, messages, signal, approval), /response budget/)
   assert.equal(fetch.mock.callCount(), 3)
 })
 
 test('offline summaries have distinct memory and scene completion shapes and make no requests', async t => {
   const id = await setup(t, 'fake', 'fake/test')
   const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider request'))
-  const { model } = await liveBudget(id)
+  const { approval } = await liveBudget(id)
   const signal = new AbortController().signal
-  const memory = JSON.parse(await requestNarrativeJson(id, messages, signal, model))
-  const scene = JSON.parse(await requestNarrativeJson(id, messages, signal, model, 'finish'))
+  const memory = JSON.parse(await requestNarrativeJson(id, messages, signal, approval))
+  const scene = JSON.parse(await requestNarrativeJson(id, messages, signal, approval, 'finish'))
   assert.ok(memory.summary.trim())
   assert.deepEqual(memory, { summary: memory.summary, unresolved: [] })
   assert.ok(scene.summary.trim())
@@ -162,10 +166,10 @@ test('invalid input, over-budget history, invalid setup and pre-cancelled work n
   ai.saveAiSettings({ ...ai.loadAiSettings(), apiKey: '' })
   await assert.rejects(send(id), /connection/)
   const missing = await setup(t, 'litellm', '')
-  await assert.rejects(liveModelLabel(missing), /Main model/)
+  await assert.rejects(liveGenerationSettings(missing), /Main model/)
   await assert.rejects(send(missing), /Main model/)
   const fake = await setup(t, 'fake', 'fake/test')
-  assert.match(await liveModelLabel(fake), /Fake.*offline/)
+  assert.match((await liveGenerationSettings(fake)).turn, /Fake.*offline/)
   assert.equal(JSON.parse((await send(fake)).raw).elements[0].speaker, 'narrator')
   ai.saveAiSettings({ ...ai.initialAiSettings, apiKey: 'real-connection' })
   await assert.rejects(send(fake), /Main model/)
@@ -224,4 +228,93 @@ test('suggestion requests enforce the active profile before transport and valida
     [options[0], { kind: 'say', text: ' ' }], [options[0], { ...options[1], extra: true }]]) {
     assert.throws(() => parseSuggestions(JSON.stringify({ suggestions: bad })))
   }
+})
+
+async function configureNovel(id, values) {
+  const refs = await p.getBookProfileSelections(id)
+  const copy = profiles.createSettingsProfile('visualNovel', 'Dialogue', refs.visualNovel)
+  const saved = profiles.saveSettingsProfile({ ...copy, visualNovel: { ...copy.visualNovel, ...values } })
+  await p.saveBookProfileSelections(id, { ...refs, visualNovel: copy.id })
+  return saved
+}
+
+test('independent model, effort and budget for turns, memory, endings and suggestions', async t => {
+  const id = await setup(t)
+  const refs = await p.getBookProfileSelections(id)
+  const text = profiles.loadSettingsProfiles().profiles.find(item => item.id === refs.text)
+  profiles.saveSettingsProfile({ ...text, settings: { ...text.settings, mainThinkingEffort: 'high' } })
+  const before = await p.getBookAiSettings(id, [])
+  const profile = await configureNovel(id, {
+    textModel: 'fast', textModelContextLength: 64_000, thinkingEffort: 'low', contextLimit: '32k',
+    summary: { textModel: 'recap', textModelContextLength: 4096, thinkingEffort: 'medium' },
+    aiSuggestedResponses: true, suggestions: { textModel: 'hints', thinkingEffort: 'default' },
+  })
+  const fetch = t.mock.method(globalThis, 'fetch', async () => stream(delta(raw), finish('stop'), '[DONE]'))
+  const signal = new AbortController().signal
+  const preview = await liveGenerationSettings(id)
+  assert.match(preview.turn, /fast · Thinking effort: Low$/)
+  assert.match(preview.summary, /recap · Thinking effort: Medium$/)
+  assert.match(preview.suggestions, /hints · Thinking effort: Provider default$/)
+  const { fits, summaryFits } = await liveBudget(id, preview.approval)
+  const large = [{ role: 'user', content: 'a'.repeat(16000) }]
+  assert.equal(fits(large), true)
+  assert.equal(summaryFits(large), false)
+  await assert.rejects(requestNarrativeJson(id, large, signal, preview.approval, 'finish'), /context budget/)
+  assert.equal(fetch.mock.callCount(), 0)
+  await requestLiveJson(id, large, signal, preview.approval)
+  for (const purpose of ['memory', 'finish', 'suggestions']) {
+    await requestNarrativeJson(id, messages, signal, preview.approval, purpose)
+  }
+  const bodies = fetch.mock.calls.map(call => JSON.parse(call.arguments[1].body))
+  assert.deepEqual(bodies.map(body => [body.model, body.reasoning_effort, body.max_tokens]), [
+    ['fast', 'low', 4800], ['recap', 'medium', 2048], ['recap', 'medium', 2048], ['hints', undefined, 4800],
+  ])
+  assert.equal('reasoning' in bodies[3], false)
+  assert.deepEqual(await p.getBookAiSettings(id, []), before)
+  profiles.saveSettingsProfile({ ...profile, visualNovel: { ...profile.visualNovel, summary: { thinkingEffort: 'minimal' } } })
+  await assert.rejects(requestNarrativeJson(id, messages, signal, preview.approval), /model changed/)
+  assert.equal(fetch.mock.callCount(), 4)
+})
+
+test('inherited efforts follow Main changes while explicit provider defaults preserve NanoGPT behavior', async t => {
+  const id = await setup(t, 'nanogpt')
+  const profile = await configureNovel(id, {
+    textModel: 'fast', aiSuggestedResponses: true, suggestions: { thinkingEffort: 'minimal' },
+    summary: { textModel: 'recap' }, contextLimit: '',
+  })
+  const signal = new AbortController().signal
+  const fetch = t.mock.method(globalThis, 'fetch', async () => stream(delta(raw), finish('stop'), '[DONE]'))
+  const first = await liveGenerationSettings(id)
+  assert.equal(first.context, 'Model maximum')
+  await requestLiveJson(id, messages, signal, first.approval)
+  const refs = await p.getBookProfileSelections(id)
+  const text = profiles.loadSettingsProfiles().profiles.find(item => item.id === refs.text)
+  profiles.saveSettingsProfile({ ...text, settings: { ...text.settings, mainThinkingEffort: 'high' } })
+  await assert.rejects(requestLiveJson(id, messages, signal, first.approval), /model changed/)
+  await requestNarrativeJson(id, messages, signal, undefined, 'memory')
+  await requestNarrativeJson(id, messages, signal, undefined, 'suggestions')
+  profiles.saveSettingsProfile({ ...profile, visualNovel: { ...profile.visualNovel, thinkingEffort: 'default' } })
+  await send(id)
+  const bodies = fetch.mock.calls.map(call => JSON.parse(call.arguments[1].body))
+  assert.deepEqual(bodies.map(body => [body.model, body.reasoning.effort]), [
+    ['fast', 'low'], ['recap', 'high'], ['fast', 'minimal'], ['fast', undefined],
+  ])
+  assert.equal(bodies[3].reasoning.enabled, true)
+  assert.equal('effort' in bodies[3].reasoning, false)
+})
+
+test('opt-in turn diagnostics stay separate, bounded and do not require a reasoning stream', async t => {
+  const id = await setup(t)
+  await configureNovel(id, { showTurnDetails: true })
+  const fetch = t.mock.method(globalThis, 'fetch', async () => stream(
+    { choices: [{ delta: { reasoning_content: 'test-secret ' + 'x'.repeat(20000) } }] },
+    delta(raw), finish('stop'), { usage: { prompt_tokens: 200, completion_tokens: 42 } }, '[DONE]'))
+  const result = await send(id)
+  assert.equal(result.raw, raw)
+  assert.equal(result.details.inputTokens, 200)
+  assert.equal(result.details.outputTokens, 42)
+  assert.match(result.details.reasoning, /^\[redacted\]/)
+  assert.ok(result.details.reasoning.length <= 16384)
+  fetch.mock.mockImplementationOnce(async () => stream(delta(raw), finish('stop'), '[DONE]'))
+  assert.equal((await send(id)).details.reasoning, '')
 })

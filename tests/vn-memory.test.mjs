@@ -207,3 +207,15 @@ test('unfit requests, invalid summaries and cancellation do not change the last 
   await assert.rejects(prepareMemory(story, request, [], twoRecent, async () => { throw new Error('Cancelled') }), /Cancelled/)
   assert.deepEqual(story, snapshot)
 })
+
+test('a smaller summary model splits compaction without reducing the turn budget', async () => {
+  const story = add(journey(), 'four', line('A train leaves.'))
+  const batches = []
+  const result = await prepareMemory(story, continueStory(story), [], twoRecent, async messages => {
+    batches.push(JSON.parse(messages.at(-1).content).exchanges.length)
+    return recap()
+  }, undefined, messages => JSON.parse(messages.at(-1).content).exchanges.length <= 1)
+  assert.deepEqual(batches, [1, 1])
+  assert.equal(result.frame.throughTurnId, 'two')
+  assert.ok(twoRecent(result.messages))
+})

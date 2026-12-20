@@ -109,7 +109,11 @@
   gap: var(--space-2);
   font-size: 13px;
 }
-.vn-model > [role="status"] { color: var(--ink); }
+.vn-model > [role="status"] { color: var(--ink); min-width: 0; overflow-wrap: anywhere; }
+.vn-generation-summary, .vn-turn-details { font-size: 13px; overflow-wrap: anywhere; line-height: 1.5; }
+.vn-generation-summary { display: grid; gap: var(--space-1); }
+.vn-turn-details summary { color: var(--accent); cursor: pointer; padding-block: var(--space-1); }
+.vn-turn-details pre { white-space: pre-wrap; font: inherit; max-height: 16rem; overflow: auto; }
 .vn-art-options {
   display: grid;
   gap: var(--space-1);

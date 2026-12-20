@@ -80,6 +80,17 @@ Text generation uses the Main effort for writing and quick tools, Codex effort f
 
 Provider references: [NanoGPT reasoning](https://docs.nano-gpt.com/api-reference/miscellaneous/extended-thinking), [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens), [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
 
+### Visual Novel speed and thinking
+
+In **Global Settings → AI → Models → Visual Novel**, choose a shared profile or duplicate one for a different pace. Set **Turn model**, **Thinking effort** and **Turn length**, then **Save profile**. During Live AI play, switch the Book’s Visual Novel profile in **Play settings → Profiles & prompts**. Check the displayed model and effort before the next request. Switching profiles does not generate a turn or edit Story settings.
+
+- For quick dialogue, try a fast model with **Low** effort and **Short** turns. Lower effort can reduce waiting time. Short controls how much the model writes.
+- For a pivotal scene, try **High** effort and **Standard** or **Long** turns. Supported effort levels and actual speed vary by model.
+- **Inherit from Main** follows the Book’s current Text profile, even with a different turn model. **Provider default** omits the explicit effort level. The provider may still reason. Existing profiles keep their original inheritance.
+- Under **More settings**, memory and ending summaries can use their own model and effort. Enable **AI-suggested responses** to see equivalent settings for suggestions. Each unset choice follows the turn independently. All use the active text connection.
+- The context cap initially follows Main. Uncheck **Inherit the Main context cap** to enter a separate limit (for example 32k) or leave it blank for the model maximum. The app respects each known model limit. A small cap can cause extra summary requests.
+- **Waiting** means the player is waiting for output. Enable **Show turn details** to inspect the last successful live turn in Play settings. The app shows request time, available token counts and up to 16,384 characters of any provider reasoning. Reasoning may contain spoilers. Details stay in memory while playing and never enter saved turns, future prompts or backups.
+
 ### Sensory detail
 
 Select prose in the editor and choose **Sensory detail** from its context menu. Suggestions start automatically using the book's Main model and effort, with two ideas requested for each of seven senses: sight, sound, smell, taste, touch/temperature, balance/movement, and internal bodily sensation. Chips appear as complete ideas arrive. Each chip replaces the entire selected passage with that variant; its pencil opens the full replacement for review and editing. **Save edit** updates the chip without changing the document, while **Use this variant** applies the edited text. **Stop** retains the ideas already shown, and **More ideas** requests additional alternatives. If the selected passage has changed, applying is refused so it can be selected again. Other rewrite tools retain their Generate/preview/Apply flow.
