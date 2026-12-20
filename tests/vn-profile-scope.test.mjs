@@ -156,3 +156,35 @@ test('new turns use both private prompts, while editing and resuming leave histo
   assert.equal(jobs.length, 1)
   assert.equal(jobs[0].prompt, 'Etching of John. At the station.')
 })
+
+test('generation overrides survive duplicate and backup without changing legacy profiles', async t => {
+  const { book: { id } } = await book(t)
+  const { copyBookArchive, encodeBookArchive, decodeBookArchive } = await import('../src/data/book-archive.ts')
+  const legacy = createSettingsProfile('visualNovel', 'Original')
+  assert.equal(legacy.visualNovel.thinkingEffort, undefined)
+  assert.equal(legacy.visualNovel.contextLimit, undefined)
+  const options = {
+    ...legacy.visualNovel, thinkingEffort: 'low', contextLimit: '', showTurnDetails: true,
+    summary: { textModel: 'recap', textModelContextLength: 8192, thinkingEffort: 'default' },
+    suggestions: { thinkingEffort: 'minimal' },
+  }
+  const saved = saveSettingsProfile({ ...legacy, visualNovel: {
+    ...options, summary: { ...options.summary, apiKey: 'secret' }, reasoning: 'private',
+  } })
+  assert.deepEqual(saved.visualNovel, options)
+  const duplicate = createSettingsProfile('visualNovel', 'Quick', saved.id)
+  assert.deepEqual(duplicate.visualNovel, options)
+  const refs = await p.getBookProfileSelections(id)
+  await p.saveBookProfileSelections(id, { ...refs, visualNovel: duplicate.id })
+  const copy = copyBookArchive(await decodeBookArchive(encodeBookArchive(await p.readBookArchive(id))))
+  t.after(() => p.deleteEntityTree(copy.bookId))
+  await p.writeBookArchive(copy.data)
+  assert.deepEqual((await readNovelProfiles(copy.bookId)).selected('visualNovel').visualNovel, options)
+  const before = stored()
+  for (const invalid of [
+    { thinkingEffort: 'turbo' }, { contextLimit: '1024' }, { contextLimit: 'nan' }, { contextLimit: 16000 },
+    { summary: null }, { summary: { textModelContextLength: -1 } }, { suggestions: { thinkingEffort: false } },
+    { showTurnDetails: 'yes' },
+  ]) assert.throws(() => saveSettingsProfile({ ...saved, visualNovel: { ...options, ...invalid } }))
+  assert.ok(stored() === before)
+})

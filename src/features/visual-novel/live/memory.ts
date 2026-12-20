@@ -67,7 +67,7 @@ function summaryMessages(previous: Recap | undefined, turns: Turns, alias: Alias
 export async function prepareMemory(
   story: Story, request: TurnRequest, frames: MemoryFrame[],
   fits: (messages: Messages) => boolean, summarize: (messages: Messages) => Promise<string>,
-  preferences?: TurnPreferences,
+  preferences?: TurnPreferences, summaryFits = fits,
 ): Promise<{ messages: Messages; frame?: MemoryFrame }> {
   const { opening } = story
   const { turns } = request.memory
@@ -132,7 +132,7 @@ export async function prepareMemory(
     while (low <= high) {
       const end = Math.floor((low + high) / 2)
       const trial = summaryMessages(previous, turns.slice(covered, end), alias)
-      if (fits(trial)) {
+      if (summaryFits(trial)) {
         chunk = trial
         low = end + 1
       } else high = end - 1

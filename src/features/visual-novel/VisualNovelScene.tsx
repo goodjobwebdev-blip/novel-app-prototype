@@ -19,9 +19,8 @@ import { exampleReply, playDemoTurn } from './scripted-demo'
 import { readingView, readSceneSetup, type TurnAction } from './session'
 import { finishLiveScene, regenerateEndingSummary } from './live/finish'
 import { playLiveTurn } from './live/play'
-import { loadVisualNovelSettings } from '../settings/visual-novel-profiles'
 import { suggestReplies } from './live/suggestions'
-import { liveModelLabel } from './live/provider'
+import { liveGenerationSettings, type TurnDetails } from './live/provider'
 import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import { IllustrationOptions, useIllustrationOptions } from './media/IllustrationOptions'
 import { queueTurnShots } from './media/queue'
@@ -61,11 +60,12 @@ function PlayDraft(props: Props) {
   const [mode, setMode] = useState<'demo' | 'live'>('demo')
   // An accepted opening fixes both the player and the meaning of its history.
   const live = session?.story ? session.story.opening.inputRevision !== 'script-1' : mode === 'live'
-  const [model, setModel] = useState('')
-  const [suggestions, setSuggestions] = useState(false)
+  const [generation, setGeneration] = useState<Awaited<ReturnType<typeof liveGenerationSettings>>>()
+  const approval = generation?.approval ?? ''
+  const suggestions = !!generation?.suggestions
   const [modelError, setModelError] = useState('')
   const [refresh, setRefresh] = useState(0)
-  const [cached, setCached] = useState<{ head: string | null; tokens: number }>()
+  const [lastTurn, setLastTurn] = useState<{ head: string | null; approval: string; cachedTokens?: number; details?: TurnDetails }>()
   const request = useRef<AbortController | null>(null)
   const [stage, setStage] = useState<TurnStatus>()
   const [panel, setPanel] = useState<'settings' | 'changes'>()
@@ -133,7 +133,7 @@ function PlayDraft(props: Props) {
 
   const refreshModels = useCallback(() => {
     setRetry(undefined)
-    setCached(undefined)
+    setLastTurn(undefined)
     setArtError(undefined)
     setRefresh(value => value + 1)
   }, [])
@@ -154,14 +154,10 @@ function PlayDraft(props: Props) {
   useEffect(() => {
     if (!live) return
     let disposed = false
-    setModel('')
+    setGeneration(undefined)
     setModelError('')
-    setSuggestions(false)
-    Promise.all([liveModelLabel(book.id), loadVisualNovelSettings(book.id)]).then(([name, profile]) => {
-      if (!disposed) {
-        setModel(name)
-        setSuggestions(profile.aiSuggestedResponses === true)
-      }
+    liveGenerationSettings(book.id).then(value => {
+      if (!disposed) setGeneration(value)
     }).catch(reason => {
       if (!disposed) setModelError(reason instanceof Error ? reason.message : 'Check the Book’s Text profile.')
     })
@@ -169,9 +165,9 @@ function PlayDraft(props: Props) {
   }, [live, book.id, book.updatedAt, refresh])
 
   const suggest = useCallback((signal: AbortSignal) => {
-    if (!session || !model || !suggestions) throw new Error('Suggestions unavailable.')
-    return suggestReplies(session.state, model, signal)
-  }, [session, model, suggestions, refresh])
+    if (!session || !approval || !suggestions) throw new Error('Suggestions unavailable.')
+    return suggestReplies(session.state, approval, signal)
+  }, [session, approval, suggestions, refresh])
 
   // Only one command can be in flight. Navigation awaits the same durable save as the reader.
   function run(command: Command, intent: 'edit' | 'turn' | 'delete' = 'edit') {
@@ -219,10 +215,10 @@ function PlayDraft(props: Props) {
   }
 
   function runLive(
-    command: (signal: AbortSignal) => Promise<PlaySession>, initialStage: TurnStatus = 'thinking', intent: 'turn' | 'edit' = 'turn',
+    command: (signal: AbortSignal) => Promise<PlaySession>, initialStage: TurnStatus = 'waiting', intent: 'turn' | 'edit' = 'turn',
   ) {
     run(async () => {
-      if (!model) throw new Error(modelError || 'Refresh the model in play settings before generating.')
+      if (!approval) throw new Error(modelError || 'Refresh the model in play settings before generating.')
       const controller = new AbortController()
       request.current = controller
       setStage(initialStage)
@@ -243,10 +239,8 @@ function PlayDraft(props: Props) {
     if (live) {
       runLive(async signal => {
         const approved = art.approved.current
-        const { saved, cachedTokens } = await playLiveTurn(session.state, action, signal, model, setStage)
-        if (active.current) {
-          setCached(cachedTokens === undefined ? undefined : { head: saved.state.headTurnId, tokens: cachedTokens })
-        }
+        const { saved, cachedTokens, details } = await playLiveTurn(session.state, action, signal, approval, setStage)
+        if (active.current) setLastTurn({ head: saved.state.headTurnId, approval, cachedTokens, details })
         // Queue only after the new head is durable. Navigation, resume and
         // individual line changes never enter this path or wait on a job.
         if (approved && approved === art.approved.current && saved.story && active.current) {
@@ -289,6 +283,7 @@ function PlayDraft(props: Props) {
   const gap = continuity?.firstGap
   const reviewId = review && continuity.noticeId
 
+  const last = lastTurn?.approval === approval && lastTurn.head === state.headTurnId ? lastTurn : undefined
   const pendingSaves = discoveries.filter(item => !item.entryId && item.saveOnFinish).length
   return <div className="vn-demo">
     {!view && <div className="vn-setup-title">{title}</div>}
@@ -319,9 +314,9 @@ function PlayDraft(props: Props) {
       {reviewId && session.story && <ReviewDetails key={reviewId} story={session.story}
         expanded={panel === 'changes'} restart={!!staleRestart}>
         {finished && session.result && <EndingActions main={!!continuity?.main} disabled={busy || panelConflict}
-          model={model} modelError={modelError}
+          model={generation?.summary ?? ''} modelError={modelError}
           onKeep={() => run(() => keepEnding(state, reviewId))}
-          onRegenerate={() => runLive(signal => regenerateEndingSummary(state, reviewId, signal, model), 'summarizing', 'edit')} />}
+          onRegenerate={() => runLive(signal => regenerateEndingSummary(state, reviewId, signal, approval), 'summarizing', 'edit')} />}
       </ReviewDetails>}
       {!review && continuity && finished && session.result?.reviewedRevision && <small role="status">
         {continuity.main ? 'Ending kept. Later scenes can use it.' : 'Ending kept in this alternate draft.'}
@@ -343,10 +338,16 @@ function PlayDraft(props: Props) {
       {live && <IllustrationOptions options={art} busy={busy} finished={finished} />}
       {live && !finished && <>
         <div className="vn-model">
-          <span role="status">{model || modelError || 'Reading the Book’s Text profile…'}</span>
-          {cached && cached.head === state.headTurnId && <span>{cached.tokens.toLocaleString()} cached tokens</span>}
+          <span role="status">{generation ? <><strong>Turns</strong> · {generation.turn}</> : modelError || 'Reading the Book’s Text profile…'}</span>
+          {last?.cachedTokens !== undefined && <span>{last.cachedTokens.toLocaleString()} cached tokens</span>}
           <Button size="small" disabled={busy || art.saving} variant="ghost" onClick={refreshModels}>Refresh models</Button>
         </div>
+        {generation && <div className="vn-generation-summary">
+          <span><strong>Memory and endings</strong> · {generation.summary}</span>
+          {generation.suggestions && <span><strong>Suggested replies</strong> · {generation.suggestions}</span>}
+          <span><strong>Context cap</strong> · {generation.context}</span>
+        </div>}
+        {last?.details && <LastTurnDetails details={last.details} />}
         <small>Each turn may cost credits. Long scenes may use extra credits to summarize earlier turns. History keeps every line.</small>
       </>}
     </>}</PlayControls>}
@@ -361,7 +362,7 @@ function PlayDraft(props: Props) {
         ? 'Generate sends the scene, visible lore and player actions to the selected model. Turns and summaries may cost credits.' +
           (art.enabled && art.model ? ' Automatic illustrations are on and may cost extra credits.' : '')
         : 'Two scripted turns. No AI calls or changes to the Book’s story.'}</p>
-      <VisualNovelSetup {...setup} generating={busy} generationBlocked={live && (!model || art.loading || art.saving || (playerLocked && !continuity) || staleRestart)} generationError={error}
+      <VisualNovelSetup {...setup} generating={busy} generationBlocked={live && (!approval || art.loading || art.saving || (playerLocked && !continuity) || staleRestart)} generationError={error}
         onPlayerChange={(_, id) => run(() => choosePlayer(state, id))}
         onGenerate={() => generate({ kind: 'start' })}
         onOpenBookSettings={props.onOpenBookSettings} onCreateCharacter={props.onCreateCharacter}
@@ -380,7 +381,7 @@ function PlayDraft(props: Props) {
         live={live ? {
           reply: (parts, editing) => generate(editing ? { kind: 'edit', parts } : { kind: 'respond', parts }),
           guide: direction => generate({ kind: 'guide', direction }),
-          suggest: suggestions && model && !panelOpen ? suggest : undefined,
+          suggest: suggestions && approval && !panelOpen ? suggest : undefined,
         } : undefined}
         onRespond={text => generate({ kind: 'respond', text })}
         onContinue={() => generate({ kind: 'continue' })}
@@ -388,7 +389,7 @@ function PlayDraft(props: Props) {
         finishPrompt={live ? 'Summarize your playthrough and finish the scene? Long scenes may use several requests and cost extra credits.' +
           (pendingSaves === 1 ? ' One checked discovery will become a Codex draft.'
             : pendingSaves ? ' ' + pendingSaves + ' checked discoveries will become Codex drafts.' : '') : undefined}
-        onFinish={live ? () => runLive(signal => finishLiveScene(state, signal, model), 'summarizing') : () => run(() => finishPlay(state), 'turn')}
+        onFinish={live ? () => runLive(signal => finishLiveScene(state, signal, approval), 'summarizing') : () => run(() => finishPlay(state), 'turn')}
         onDeleteFromHere={id => {
           const preview = view.previews.get(id)!
           run(() => removeTurns({ ...preview, confirmed: true }), 'delete')
@@ -397,4 +398,17 @@ function PlayDraft(props: Props) {
         onRetry={() => { if (retry) run(retry.command, 'turn') }} />
     </>}
   </div>
+}
+
+function LastTurnDetails({ details }: { details: TurnDetails }) {
+  return <details className="vn-turn-details">
+    <summary>Last turn details</summary>
+    <p>{(details.elapsedMs / 1000).toFixed(1)} s for the turn request
+      {details.inputTokens !== undefined && ` · ${details.inputTokens.toLocaleString()} input tokens`}
+      {details.outputTokens !== undefined && ` · ${details.outputTokens.toLocaleString()} output tokens`}</p>
+    {details.reasoning ? <details>
+      <summary>Provider reasoning · May contain spoilers</summary>
+      <pre>{details.reasoning}</pre>
+    </details> : <p>The provider shared no reasoning for this turn.</p>}
+  </details>
 }

@@ -1,5 +1,7 @@
 import { useRef } from 'react'
-import { getCachedModelCatalog } from '../../shared/ai/model-catalog'
+import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../../shared/ai/thinking-effort'
+import { contextLimitInputError } from '../../shared/context/context-limit'
+import { getCachedModelCatalog, type ProviderModel } from '../../shared/ai/model-catalog'
 import type { AiSettings } from '../../shared/ai/ai-settings'
 import { FAKE_PROVIDER_MODEL } from '../../shared/ai/fake-provider'
 import SearchableSelect from '../../shared/ui/SearchableSelect'
@@ -9,7 +11,7 @@ import Checkbox from '../../shared/ui/Checkbox'
 import Button from '../../shared/ui/Button'
 import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
 import { illustrationModel, illustrationSizes, referenceCapacity, referenceLimit } from '../visual-novel/media/illustrationSizes'
-import { templateError, type VisualNovelModels, type VisualNovelPromptKind } from './visual-novel-profile-schema'
+import { templateError, type NovelTextOptions, type VisualNovelModels, type VisualNovelPromptKind } from './visual-novel-profile-schema'
 import type { SettingsProfileLibrary } from './settings-profiles'
 import { IllustrationTimingFields } from './IllustrationTimingFields'
 import { IllustrationReferenceFields } from './IllustrationReferenceFields'
@@ -50,6 +52,37 @@ function IllustrationRatioField({ library, value, onChange }: {
   </Select>
 }
 
+function TextOptions({ role, models, value, onChange }: {
+  role: 'Turn' | 'Summary' | 'Suggested reply'
+  models: ProviderModel[]
+  value: NovelTextOptions
+  onChange: (patch: NovelTextOptions) => void
+}) {
+  const turn = role === 'Turn'
+  const inherit = turn ? 'Use the Book’s Main model' : 'Use the turn model'
+  const modelId = value.textModel ?? ''
+  function selectModel(textModel: string) {
+    const textModelContextLength = models.find(model => model.id === textModel.trim())?.context_length
+    onChange({ textModel, textModelContextLength })
+  }
+  return <>
+    <SearchableSelect label={role + ' model'} value={modelId} onChange={selectModel}
+      description={turn ? 'Uses the active text connection. Refresh the catalog under Text models.' : undefined}
+      options={[
+        { value: '', title: inherit },
+        ...(modelId && !models.some(model => model.id === modelId) ? [{ value: modelId, title: modelId }] : []),
+        ...models.map(model => ({ value: model.id, title: model.name || model.id, subtitle: model.name !== model.id ? model.id : undefined })),
+      ]} />
+    <Input label={turn ? 'Exact model ID' : role + ' model ID'} placeholder={inherit} value={modelId} onChange={event => selectModel(event.target.value)} />
+    <Select label={turn ? 'Thinking effort' : role + ' thinking effort'} value={value.thinkingEffort ?? ''}
+      description={turn ? 'Lower effort can make turns faster. Inherit follows Main even with a different model. Provider default leaves the level up to the model.' : undefined}
+      onChange={event => onChange({ thinkingEffort: (event.target.value || undefined) as ThinkingEffort | undefined })}>
+      <option value="">{turn ? 'Inherit from Main' : 'Inherit from turn'}</option>
+      {THINKING_EFFORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </Select>
+  </>
+}
+
 export function NovelModelFields({ library, connection, value, onChange }: {
   library: SettingsProfileLibrary
   connection: AiSettings
@@ -64,26 +97,38 @@ export function NovelModelFields({ library, connection, value, onChange }: {
     const model = profile.kind === 'image' && profile.media && illustrationModel(profile.media, value.imageAlias)
     return model ? [referenceLimit(model)] : []
   }))
-  function selectText(textModel: string) {
-    const textModelContextLength = models.find(model => model.id === textModel)?.context_length
-    onChange({ ...value, textModel, textModelContextLength })
-  }
   return <section className="settings-card vn-profile-fields">
     <h2>Visual Novel</h2>
-    <SearchableSelect label="Turn model" value={value.textModel} onChange={selectText}
-      description="Uses the active text connection. Refresh the catalog under Text models."
-      options={[
-        { value: '', title: 'Use the Book’s Main model' },
-        ...(value.textModel && !models.some(model => model.id === value.textModel) ? [{ value: value.textModel, title: value.textModel }] : []),
-        ...models.map(model => ({ value: model.id, title: model.name || model.id, subtitle: model.name !== model.id ? model.id : undefined })),
-      ]} />
-    <Input label="Exact model ID" placeholder="Use the Book’s Main model" value={value.textModel} onChange={event => selectText(event.target.value)} />
-    <Select label="Turn length" value={value.turnLength} onChange={event => onChange({ ...value, turnLength: event.target.value as VisualNovelModels['turnLength'] })}>
+    <TextOptions role="Turn" models={models} value={value} onChange={patch => onChange({ ...value, ...patch })} />
+    <Select label="Turn length" description="Controls how much the model writes per turn." value={value.turnLength} onChange={event => onChange({ ...value, turnLength: event.target.value as VisualNovelModels['turnLength'] })}>
       <option value="short">Short</option><option value="standard">Standard</option><option value="long">Long</option>
     </Select>
     <Checkbox label="AI-suggested responses" checked={value.aiSuggestedResponses ?? false}
-      description="Show Suggest replies in Live AI. Each request uses the turn model and may cost credits. You can edit before sending."
+      description="Show Suggest replies in Live AI. Requests may cost credits. You can edit before sending."
       onChange={event => onChange({ ...value, aiSuggestedResponses: event.target.checked })} />
+    <details className="vn-quick-profiles">
+      <summary>More settings</summary>
+      <div className="vn-profile-fields vn-generation-options">
+        <Checkbox label="Inherit the Main context cap" checked={value.contextLimit === undefined}
+          description="Applies to all Visual Novel text requests. Each model’s own limit still applies."
+          onChange={event => onChange({ ...value, contextLimit: event.target.checked ? undefined : '' })} />
+        {value.contextLimit !== undefined && <Input label="Visual Novel context cap" value={value.contextLimit}
+          placeholder="Model maximum" error={contextLimitInputError(value.contextLimit)}
+          description="Leave blank for the model maximum or enter a token count such as 32k. Smaller caps can require more summaries."
+          onChange={event => onChange({ ...value, contextLimit: event.target.value })} />}
+        <h3>Memory and scene endings</h3>
+        <TextOptions role="Summary" models={models} value={value.summary ?? {}}
+          onChange={patch => onChange({ ...value, summary: { ...value.summary, ...patch } })} />
+        {value.aiSuggestedResponses && <>
+          <h3>Suggested replies</h3>
+          <TextOptions role="Suggested reply" models={models} value={value.suggestions ?? {}}
+            onChange={patch => onChange({ ...value, suggestions: { ...value.suggestions, ...patch } })} />
+        </>}
+        <Checkbox label="Show turn details" checked={value.showTurnDetails ?? false}
+          description="Play settings can show usage and any reasoning the provider shares for the last turn. Details may reveal spoilers and are never saved."
+          onChange={event => onChange({ ...value, showTurnDetails: event.target.checked })} />
+      </div>
+    </details>
     <Select label="Illustration model" value={value.imageAlias} description="Choose a favorite alias available in each linked Book’s Images profile."
       onChange={event => onChange({ ...value, imageAlias: event.target.value })}>
       <option value="">Use the Book’s default image model</option>

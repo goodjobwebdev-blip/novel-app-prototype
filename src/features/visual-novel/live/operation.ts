@@ -5,10 +5,11 @@ import { liveBudget, requestLiveJson, requestNarrativeJson } from './provider.ts
 type Messages = ContextFrame['orderedMessages']
 export type LiveClient = {
   fits: (messages: Messages) => boolean
+  summaryFits?: (messages: Messages) => boolean
   summarize: (messages: Messages) => Promise<string>
   generate: (messages: Messages) => ReturnType<typeof requestLiveJson>
 }
-export type TurnStatus = 'thinking' | 'generating' | 'summarizing'
+export type TurnStatus = 'waiting' | 'generating' | 'summarizing'
 
 const running = new Set<string>()
 const busy = 'A request is already in progress for this draft. Wait for it to finish.'
@@ -35,10 +36,10 @@ export async function withPlayRequest<T>(state: PlayState, work: () => Promise<T
 export async function liveClient(
   expected: PlayState, signal: AbortSignal, approved: string | LiveClient, purpose: 'memory' | 'finish',
   onStatus?: (status: TurnStatus) => void,
-): Promise<LiveClient> {
+): Promise<Required<LiveClient>> {
   const { bookId } = expected
   const client = typeof approved === 'string' ? {
-    fits: (await liveBudget(bookId, approved)).fits,
+    ...await liveBudget(bookId, approved),
     summarize: (messages: Messages) => requestNarrativeJson(bookId, messages, signal, approved, purpose),
     generate: (messages: Messages) => requestLiveJson(bookId, messages, signal, approved, () => onStatus?.('generating')),
   } : approved
@@ -54,12 +55,13 @@ export async function liveClient(
   }
   return {
     fits: client.fits,
+    summaryFits: client.summaryFits ?? client.fits,
     summarize: messages => send(() => {
       onStatus?.('summarizing')
       return client.summarize(messages)
     }),
     generate: messages => send(() => {
-      onStatus?.('thinking')
+      onStatus?.('waiting')
       return client.generate(messages)
     }),
   }

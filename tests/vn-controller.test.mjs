@@ -324,6 +324,8 @@ test('compact live controls persist illustration opt-in without submitting on re
   await click('Live AI')
   await openControls()
   await ready()
+  assert.match(find('.vn-model').textContent, /Thinking effort: Provider default \(from Main\)/)
+  assert.match(find('.vn-generation-summary').textContent, /Memory and endings/)
   const toggle = find('.vn-art-options input')
   assert.equal(toggle.checked, false)
   await act(async () => toggle.click())
@@ -385,7 +387,7 @@ test('compact live controls persist illustration opt-in without submitting on re
     button('Continue').click()
     pending = flush()
   })
-  assert.match(find('.vn-play-toggle').textContent, /Thinking [0-9]+s/)
+  assert.match(find('.vn-play-toggle').textContent, /Waiting [0-9]+s/)
   await act(async () => find('.vn-play-toggle').click())
   await act(async () => {
     button('Cancel generation').click()
@@ -470,7 +472,11 @@ test('live retry belongs only to the unchanged action, including a one-time dire
   const sent = []
   let fail = false
   const { key, read, click, select, perform } = await mount(t, 360, async (_, init) => {
-    const payload = JSON.parse(JSON.parse(init.body).messages.at(-1).content)
+    assert.doesNotMatch(init.body, /PRIVATE_THOUGHT/)
+    const body = JSON.parse(init.body)
+    const payload = JSON.parse(body.messages.at(-1).content)
+    assert.equal(body.model, payload.turns ? 'recap-model' : 'test-story')
+    assert.equal(body.reasoning_effort, payload.turns ? 'medium' : 'low')
     sent.push(payload)
     if (fail) {
       fail = false
@@ -483,6 +489,7 @@ test('live retry belongs only to the unchanged action, including a one-time dire
           })),
           elements: [{ speaker: 'narrator', text: 'The train waits.' }] }
     const events = [
+      { choices: [{ delta: { reasoning_content: 'PRIVATE_THOUGHT' } }] },
       { choices: [{ delta: { content: JSON.stringify(result) } }] },
       { choices: [{ delta: {}, finish_reason: 'stop' }] },
     ]
@@ -491,13 +498,21 @@ test('live retry belongs only to the unchanged action, including a one-time dire
   app.saveAiSettings({ ...app.initialAiSettings, provider: 'litellm', apiKey: 'test', baseUrl: 'https://text.invalid/v1' })
   const refs = await app.getBookProfileSelections(key.bookId)
   const model = app.createSettingsProfile('visualNovel', 'Retry test', refs.visualNovel)
-  app.saveSettingsProfile({ ...model, visualNovel: { ...model.visualNovel, textModel: 'test-story', automaticIllustrations: false } })
+  app.saveSettingsProfile({ ...model, visualNovel: { ...model.visualNovel, textModel: 'test-story', automaticIllustrations: false,
+    thinkingEffort: 'low', summary: { textModel: 'recap-model', thinkingEffort: 'medium' }, showTurnDetails: true } })
   await app.saveBookProfileSelections(key.bookId, { ...refs, visualNovel: model.id })
   await select('John')
   await click('Live AI')
   await waitFor(() => button('Generate') && !button('Generate').disabled, 'Text model ready')
   await click('Generate')
   const opening = await read()
+  assert.doesNotMatch(JSON.stringify(opening), /PRIVATE_THOUGHT/)
+  await perform(() => find('.vn-play-toggle').click())
+  assert.match(find('.vn-model').textContent, /Thinking effort: Low/)
+  assert.match(find('.vn-generation-summary').textContent, /recap-model · Thinking effort: Medium/)
+  assert.equal(find('.vn-turn-details').open, false)
+  assert.equal(find('.vn-turn-details pre').textContent, 'PRIVATE_THOUGHT')
+  await click('Close play controls')
   const type = value => perform(() => {
     const input = find('.vn-composer textarea')
     Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(input, value)
