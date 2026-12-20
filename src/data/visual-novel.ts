@@ -11,7 +11,7 @@ import { discoveryChoices } from '../features/interactive-story/discoveries.ts'
 import { buildSceneResult } from '../features/interactive-story/result.ts'
 import { validateStory } from '../features/interactive-story/validation.ts'
 import type { MemoryFrame } from '../features/visual-novel/live/memory.ts'
-import { readBookContinuity } from '../features/scene-drafts/continuity.ts'
+import { readBookContinuity, reviewedEnding } from '../features/scene-drafts/continuity.ts'
 import { applyContinuity } from '../features/scene-drafts/continuity-lore.ts'
 import {
   checkState, conflict, draftIndex, identity, loadPlay, type Opening, type PlaySession,
@@ -236,4 +236,20 @@ export function commitLiveResult(expected: PlayState, summary: string, signal: A
     await db.table<SceneResult>('vnResults').add(result)
     return { state: finished, story: { ...story, state: finished }, result }
   }, signal)
+}
+
+/** Keep the original story, discovery receipts and gallery intact. Only the
+ * reviewed result can change, and it remains on the same finished head. */
+export function keepEnding(
+  expected: PlayState, noticeId: string, replacement?: { summary: string; signal: AbortSignal },
+): Promise<PlaySession> {
+  return writePlay(expected, async (play, db) => {
+    const { story, result, revision } = await reviewedEnding(play, noticeId)
+    const summary = replacement ? replacement.summary.trim() : result.summary
+    if (!summary.trim()) throw new Error('The scene summary cannot be empty.')
+    const reviewed = { ...result, summary, reviewedRevision: revision }
+    const state = { ...play.state, revision: play.state.revision + 1 }
+    await db.table<SceneResult>('vnResults').put(reviewed)
+    return { state, story: { ...story, state }, result: reviewed }
+  }, replacement?.signal)
 }

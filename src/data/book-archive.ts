@@ -2,7 +2,7 @@ import { hasVisualReferences, validateVisualReferences, type VisualReference } f
 import { validateVisualNovelArchive } from './vn-archive-validation.ts'
 import { galleryCopyId, validateShotAssets } from './vn-archive-images.ts'
 import { remapVisualNovelArchive } from './vn-archive-remap.ts'
-import { rebaseVisualNovelArchive } from './vn-archive-continuity.ts'
+import { hasVisualNovelContinuity, rebaseVisualNovelArchive } from './vn-archive-continuity.ts'
 import { arcPresets } from '../features/writing/arc-presets.ts'
 import { ChangeSet } from '@codemirror/state'
 import { validateAuthorPlanning, type AuthorPlanning } from '../features/author-planning/author-planning'
@@ -553,7 +553,7 @@ export async function prepareBookCopy(data: BookArchiveData, newId?: () => strin
 // Synchronous API for existing manuscript callers. Live archives require the
 // asynchronous revision check in prepareBookCopy before they can be installed.
 export function copyBookArchive(data: BookArchiveData, newId?: () => string) {
-  if (data.visualNovel?.frames.some(frame => frame.continuityRevision)) {
+  if (hasVisualNovelContinuity(data)) {
     throw new Error('Use prepareBookCopy to verify Visual Novel continuity on import.')
   }
   return remapBook(data, newId)

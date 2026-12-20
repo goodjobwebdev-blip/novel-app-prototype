@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import type { DraftKey, Story } from '../interactive-story/types'
@@ -55,7 +55,36 @@ function Comparison({ story }: { story: Story }) {
     </details>)}</>
 }
 
-export function ReviewDetails({ story, expanded, restart }: { story: Story; expanded: boolean; restart: boolean }) {
+type EndingActionsProps = {
+  main: boolean
+  disabled: boolean
+  model: string
+  modelError: string
+  onKeep: () => void
+  onRegenerate: () => void
+}
+
+export function EndingActions({ main, disabled, model, modelError, onKeep, onRegenerate }: EndingActionsProps) {
+  const [confirmModel, setConfirmModel] = useState('')
+  return <div className="vn-ending-actions">
+    <p>{main
+      ? 'Keep this ending to make it available to later scenes. Your dialogue, choices and illustrations stay as played.'
+      : 'This is an alternate draft. Keeping its ending preserves your playthrough. Only the main draft supplies later scenes.'}</p>
+    {confirmModel && confirmModel === model ? <>
+      <p>Replace the summary with one generated from your saved playthrough and keep this ending? {model} may use several requests and charge credits.</p>
+      <Button size="small" variant="primary" disabled={disabled} onClick={onRegenerate}>Regenerate and keep</Button>
+      <Button size="small" variant="ghost" disabled={disabled} onClick={() => setConfirmModel('')}>Cancel</Button>
+    </> : <>
+      <Button size="small" variant="primary" disabled={disabled} onClick={onKeep}>Keep existing ending</Button>
+      <Button size="small" disabled={disabled || !model} onClick={() => setConfirmModel(model)}>Regenerate summary</Button>
+      {modelError && <small>{modelError}</small>}
+    </>}
+  </div>
+}
+
+export function ReviewDetails({ story, expanded, restart, children }: {
+  story: Story; expanded: boolean; restart: boolean; children?: ReactNode
+}) {
   const [open, setOpen] = useState(expanded)
   return <details className="vn-review-details" open={open}
     onToggle={event => setOpen(event.currentTarget.open)}>
@@ -63,8 +92,9 @@ export function ReviewDetails({ story, expanded, restart }: { story: Story; expa
     {open && <>
       <p>{restart
         ? 'To restart, restore the original Book and scene settings and earlier endings, or start a new draft.'
-        : 'This draft keeps its original opening. History stays available. Later scenes exclude this outcome.'}</p>
+        : 'Compare the original opening with the current Book. Your saved lines stay in History.'}</p>
       <Comparison story={story} />
+      {children}
     </>}
   </details>
 }

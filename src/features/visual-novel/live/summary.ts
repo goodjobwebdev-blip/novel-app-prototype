@@ -40,10 +40,14 @@ function batchSize(remaining: number, messages: (count: number) => Messages, fit
   return count
 }
 
-export async function summarizeScene(story: Story, fits: Fits, send: (messages: Messages) => Promise<string>): Promise<string> {
+export async function summarizeScene(
+  story: Story, fits: Fits, send: (messages: Messages) => Promise<string>, mode: 'finish' | 'review' = 'finish',
+): Promise<string> {
   const { canFinish, history } = replay(story)
   if (!story.opening.inputRevision.startsWith('live-1:')) throw new Error('Only live scenes need a generated summary.')
-  if (!canFinish) throw new Error('Read the last line of a playing scene before finishing.')
+  if (mode === 'review') {
+    if (story.state.phase !== 'finished' || !history.length) throw new Error('Only a finished scene can be reviewed.')
+  } else if (!canFinish) throw new Error('Read the last line of a playing scene before finishing.')
 
   // Use the entire selected history, independent of any compacted generation
   // context. Even visible elements can contain private image instructions.

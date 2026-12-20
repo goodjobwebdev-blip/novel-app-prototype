@@ -140,6 +140,15 @@
 .vn-review-notice > span { padding-block: var(--space-1); }
 .vn-review-notice > .arc-button { min-height: 44px; }
 .vn-review-details { overflow-wrap: anywhere; }
+.vn-ending-actions {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding-block: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+.vn-ending-actions p { margin: 0; color: var(--ink); }
+.vn-ending-actions .arc-button { min-height: 44px; white-space: normal; }
 .vn-review-details summary { padding-block: var(--space-2); cursor: pointer; }
 .vn-change { border-top: 1px solid var(--line); }
 .vn-change summary { color: var(--ink); font-weight: 600; }

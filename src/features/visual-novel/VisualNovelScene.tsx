@@ -2,7 +2,7 @@ import { liveQuery } from 'dexie'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sceneDisplayTitle } from '../../data/outline-order'
 import type { BookEntity, StructuralEntity } from '../../data/persistence'
-import { advancePlay, choosePlayer, finishPlay, readPlay, removeTurns, type PlaySession } from '../../data/visual-novel'
+import { advancePlay, choosePlayer, finishPlay, keepEnding, readPlay, removeTurns, type PlaySession } from '../../data/visual-novel'
 import Button from '../../shared/ui/Button'
 import { draftContinuity } from '../scene-drafts/continuity'
 import { sceneDraftKey } from '../scene-drafts/drafts'
@@ -12,12 +12,12 @@ import { VisualNovelProfileControls } from '../settings/VisualNovelProfileContro
 import { Discoveries } from './Discoveries'
 import type { TurnStatus } from './live/operation'
 import { PlayControls } from './PlayControls'
-import { ReviewDetails, ReviewNotice } from './ReviewNotice'
+import { EndingActions, ReviewDetails, ReviewNotice } from './ReviewNotice'
 import { VisualNovelPlayer } from './player/index'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import { exampleReply, playDemoTurn } from './scripted-demo'
 import { readingView, readSceneSetup, type TurnAction } from './session'
-import { finishLiveScene } from './live/finish'
+import { finishLiveScene, regenerateEndingSummary } from './live/finish'
 import { playLiveTurn } from './live/play'
 import { loadVisualNovelSettings } from '../settings/visual-novel-profiles'
 import { suggestReplies } from './live/suggestions'
@@ -218,7 +218,9 @@ function PlayDraft(props: Props) {
     return pending.current
   }
 
-  function runLive(command: (signal: AbortSignal) => Promise<PlaySession>, initialStage: TurnStatus = 'thinking') {
+  function runLive(
+    command: (signal: AbortSignal) => Promise<PlaySession>, initialStage: TurnStatus = 'thinking', intent: 'turn' | 'edit' = 'turn',
+  ) {
     run(async () => {
       if (!model) throw new Error(modelError || 'Refresh the model in play settings before generating.')
       const controller = new AbortController()
@@ -233,7 +235,7 @@ function PlayDraft(props: Props) {
         request.current = null
         if (active.current) setStage(undefined)
       }
-    }, 'turn')
+    }, intent)
   }
 
   function generate(action: TurnAction) {
@@ -284,6 +286,8 @@ function PlayDraft(props: Props) {
   const review = live && continuity?.review
   const staleRestart = live && !view && continuity?.staleRestart
   const gaps = live ? continuity?.gaps ?? 0 : 0
+  const gap = continuity?.firstGap
+  const reviewId = review && continuity.noticeId
 
   const pendingSaves = discoveries.filter(item => !item.entryId && item.saveOnFinish).length
   return <div className="vn-demo">
@@ -291,7 +295,10 @@ function PlayDraft(props: Props) {
     {review && continuity.noticeId ? <ReviewNotice key={continuity.noticeId} draft={key} noticeId={continuity.noticeId}
       restart={!!staleRestart} onView={() => setPanel('changes')} /> : gaps > 0 ? <p className="vn-continuity" role="status">
       <strong>{gaps === 1 ? 'One earlier scene has' : gaps + ' earlier scenes have'} no current ending.</strong>
-      {' '}Check the Outline before continuing. The model skips these missing events.
+      {gap && <> {gap.chapter} · Scene {gap.number} “{gap.title}” {gap.status === 'needs review'
+        ? 'needs review. Open it and choose View changes.'
+        : gap.status === 'unfinished' ? 'is unfinished. Finish its main draft to include the ending.'
+          : 'is unavailable. Check its main draft in the Outline.'}</>}
     </p> : live && continuity === null && <p className="vn-continuity" role="status">
       Could not check earlier scenes. Review the Outline before continuing.
     </p>}
@@ -309,12 +316,20 @@ function PlayDraft(props: Props) {
       open={panelOpen} onChange={open => setPanel(open ? 'settings' : undefined)}>{leave => <>
       {stage && <Button onClick={() => request.current?.abort()}>Cancel generation</Button>}
       {error && <span role="alert">{error}</span>}
-      {review && session.story && <ReviewDetails key={continuity.noticeId} story={session.story}
-        expanded={panel === 'changes'} restart={!!staleRestart} />}
+      {reviewId && session.story && <ReviewDetails key={reviewId} story={session.story}
+        expanded={panel === 'changes'} restart={!!staleRestart}>
+        {finished && session.result && <EndingActions main={!!continuity?.main} disabled={busy || panelConflict}
+          model={model} modelError={modelError}
+          onKeep={() => run(() => keepEnding(state, reviewId))}
+          onRegenerate={() => runLive(signal => regenerateEndingSummary(state, reviewId, signal, model), 'summarizing', 'edit')} />}
+      </ReviewDetails>}
+      {!review && continuity && finished && session.result?.reviewedRevision && <small role="status">
+        {continuity.main ? 'Ending kept. Later scenes can use it.' : 'Ending kept in this alternate draft.'}
+      </small>}
       {view && <div className="vn-play-identity">
         <span>{live ? 'Live AI' : 'Scripted demo'}{narration && ' · ' + narration}</span>
         <Button size="small" variant="ghost" disabled={busy} onClick={() => leave(onNewDraft)}>
-          {review ? 'New draft' : 'Play as someone else'}
+          {review ? finished ? 'Start new draft' : 'New draft' : 'Play as someone else'}
         </Button>
       </div>}
       {finished && session.result && <details className="vn-result">

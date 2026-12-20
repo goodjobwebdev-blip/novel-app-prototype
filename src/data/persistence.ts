@@ -15,7 +15,7 @@ import { compareOutlineSiblings } from './outline-order.ts'
 import { isPlannerCharacter } from '../features/book-plan/plan-character.ts'
 import { installVisualNovelArchive, readVisualNovelArchive } from './vn-archive-storage.ts'
 import type { VisualNovelArchive } from './vn-archive-types.ts'
-import { rebaseVisualNovelArchive } from './vn-archive-continuity.ts'
+import { hasVisualNovelContinuity, rebaseVisualNovelArchive } from './vn-archive-continuity.ts'
 import { readBookContinuity } from '../features/scene-drafts/continuity.ts'
 import { portableWorldBookSnapshot, referencedBookAssets, validateBookGameplay } from './book-archive.ts'
 import { codexTriggerConflicts, entityAvailableInBook, entityAvailableInOwner } from '../features/worlds/world-service.ts'
@@ -2236,7 +2236,7 @@ export async function readBookArchiveMedia(db: Dexie, book: BookEntity, entries:
 export async function finishBookSnapshot(data: BookArchiveData, bookId: string): Promise<BookArchiveData> {
   const portable = portableWorldBookSnapshot(data, bookId)
   const book = data.entities.find(row => row.type === 'book')
-  if ((book?.worldId || book?.seriesId) && data.visualNovel?.frames.some(row => row.continuityRevision)) {
+  if ((book?.worldId || book?.seriesId) && hasVisualNovelContinuity(data)) {
     await rebaseVisualNovelArchive(data, portable, await readBookContinuity(bookId))
   }
   return portable

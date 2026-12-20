@@ -89,34 +89,54 @@ function* legacySelections(scenes: StructuralEntity[]) {
   }
 }
 
+export function hasVisualNovelContinuity(data: BookArchiveData) {
+  return data.visualNovel?.frames.some(frame => frame.continuityRevision)
+    || data.visualNovel?.results.some(result => result.reviewedRevision)
+}
+
 export async function rebaseVisualNovelArchive(source: BookArchiveData, copy: BookArchiveData, live?: BookContinuity) {
   const original = source.visualNovel
   const target = copy.visualNovel
-  if (!original || !target || !original.frames.some(row => row.continuityRevision)) return
+  if (!original || !target || !hasVisualNovelContinuity(source)) return
   const from = archiveReader(source, live?.world)
   const to = archiveReader(copy)
   const current = live ?? await resolveBookContinuity(from.snapshot())
   const players = new Map(original.states.map(state => [state.contextId, state.playerEntryId]))
   const nextPlayers = new Map(target.states.map(state => [state.contextId, state.playerEntryId]))
+  // A review can approve a previously unverifiable opening. Verify and
+  // remap that decision independently, without changing the saved history.
+  const approvals = new Map(original.results.map((result, index) => {
+    const next = target.results[index]
+    delete next.reviewedRevision
+    return [key(result), { revision: result.reviewedRevision, next }] as const
+  }))
   const openings = original.frames.flatMap((frame, i) => {
     const next = target.frames[i]
     // A detached World can coincidentally recreate older inputs. Begin with
     // no evidence and rebind only after verification in the source Book.
     delete next.continuityRevision
-    if (!('entries' in frame) || !frame.continuityRevision || !frame.inputRevision.startsWith('live-1:')) return []
+    if (!('entries' in frame) || !frame.inputRevision.startsWith('live-1:')) return []
     const player = players.get(frame.id)
     const nextPlayer = nextPlayers.get(next.id)
-    return player && nextPlayer ? [{ frame, next, player, nextPlayer }] : []
+    if (!player || !nextPlayer) return []
+    const records = []
+    if (frame.continuityRevision) records.push({ frame, next, player, nextPlayer, approval: undefined })
+    const approval = approvals.get(key(frame))
+    if (approval?.revision) records.push({
+      frame: { ...frame, continuityRevision: approval.revision }, next, player, nextPlayer, approval: approval.next,
+    })
+    return records
   })
   const byScene = group(openings, row => row.next.sceneId)
   const revisions = new Map<string, string>()
   // Rebind in outline order. Any earlier result needed by a private branch
   // has already been checked before we reconstruct that branch in the copy.
   await resolveBookContinuity(to.snapshot(), async (sceneId, revision) => {
-    for (const { frame, next, player, nextPlayer } of byScene.get(sceneId) ?? []) {
+    for (const { frame, next, player, nextPlayer, approval } of byScene.get(sceneId) ?? []) {
+      let rebound: string | undefined
       const saved = frame.continuityRevision!
       if (saved === await current.revision(frame.sceneId, player, frame)) {
-        next.continuityRevision = await revision(sceneId, nextPlayer)
+        rebound = await revision(sceneId, nextPlayer, next)
       } else {
         const index = from.scenes.findIndex(scene => scene.id === frame.sceneId)
         const drafts = revisionDrafts(saved)
@@ -125,11 +145,16 @@ export async function rebaseVisualNovelArchive(source: BookArchiveData, copy: Bo
           const prior = await from.branch(frame.sceneId, selection)
           if (!prior || saved !== await prior.revision(frame.sceneId, player, frame)) continue
           const restored = await to.branch(sceneId, selection)
-          if (restored) next.continuityRevision = await restored.revision(sceneId, nextPlayer)
+          if (restored) rebound = await restored.revision(sceneId, nextPlayer, next)
           break
         }
       }
-      if (next.continuityRevision) revisions.set(next.id, next.continuityRevision)
+      if (!rebound) continue
+      if (approval) approval.reviewedRevision = rebound
+      else {
+        next.continuityRevision = rebound
+        revisions.set(next.id, rebound)
+      }
     }
   })
   for (const frame of target.frames) {

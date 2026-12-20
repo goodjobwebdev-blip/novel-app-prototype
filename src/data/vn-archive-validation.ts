@@ -176,6 +176,11 @@ function validateRecording(row: Recording) {
     ...story, state: { ...state, phase: 'playing' },
     shots: shots.filter(shot => shot.assetId && claimed.has(shot.assetId)),
   }, result.summary)
+  if (result.reviewedRevision !== undefined) {
+    nonEmpty(result.reviewedRevision)
+    valid(result.reviewedRevision.startsWith('v2:'))
+    expected.reviewedRevision = result.reviewedRevision
+  }
   valid(matches(result, expected))
 }
 
