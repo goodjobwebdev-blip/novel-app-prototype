@@ -12,12 +12,7 @@ export const visualNovelLabels = {
   vnImagePrompt: 'Visual Novel image prompt',
 }
 
-export type IllustrationTiming = {
-  illustrationMode?: IllustrationMode
-  illustrationFrequency: 'all' | 'first'
-}
-
-export type VisualNovelModels = IllustrationTiming & {
+export type VisualNovelModels = {
   textModel: string
   textModelContextLength?: number
   imageAlias: string
@@ -26,7 +21,11 @@ export type VisualNovelModels = IllustrationTiming & {
   illustrationReferences?: IllustrationReferences
   aiSuggestedResponses?: boolean
   turnLength: 'standard' | 'short' | 'long'
+  illustrationMode?: IllustrationMode
+  illustrationFrequency: 'all' | 'first'
 }
+
+export type IllustrationTiming = Pick<VisualNovelModels, 'illustrationMode' | 'illustrationFrequency'>
 
 export function initialNovelFields(kind: VisualNovelKind) {
   if (kind === 'visualNovel') {

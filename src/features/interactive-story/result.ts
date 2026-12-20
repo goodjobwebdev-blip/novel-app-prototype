@@ -1,3 +1,4 @@
+import { shotFocus } from './illustrations.ts'
 import { replay } from './engine.ts'
 import type { DraftKey, Replay, SceneResult, Story } from './types.ts'
 import { check, nonEmpty } from './validation.ts'
@@ -32,7 +33,7 @@ function firstPictures(story: Story, { history, shots }: Replay) {
       if (!element.shot) continue
       const asset = ready.get(shotRequestId(story.state, id, index))
       if (!asset) continue
-      const focus = element.shot.focus ?? (element.speaker === 'narrator' ? location : element.speaker)
+      const focus = shotFocus(element, location)
       for (const ref of [focus, location]) {
         if (ref?.kind === 'local' && !pictures.has(ref.localId)) pictures.set(ref.localId, asset)
       }

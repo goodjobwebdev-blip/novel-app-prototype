@@ -1594,7 +1594,9 @@ test('Visual Novel model profiles and both prompt editors are accessible during 
   assert.match(ratio.textContent, /Portrait · 2:3 · 1024 × 1536/)
   assert.doesNotMatch(ratio.textContent, /Landscape/)
   await change(ratio, '2:3')
-  const mode = field(editor.host, 'Illustration mode')
+  // Match exactly so the adjacent Illustration model selector cannot win a prefix match.
+  const mode = [...editor.host.querySelectorAll('label')]
+    .find(label => label.querySelector('.arc-field__label')?.textContent === 'Illustration mode').querySelector('select')
   assert.equal(mode.value, 'cinematic')
   assert.deepEqual([...mode.options].map(option => option.value), ['cinematic', 'turn', 'speaker', 'line'])
   await change(mode, 'speaker')

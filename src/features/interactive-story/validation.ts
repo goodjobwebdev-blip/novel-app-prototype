@@ -153,7 +153,7 @@ function applyChange(lore: Lore, change: TurnChange, situation: Situation, playe
   }
 }
 
-function validateElement(lore: Lore, situation: Situation, element: ElementRecord, playerId: string) {
+function validateElement(lore: Lore, situation: Situation, element: ElementRecord, playerId: string, automatic: boolean) {
   fields(element, 'speaker', 'speakerLabel', 'text', 'expression', 'pose', 'shot', 'channel')
   nonEmpty(element.text)
   nonEmpty(element.speakerLabel)
@@ -176,8 +176,10 @@ function validateElement(lore: Lore, situation: Situation, element: ElementRecor
   check(speaker.kind !== 'codex' || speaker.entryId !== playerId, 'Cannot speak for the player')
   const channel = remoteChannel(situation, speaker)
   check(element.channel === channel, 'Incorrect speaker channel')
-  if (channel) check(!element.shot || element.shot.focus, 'A remote line needs an explicit local shot focus')
-  else check(situation.present.some(ref => referenceKey(ref) === referenceKey(speaker)), 'Speaker is absent')
+  if (channel) {
+    const emptyRoom = automatic && !situation.location && !situation.present.length
+    check(!element.shot || element.shot.focus || emptyRoom, 'A remote line needs an explicit local shot focus')
+  } else check(situation.present.some(ref => referenceKey(ref) === referenceKey(speaker)), 'Speaker is absent')
 }
 
 export const candidateFields = ['schemaVersion', 'assistantJson', 'elements', 'changes']
@@ -231,7 +233,7 @@ function validateTurn(lore: Lore, situation: Situation, turn: TurnRecord, player
       situation = applyChange(lore, change.value, situation, playerId)
       next++
     }
-    validateElement(lore, situation, element, playerId)
+    validateElement(lore, situation, element, playerId, !!turn.illustrationMode)
     if (element.shot?.reuse !== undefined) {
       indexWithin(element.shot.reuse, index)
       const source = turn.elements[element.shot.reuse].shot

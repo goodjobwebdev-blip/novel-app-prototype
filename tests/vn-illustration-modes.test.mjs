@@ -72,6 +72,9 @@ test('Anna, Anna, Kate, Anna uses two jobs and follows the revealed speaker, eve
   assert.deepEqual(plans.map(plan => plan.elementIndex), [0, 2])
   assert.deepEqual(plans.map(plan => plan.references[0].entryId), ['anna', 'kate'])
   assert.match(plans[0].prompt, /Focus on Anna/)
+  const custom = planShots(opening, 'Ink drawing. {{direction}}')
+  assert.match(custom[0].prompt, /Focus on Anna/)
+  assert.match(custom[1].prompt, /Focus on Kate/)
   assert.doesNotMatch(plans[0].prompt, /Wrong cutaway|Private dialogue/)
   const [a, b] = plans.map(plan => plan.requestId)
   assert.equal(visibleShot(opening).target, a)
@@ -117,4 +120,16 @@ test('every line skips the player prefix and keeps the far end of a call off scr
   assert.match(plans[0].prompt, /Pat/)
   assert.equal(visibleShot(reply).target, visibleShot(story).target)
   assert.equal(visibleShot(revealNext(revealNext(reply))).target, plans[0].requestId)
+})
+
+test('a remote-only opening with no location can show the surroundings without sending the caller', () => {
+  const call = line('kate', { changes: [
+    { kind: 'situation', location: null, present: [] },
+    { kind: 'connect', target: 'kate', channel: 'radio' },
+  ] })
+  const story = play('speaker', [call])
+  const [opening] = planShots(story)
+  assert.deepEqual(opening.references, [])
+  assert.doesNotMatch(opening.prompt, /Kate|Private dialogue/)
+  assert.match(opening.prompt, /local side/)
 })

@@ -1,7 +1,7 @@
 import { replay } from '../../interactive-story/engine.ts'
 import { applyDiscoveryChoice, discoveryChoices } from '../../interactive-story/discoveries.ts'
 import { remoteChannel } from '../../interactive-story/participants.ts'
-import { lastShotIndex } from '../../interactive-story/illustrations.ts'
+import { lastShotIndex, shotFocus } from '../../interactive-story/illustrations.ts'
 import { shotRequestId } from '../../interactive-story/result.ts'
 import type { DraftKey, LoreRef, ShotBinding, Story, TurnChange, TurnRecord } from '../../interactive-story/types.ts'
 import { validateStory } from '../../interactive-story/validation.ts'
@@ -80,7 +80,7 @@ export function planShots(
       }
       if (!element.shot || elementIndex > limit) continue
       const { location, time } = situation
-      const focus = element.shot.focus ?? (element.speaker === 'narrator' ? location : element.speaker)
+      const focus = shotFocus(element, location)
       const requestId = shotRequestId(story.state, turn.id, element.shot.reuse ?? elementIndex)
       if (element.shot.reuse === undefined && turn.id === (targetTurnId ?? headTurnId)) {
         const references: Reference[] = []
@@ -111,9 +111,14 @@ export function planShots(
         if (preferences.previous) addAsset('previous', previous)
         if (preferences.location && (!preferences.focus || loreKey(location) !== loreKey(focus))) addReference('location', location)
 
-        const subject = describe(focus) ?? (element.speaker === 'narrator' ? undefined : element.speakerLabel)
+        const speaking = element.speaker !== 'narrator' && !element.channel
+        const subject = describe(focus) ?? (speaking ? element.speakerLabel : undefined)
         const setting = describe(location)
-        const prompt = renderImagePrompt(imagePrompt, {
+        // A custom template may omit the subject, leaving a fallback close-up
+        // without any way to distinguish speakers on text-only image models.
+        const template = turn.illustrationMode === 'speaker' && speaking && !imagePrompt.includes('{{focus}}')
+          ? imagePrompt + '\nFocus on {{focus}}.' : imagePrompt
+        const prompt = renderImagePrompt(template, {
           direction: element.shot.direction, focus: subject, setting, time,
           // The caller's expression and pose do not belong to the local listener.
           ...(!element.channel && { expression: element.expression, pose: element.pose }),
