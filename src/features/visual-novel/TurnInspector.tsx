@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import Checkbox from '../../shared/ui/Checkbox'
-import { replay, type LoreRef, type Story } from '../interactive-story'
+import { replay, type LoreRef, type Story } from '../interactive-story/index'
 import { lastShotIndex, shotFocus } from '../interactive-story/illustrations'
 import { channelLabels } from '../interactive-story/participants'
 import type { TurnAction } from './session'
