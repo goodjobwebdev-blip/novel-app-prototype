@@ -89,7 +89,7 @@ export async function readMemoryFrames(key: DraftKey): Promise<MemoryFrame[]> {
 export function commitTurn(
   expected: PlayState, opening: Story, request: TurnRequest, id: string, candidate: TurnCandidate,
   signal?: AbortSignal,
-  { frame, illustrationFrequency }: { frame?: MemoryFrame; illustrationFrequency?: TurnRecord['illustrationFrequency'] } = {},
+  { frame, illustrationFrequency, illustrationMode }: { frame?: MemoryFrame } & Pick<TurnRecord, 'illustrationFrequency' | 'illustrationMode'> = {},
 ): Promise<PlaySession> {
   return writePlay(expected, async ({ state, story }, db, book) => {
     if (!book.overview?.trim()) throw new Error('Add a Book Overview before generating a turn.')
@@ -101,7 +101,7 @@ export function commitTurn(
       checkState(initial, opening.state)
       story = { state: initial, opening: opening.opening, entries: opening.entries, turns: [], shots: [] }
     }
-    const next = acceptTurn(story, request, id, candidate, illustrationFrequency)
+    const next = acceptTurn(story, request, id, candidate, illustrationFrequency, illustrationMode)
     if (state.contextId === null) {
       await db.table<Opening>('vnFrames').add({ ...next.opening, entries: next.entries })
     }

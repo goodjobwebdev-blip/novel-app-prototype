@@ -3,7 +3,9 @@ import type { NovelProfileLinks } from '../../../data/persistence'
 import Checkbox from '../../../shared/ui/Checkbox'
 import { NovelProfileScope } from '../../settings/NovelProfileScope'
 import type { SettingsProfile } from '../../settings/settings-profiles'
-import { readNovelProfiles, setAutomaticIllustrations, setIllustrationReferences } from '../../settings/visual-novel-profiles'
+import { readNovelProfiles, setAutomaticIllustrations, setIllustrationReferences, setIllustrationTiming } from '../../settings/visual-novel-profiles'
+import { IllustrationTimingFields } from '../../settings/IllustrationTimingFields'
+import type { IllustrationTiming } from '../../settings/visual-novel-profile-schema'
 import { IllustrationReferenceFields } from '../../settings/IllustrationReferenceFields'
 import type { IllustrationReferences } from '../../settings/illustration-references'
 import { imageModelLabel } from './queue'
@@ -38,12 +40,13 @@ export function useIllustrationOptions(bookId: string, active: boolean, revision
     return () => { current = false; approved.current = null }
   }, [bookId, active, revision])
 
-  async function toggle(value: boolean | IllustrationReferences, shared?: NovelProfileLinks) {
+  async function toggle(value: boolean | IllustrationReferences | IllustrationTiming, shared?: NovelProfileLinks) {
     if (!profile || saving) return
     approved.current = null
     setSaving(true)
     try {
       if (typeof value === 'boolean') await setAutomaticIllustrations(bookId, value, profile, shared)
+      else if ('illustrationFrequency' in value) await setIllustrationTiming(bookId, value, profile, shared)
       else await setIllustrationReferences(bookId, value, profile, shared)
     } catch (reason) {
       // Fail closed until the user can review their saved settings.
@@ -53,7 +56,8 @@ export function useIllustrationOptions(bookId: string, active: boolean, revision
     }
   }
 
-  return { model, enabled, error, saving, approved, toggle, profile }
+  const loading = active && !error && (!profile || (enabled && !model))
+  return { model, enabled, error, saving, approved, toggle, profile, loading }
 }
 
 type Props = {
@@ -72,8 +76,10 @@ export function IllustrationOptions({ options, busy, finished }: Props) {
       <NovelProfileScope profile={profile} shared={scope} disabled={busy || saving}
         onChange={links => setShared(links && { profile, links })} />
       {!finished && <Checkbox label="Illustrate new turns automatically" checked={enabled} disabled={busy || saving || (!model && !enabled)}
-        description="One turn can request multiple images. Each may cost credits."
+        description="Every new scene opens with an image request. Each image may cost credits."
         onChange={event => { void toggle(event.target.checked, scope); setShared(undefined) }} />}
+      {!finished && profile.visualNovel && <IllustrationTimingFields value={profile.visualNovel} disabled={busy || saving}
+        onChange={value => { void toggle(value, scope); setShared(undefined) }} />}
       <details className="vn-quick-profiles" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
         <summary>Visual references</summary>
         <IllustrationReferenceFields value={profile.visualNovel?.illustrationReferences} disabled={busy || saving}

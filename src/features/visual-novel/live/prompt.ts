@@ -146,7 +146,8 @@ export async function createLiveOpening(state: PlayState): Promise<Story> {
   return story
 }
 
-export type TurnPreferences = Pick<VisualNovelModels, 'turnLength' | 'illustrationFrequency'> & {
+export type TurnPreferences = Pick<VisualNovelModels, 'turnLength' | 'illustrationFrequency' | 'illustrationMode'> & {
+  automaticIllustrations?: boolean
   turnPrompt: string
   storyContext?: PreparedContextValues
 }
@@ -164,11 +165,16 @@ function renderTurnPrompt(story: Story, preferences: TurnPreferences) {
     language: data?.narration?.language, pov: data?.narration?.pov,
     tense: data?.narration?.tense, style: data?.narration?.style,
   })
+  const mode = preferences.automaticIllustrations && (preferences.illustrationMode ?? 'cinematic')
   return [
     prompt,
     turnLength === 'standard' && standardLength,
     turnLength === 'short' && 'Keep this turn brief, using one to three short elements.',
     turnLength === 'long' && 'Develop this turn over several beats, using six to ten short elements.',
+    mode && 'On start, give the first element a shot establishing the scene. Write visual directions with concrete surroundings, lighting and action. Never include dialogue in a direction.',
+    mode === 'turn' && 'Give at least one world element a shot each turn.',
+    mode === 'speaker' && 'When the in-room speaker changes, give their first line a shot focused on that speaker. Keep the same framing for consecutive lines.',
+    mode === 'line' && illustrationFrequency === 'all' && 'Give every world element a shot. Frame the local listener for remote dialogue.',
     illustrationFrequency === 'first' && 'Include at most one shot in this turn. Hold the picture for the remaining elements.',
   ].filter(Boolean).join('\n')
 }

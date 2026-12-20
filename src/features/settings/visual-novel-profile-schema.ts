@@ -1,4 +1,6 @@
 import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
+import { illustrationModes } from '../interactive-story/illustrations.ts'
+import type { IllustrationMode } from '../interactive-story/types.ts'
 import { validateReferences, type IllustrationReferences } from './illustration-references'
 
 export const visualNovelKinds = ['visualNovel', 'vnPrompt', 'vnImagePrompt'] as const
@@ -10,7 +12,12 @@ export const visualNovelLabels = {
   vnImagePrompt: 'Visual Novel image prompt',
 }
 
-export type VisualNovelModels = {
+export type IllustrationTiming = {
+  illustrationMode?: IllustrationMode
+  illustrationFrequency: 'all' | 'first'
+}
+
+export type VisualNovelModels = IllustrationTiming & {
   textModel: string
   textModelContextLength?: number
   imageAlias: string
@@ -19,7 +26,6 @@ export type VisualNovelModels = {
   illustrationReferences?: IllustrationReferences
   aiSuggestedResponses?: boolean
   turnLength: 'standard' | 'short' | 'long'
-  illustrationFrequency: 'all' | 'first'
 }
 
 export function initialNovelFields(kind: VisualNovelKind) {
@@ -36,6 +42,7 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
   if (!value || typeof value.textModel !== 'string' || typeof value.imageAlias !== 'string'
     || (value.aiSuggestedResponses !== undefined && typeof value.aiSuggestedResponses !== 'boolean')
     || typeof value.automaticIllustrations !== 'boolean'
+    || (value.illustrationMode !== undefined && !illustrationModes.includes(value.illustrationMode))
     || !['standard', 'short', 'long'].includes(value.turnLength)
     || !['all', 'first'].includes(value.illustrationFrequency)) throw new Error('Invalid Visual Novel profile.')
   const { textModel, textModelContextLength, imageAlias, illustrationRatio, automaticIllustrations, turnLength, illustrationFrequency } = value
@@ -50,6 +57,7 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
     textModel: textModel.trim(), ...(textModel.trim() && textModelContextLength ? { textModelContextLength } : {}),
     imageAlias: imageAlias.trim(), ...(illustrationRatio ? { illustrationRatio } : {}),
     ...(value.aiSuggestedResponses && { aiSuggestedResponses: true }),
+    ...(value.illustrationMode && value.illustrationMode !== 'cinematic' && { illustrationMode: value.illustrationMode }),
     ...(illustrationReferences && { illustrationReferences }),
     automaticIllustrations, turnLength, illustrationFrequency,
   }

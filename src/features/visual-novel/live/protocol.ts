@@ -1,4 +1,5 @@
-import type { ElementRecord, LoreRef, PlayerAction, Situation, Story, TurnCandidate, TurnChange, TurnRequest } from '../../interactive-story/types.ts'
+import { arrangeIllustrations } from './illustrations.ts'
+import type { ElementRecord, IllustrationMode, LoreRef, PlayerAction, Situation, Story, TurnCandidate, TurnChange, TurnRequest } from '../../interactive-story/types.ts'
 import { referenceKey, remoteChannel } from '../../interactive-story/participants.ts'
 import { changeParticipation } from './situation.ts'
 import { check, fields, nonEmpty } from '../../interactive-story/validation.ts'
@@ -99,15 +100,15 @@ export function aliasLookup(story: Story, request: TurnRequest) {
 }
 
 /** Translate only the model's wire fields. The engine validates the resulting candidate again on commit. */
-export function parseTurn(raw: string, story: Story, request: TurnRequest): TurnCandidate {
-  return parseBoundTurn(raw, request.playerEntryId, request.memory.situation, bindings(story, request), () => crypto.randomUUID(), request.action)
+export function parseTurn(raw: string, story: Story, request: TurnRequest, mode?: IllustrationMode): TurnCandidate {
+  return parseBoundTurn(raw, request.playerEntryId, request.memory.situation, bindings(story, request), () => crypto.randomUUID(), request.action, mode)
 }
 
 // Extend this branch's bindings in wire order. Import can replay the same
 // protocol with the recorded local identities instead of allocating new ones.
 export function parseBoundTurn(
   raw: string, playerEntryId: string, initialSituation: Situation,
-  known: Map<string, Binding>, allocate: (name: string) => string, action: PlayerAction,
+  known: Map<string, Binding>, allocate: (name: string) => string, action: PlayerAction, mode?: IllustrationMode,
 ): TurnCandidate {
   const { version, items, prefixLength } = wireTurn(raw, action)
   const candidate: TurnCandidate = { schemaVersion: version, assistantJson: raw, elements: [], changes: [] }
@@ -188,13 +189,15 @@ export function parseBoundTurn(
     if (item.shot !== undefined) {
       const shot = object(item.shot, 'focus', 'direction')
       const focus = shot.focus === undefined ? speaker?.ref ?? situation.location : resolve(shot.focus).ref
-      check(focus, 'A narrator shot needs a focus or current location.')
+      check(focus || mode, 'A narrator shot needs a focus or current location.')
       const direction = text(shot.direction)
       // Hold the previous picture if the model tries to frame a caller as
       // physically present. An explicit local focus can still show the listener.
-      if (!remoteChannel(situation, focus)) line.shot = { focus, direction }
+      if (!focus) line.shot = { direction }
+      else if (!remoteChannel(situation, focus)) line.shot = { focus, direction }
     }
     candidate.elements.push(line)
   }
+  if (mode) arrangeIllustrations(candidate, mode, initialSituation, prefixLength, action.kind === 'start')
   return candidate
 }

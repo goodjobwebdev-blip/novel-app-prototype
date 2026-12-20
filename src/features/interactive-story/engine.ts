@@ -153,7 +153,7 @@ function prepare(story: Story, intent: Intent): TurnRequest {
   }
   validateAction(action, !path.length)
   // No directions from earlier turns belong in a new request.
-  const turns = path.map(({ direction: _direction, illustrationFrequency: _frequency, ...turn }) => turn)
+  const turns = path.map(({ direction: _direction, illustrationFrequency: _frequency, illustrationMode: _mode, ...turn }) => turn)
   return structuredClone({
     ...version(story), mode: intent.mode, contextId: story.opening.id, playerEntryId,
     parentTurnId: path.at(-1)?.id ?? null, action,
@@ -187,6 +187,7 @@ export function regenerate(story: Story, direction?: string) {
 export function acceptTurn(
   story: Story, request: TurnRequest, turnId: string, candidate: unknown,
   illustrationFrequency?: TurnRecord['illustrationFrequency'],
+  illustrationMode?: TurnRecord['illustrationMode'],
 ): Story {
   checkVersion(story, request)
   // Re-derive the parent and action from the saved story. In particular,
@@ -204,6 +205,7 @@ export function acceptTurn(
     // Preserve legacy regeneration provenance. Guide exists only on the pending request.
     ...(source.mode === 'replace' && source.direction !== undefined && { direction: source.direction }),
     ...(illustrationFrequency === undefined ? {} : { illustrationFrequency }),
+    ...(illustrationMode === undefined ? {} : { illustrationMode }),
   })
   if (source.fixedResponse) {
     check(source.fixedResponse.every((line, i) => line.text === turn.elements[i]?.text),

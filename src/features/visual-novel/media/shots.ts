@@ -81,8 +81,8 @@ export function planShots(
       if (!element.shot || elementIndex > limit) continue
       const { location, time } = situation
       const focus = element.shot.focus ?? (element.speaker === 'narrator' ? location : element.speaker)
-      const requestId = shotRequestId(story.state, turn.id, elementIndex)
-      if (turn.id === (targetTurnId ?? headTurnId)) {
+      const requestId = shotRequestId(story.state, turn.id, element.shot.reuse ?? elementIndex)
+      if (element.shot.reuse === undefined && turn.id === (targetTurnId ?? headTurnId)) {
         const references: Reference[] = []
         function addAsset(role: Reference['role'], assetId?: string) {
           const subject = assetId && pictureFocus.get(assetId)
@@ -150,7 +150,7 @@ export function visibleShot(story: Story) {
       if (!line.shot) continue
       const prior = target && snapshot.get(target)
       if (prior && prior.assetId) fallback = prior
-      target = shotRequestId(story.state, turn.id, index)
+      target = shotRequestId(story.state, turn.id, line.shot.reuse ?? index)
       visible.add(target)
     }
   }

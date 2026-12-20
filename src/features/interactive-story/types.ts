@@ -45,7 +45,8 @@ export type ElementRecord = {
   text: string
   expression?: string
   pose?: string
-  shot?: { focus?: LoreRef; direction: string }
+  // Only the app can point back to an earlier portrait within this turn.
+  shot?: { focus?: LoreRef; direction: string; reuse?: number }
 }
 
 type Introduction = {
@@ -73,6 +74,8 @@ export type TurnCandidate = {
   changes: { atElement: number; value: TurnChange }[]
 }
 
+export type IllustrationMode = 'cinematic' | 'turn' | 'speaker' | 'line'
+
 export type TurnRecord = DraftKey & TurnCandidate & {
   id: string
   parentTurnId: string | null
@@ -81,6 +84,8 @@ export type TurnRecord = DraftKey & TurnCandidate & {
   direction?: string
   // Snapshot of the live request, independent of the model's raw directions.
   illustrationFrequency?: 'first' | 'all'
+  // Absent for legacy turns and when automatic art was off.
+  illustrationMode?: IllustrationMode
 }
 
 export type ContextFrame = DraftKey & {
@@ -161,7 +166,7 @@ export type TurnRequest = StoryVersion & {
   parentTurnId: string | null
   action: PlayerAction
   direction?: string
-  memory: StoryFacts & { turns: Omit<TurnRecord, 'direction' | 'illustrationFrequency'>[] }
+  memory: StoryFacts & { turns: Omit<TurnRecord, 'direction' | 'illustrationFrequency' | 'illustrationMode'>[] }
 }
 
 export type DeletionPreview = StoryVersion & { turnId: string; count: number }

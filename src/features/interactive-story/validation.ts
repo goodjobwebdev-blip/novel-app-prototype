@@ -2,7 +2,7 @@ import type {
   DraftKey, ElementRecord, LoreRef, PlayerAction, Situation, Story, TurnChange, TurnRecord,
 } from './types.ts'
 import { isChannel, referenceKey, remoteChannel } from './participants.ts'
-import { lastShotIndex } from './illustrations.ts'
+import { illustrationModes, lastShotIndex } from './illustrations.ts'
 
 export function check(valid: unknown, message: string): asserts valid {
   if (!valid) throw new Error(message)
@@ -160,7 +160,7 @@ function validateElement(lore: Lore, situation: Situation, element: ElementRecor
   if (element.expression !== undefined) nonEmpty(element.expression)
   if (element.pose !== undefined) nonEmpty(element.pose)
   if (element.shot !== undefined) {
-    fields(element.shot, 'focus', 'direction')
+    fields(element.shot, 'focus', 'direction', 'reuse')
     nonEmpty(element.shot.direction)
     if (element.shot.focus !== undefined) {
       resolve(lore, element.shot.focus)
@@ -183,10 +183,11 @@ function validateElement(lore: Lore, situation: Situation, element: ElementRecor
 export const candidateFields = ['schemaVersion', 'assistantJson', 'elements', 'changes']
 
 function validateTurn(lore: Lore, situation: Situation, turn: TurnRecord, playerId: string) {
-  fields(turn, ...candidateFields, 'bookId', 'sceneId', 'draftId', 'id', 'contextId', 'parentTurnId', 'action', 'direction', 'illustrationFrequency')
+  fields(turn, ...candidateFields, 'bookId', 'sceneId', 'draftId', 'id', 'contextId', 'parentTurnId', 'action', 'direction', 'illustrationFrequency', 'illustrationMode')
   check(turn.schemaVersion === 1 || turn.schemaVersion === 2, 'Unsupported turn version')
   check(turn.illustrationFrequency === undefined || turn.illustrationFrequency === 'first'
     || turn.illustrationFrequency === 'all', 'Invalid illustration frequency')
+  check(turn.illustrationMode === undefined || illustrationModes.includes(turn.illustrationMode), 'Invalid illustration mode')
   validateAction(turn.action, turn.parentTurnId === null)
   if (turn.direction !== undefined) nonEmpty(turn.direction)
   nonEmpty(turn.assistantJson)
@@ -231,6 +232,14 @@ function validateTurn(lore: Lore, situation: Situation, turn: TurnRecord, player
       next++
     }
     validateElement(lore, situation, element, playerId)
+    if (element.shot?.reuse !== undefined) {
+      indexWithin(element.shot.reuse, index)
+      const source = turn.elements[element.shot.reuse].shot
+      check(turn.illustrationMode === 'speaker' && !element.channel && element.speaker !== 'narrator'
+        && source?.focus && source.reuse === undefined && element.shot.focus
+        && referenceKey(source.focus) === referenceKey(element.speaker)
+        && referenceKey(element.shot.focus) === referenceKey(element.speaker), 'Invalid repeated portrait')
+    }
   }
   return situation
 }
@@ -247,6 +256,7 @@ function validateShots({ state, shots }: Story, byId: Map<string, TurnRecord>) {
     const turn = byId.get(shot.turnId)
     check(turn, 'Unknown shot turn')
     indexWithin(shot.elementIndex, turn.elements.length)
+    check(turn.elements[shot.elementIndex].shot?.reuse === undefined, 'A repeated portrait cannot have its own job')
     check(shot.elementIndex <= lastShotIndex(turn), 'Shot exceeds the turn’s illustration limit')
     const key = JSON.stringify([shot.turnId, shot.elementIndex, shot.requestId])
     check(!requests.has(key), 'Duplicate shot binding')

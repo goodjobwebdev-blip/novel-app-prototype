@@ -1,4 +1,6 @@
-import type { TurnRecord } from './types.ts'
+import type { IllustrationMode, TurnRecord } from './types.ts'
+
+export const illustrationModes: readonly IllustrationMode[] = ['cinematic', 'turn', 'speaker', 'line']
 
 // Use the same cap on the full turn and on any revealed prefix. A skipped
 // direction must never displace a pending picture or become a new job.

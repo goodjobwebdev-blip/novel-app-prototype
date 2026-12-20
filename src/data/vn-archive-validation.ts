@@ -115,7 +115,7 @@ function validateWire(story: Story, children: Map<string | null, TurnRecord[]>, 
       valid(id)
       locals.set(id, name)
       return id
-    }, turn.action)
+    }, turn.action, turn.illustrationMode)
     valid(turn.schemaVersion === parsed.schemaVersion && matches(turn.elements, parsed.elements) && matches(turn.changes, parsed.changes))
     pending.push({ restore: changes.length })
     for (const { value } of turn.changes) {
