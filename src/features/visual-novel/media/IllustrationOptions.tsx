@@ -26,11 +26,11 @@ export function useIllustrationOptions(bookId: string, active: boolean, revision
     setModel('')
     setProfile(undefined)
     setError('')
-    readNovelProfiles(bookId).then(async ({ selected }) => {
+    readNovelProfiles(bookId).then(async profiles => {
       if (!current) return
-      const currentProfile = selected('visualNovel')
+      const currentProfile = profiles.selected('visualNovel')
       setProfile(currentProfile)
-      const name = await imageModelLabel(bookId)
+      const name = await imageModelLabel(profiles)
       if (!current) return
       setModel(name)
       approved.current = currentProfile.visualNovel!.automaticIllustrations ? name : null

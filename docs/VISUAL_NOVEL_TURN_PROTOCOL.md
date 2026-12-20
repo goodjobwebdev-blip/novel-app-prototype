@@ -24,7 +24,9 @@ The live adapter freezes all eligible active lore and the chosen player in the o
 
 ## Illustration timing
 
-Turn on **Illustrate new turns automatically** in Play settings or the Visual Novel profile. The app requests a picture on the first line of each new Live AI scene, even if the model supplies no direction. The image may finish after the text arrives. Check **Scene gallery** for a pending or failed request. Reopening a draft or advancing a line never starts a job.
+Turn on **Illustrate new turns automatically** in Play settings or the Visual Novel profile. The app starts preparing images in the background as soon as the full Live AI turn passes validation and is saved. Partial text never starts a paid request. The first line of a new scene gets a picture even if the model supplies no direction. You can read while the images are in progress. Reopening a draft or advancing a line never starts a job.
+
+With **Every line** and **All requested shots**, the app prepares up to three lines in parallel and queues each image as soon as its references are ready. The image queue shares three generation slots per provider across the app. A later image can finish first, but the reader and **Scene gallery** only show images for lines you have reached. The gallery also shows pending and failed requests.
 
 | Illustration mode | After the opening |
 | --- | --- |

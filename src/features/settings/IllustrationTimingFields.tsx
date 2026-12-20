@@ -7,7 +7,7 @@ const choices = {
   cinematic: ['Cinematic', 'After the opening, the story model decides when to change the picture.'],
   turn: ['Every turn', 'Request at least one picture per turn. Keep any extra shots the model suggests.'],
   speaker: ['Speaker focused', 'Follow each speaker in the room. Matching portraits can be reused within a turn.'],
-  line: ['Every line', 'Illustrate each line of dialogue and narration except your own reply. This can use many credits.'],
+  line: ['Every line', 'Illustrate dialogue and narration as soon as the turn is saved. Your reply is skipped. Up to three images can run at once.'],
 }
 
 type Props = {

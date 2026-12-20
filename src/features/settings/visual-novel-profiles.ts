@@ -16,7 +16,10 @@ export async function readNovelProfiles(bookId: string) {
 }
 
 export async function loadVisualNovelSettings(bookId: string) {
-  const { selected } = await readNovelProfiles(bookId)
+  return resolveVisualNovelSettings(await readNovelProfiles(bookId))
+}
+
+export function resolveVisualNovelSettings({ selected }: Awaited<ReturnType<typeof readNovelProfiles>>) {
   return {
     ...selected('visualNovel').visualNovel!,
     turnPrompt: selected('vnPrompt').template!,

@@ -5,12 +5,12 @@ import { playCleanupTables } from '../../../data/visual-novel-tables'
 import { timelineScenes } from '../../codex/codex-timeline'
 import { readBookContinuity } from '../../scene-drafts/continuity'
 import { publishedResult } from '../../scene-drafts/continuity-lore'
-import { loadVisualNovelSettings } from '../../settings/visual-novel-profiles'
+import { resolveProfileMediaSettings } from '../../settings/settings-profiles'
+import { loadVisualNovelSettings, readNovelProfiles, resolveVisualNovelSettings } from '../../settings/visual-novel-profiles'
 import { resolveReferences } from './references'
-import { loadBookImageSettings } from '../../images/book-image-settings'
 import { captureImageCredentials } from '../../images/image-connection'
 import {
-  modelTasks, type FavoriteImageModel, type GalleryImage,
+  IMAGE_QUEUE_CONCURRENCY, modelTasks, type FavoriteImageModel, type GalleryImage,
   type ImageJob, type ImageSettings,
 } from '../../images/image-generation-types'
 import { resolveImageSpec } from '../../images/image-settings'
@@ -36,8 +36,10 @@ function selectedModel(settings: ImageSettings, override: string, ratio?: string
   return { model, size, label: model.alias + ' (' + options + ') · ' + referenceCapacity(referenceLimit(model)) }
 }
 
-export async function imageModelLabel(bookId: string) {
-  const [settings, visual] = await Promise.all([loadBookImageSettings(bookId), loadVisualNovelSettings(bookId)])
+export async function imageModelLabel(book: string | Awaited<ReturnType<typeof readNovelProfiles>>) {
+  const profiles = typeof book === 'string' ? await readNovelProfiles(book) : book
+  const visual = resolveVisualNovelSettings(profiles)
+  const settings = resolveProfileMediaSettings(profiles.selections)
   return selectedModel(settings, visual.imageAlias, visual.illustrationRatio).label
 }
 
@@ -153,32 +155,39 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
   const { story } = await readPlay(accepted.state)
   if (!story || story.state.headTurnId !== accepted.state.headTurnId || story.state.contextId !== accepted.state.contextId ||
       story.state.phase !== 'playing' || story.opening.inputRevision === 'script-1') return
-  const visual = await loadVisualNovelSettings(story.state.bookId)
+  const profiles = await readNovelProfiles(story.state.bookId)
+  const visual = resolveVisualNovelSettings(profiles)
   // The committed cap takes precedence over later profile edits. Plan before
   // deduplication so a second tab cannot start a skipped direction.
   const plans = planShots(story, visual.imagePrompt, {
     fallbackFrequency: visual.illustrationFrequency, preferences: visual.illustrationReferences,
   }).filter(plan => !story.shots.some(shot => shot.requestId === plan.requestId))
   if (!plans.length) return
-  const settings = await loadBookImageSettings(story.state.bookId)
+  const settings = resolveProfileMediaSettings(profiles.selections)
   const { model, size, label } = selectedModel(settings, visual.imageAlias, visual.illustrationRatio)
   if (approvedModel !== label) throw new Error('The image model changed. Review it before enabling illustrations again.')
-  // Resolve one set of reference images at a time. The shared queue handles
-  // provider concurrency independently, without blocking the next line.
-  let failure: unknown
-  for (const plan of plans) {
-    try {
-      const { sources, prompt } = await prepareShot(plan, story, model, visual)
-      const spec = resolveImageSpec(prompt, model.alias, size, undefined, settings,
-        sources.length ? 'image-to-image' : 'text-to-image', sources)
-      const { bookId, sceneId, draftId, turnId, elementIndex, requestId } = plan
-      await enqueueImageJob(spec, { bookId, submissionId: requestId, vnShot: { bookId, sceneId, draftId, turnId, elementIndex, requestId } })
-    } catch (reason) {
-      // A missing reference for one shot need not suppress later shots.
-      failure ??= reason
+  // Start in reading order, but let each ready line enter the shared queue
+  // immediately. Bound simultaneous bitmap decodes even for long turns.
+  const head = story.turns.find(turn => turn.id === story.state.headTurnId)
+  const concurrency = head?.illustrationMode === 'line' ? IMAGE_QUEUE_CONCURRENCY : 1
+  const pending = plans.entries()
+  let failure: { index: number; reason: unknown } | undefined
+  const submit = async () => {
+    for (const [index, plan] of pending) {
+      try {
+        const { sources, prompt } = await prepareShot(plan, story, model, visual)
+        const spec = resolveImageSpec(prompt, model.alias, size, undefined, settings,
+          sources.length ? 'image-to-image' : 'text-to-image', sources)
+        const { bookId, sceneId, draftId, turnId, elementIndex, requestId } = plan
+        await enqueueImageJob(spec, { bookId, submissionId: requestId, vnShot: { bookId, sceneId, draftId, turnId, elementIndex, requestId } })
+      } catch (reason) {
+        // Continue independent shots and report the earliest line that failed.
+        if (!failure || index < failure.index) failure = { index, reason }
+      }
     }
   }
-  if (failure) throw failure
+  await Promise.all(Array.from({ length: Math.min(concurrency, plans.length) }, submit))
+  if (failure) throw failure.reason
 }
 
 async function prepareRegeneration(shot: ShotBinding, approvedModel?: string) {
@@ -187,7 +196,9 @@ async function prepareRegeneration(shot: ShotBinding, approvedModel?: string) {
     || !replay(story).shots.some(row => row.requestId === shot.requestId)) {
     throw new Error('This illustration is no longer in the current playthrough.')
   }
-  const [settings, visual] = await Promise.all([loadBookImageSettings(shot.bookId), loadVisualNovelSettings(shot.bookId)])
+  const profiles = await readNovelProfiles(shot.bookId)
+  const visual = resolveVisualNovelSettings(profiles)
+  const settings = resolveProfileMediaSettings(profiles.selections)
   const { model, size, label } = selectedModel(settings, visual.imageAlias, visual.illustrationRatio)
   if (approvedModel !== undefined && approvedModel !== label) throw new Error('The image model or size changed. Review it before regenerating.')
   const plan = planShots(story, visual.imagePrompt, {
