@@ -238,6 +238,50 @@ test('saving a displayed LiteLLM default endpoint with only a Pruna media key co
   } finally { await act(async () => root.unmount()) }
 })
 
+test('NanoGPT Krea is discoverable past 100 results and selectable for image-to-image after saving', async t => {
+  const original = selectedImageProfile()
+  const originalFetch = globalThis.fetch
+  const cacheKey = 'arc-image-catalog-v1'
+  const cached = localStorage.getItem(cacheKey)
+  t.after(() => {
+    globalThis.fetch = originalFetch
+    profiles.saveSettingsProfile(original)
+    if (cached === null) localStorage.removeItem(cacheKey)
+    else localStorage.setItem(cacheKey, cached)
+  })
+  profiles.saveSettingsProfile({ ...original, media: { favorites: [], defaultAlias: '', defaultAliases: {} } })
+  const id = 'krea-v2-medium-turbo/text-to-image'
+  const data = Array.from({ length: 100 }, (_, i) => ({
+    id: 'plain-' + i, capabilities: { image_generation: true }, supported_parameters: { resolutions: ['1024x1024'] },
+  }))
+  data.push({ id, name: 'Krea 2 Medium Turbo', capabilities: { image_generation: true, image_to_image: true },
+    supported_parameters: { resolutions: ['1:1', '2.35:1', '9:16'], max_input_images: 10 } })
+  globalThis.fetch = async url => new Response(JSON.stringify({ data: url.includes('image-models') ? data : [] }))
+  const root = testRoot(t)
+  await act(async () => root.render(h(ProfileEditor)))
+  await click('Refresh models')
+  const catalog = () => document.querySelectorAll('.image-catalog > div')
+  assert.equal(catalog().length, 101)
+  await input(document.querySelector('.image-catalog-browser input'), 'Image to image')
+  assert.equal(catalog().length, 1)
+  assert.ok(catalog()[0].textContent.includes(id))
+  await click('Favorite')
+  await click('Save profile')
+  const profile = selectedImageProfile().media
+  const alias = profile.defaultAliases['image-to-image']
+  assert.equal(alias, 'nanogpt/' + id)
+  assert.equal(profile.defaultAliases['text-to-image'], alias)
+  await act(async () => root.render(h(ProfileEditor, { key: 'reopened' })))
+  assert.equal(catalog().length, 101, 'The cached catalog still contains ratio-only models')
+  const { default: Controls } = await moduleAt('features/images/ImageGenerationControls')
+  const value = { alias, task: 'image-to-image', size: '9:16', prompt: 'Gate', sources: [] }
+  await act(async () => root.render(h(Controls, { value, onChange: () => {} })))
+  await settle(() => Boolean(document.querySelector('.image-model-summary')))
+  assert.equal(document.querySelector('.image-model-summary strong').textContent, 'Krea 2 Medium Turbo')
+  assert.deepEqual([...document.querySelectorAll('.image-generation-pickers select option')].map(o => o.textContent), ['1:1', '2.35:1', '9:16'])
+  assert.equal(document.querySelector('.image-source-picker input[type=file]').disabled, false)
+})
+
 test('selected Image profile saves aliases and enabled sizes only on Save; invalid defaults stay unsaved', async (t) => {
   configure()
   profiles.saveSettingsProfile({ ...selectedImageProfile(), media: { favorites: [], defaultAlias: '', defaultAliases: {} } })

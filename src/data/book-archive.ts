@@ -20,6 +20,7 @@ import type { CodexEntryEntity, StructuralEntity } from './persistence'
 import { sceneDrafts, type DraftMetadata } from '../features/scene-drafts/drafts.ts'
 import { documentBlocks, protectedRanges, remapDocumentBlocks } from '../features/editor/document-projection.ts'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
+import { imageSize } from '../features/images/image-settings'
 import { buildLeonardoRequest } from '../features/images/leonardo-contracts'
 import type { ArcEntity, BookArchiveData, Illustration } from './persistence'
 import { assertImageFile } from '../features/images/illustration-image'
@@ -478,7 +479,10 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   valid(Array.isArray(imageJobs) && imageJobs.length <= 100000 && unique(imageJobs))
   for (const job of imageJobs) {
     valid(job.bookId === book.id && job.status === 'completed' && job.decision === 'kept' && typeof job.assetId === 'string' && assetIds.has(job.assetId))
-    valid(typeof job.prompt === 'string' && typeof job.modelAlias === 'string' && typeof job.model === 'string' && ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(job.provider) && typeof job.size?.value === 'string' && Number.isFinite(job.size.width) && Number.isFinite(job.size.height) && Number.isFinite(job.createdAt))
+    valid(typeof job.prompt === 'string' && typeof job.modelAlias === 'string' && typeof job.model === 'string' && ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(job.provider) && typeof job.size?.value === 'string' && Number.isFinite(job.createdAt))
+    if (job.size.kind) {
+      valid(job.provider === 'nanogpt' && !job.task?.endsWith('video') && imageSize(job.size.value, 'nanogpt')?.kind === job.size.kind)
+    } else valid(Number.isFinite(job.size.width) && Number.isFinite(job.size.height))
     if (job.messageId) valid(byId.get(job.messageId)?.type === 'chatMessage' && byId.get(job.messageId)?.parentId === job.chatId)
     valid(job.task === undefined || ['text-to-image', 'image-to-image', 'text-to-video', 'image-to-video'].includes(job.task))
     valid(job.sources === undefined)

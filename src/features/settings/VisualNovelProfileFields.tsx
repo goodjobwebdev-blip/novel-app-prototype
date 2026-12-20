@@ -31,7 +31,7 @@ function IllustrationRatioField({ library, value, onChange }: {
     if (!model) continue
     for (const [ratio, size] of illustrationSizes(model)) {
       const sizes = choices.get(ratio) ?? new Set<string>()
-      sizes.add(`${size.width} × ${size.height}`)
+      if (!size.kind) sizes.add(`${size.width} × ${size.height}`)
       choices.set(ratio, sizes)
     }
   }

@@ -21,6 +21,23 @@ export type ImageSettingsPanelProps = {
   hideCredentials?: boolean
 }
 
+function loadCatalogs(): Partial<Record<ImageProvider, ImageModel[]>> {
+  try {
+    const data = JSON.parse(localStorage.getItem('arc-image-catalog-v1') || '{}')
+    const catalogs: Partial<Record<ImageProvider, ImageModel[]>> = {}
+    for (const provider of IMAGE_PROVIDERS) {
+      if (!Array.isArray(data?.[provider])) continue
+      catalogs[provider] = data[provider].filter((model: ImageModel) =>
+        model?.provider === provider && typeof model.id === 'string' && typeof model.name === 'string'
+        && Array.isArray(model.sizes) && model.sizes.length && model.sizes.every(size => {
+          const parsed = typeof size?.value === 'string' && imageSize(size.value, provider)
+          return parsed && parsed.kind === size.kind && parsed.width === size.width && parsed.height === size.height
+        }))
+    }
+    return catalogs
+  } catch { return {} }
+}
+
 const ImageSettingsPanel = forwardRef<ImageSettingsPanelRef, ImageSettingsPanelProps>(function ImageSettingsPanel({ ai, onDirtyChange, value, onChange, mediaKind, hideCredentials = value !== undefined }, ref) {
   const controlled = value !== undefined
   const [localSettings, setSettings] = useState<ImageSettings>(loadImageSettings)
@@ -28,7 +45,7 @@ const ImageSettingsPanel = forwardRef<ImageSettingsPanelRef, ImageSettingsPanelP
   const tasksForKind = (model: ImageModel) => modelTasks(model).filter(task => !mediaKind || task.endsWith(mediaKind))
   const visibleFavorites = settings.favorites.map((favorite, index) => ({ favorite, index })).filter(({ favorite }) => tasksForKind(favorite).length)
   const [provider, setProvider] = useState<ImageProvider>('nanogpt'), [query, setQuery] = useState('')
-  const [catalogs, setCatalogs] = useState<Partial<Record<ImageProvider, ImageModel[]>>>(() => { try { const data = JSON.parse(localStorage.getItem('arc-image-catalog-v1') || '{}'); return Object.fromEntries(IMAGE_PROVIDERS.filter((p) => Array.isArray(data?.[p])).map((p) => [p, data[p].filter((m: ImageModel) => m?.provider === p && typeof m.id === 'string' && typeof m.name === 'string' && Array.isArray(m.sizes) && m.sizes.length && m.sizes.every((s) => typeof s?.value === 'string' && imageSize(s.value)))])) } catch { return {} } })
+  const [catalogs, setCatalogs] = useState(loadCatalogs)
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState(''), [dirty, setDirty] = useState(false)
   const [editingFavorite, setEditingFavorite] = useState<number | null>(visibleFavorites[0]?.index ?? null)
   const saveTimerRef = useRef<number | null>(null)
@@ -59,7 +76,11 @@ const ImageSettingsPanel = forwardRef<ImageSettingsPanelRef, ImageSettingsPanelP
   useEffect(() => { if (controlled && saveTimerRef.current !== null) { window.clearTimeout(saveTimerRef.current); saveTimerRef.current = null } }, [controlled])
   useEffect(() => () => { if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current) }, [])
   const models = provider === 'pruna' ? documentedImageModels.filter((m) => m.provider === provider) : catalogs[provider] ?? documentedImageModels.filter((m) => m.provider === provider)
-  const visibleModels = models.filter((model) => tasksForKind(model).length && `${model.id} ${model.name}`.toLowerCase().includes(query.toLowerCase())).slice(0, 100)
+  const search = query.trim().toLowerCase()
+  const visibleModels = models.filter(model => {
+    const tasks = tasksForKind(model)
+    return tasks.length && [model.id, model.name, ...tasks, ...tasks.map(task => generationTaskNames[task])].join(' ').toLowerCase().includes(search)
+  })
   const refresh = async () => {
     setBusy(true); setError('')
     const selectedProvider = provider
@@ -119,7 +140,7 @@ const ImageSettingsPanel = forwardRef<ImageSettingsPanelRef, ImageSettingsPanelP
         {!mediaKind && <Choice className="image-default-choice" type="radio" name="default-image-model" title="Use as default media model" checked={settings.defaultAlias === f.alias || (!settings.defaultAlias && index === 0)} onChange={() => change({ ...settings, defaultAlias: f.alias })} />}</div>
         <fieldset className="image-size-options">
           <legend>Enabled ratios and sizes <small>{f.enabledSizes.length} selected</small></legend>
-          <div className="image-size-grid">{f.sizes.map((s) => <Checkbox className="image-size-option" key={s.value} label={imageRatio(s, f)} description={`${s.width} × ${s.height}`} checked={f.enabledSizes.includes(s.value)} onChange={(e) => { const enabledSizes = e.target.checked ? [...f.enabledSizes, s.value] : f.enabledSizes.filter((v) => v !== s.value); update({ enabledSizes, defaultSize: enabledSizes.includes(f.defaultSize) ? f.defaultSize : enabledSizes[0] || '' }) }} />)}</div>
+          <div className="image-size-grid">{f.sizes.map((s) => <Checkbox className="image-size-option" key={s.value} label={imageRatio(s, f) ?? s.value} description={s.kind ? undefined : `${s.width} × ${s.height}`} checked={f.enabledSizes.includes(s.value)} onChange={(e) => { const enabledSizes = e.target.checked ? [...f.enabledSizes, s.value] : f.enabledSizes.filter((v) => v !== s.value); update({ enabledSizes, defaultSize: enabledSizes.includes(f.defaultSize) ? f.defaultSize : enabledSizes[0] || '' }) }} />)}</div>
         </fieldset>
         <div className="image-favorite-defaults">
           <Select className="image-default-size" label="Default size" value={f.defaultSize} onChange={(e) => update({ defaultSize: e.target.value })}>{f.sizes.filter((s) => f.enabledSizes.includes(s.value)).map((s) => <option key={s.value} value={s.value}>{s.value}</option>)}</Select>

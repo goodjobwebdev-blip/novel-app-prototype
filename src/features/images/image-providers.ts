@@ -25,22 +25,37 @@ async function jsonResponse(response: Response, key = '') {
   if (!response.ok) throw new Error(safeImageError(new Error(`Generation provider (${response.status}): ${providerError(data, response.statusText)}`), key))
   return data
 }
-function uniqueSizes(values: unknown[]): ImageSize[] {
-  return [...new Map(values.map((value) => typeof value === 'string' ? imageSize(value) : undefined).filter(Boolean).map((size) => [(size as ImageSize).value, size as ImageSize])).values()]
+function nanoImageSizes(parameters: any): ImageSize[] {
+  const options = parameters?.parameters?.size?.options
+  const values = Array.isArray(parameters?.resolutions) && parameters.resolutions.length
+    ? parameters.resolutions : Array.isArray(options) ? options.map(option => option?.value ?? option) : []
+  const sizes = new Map<string, ImageSize>()
+  for (const value of values) {
+    const size = typeof value === 'string' && imageSize(value, 'nanogpt')
+    if (size) sizes.set(size.value, size)
+  }
+  // Keep the existing pixel choices for models that already expose dimensions.
+  const all = [...sizes.values()]
+  const pixels = all.filter(size => !size.kind)
+  return pixels.length ? pixels : all
 }
 function nanoImageTasks(model: any) {
   const capabilities = model?.capabilities ?? {}
-  const edit = capabilities.image_editing === true || capabilities.image_to_image === true || capabilities.image_edit === true
-  const generate = capabilities.image_generation === true || capabilities.text_to_image === true
-  return [...(generate ? ['text-to-image' as const] : []), ...(edit ? ['image-to-image' as const] : [])]
+  const inputs = Array.isArray(model?.architecture?.input_modalities) ? model.architecture.input_modalities : []
+  const edit = capabilities.image_editing === true || capabilities.image_edit === true
+    || (capabilities.image_to_image ?? inputs.includes('image')) === true
+  // NanoGPT also sets image_generation for image-only operations such as upscaling.
+  const generate = capabilities.text_to_image ?? (capabilities.image_generation === true && (!inputs.length || inputs.includes('text')))
+  return [...(generate === true ? ['text-to-image' as const] : []), ...(edit ? ['image-to-image' as const] : [])]
 }
 export function normalizeNanoImageModels(payload: any): ImageModel[] {
   return (Array.isArray(payload?.data) ? payload.data : []).map((model: any): ImageModel | undefined => {
+    if (typeof model?.id !== 'string' || !model.id.trim()) return
     const tasks = nanoImageTasks(model)
-    const resolutions = model?.supported_parameters?.resolutions ?? model?.supported_parameters?.parameters?.size?.options?.map((option: any) => option?.value) ?? []
-    const modelSizes = uniqueSizes(Array.isArray(resolutions) ? resolutions : [])
+    const modelSizes = nanoImageSizes(model.supported_parameters)
     if (!tasks.length || !modelSizes.length || (model.supported_parameters?.fixed_image_count && model.supported_parameters.fixed_image_count !== 1)) return
-    const maxSourceImages = tasks.includes('image-to-image') ? Number(model?.capabilities?.max_input_images ?? model?.supported_parameters?.max_input_images) || 4 : undefined
+    const limit = model.capabilities?.max_input_images ?? model.supported_parameters?.max_input_images ?? model.supported_parameters?.input_image_constraints?.max_items
+    const maxSourceImages = tasks.includes('image-to-image') ? Math.min(10, Number(limit) || 4) : undefined
     return { id: String(model.id), name: String(model.name || model.id), provider: 'nanogpt', source: 'https://docs.nano-gpt.com/api-reference/endpoint/image-models', sizes: modelSizes, tasks, maxSourceImages }
   }).filter((model: ImageModel | undefined): model is ImageModel => Boolean(model))
 }

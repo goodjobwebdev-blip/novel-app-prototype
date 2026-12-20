@@ -33,7 +33,7 @@ function selectedModel(settings: ImageSettings, override: string, ratio?: string
   }
   const size = ratio ? illustrationSizes(model).get(ratio)?.value : model.defaultSize
   if (!size) throw new Error(`No enabled ${ratio} size for ${model.alias}. Change the Visual Novel aspect ratio or enable a matching size in Images.`)
-  const options = [model.provider, model.id, ratio, size, model.quality].filter(Boolean).join(' · ')
+  const options = [model.provider, model.id, ratio === size ? undefined : ratio, size, model.quality].filter(Boolean).join(' · ')
   return { model, size, label: model.alias + ' (' + options + ') · ' + referenceCapacity(referenceLimit(model)) }
 }
 

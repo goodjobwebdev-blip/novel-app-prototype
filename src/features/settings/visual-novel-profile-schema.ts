@@ -1,6 +1,7 @@
 import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import { contextLimitInputError } from '../../shared/context/context-limit'
 import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
+import { isImageRatio } from '../images/image-generation-types'
 import { illustrationModes } from '../interactive-story/illustrations.ts'
 import type { IllustrationMode } from '../interactive-story/types.ts'
 import { validateReferences, type IllustrationReferences } from './illustration-references'
@@ -76,7 +77,7 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
     || !['all', 'first'].includes(value.illustrationFrequency)) throw new Error('Invalid Visual Novel profile.')
   const { contextLimit, imageAlias, illustrationRatio, automaticIllustrations, turnLength, illustrationFrequency } = value
   const illustrationReferences = validateReferences(value.illustrationReferences)
-  if (illustrationRatio !== undefined && (typeof illustrationRatio !== 'string' || !/^[1-9]\d{0,4}:[1-9]\d{0,4}$/.test(illustrationRatio))) {
+  if (illustrationRatio !== undefined && (typeof illustrationRatio !== 'string' || !isImageRatio(illustrationRatio))) {
     throw new Error('Invalid Visual Novel illustration aspect ratio.')
   }
   if (contextLimit !== undefined) {

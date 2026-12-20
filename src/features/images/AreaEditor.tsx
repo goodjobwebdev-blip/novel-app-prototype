@@ -97,7 +97,7 @@ function AreaEditor({ source, bookId, initialAlias, initialPrompt, onClose }: Pr
       const { input, editMask } = await areaInputs(source, mask.current)
       const ratio = source.width / source.height
       const distance = (size: { width: number; height: number }) => Math.abs(Math.log(size.width / size.height / ratio))
-      const size = model.sizes.filter(item => model.enabledSizes.includes(item.value)).sort((a, b) => distance(a) - distance(b))[0]
+      const size = model.sizes.filter(item => !item.kind).filter(item => model.enabledSizes.includes(item.value)).sort((a, b) => distance(a) - distance(b))[0]
       spec = { ...resolveImageSpec(prompt.trim(), model.alias, size?.value, undefined, settings, 'image-to-image', [input]), editMask }
     }
     const job = await enqueueImageJob(spec, { bookId })

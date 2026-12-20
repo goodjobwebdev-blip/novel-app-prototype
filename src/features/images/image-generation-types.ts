@@ -8,7 +8,11 @@ export type OpenAIImageQuality = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | '
 export type OpenAIImageModeration = 'low' | 'auto'
 // Optional for favorites and jobs saved before these controls were added.
 export type OpenAIImageOptions = { quality?: OpenAIImageQuality; moderation?: OpenAIImageModeration }
-export type ImageSize = { value: string; width: number; height: number }
+// NanoGPT can specify a ratio or a named resolution without promising pixel dimensions.
+export type ImageSize =
+  | { value: string; width: number; height: number; kind?: never }
+  | { value: string; kind: 'ratio' | 'preset'; width?: never; height?: never }
+export const isImageRatio = (value: string) => /^[1-9]\d{0,4}(?:\.\d{1,4})?:[1-9]\d{0,4}(?:\.\d{1,4})?$/.test(value)
 export type GenerationSource = {
   id: string
   name?: string

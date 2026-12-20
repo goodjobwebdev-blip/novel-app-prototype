@@ -230,11 +230,73 @@ test('provider failure is persisted without retrying or recording credentials', 
   assert.doesNotMatch(JSON.stringify(failed), /test-key/)
 })
 
-test('NanoGPT discovery uses explicit numeric capabilities and excludes edit-only or multi-output models', () => {
+test('NanoGPT keeps existing pixel sizes and excludes unknown capabilities or fixed multi-output models', () => {
   const model = { id: 'flux', capabilities: { image_generation: true }, supported_parameters: { resolutions: ['1024x1024', '16:9', '1024x1024', '1280x720'] } }
   const list = providers.normalizeNanoImageModels({ data: [model, { ...model, id: 'edit', capabilities: {} }, { ...model, id: 'multi', supported_parameters: { ...model.supported_parameters, fixed_image_count: 4 } }] })
   assert.deepEqual(list.map((m) => m.id), ['flux'])
   assert.deepEqual(list[0].sizes.map((s) => s.value), ['1024x1024', '1280x720'])
+})
+
+test('NanoGPT Krea preserves ratios and reference support from discovery through submission', async () => {
+  const id = 'krea-v2-medium-turbo/text-to-image'
+  const resolutions = ['1:1', '4:3', '3:2', '16:9', '2.35:1', '4:5', '2:3', '9:16']
+  const [model] = await providers.fetchImageModels('nanogpt', '', async url => {
+    assert.match(url, /image-models\?detailed=true$/)
+    return response({ data: [{
+      id, name: 'Krea 2 Medium Turbo', architecture: { input_modalities: ['text', 'image'] },
+      capabilities: { image_generation: true, image_to_image: true },
+      supported_parameters: { resolutions, max_images: 4, max_input_images: 10 },
+    }] })
+  })
+  assert.deepEqual(model.tasks, ['text-to-image', 'image-to-image'])
+  assert.equal(model.maxSourceImages, 10)
+  const favorite = s.imageFavorite(model, [])
+  const settings = s.validateImageSettings({ keys: {}, favorites: [favorite], defaultAlias: favorite.alias })
+  assert.deepEqual(settings.favorites[0].enabledSizes, resolutions)
+  const { illustrationSizes } = await import('../src/features/visual-novel/media/illustrationSizes.ts')
+  const { initialNovelFields, validateNovelModels } = await import('../src/features/settings/visual-novel-profile-schema.ts')
+  assert.equal(illustrationSizes(favorite).get('2.35:1').value, '2.35:1')
+  assert.equal(validateNovelModels({ ...initialNovelFields('visualNovel').visualNovel, illustrationRatio: '2.35:1' }).illustrationRatio, '2.35:1')
+  assert.equal(s.resolveImageSpec('Gate', undefined, undefined, undefined, settings).size.value, '1:1')
+  const source = { id: 'ref', mime: 'image/png', data: png, width: 1, height: 1 }
+  const edit = (size, ratio, sources) => s.resolveImageSpec('Gate', undefined, size, ratio, settings, 'image-to-image', sources)
+  assert.throws(() => edit('4:3', undefined, []), /requires a source/)
+  assert.throws(() => edit('4:3', undefined, Array(11).fill(source)), /up to 10/)
+  assert.throws(() => edit('1024x1024', undefined, [source]), /not enabled/)
+  assert.throws(() => edit('1:1', '4:3', [source]), /not enabled/)
+  for (const spec of [edit(undefined, '2.35:1', [source]), edit('9:16', undefined, [source, { ...source, id: 'ref2' }])]) {
+    let body
+    await providers.generateProviderImage({ ...spec, id: 'edit', status: 'running', createdAt: 1 }, 'key', new AbortController().signal, async () => {}, async (_url, init) => {
+      body = JSON.parse(init.body)
+      return response({ data: [{ b64_json: png64 }] })
+    })
+    const single = spec.sources.length === 1
+    assert.equal(body.model, id)
+    assert.equal(body.size, single ? '2.35:1' : '9:16')
+    assert.equal(body.n, 1)
+    const dataUrl = 'data:image/png;base64,' + png64
+    assert.equal(body.imageDataUrl, single ? dataUrl : undefined)
+    assert.deepEqual(body.imageDataUrls, single ? undefined : [dataUrl, dataUrl])
+  }
+})
+
+test('NanoGPT image-only and tiered models keep exact, validated provider sizes', () => {
+  const [edit, tiered] = providers.normalizeNanoImageModels({ data: [
+    { id: 'edit', architecture: { input_modalities: ['image'] }, capabilities: { image_generation: true, image_to_image: true },
+      supported_parameters: { resolutions: ['auto'], max_input_images: 1 } },
+    { id: 'tiered', architecture: { input_modalities: ['text', 'image'] }, capabilities: { image_generation: true },
+      supported_parameters: { resolutions: ['1K', '2K', '1K', 'bad value', '0:1', '99999x99999', null] } },
+  ] })
+  assert.deepEqual(edit.tasks, ['image-to-image'])
+  assert.equal(edit.maxSourceImages, 1)
+  assert.deepEqual(tiered.tasks, ['text-to-image', 'image-to-image'])
+  assert.deepEqual(tiered.sizes.map(size => size.value), ['1K', '2K'])
+  const favorites = [edit, tiered].map(model => s.imageFavorite(model, []))
+  const settings = s.validateImageSettings({ keys: {}, favorites, defaultAlias: favorites[0].alias })
+  assert.equal(s.resolveImageSpec('Gate', favorites[1].alias, '2K', undefined, settings).size.value, '2K')
+  assert.equal(s.imageRatio(edit.sizes[0], edit), undefined)
+  assert.equal(s.imageSize('auto', 'openai'), undefined)
+  assert.equal(s.imageSize('16:9', 'pruna'), undefined)
 })
 
 test('NanoGPT and OpenAI submit one output with the correct fields and decode original bytes', async () => {
@@ -445,6 +507,28 @@ test('v2 backups retain kept originals and chat references, omit active jobs, im
   const old = await archive.decodeBookArchive(new Blob([header, manifest]))
   assert.equal(old.entities.find((e) => e.id === f.book.id).title, f.book.title)
   assert.deepEqual(old.galleryImages, [])
+})
+
+test('kept NanoGPT images retain the requested ratio in backups without fabricated dimensions', async t => {
+  await clearJobs()
+  const original = configure()
+  t.after(() => { s.saveImageSettings(original); saveSelectedMedia(original) })
+  const [model] = providers.normalizeNanoImageModels({ data: [{
+    id: 'krea-v2-medium-turbo/text-to-image', capabilities: { image_generation: true, image_to_image: true },
+    supported_parameters: { resolutions: ['2.35:1'] },
+  }] })
+  const favorite = s.imageFavorite(model, [])
+  saveSelectedMedia(s.saveImageSettings({ keys: { nanogpt: 'test-key' }, favorites: [favorite], defaultAlias: favorite.alias }))
+  const { book } = await p.createBook(initialAiSettings, 'NanoGPT backup')
+  const spec = s.resolveImageSpec('Gate', favorite.alias, '2.35:1', undefined, await loadBookImageSettings(book.id))
+  const queued = await store.enqueueImageJob(spec, { bookId: book.id })
+  await runImageQueue('nanogpt', deps)
+  await store.decideImageJob(queued.id, true)
+  const data = await p.readBookArchive(book.id)
+  const decoded = await archive.decodeBookArchive(archive.encodeBookArchive(data))
+  assert.deepEqual(decoded.imageJobs[0].size, { value: '2.35:1', kind: 'ratio' })
+  data.imageJobs[0].provider = 'openai'
+  await assert.rejects(archive.decodeBookArchive(archive.encodeBookArchive(data)))
 })
 
 test('v3 backups round-trip kept video media and exclude frozen source blobs', async () => {
