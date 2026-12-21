@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import type { DraftKey, Story } from '../interactive-story/types'
@@ -80,19 +80,20 @@ export function EndingActions({ main, disabled, model, modelError, onAcknowledge
   </div>
 }
 
-export function ReviewDetails({ story, expanded, restart, children }: {
-  story: Story; expanded: boolean; restart: boolean; children?: ReactNode
+export function ReviewDetails({ story, noticeId, expanded, restart, children }: {
+  story: Story; noticeId: string; expanded: boolean; restart: boolean; children?: ReactNode
 }) {
   const [open, setOpen] = useState(expanded)
   return <details className="vn-review-details" open={open}
     onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>View changes</summary>
-    {open && <>
+    {/* Refresh the comparison and reset any paid confirmation without closing the section. */}
+    {open && <Fragment key={noticeId}>
       <p>{restart
         ? 'To restart, restore the original Book and scene settings and earlier endings, or start a new draft.'
         : 'Compare the original opening with the current Book. Your saved lines stay in History.'}</p>
       <Comparison story={story} />
       {children}
-    </>}
+    </Fragment>}
   </details>
 }

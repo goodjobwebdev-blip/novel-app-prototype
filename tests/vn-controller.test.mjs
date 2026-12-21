@@ -290,6 +290,9 @@ test('mobile play keeps Codex comparisons inside play controls without interrupt
   assert.deepEqual(await read(), original)
   await edit('He collects coins.')
   await compare('He collects coins.')
+  await edit('He collects stamps.')
+  await waitFor(() => find('.vn-review-details[open] .vn-change')?.textContent.includes('He collects stamps.'),
+    'An open comparison refreshes in place when another edit arrives')
   await edit('')
   await waitFor(() => !find('.vn-review-details'), 'Restoring the original entry clears the comparison')
   await click('Close play controls')

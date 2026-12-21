@@ -301,7 +301,7 @@ test('an aborted mixed Book import rolls back gameplay and allows a retry', asyn
   assert.equal(await count(), 1)
 })
 
-test('private dependent openings rebind only to their verified sequence of non-original drafts', async t => {
+test('a promoted ending stays available while its comparison tracks the original draft sequence after import', async t => {
   const { book: { id }, chapter } = await book(t)
   await db.table('entities').update(id, { overview: 'A train journey.' })
   const john = await p.createCodexEntry(id, 'John')
@@ -320,15 +320,21 @@ test('private dependent openings rebind only to their verified sequence of non-o
   await finish(await play(await select(sibling, john.id, draft), start, [narration('A whistle.')]), 'The train left.')
   for (const { main } of sources) await promote(main, 'original')
   const copy = await restore(t, id)
+  assert.equal(await summary(copy.scene('Departure')), '', 'The alternate is private until promoted')
   const departure = await promote(copy.scene('Departure'), draft)
-  assert.equal(await summary(departure), '')
+  const changes = async () => (await draftContinuity(key(departure, draft))).noticeId
+  assert.ok(await changes())
+  assert.equal(await summary(departure), 'The train left.')
   const [first, second] = sources
   await promote(copy.scene(second.main.title), second.selected)
-  assert.equal(await summary(departure), '')
+  assert.ok(await changes())
+  assert.equal(await summary(departure), 'The train left.')
   await promote(copy.scene(first.main.title), first.selected)
+  assert.equal(await changes(), undefined)
   assert.equal(await summary(departure), 'The train left.')
   await db.table('entities').update(copy.bookId, { overview: 'A ferry journey.' })
-  assert.equal(await summary(departure), '')
+  assert.ok(await changes())
+  assert.equal(await summary(departure), 'The train left.')
 })
 
 test('mixed v2 replies survive a mid-reply backup with legacy history and no private Guide text', async t => {

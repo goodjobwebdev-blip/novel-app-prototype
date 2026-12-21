@@ -342,7 +342,7 @@ function PlayDraft(props: Props) {
           await saveBookNovelProfile(book.id, art.profile!, { showTurnDetails: value })
           return session
         }) : undefined} />}
-      {reviewId && session.story && <ReviewDetails key={reviewId} story={session.story}
+      {reviewId && session.story && <ReviewDetails noticeId={reviewId} story={session.story}
         expanded={panel === 'changes'} restart={!!staleRestart}>
         {finished && session.result && <EndingActions main={!!continuity?.main} disabled={busy || panelConflict}
           model={generation?.summary ?? ''} modelError={modelError}
