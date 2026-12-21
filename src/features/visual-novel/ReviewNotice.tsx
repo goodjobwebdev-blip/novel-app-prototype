@@ -7,11 +7,10 @@ import { readOpeningChanges, type OpeningChange } from './live/opening-changes'
 type NoticeProps = {
   draft: DraftKey
   noticeId: string
-  restart: boolean
   onView: () => void
 }
 
-export function ReviewNotice({ draft, noticeId, restart, onView }: NoticeProps) {
+export function RestartNotice({ draft, noticeId, onView }: NoticeProps) {
   const storageKey = 'arc.vn.dismissedReview.' + JSON.stringify([draft.bookId, draft.sceneId, draft.draftId])
   const [dismissed, setDismissed] = useState(() => {
     try { return localStorage.getItem(storageKey) === noticeId } catch { return false }
@@ -24,10 +23,9 @@ export function ReviewNotice({ draft, noticeId, restart, onView }: NoticeProps) 
 
   if (dismissed) return null
   return <div className="vn-continuity vn-review-notice">
-    <span role="status"><strong>Needs review.</strong> {restart
-      ? 'This draft still uses its original opening.' : 'Later scenes exclude this outcome.'}</span>
+    <span role="status"><strong>Restart unavailable.</strong> This draft still uses its original opening.</span>
     <Button size="small" variant="ghost" aria-haspopup="dialog" onClick={onView}>View changes</Button>
-    <IconButton aria-label="Dismiss review notice" onClick={dismiss}><X /></IconButton>
+    <IconButton aria-label="Dismiss restart notice" onClick={dismiss}><X /></IconButton>
   </div>
 }
 
@@ -60,22 +58,22 @@ type EndingActionsProps = {
   disabled: boolean
   model: string
   modelError: string
-  onKeep: () => void
+  onAcknowledge: () => void
   onRegenerate: () => void
 }
 
-export function EndingActions({ main, disabled, model, modelError, onKeep, onRegenerate }: EndingActionsProps) {
+export function EndingActions({ main, disabled, model, modelError, onAcknowledge, onRegenerate }: EndingActionsProps) {
   const [confirmModel, setConfirmModel] = useState('')
   return <div className="vn-ending-actions">
     <p>{main
-      ? 'Keep this ending to make it available to later scenes. Your dialogue, choices and illustrations stay as played.'
-      : 'This is an alternate draft. Keeping its ending preserves your playthrough. Only the main draft supplies later scenes.'}</p>
+      ? 'Later scenes still use this ending. No action is needed.'
+      : 'This ending stays in the alternate draft. Only the main draft supplies later scenes.'}</p>
     {confirmModel && confirmModel === model ? <>
-      <p>Replace the summary with one generated from your saved playthrough and keep this ending? {model} may use several requests and charge credits.</p>
-      <Button size="small" variant="primary" disabled={disabled} onClick={onRegenerate}>Regenerate and keep</Button>
+      <p>Replace the summary with one generated from your saved playthrough? {model} may use several requests and charge credits.</p>
+      <Button size="small" variant="primary" disabled={disabled} onClick={onRegenerate}>Replace summary</Button>
       <Button size="small" variant="ghost" disabled={disabled} onClick={() => setConfirmModel('')}>Cancel</Button>
     </> : <>
-      <Button size="small" variant="primary" disabled={disabled} onClick={onKeep}>Keep existing ending</Button>
+      <Button size="small" variant="primary" disabled={disabled} onClick={onAcknowledge}>Mark as seen</Button>
       <Button size="small" disabled={disabled || !model} onClick={() => setConfirmModel(model)}>Regenerate summary</Button>
       {modelError && <small>{modelError}</small>}
     </>}

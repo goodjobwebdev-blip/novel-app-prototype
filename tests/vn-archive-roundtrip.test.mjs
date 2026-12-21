@@ -66,7 +66,7 @@ async function retainPicture({ state }) {
   return image
 }
 
-test('approved endings survive a Book copy without blessing a later change', async t => {
+test('a Book copy preserves the ending even when its acknowledged inputs change again', async t => {
   const { book: { id }, chapter } = await book(t)
   const scene = await p.createStructuralEntity('scene', id, chapter.id, 'Reviewed', 'visualNovel')
   await db.table('entities').update(id, { overview: 'An evening at the station.' })
@@ -84,8 +84,8 @@ test('approved endings survive a Book copy without blessing a later change', asy
   assert.equal(reading.story.turns[0].elements[0].text, 'John arrives.')
   await db.table('entities').update(john.id, { content: 'A different detail.' })
   const stale = await restore(t, id)
-  assert.equal(await summary(stale.scene('Reviewed')), '')
-  assert.ok((await draftContinuity(key(stale.scene('Reviewed')))).review)
+  assert.equal(await summary(stale.scene('Reviewed')), 'The arrival.')
+  assert.ok((await draftContinuity(key(stale.scene('Reviewed')))).noticeId)
 })
 
 test('a detached World player, private ending and later discovery player survive import and promotion', async t => {
@@ -167,16 +167,16 @@ test('a detached World player, private ending and later discovery player survive
   const switched = await promote(first, privatePlay.state.draftId)
   assert.equal(await summary(switched), main.result.summary)
   assert.doesNotMatch((await roles(second)).find(row => row.id === emily.entryId).content, /Recognizes Kate/)
-  assert.ok((await readBookContinuity(copy.bookId)).review.has(second.id))
-  assert.equal(await summary(second), '')
+  assert.ok((await draftContinuity(key(second))).noticeId)
+  assert.equal(await summary(second), 'Emily left the station.')
   assert.equal(await summary(later), 'Emily left the station.')
   const stale = await restore(t, copy.bookId)
-  assert.ok((await readBookContinuity(stale.bookId)).review.has(stale.scene('Platform').id))
+  assert.ok((await draftContinuity(key(stale.scene('Platform')))).noticeId)
   assert.equal((await readPlay(key(stale.scene('Platform')))).result.summary, 'Emily left the station.')
-  assert.equal(await summary(stale.scene('Platform')), '')
+  assert.equal(await summary(stale.scene('Platform')), 'Emily left the station.')
   await promote(stale.scene('Café'), 'original')
   assert.equal(await summary(stale.scene('Platform')), 'Emily left the station.')
-  assert.equal((await readBookContinuity(stale.bookId)).review.size, 0)
+  assert.equal((await draftContinuity(key(stale.scene('Platform')))).noticeId, undefined)
   await promote(switched, 'original')
   assert.equal(await summary(second), 'Emily left the station.')
   assert.ok((await roles(second)).some(row => row.id === emily.entryId))
@@ -235,7 +235,7 @@ test('compressed memory, inactive versions and a partially read turn resume with
   assert.deepEqual(continued.story.turns.at(-1).elements[0].speaker, local)
 })
 
-test('a live opening from before continuity tracking remains private alongside untouched drafts', async t => {
+test('a finished main scene from before continuity tracking remains readable alongside untouched drafts', async t => {
   const { book: { id }, chapter } = await book(t)
   await db.table('entities').update(id, { overview: 'The old station.' })
   const player = await p.createCodexEntry(id, 'Anna')
@@ -249,8 +249,8 @@ test('a live opening from before continuity tracking remains private alongside u
 
   const copy = await restore(t, id)
   const first = copy.scene('Arrival')
-  assert.ok((await readBookContinuity(copy.bookId)).review.has(first.id))
-  assert.equal(await summary(first), '')
+  assert.equal((await readBookContinuity(copy.bookId)).transcripts.get(first.id).status, 'ready')
+  assert.equal(await summary(first), 'Anna arrived.')
   assert.equal((await readPlay(key(first))).result.summary, 'Anna arrived.')
   const second = copy.scene('Departures')
   assert.equal((await readPlay(key(second))).state.playerEntryId, null)
@@ -260,7 +260,7 @@ test('a live opening from before continuity tracking remains private alongside u
   assert.equal(setup.story, null)
 })
 
-test('detaching an empty World cannot revive a stale ending with a matching old fingerprint', async t => {
+test('changing World links preserves an ending without falsely matching its original opening on import', async t => {
   const { book: { id }, chapter } = await book(t)
   const world = await createWorld('Empty')
   t.after(() => deleteWorld(world.id))
@@ -271,11 +271,12 @@ test('detaching an empty World cannot revive a stale ending with a matching old 
   await finish(playthrough, 'The arrival.')
   assert.equal(await summary(scene), 'The arrival.')
   await setBookWorld(id, world.id)
-  assert.ok((await readBookContinuity(id)).review.has(scene.id))
+  assert.ok((await draftContinuity(key(scene))).noticeId)
+  assert.equal(await summary(scene), 'The arrival.')
   const copy = await restore(t, id)
   const restored = copy.scene('Before')
-  assert.ok((await readBookContinuity(copy.bookId)).review.has(restored.id))
-  assert.equal(await summary(restored), '')
+  assert.ok((await draftContinuity(key(restored))).noticeId)
+  assert.equal(await summary(restored), 'The arrival.')
   assert.equal((await readPlay(key(restored))).result.summary, 'The arrival.')
   await setBookWorld(id, '')
   assert.equal(await summary(scene), 'The arrival.')

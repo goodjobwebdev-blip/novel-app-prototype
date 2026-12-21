@@ -121,7 +121,7 @@ Keep the existing Book and optional World as the only Codex owners. Keep existin
 ### 09 · Make only the main draft count
 
 - [x] Apply a completed main draft’s changes **after** its scene. Keep generated changes linked to their source draft, including changes concerning World characters. Leave shared World entries untouched.
-- [x] On promotion, change which consequences are visible and invalidate affected summaries. Flag later playable scenes that relied on the previous outcome. Preserve their original play history for review.
+- [x] On promotion, switch the selected outcome and refresh affected aggregate summaries. Preserve later completed scenes and offer an optional comparison in play controls.
 - [x] Give later prose and playable scenes a consistent text representation. Use summaries for continuity and a readable transcript when full scene text is requested. Exclude raw JSON, internal instructions and image prompts.
 
 **Pass when** Kate knows John’s secret in one draft and does not in another. Making either draft main changes the next scene’s AI context correctly, including when a prose draft becomes main.
