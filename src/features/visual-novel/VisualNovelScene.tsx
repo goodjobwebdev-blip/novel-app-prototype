@@ -12,7 +12,7 @@ import { VisualNovelProfileControls } from '../settings/VisualNovelProfileContro
 import { Discoveries } from './Discoveries'
 import type { TurnStatus } from './live/operation'
 import { PlayControls } from './PlayControls'
-import { EndingActions, ReviewDetails, ReviewNotice } from './ReviewNotice'
+import { EndingActions, ReviewDetails, RestartNotice } from './ReviewNotice'
 import { VisualNovelPlayer } from './player/index'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import { exampleReply, playDemoTurn } from './scripted-demo'
@@ -292,11 +292,10 @@ function PlayDraft(props: Props) {
   const title = sceneDisplayTitle(scene)
   const finished = state.phase === 'finished'
   const first = view?.history.length === 0
-  const review = live && continuity?.review
   const staleRestart = live && !view && continuity?.staleRestart
   const gaps = live ? continuity?.gaps ?? 0 : 0
   const gap = continuity?.firstGap
-  const reviewId = review && continuity.noticeId
+  const reviewId = live && continuity?.noticeId
 
   const last = lastTurn?.approval === approval && lastTurn.head === state.headTurnId ? lastTurn : undefined
   const imageError = artError?.head === state.headTurnId ? artError.message : undefined
@@ -313,13 +312,12 @@ function PlayDraft(props: Props) {
   const pendingSaves = discoveries.filter(item => !item.entryId && item.saveOnFinish).length
   return <div className="vn-demo">
     {!view && <div className="vn-setup-title">{title}</div>}
-    {review && continuity.noticeId ? <ReviewNotice key={continuity.noticeId} draft={key} noticeId={continuity.noticeId}
-      restart={!!staleRestart} onView={() => setPanel('changes')} /> : gaps > 0 ? <p className="vn-continuity" role="status">
+    {staleRestart && reviewId ? <RestartNotice key={reviewId} draft={key} noticeId={reviewId}
+      onView={() => setPanel('changes')} /> : gaps > 0 ? <p className="vn-continuity" role="status">
       <strong>{gaps === 1 ? 'One earlier scene has' : gaps + ' earlier scenes have'} no current ending.</strong>
-      {gap && <> {gap.chapter} · Scene {gap.number} “{gap.title}” {gap.status === 'needs review'
-        ? 'needs review. Open it and choose View changes.'
-        : gap.status === 'unfinished' ? 'is unfinished. Finish its main draft to include the ending.'
-          : 'is unavailable. Check its main draft in the Outline.'}</>}
+      {gap && <> {gap.chapter} · Scene {gap.number} “{gap.title}” {gap.status === 'unfinished'
+        ? 'is unfinished. Finish its main draft to include the ending.'
+        : 'is unavailable. Check its main draft in the Outline.'}</>}
     </p> : live && continuity === null && <p className="vn-continuity" role="status">
       Could not check earlier scenes. Review the Outline before continuing.
     </p>}
@@ -344,20 +342,17 @@ function PlayDraft(props: Props) {
           await saveBookNovelProfile(book.id, art.profile!, { showTurnDetails: value })
           return session
         }) : undefined} />}
-      {reviewId && session.story && <ReviewDetails key={reviewId} story={session.story}
+      {reviewId && session.story && <ReviewDetails noticeId={reviewId} story={session.story}
         expanded={panel === 'changes'} restart={!!staleRestart}>
         {finished && session.result && <EndingActions main={!!continuity?.main} disabled={busy || panelConflict}
           model={generation?.summary ?? ''} modelError={modelError}
-          onKeep={() => run(() => keepEnding(state, reviewId))}
+          onAcknowledge={() => run(() => keepEnding(state, reviewId))}
           onRegenerate={() => runLive(signal => regenerateEndingSummary(state, reviewId, signal, approval), 'summarizing', 'edit')} />}
       </ReviewDetails>}
-      {!review && continuity && finished && session.result?.reviewedRevision && <small role="status">
-        {continuity.main ? 'Ending kept. Later scenes can use it.' : 'Ending kept in this alternate draft.'}
-      </small>}
       {view && <div className="vn-play-identity">
         <span>{live ? 'Live AI' : 'Scripted demo'}{narration && ' · ' + narration}</span>
         <Button size="small" variant="ghost" disabled={busy} onClick={() => leave(onNewDraft)}>
-          {review ? finished ? 'Start new draft' : 'New draft' : 'Play as someone else'}
+          {finished ? 'Start new draft' : 'Play as someone else'}
         </Button>
       </div>}
       {finished && session.result && <details className="vn-result">

@@ -11,6 +11,7 @@ const { draftContinuity, readBookContinuity } = await import('../src/features/sc
 const { readOpeningChanges } = await import('../src/features/visual-novel/live/opening-changes.ts')
 const { changeSceneDrafts, sceneDraftKey, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
 const { playableSummary, projectBookScenes } = await import('../src/features/scene-drafts/scene-reader.ts')
+const { playableWordCounts } = await import('../src/features/editor/usePlayableCounts.ts')
 const { legacyEnding } = await import('../scripts/vn-playtest.mjs')
 const { finishLiveScene, regenerateEndingSummary } = await import('../src/features/visual-novel/live/finish.ts')
 const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
@@ -158,10 +159,10 @@ test('review compares the saved opening with visible Codex, scene and narration 
   assert.doesNotMatch(JSON.stringify(missing), /PRIVATE_/)
   assert.notEqual((await draftContinuity(key(meeting))).noticeId, first.noticeId)
   assert.deepEqual((await readPlay(key(meeting))).story, story)
-  assert.equal(await summary(meeting), '')
+  assert.equal(await summary(meeting), meetingSummary)
 })
 
-test('adding a Codex entry during play or after finishing keeps the original ending and transcript available', async t => {
+test('adding or editing Codex entries during play and after finishing keeps the original ending available', async t => {
   const { id, meeting, john, kate, next, prose } = await fixture(t)
   const signal = new AbortController().signal
   const client = {
@@ -171,7 +172,9 @@ test('adding a Codex entry during play or after finishing keeps the original end
   }
   const { saved } = await playLiveTurn(await select(meeting, john.id), { kind: 'start' }, signal, client)
   await p.createCodexEntry(id, 'A new character')
-  assert.equal((await draftContinuity(saved.state)).review, false)
+  assert.equal((await draftContinuity(saved.state)).noticeId, undefined)
+  await entities.update(kate.id, { content: 'Kate moved away.' })
+  assert.ok((await draftContinuity(saved.state)).noticeId)
   const done = await finishLiveScene(saved.state, signal, client)
   await p.createCodexEntry(id, 'Another new character')
   assert.equal(await summary(meeting), meetingSummary)
@@ -182,25 +185,52 @@ test('adding a Codex entry during play or after finishing keeps the original end
   })
   assert.match(prepared.previousSceneText, /The last train leaves/)
   assert.deepEqual((await readPlay(done.state)).story.opening, saved.story.opening)
-  await entities.update(kate.id, { content: 'Kate moved away.' })
-  assert.equal((await draftContinuity(done.state)).review, true)
-  assert.equal(await summary(meeting), '')
+  await entities.update(kate.id, { content: 'Kate came back.' })
+  assert.equal(await summary(meeting), meetingSummary)
 })
 
-test('keeping a finished ending restores later context without changing history or approving future edits', async t => {
+test('Book and Codex edits preserve both finished main scenes, their word counts and consequences without acknowledgement', async t => {
+  const data = await fixture(t)
+  const { id, meeting, next, john, kate } = data
+  const first = await meet(data)
+  const second = await finish(await select(next, john.id), 'A radio clicks.', followUp)
+  const scenes = [meeting, next]
+  const counts = await playableWordCounts(scenes)
+  assert.equal(counts.get(next.id), 3)
+  const later = await p.createStructuralEntity('scene', id, next.parentId, 'Later', 'visualNovel')
+
+  await entities.update(kate.id, { content: 'Kate writes for the evening paper.' })
+  await entities.update(id, { overview: 'A new Book overview.', writingStyle: 'Concise' })
+  await entities.update(meeting.id, { planDescription: 'Look for the conductor.' })
+  const current = await readBookContinuity(id)
+  assert.deepEqual(current.sources.map(source => source.summary), [meetingSummary, followUp])
+  assert.deepEqual([...current.gaps], [later.id])
+  assert.equal((await draftContinuity(key(later))).gaps, 0)
+  assert.deepEqual(await playableWordCounts(scenes), counts)
+  const [cafe, radio] = await projectBookScenes(scenes)
+  assert.match(cafe.content, /John shows Kate his badge/)
+  assert.match(radio.content, /A radio clicks/)
+  const entries = await roles(later)
+  assert.match(entries.find(row => row.id === kate.id).content, /evening paper[\s\S]*detective/)
+  assert.equal(entries.filter(row => row.title === 'Emily').length, 1)
+  assert.deepEqual((await readPlay(first.state)).result, first.result)
+  assert.deepEqual((await readPlay(second.state)).result, second.result)
+})
+
+test('acknowledging a change is optional and scoped to the saved ending and current changes', async t => {
   const data = await fixture(t)
   const { id, meeting, john, kate, next } = data
   const done = await meet(data)
   await entities.update(kate.id, { content: 'Kate owns the station.' })
   const notice = await draftContinuity(done.state)
-  assert.ok(notice.review)
+  assert.ok(notice.noticeId)
   const later = await draftContinuity(key(next))
-  assert.equal(later.firstGap.title, meeting.title)
-  assert.equal(later.firstGap.status, 'needs review')
-  assert.equal(later.firstGap.number, 2)
-  assert.equal(await summary(meeting), '')
+  assert.equal(later.gaps, 0)
+  assert.equal(later.firstGap, undefined)
+  assert.equal(await summary(meeting), meetingSummary)
   await assert.rejects(keepEnding(done.state, 'outdated'), /changed during review/)
   const kept = await keepEnding(done.state, notice.noticeId)
+  assert.equal((await draftContinuity(kept.state)).noticeId, undefined)
   assert.equal(kept.state.phase, 'finished')
   assert.equal(kept.state.headTurnId, done.state.headTurnId)
   assert.equal(kept.state.playerEntryId, john.id)
@@ -216,8 +246,10 @@ test('keeping a finished ending restores later context without changing history 
   await p.createCodexEntry(id, 'Later addition')
   assert.equal(await summary(meeting), meetingSummary)
   await entities.update(kate.id, { content: 'Kate sold the station.' })
-  assert.equal(await summary(meeting), '')
+  assert.ok((await draftContinuity(kept.state)).noticeId)
+  assert.equal(await summary(meeting), meetingSummary)
   await entities.update(kate.id, { content: 'Kate owns the station.' })
+  assert.equal((await draftContinuity(kept.state)).noticeId, undefined)
   assert.equal(await summary(meeting), meetingSummary)
   await removeTurns({ ...previewDeletion(kept.story, kept.state.headTurnId), confirmed: true })
   assert.equal((await draftContinuity(key(meeting))).staleRestart, true)
@@ -266,7 +298,7 @@ test('review does not guess when an old opening lacks comparable details', async
   assert.deepEqual(await readOpeningChanges(legacy), [])
 })
 
-test('same-summary alternatives invalidate dependent results without erasing their history', async t => {
+test('switching or deleting an earlier ending never withdraws the following scene', async t => {
   const data = await fixture(t)
   const { id, meeting, next, john } = data
   const main = await meet(data)
@@ -278,25 +310,30 @@ test('same-summary alternatives invalidate dependent results without erasing the
   assert.equal(await summary(next), followUp)
   const other = await promote(both, alternateId)
   const changed = await readBookContinuity(id)
-  assert.ok(changed.review.has(next.id))
+  assert.ok((await draftContinuity(later.state)).noticeId)
   assert.ok((await readOpeningChanges(later.story)).some(row => row.label === 'Earlier scenes'))
-  assert.ok(!changed.sources.some(source => source.sceneId === next.id))
-  assert.equal(await summary(next), '')
+  assert.ok(changed.sources.some(source => source.sceneId === next.id))
+  assert.equal(await summary(next), followUp)
   assert.deepEqual((await readPlay(key(next))).story.turns, later.story.turns)
   await promote(other, 'original')
-  assert.ok(!(await readBookContinuity(id)).review.has(next.id))
+  assert.equal((await draftContinuity(later.state)).noticeId, undefined)
   assert.equal(await summary(next), followUp)
 
   await removeTurns({ ...previewDeletion(main.story, main.state.headTurnId), confirmed: true })
   const removed = await readBookContinuity(id)
   assert.ok(removed.gaps.has(meeting.id))
-  assert.ok(removed.review.has(next.id))
-  assert.equal(await summary(next), '')
+  assert.ok(!removed.gaps.has(next.id))
+  const after = await draftContinuity(later.state)
+  assert.equal(after.gaps, 1)
+  assert.equal(after.firstGap.title, meeting.title)
+  assert.equal(after.firstGap.status, 'unfinished')
+  assert.equal(after.firstGap.number, 2)
+  assert.equal(await summary(next), followUp)
   assert.ok(!(await roles(next)).some(entry => entry.title === 'Emily'))
   assert.doesNotMatch(JSON.stringify((await context(next)).temporalCodex), /Emily|detective/)
 })
 
-test('a later player can be a discovery, but moving that scene before its source hides its outcome', async t => {
+test('moving a scene before its player discovery keeps its ending without introducing future lore', async t => {
   const data = await fixture(t)
   const { next, meeting, id } = data
   const main = await meet(data)
@@ -306,13 +343,13 @@ test('a later player can be a discovery, but moving that scene before its source
   assert.equal(await summary(next), 'The café closed.')
   await p.placeStructuralEntity(next.id, meeting.parentId, meeting.id)
   assert.ok(!(await roles(next)).some(entry => entry.id === emily))
-  assert.ok((await readBookContinuity(id)).review.has(next.id))
-  assert.equal(await summary(next), '')
+  assert.equal((await readBookContinuity(id)).transcripts.get(next.id).status, 'ready')
+  assert.equal(await summary(next), 'The café closed.')
   assert.equal((await readPlay(key(next))).state.playerEntryId, emily)
   assert.doesNotMatch(JSON.stringify((await context(next)).temporalCodex), /Emily|detective/)
 })
 
-test('a shared World character only learns a fact in the source Book, and hiding her invalidates that outcome', async t => {
+test('hiding a shared World character removes her lore but keeps the scene and other discoveries', async t => {
   const world = await createWorld('Stations')
   const data = await fixture(t, world.id)
   const { kate, id, meeting, prose } = data
@@ -330,9 +367,11 @@ test('a shared World character only learns a fact in the source Book, and hiding
   assert.equal((await p.getEntity(kate.id)).content, 'Kate is a journalist.')
 
   await entities.update(id, { hiddenWorldEntryIds: [kate.id] })
-  assert.ok((await readBookContinuity(id)).review.has(meeting.id))
-  assert.equal(await summary(meeting), '')
-  assert.doesNotMatch(JSON.stringify((await context(prose)).temporalCodex), /Emily|detective|journalist/)
+  assert.equal(await summary(meeting), meetingSummary)
+  const visible = (await context(prose)).temporalCodex
+  assert.ok(visible.some(entry => entry.title === 'Emily'))
+  assert.ok(!visible.some(entry => entry.id === kate.id))
+  assert.doesNotMatch(JSON.stringify(visible), /detective|journalist/)
   assert.equal((await readPlay(key(meeting))).result.summary, meetingSummary)
 })
 
@@ -360,7 +399,7 @@ test('automatic Codex context uses the consequence until the start of an authore
   assert.doesNotMatch(authored, /detective/)
 })
 
-test('earlier summary revisions require review, later edits never invalidate an opening', async t => {
+test('earlier summary changes are available for comparison without excluding the ending', async t => {
   const { book: { id }, chapter } = await book(t)
   await entities.update(id, { overview: 'A train journey.' })
   const john = await p.createCodexEntry(id, 'John')
@@ -374,17 +413,17 @@ test('earlier summary revisions require review, later edits never invalidate an 
   await entities.update(future.id, { content: 'John leaves the station.' })
   assert.equal(await summary(encounter), followUp)
   await entities.update(summaryRow.id, { content: 'The train left without John.' })
-  assert.ok((await readBookContinuity(id)).review.has(encounter.id))
+  assert.ok((await draftContinuity(finished.state)).noticeId)
   const comparison = (await readOpeningChanges(finished.story)).find(row => row.label === 'Earlier summaries')
   assert.match(comparison.before, /John boarded the train/)
   assert.match(comparison.now, /The train left without John/)
-  assert.equal(await summary(encounter), '')
+  assert.equal(await summary(encounter), followUp)
   assert.deepEqual((await readPlay(key(encounter))).result, finished.result)
   await entities.update(summaryRow.id, { content: original })
   assert.equal(await summary(encounter), followUp)
 })
 
-test('resetting an effective progression to the unchanged baseline withdraws only the dependent ending', async t => {
+test('a checkpoint resets effective lore without withdrawing current or legacy endings', async t => {
   const data = await fixture(t)
   const { id, kate, meeting, next, john } = data
   await meet(data)
@@ -397,10 +436,9 @@ test('resetting an effective progression to the unchanged baseline withdraws onl
   await entities.update(kate.id, { checkpoints: [point(meeting.id)] })
   assert.equal(await summary(next), followUp)
   await entities.update(kate.id, { checkpoints: [point(next.id)] })
-  const changed = await readBookContinuity(id)
-  assert.equal(changed.review.has(meeting.id), false)
-  assert.equal(changed.review.has(next.id), true)
-  assert.equal(await summary(next), '')
+  assert.equal((await draftContinuity(key(meeting))).noticeId, undefined)
+  assert.ok((await draftContinuity(key(next))).noticeId)
+  assert.equal(await summary(next), followUp)
   assert.doesNotMatch((await roles(next)).find(row => row.id === kate.id).content, /detective/)
   assert.equal((await readPlay(key(next))).result.summary, later.result.summary)
   await entities.update(kate.id, { checkpoints: [] })
@@ -415,7 +453,8 @@ test('resetting an effective progression to the unchanged baseline withdraws onl
   await db.table('vnFrames').update(opening.id, { continuityRevision: old })
   assert.equal(await summary(next), followUp)
   await entities.update(kate.id, { checkpoints: [point(next.id)] })
-  assert.equal(await summary(next), '')
+  assert.ok((await draftContinuity(key(next))).noticeId)
+  assert.equal(await summary(next), followUp)
   await entities.update(kate.id, { checkpoints: [] })
   assert.equal(await summary(next), followUp)
 })

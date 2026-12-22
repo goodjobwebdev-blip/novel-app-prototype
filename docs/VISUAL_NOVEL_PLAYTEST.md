@@ -24,14 +24,15 @@
 - [ ] From **Platform**, open **Scene drafts → Night watch**. Emily is locked. Stop on “The porter waved.” at line 3 of 4. History includes the promise to return the ticket. There is no reply action, future line, discarded departure or illustration yet. Reload the page and reopen the same Book. Check the same line and History.
 - [ ] **Before advancing on the phone**, use **Book workspace → Book → Export book backup**. In the empty desktop Library, use **Import book backup**. Open the imported Book and select **Platform → Night watch**. Check line 3 again. Press **Next** on both layouts. The private test image appears with “The ticket changed hands.” The four actions should be visible. Check **Images → Gallery** and the generation queue. Neither should contain the private shots. With no model configured, **Continue** should report the missing model and send nothing.
 - [ ] Return to **Platform → Original** and edit the prose. Switch away and back. Check the saved text. For each row below, use **Scene drafts → Make main** in Café, then return to Platform. Open **Casting → Play as**, search the Codex for Emily, and open **Chat → Character** with Platform selected. Cancel without starting a chat. The saved Emily article is available at every cutoff. The fact about the badge only applies after Café when Original is main.
-- [ ] In **Night watch**, check the review message and History after each change. In **Book → Export manuscript**, check the middle section. Only the main draft belongs between the two prose scenes. Exclude private versions, model instructions and shot directions.
+- [ ] In **Night watch**, check History and open **Play controls → View changes** after switching the earlier ending. There should be no review banner. In **Book → Export manuscript**, check the middle section. Only the main draft belongs between the two prose scenes. Exclude private versions, model instructions and shot directions.
+- [ ] With **Original** as the Café main draft, edit Kate’s Codex description and the Book overview. Confirm that Café still shows its word count in the Outline, its text in the manuscript and its consequences in Platform. No acknowledgement should be necessary.
 - [ ] After restoring Original, open **Casting** and choose John in **Scripted demo**. Generate, advance twice and reload on line 3. Finish reading and respond with “I work as a detective.” Read to the end and regenerate with a one-time direction. The whistle replaces the answer. In History, delete from turn 2 after checking the count. The first turn remains and John stays locked. Return to the manuscript.
 
 | Café main | Published text | Platform prose context | Emily in Play as, Codex and Character Chat | Night watch |
 | --- | --- | --- | --- | --- |
 | Original | Detective reply and two coffees | Kate knows his job. Emily saw the badge. | Once in each | Readable as Emily |
-| Quiet | Talk about trains | Neither fact | Once in each | Needs review. History stays readable. |
-| Letter | A letter replaces the meeting | Neither fact | Once in each | Needs review. History stays readable. |
+| Quiet | Talk about trains | Neither fact | Once in each | Optional comparison, same History |
+| Letter | A letter replaces the meeting | Neither fact | Once in each | Optional comparison, same History |
 | Original again | Original transcript | Each fact once | Once in each | Same player and position |
 
 ## Compact player and discoveries

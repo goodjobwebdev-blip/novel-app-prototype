@@ -8,7 +8,6 @@ export { mapPublicTranscript } from './transcript.ts'
 async function readMain(scene: StructuralEntity, snapshot?: BookContinuity) {
   let summary = ''
   let spoken = ''
-  let review = false
   const body = await readSceneText(scene, async key => {
     try {
       const current = snapshot ?? await readBookContinuity(scene.bookId)
@@ -16,7 +15,6 @@ async function readMain(scene: StructuralEntity, snapshot?: BookContinuity) {
       // before a promotion must never be able to publish the former ending.
       const transcript = current.transcripts.get(scene.id)
       if (transcript?.draftId === key.draftId && transcript.bookId === key.bookId) {
-        review = current.review.has(scene.id)
         if (transcript.status === 'ready') {
           summary = current.sources.find(row => row.sceneId === scene.id)!.summary.trim()
           spoken = transcript.lines.filter(line => line.kind !== 'response').map(line => line.text).join('\n')
@@ -26,7 +24,7 @@ async function readMain(scene: StructuralEntity, snapshot?: BookContinuity) {
     } catch { /* Missing or invalid gameplay data is never public. */ }
     return { ...key, status: 'unavailable' }
   })
-  return { body, summary, spoken, review }
+  return { body, summary, spoken }
 }
 
 export async function readBookScene(scene: StructuralEntity, snapshot?: BookContinuity): Promise<SceneText> {
@@ -37,17 +35,13 @@ export async function readBookScene(scene: StructuralEntity, snapshot?: BookCont
 // reading. The content of a projected playable is literal text, never editor source.
 const publication = Symbol('scene publication')
 type Projected = ArcEntity & {
-  [publication]?: { status: SceneText['status']; summary: string; spoken: string; review: boolean }
+  [publication]?: { status: SceneText['status']; summary: string; spoken: string }
 }
 
 export { isPlayableMain }
 
 export function playableStatus(scene: ArcEntity) {
   return (scene as Projected)[publication]?.status
-}
-
-export function playableNeedsReview(scene: ArcEntity) {
-  return (scene as Projected)[publication]?.review === true
 }
 
 export function playableSpokenText(scene: ArcEntity) {
@@ -79,9 +73,9 @@ export async function projectBookScenes<T extends ArcEntity>(entities: T[], snap
       books.set(item.bookId, snapshot?.bookId === item.bookId ? Promise.resolve(snapshot)
         : readBookContinuity(item.bookId).catch(() => undefined))
     }
-    const { body, summary, spoken, review } = await readMain(playableStatus(item) ? { ...item, content: '' } : item, await books.get(item.bookId))
+    const { body, summary, spoken } = await readMain(playableStatus(item) ? { ...item, content: '' } : item, await books.get(item.bookId))
     if (body.status === 'ready' && body.format === 'manuscript') return item
-    return { ...item, content: body.status === 'ready' ? body.text : '', [publication]: { status: body.status, summary, spoken, review } }
+    return { ...item, content: body.status === 'ready' ? body.text : '', [publication]: { status: body.status, summary, spoken } }
   }))
 
   // A stale summary can disclose a private draft even when no scene text was

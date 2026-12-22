@@ -223,19 +223,19 @@ A temporary discovery belongs to its introducing turn and local ID. Replay appli
 
 **Save now** creates an ordinary Book Codex draft and records its ID in one transaction. **Save on finish** defaults to checked. Finishing a live draft, including an alternate, saves the checked discoveries alongside its result and skips those already saved. An unchecked item stays in the scene. The scripted demo never creates articles. Renaming, archiving or deleting the article is an independent Codex action. The link prevents another finish from recreating it.
 
-When the main draft changes, exclude its predecessor’s results immediately. Invalidate dependent scene, chapter and act summaries. Mark affected downstream playthroughs for review using an input revision derived from source IDs, order and content revisions. Never rewrite their saved dialogue automatically. The same check applies after reordering scenes, changing World links or deleting turns.
+When the main draft changes, use the newly selected draft for that scene and discard stale aggregate summaries. Other finished main scenes keep their own transcripts, summaries and consequences. Reordering scenes, changing World links or deleting an earlier ending can change the context of a later scene without rewriting its history or removing its outcome.
 
 ### Book continuity implementation
 
-`readBookContinuity` reads the main drafts in outline order. A live opening saves a versioned `continuityRevision` for the preceding scenes, selected endings, effective lore after checkpoint resets and generated progressions, World visibility and setup at this position. It ignores other drafts, later scenes, cursor movements and image jobs. Two endings with the same summary still have different heads. Restoring the original inputs makes its dependent ending eligible again.
+`readBookContinuity` reads the main drafts in outline order. A finished scene supplies its transcript and result when the saved path replays and the result matches the selected draft, final turn and saved opening. Only unfinished or unavailable main scenes count as gaps. Outline word counts and later scenes use the same validated transcript.
 
-New live openings record the earlier draft choices alongside the revision digest. The choices help an importer reconstruct an inactive branch in memory. Publication still requires a matching digest for the whole source context. Rebind the verified inputs in outline order, including private drafts and their compressed memory. Import keeps the original provider messages unchanged.
+The player compares the open draft’s `continuityRevision` with the current Book. The comparison covers preceding scenes, selected endings, effective lore, World visibility and setup. Changes appear under **Play controls → View changes**. The author can mark the changes as seen or explicitly regenerate a summary from the saved playthrough. Both actions are optional. A Codex edit never requires approving the Book scene by scene.
 
-Older v5 archives store only a digest. For an inactive ending, import checks the original draft sequence and up to 16 single-draft changes, starting with the nearest scene. If verification fails or the source has already lost its revision, the saved history stays readable and private. Update syncing clients together so they understand the new revision format.
+New live openings record the earlier draft choices alongside the revision digest. The choices help an importer reconstruct an inactive branch in memory. Rebind the verified comparison baselines in outline order, including private drafts and their compressed memory. Import keeps the original provider messages unchanged.
+
+Older v5 archives store only a digest. For an inactive ending, import checks the original draft sequence and up to 16 single-draft changes, starting with the nearest scene. If verification fails or the source has already lost its revision, the comparison may lack detail. A valid finished main scene still contributes to the Book. Alternate drafts stay private.
 
 Deleting all turns keeps the player and opening locked. If the opening has become stale, setup warns the author and generation stops before contacting a provider. Restoring the original inputs enables a restart. A new draft uses current inputs.
-
-An unfinished scene is a gap. A changed input or a live opening recorded before dependency tracking requires review. History stays readable. The Book reader withholds its transcript, summary and effects until the inputs match again or a new main draft replaces it. The player warns about gaps before a later scene.
 
 `publishedResult` maps local discoveries to existing article IDs for eligible progressions and private shot references. `applyContinuity` never creates another article for these results. For legacy finished recordings without `discoveryChoices`, it continues to project read-only discoveries at the appropriate scene boundary. Earlier generated facts apply after their source scene and stop at the next authored checkpoint. A missing or no longer eligible image cannot become a reference for a new shot.
 

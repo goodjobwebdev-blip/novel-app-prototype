@@ -18,7 +18,6 @@ import { mapPublicTranscript } from './transcript.ts'
 export type BookContinuity = {
   bookId: string
   world: TimelineWorld
-  review: Set<string>
   gaps: Set<string>
   sources: SceneResult[]
   transcripts: Map<string, PublicTranscript>
@@ -57,10 +56,10 @@ async function snapshot(bookId: string) {
   })
 }
 
-async function needsReview(play: PlaySession, revision: BookContinuity['revision']) {
+async function openingChanged(play: PlaySession, revision: BookContinuity['revision']) {
   const opening = play.story?.opening
   if (!opening || !opening.inputRevision.startsWith('live-1:')) return false
-  // Approval belongs to the selected finished head. Deleting its turns
+  // Acknowledgement belongs to the selected finished head. Deleting its turns
   // restores the original opening check, including the locked restart guard.
   const saved = play.result?.reviewedRevision
     ? { ...opening, continuityRevision: play.result.reviewedRevision } : opening
@@ -75,8 +74,7 @@ export async function readBookContinuity(bookId: string): Promise<BookContinuity
 }
 
 // Archive import resolves the same prefix without installing temporary rows.
-// Rebind verified opening signatures just before evaluating their scene so
-// the following scenes see the newly selected, eligible predecessors.
+// Rebind comparison baselines using the preceding selected drafts.
 export async function resolveBookContinuity(
   { book, world, scenes, rows, sessions }: Awaited<ReturnType<typeof snapshot>>,
   beforeScene?: (sceneId: string, revision: BookContinuity['revision']) => Promise<void>,
@@ -86,7 +84,6 @@ export async function resolveBookContinuity(
   const sources: SceneResult[] = []
   const transcripts = new Map<string, PublicTranscript>()
   const gaps = new Set<string>()
-  const review = new Set<string>()
   const authored = rows.filter((row): row is CodexEntryEntity => row.type === 'codexEntry')
   const summaries = new Map(rows.filter((row): row is SummaryEntity => row.type === 'summary')
     .map(row => [row.sourceEntityId, row]))
@@ -161,12 +158,9 @@ export async function resolveBookContinuity(
     const key = sceneDraftKey(scene, main.id)
     const play = sessions.get(scene.id)
     lastPlayer = play?.state.playerLocked ? play.state.playerEntryId ?? undefined : undefined
-    const unavailable = { ...key, status: 'unavailable' } as const
-    let transcript: PublicTranscript = unavailable
-    if (play) {
-      if (await needsReview(play, revision)) review.add(scene.id)
-      else transcript = mapPublicTranscript(key, play)
-    }
+    // A finished main draft records what happened. Validate its saved path
+    // and result independently of later edits to the Book or its Codex.
+    const transcript: PublicTranscript = play ? mapPublicTranscript(key, play) : { ...key, status: 'unavailable' }
     transcripts.set(scene.id, transcript)
     if (transcript.status === 'ready' && play?.result) {
       const result = play.result
@@ -174,11 +168,11 @@ export async function resolveBookContinuity(
       // The selected head distinguishes two outcomes with identical summaries.
       predecessors.push([...identity, 'play', result.headTurnId, result.inputRevision, result.summary])
     } else {
-      if (!review.has(scene.id)) gaps.add(scene.id)
+      gaps.add(scene.id)
       predecessors.push([...identity, transcript.status])
     }
   }
-  return { bookId, world, sources, transcripts, gaps, review, revision, previousPlayer: id => previous.get(id) }
+  return { bookId, world, sources, transcripts, gaps, revision, previousPlayer: id => previous.get(id) }
 }
 
 async function reviewNotice(play: PlaySession, current: BookContinuity) {
@@ -198,35 +192,33 @@ export async function reviewedEnding(play: PlaySession, noticeId: string) {
   }
   const current = await readBookContinuity(state.bookId)
   const notice = await reviewNotice(play, current)
-  if (notice.noticeId !== noticeId || !await needsReview(play, current.revision)) {
+  if (notice.noticeId !== noticeId || !await openingChanged(play, current.revision)) {
     throw new Error('The Book changed during review. Check the latest changes and try again.')
   }
   return { story, result, revision: notice.revision }
 }
 
 export async function draftContinuity(key: DraftKey) {
-  const current = await readBookContinuity(key.bookId)
-  const scenes = timelineScenes(current.world, key.bookId)
+  const data = await snapshot(key.bookId)
+  const current = await resolveBookContinuity(data)
+  const { scenes } = data
   const index = scenes.findIndex(scene => scene.id === key.sceneId)
   if (index < 0) throw new Error('This scene has no position in the Book.')
-  const missing = scenes.slice(0, index).filter(row => current.gaps.has(row.id) || current.review.has(row.id))
+  const missing = scenes.slice(0, index).filter(row => current.gaps.has(row.id))
   const gaps = missing.length
-  // Identify the earliest gap first, since it can invalidate later openings.
   const first = missing[0]
   const firstGap = first && {
     title: first.title,
     number: scenes.filter(row => row.parentId === first.parentId).findIndex(row => row.id === first.id) + 1,
     chapter: current.world.outline.find(row => row.id === first.parentId)?.title,
-    status: current.review.has(first.id) ? 'needs review' : current.transcripts.get(first.id)?.status,
+    status: current.transcripts.get(first.id)?.status,
   }
   const main = current.transcripts.get(key.sceneId)?.draftId === key.draftId
-  if (main && !current.review.has(key.sceneId)) return { review: false, gaps, firstGap, main, staleRestart: false, noticeId: undefined }
-  const play = await readPlay(key)
-  const review = main || await needsReview(play, current.revision)
-  // Use today's full projection even for legacy openings with no comparable
-  // revision. More turns, cursor moves and image jobs keep the same notice.
-  const noticeId = review ? (await reviewNotice(play, current)).noticeId : undefined
-  return { review, gaps, firstGap, main, noticeId, staleRestart: review && play.state.headTurnId === null && play.state.playerLocked }
+  // Compare only the open draft, for View changes and the locked restart guard.
+  const play = (main ? data.sessions.get(key.sceneId) : undefined) ?? await readPlay(key)
+  const changed = await openingChanged(play, current.revision)
+  const noticeId = changed ? (await reviewNotice(play, current)).noticeId : undefined
+  return { gaps, firstGap, main, noticeId, staleRestart: changed && play.state.headTurnId === null && play.state.playerLocked }
 }
 
 /** Overlay only eligible results on the caller's visible rows. World workspaces
