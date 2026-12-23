@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { eligibleCovers } from './codex-media'
 import Input from '../../shared/ui/Input'
 import { emptyOrganization, matchMedia, organization } from './gallery-organization'
 import { OrganizationFilters } from './MediaOrganization'
@@ -22,6 +23,7 @@ function GalleryChoice({ asset, name, favorite, selected, disabled, onSelect }: 
 
 type GalleryPickerProps = {
   bookId?: string
+  generation?: { bookId?: string }
   excludeEntryId?: string
   attachedIds?: string[]
   capacity: number
@@ -32,10 +34,15 @@ type GalleryPickerProps = {
   onConfirm: (assets: (GalleryImage & { displayName?: string })[]) => void
 }
 
-export default function GalleryPicker({ bookId, excludeEntryId, attachedIds = [], capacity, confirmLabel, busy = false, error, onClose, onConfirm }: GalleryPickerProps) {
+export default function GalleryPicker({ bookId, generation, excludeEntryId, attachedIds = [], capacity, confirmLabel, busy = false, error, onClose, onConfirm }: GalleryPickerProps) {
   const { data: images, error: loadError } = useImageQuery<GalleryImage[] | undefined>(
-    async () => (await listGalleryImages(bookId)).filter(asset => asset.kind !== 'video' && (!excludeEntryId || asset.entryId !== excludeEntryId)),
-    [bookId, excludeEntryId], undefined, true,
+    async () => {
+      const stills = (await listGalleryImages(bookId)).filter(asset => asset.kind !== 'video' && (!excludeEntryId || asset.entryId !== excludeEntryId))
+      if (!generation) return stills
+      const covers = await eligibleCovers(stills.flatMap(asset => asset.entryId ? [asset.entryId] : []), generation.bookId)
+      return stills.filter(asset => !asset.entryId || covers.has(asset.id))
+    },
+    [bookId, excludeEntryId, !!generation, generation?.bookId], undefined, true,
   )
   const [ids, setIds] = useState<string[]>([])
   const [limit, setLimit] = useState(40)

@@ -54,6 +54,17 @@ export async function codexSource(item: CodexStill): Promise<GenerationSource> {
     width: pixels.width, height: pixels.height, codex: { entryId, owner, slot, updatedAt } }
 }
 
+// Device-wide Gallery includes ordinary stills across Books. A live Codex
+// cover still needs its entry, including the current Book's World visibility.
+export async function eligibleCovers(ids: string[], bookId?: string) {
+  const db: Dexie = await database()
+  const entities = db.table('entities')
+  const book = bookId ? await entities.get(bookId) : undefined
+  const entries = await entities.bulkGet(ids)
+  return new Set(entries.filter(row => row?.type === 'codexEntry' && !isCodexEntryArchived(row) &&
+    (!row.worldId || !bookId || entityAvailableInBook(row, book))).map(row => 'codex:' + row.primaryImageId))
+}
+
 // Run under the same transaction as the queue insert. A provider retry owns
 // the approved bytes already and never re-resolves the current Codex.
 export async function checkSelectedSources(db: Dexie, bookId: string | undefined, sources: GenerationSource[]) {

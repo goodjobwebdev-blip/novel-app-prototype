@@ -197,12 +197,12 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         {!!sources.length && <small className="media-source-notice">
           {model ? imageProviderNames[model.provider] + ' · ' + sources.length + ' / ' + model.maxSourceImages : 'Choose a compatible model'} · Sent in order only on Generate
         </small>}
-        {!capacity && !sources.length && !settings.loading && <small>Add a {kind} model that accepts references to use Gallery or Upload.</small>}
+        {!capacity && !sources.length && !settings.loading && <small>Add a {kind} model that accepts references to add images.</small>}
         {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'animate' ? 'Animation of' : 'Variation of'} reference 1</small>
           <Button variant="ghost" onClick={() => change({ ...draft, derive: undefined })}>Make independent</Button>
         </div>}
         {draft.reuseNotice && <small role="status">{draft.reuseNotice}</small>}
-        <MediaPromptEditor value={draft} bookId={bookId} onChange={change} placeholder={hints[task]}
+        <MediaPromptEditor key={bookId ?? 'library'} value={draft} bookId={bookId} onChange={change} placeholder={hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'} />
         <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings" onClick={() => setSheet('options')}>
           <strong>{model?.alias || 'Choose model'}</strong>{model && <small>{summary}</small>}
@@ -227,7 +227,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     </IllustrationModal>}
     {sheet === 'codex' && bookId && <CodexPicker bookId={bookId} capacity={capacity} attached={attached} busy={reading}
       error={error} confirm={items => void add(items)} close={closePicker} />}
-    {sheet === 'gallery' && <GalleryPicker capacity={capacity} attachedIds={attached} busy={reading} error={error}
+    {sheet === 'gallery' && <GalleryPicker generation={{ bookId }} capacity={capacity} attachedIds={attached} busy={reading} error={error}
       confirmLabel="Add to sources" onConfirm={items => void add(items)} onClose={closePicker} />}
     {sheet === 'options' && <IllustrationModal title="Model and output" onClose={() => setSheet(undefined)}
       footer={<>{setup}<Button variant="primary" onClick={() => setSheet(undefined)}>Done</Button></>}>

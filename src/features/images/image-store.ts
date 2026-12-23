@@ -1,3 +1,4 @@
+import { readCatalog, writeCatalog } from './media-catalog'
 import { checkSelectedSources } from './codex-media'
 import { activeShot, deliverShot, ownsShot, reserveReplacement, shotKey, shotTables } from '../visual-novel/media/bindings'
 import { assertAreaEdit } from './area-pixels'
@@ -267,7 +268,7 @@ export async function clearImageQueue(ids: string[]) {
 }
 export async function deleteGalleryImage(id: string) {
   const db = await database()
-  await db.transaction('rw', db.table('galleryImages'), db.table('imageJobs'), db.table('entities'), db.table('snapshots'), db.table('vnShots'), async () => {
+  await db.transaction('rw', db.table('galleryImages'), db.table('imageJobs'), db.table('entities'), db.table('snapshots'), db.table('vnShots'), db.table('meta'), async () => {
     if (await db.table('vnShots').filter((shot: { assetId?: string }) => shot.assetId === id).first()) throw new Error('This image belongs to a Visual Novel draft.')
     // Check durable references under the same lock as deletion, including history.
     // Use the backup inventory so alternate scene drafts also protect their images.
@@ -275,6 +276,16 @@ export async function deleteGalleryImage(id: string) {
     const snapshot = entity ? undefined : await db.table('snapshots').filter((row: { content?: string }) =>
       documentBlocks(row.content ?? '').some(item => item.block.assetId === id)).first()
     if (entity || snapshot) throw new Error('This image is used in a document, alternate scene draft, snapshot, or checkpoint. Remove those references before deleting it.')
+    const item = await db.table('galleryImages').get(id)
+    if (item?.kept) {
+      // Only a Book's own lists and device lists can contain this ID.
+      for (const owner of item.bookId ? [item.bookId, undefined] : [undefined]) {
+        const catalog = await readCatalog(db, owner)
+        catalog.labels = catalog.labels.filter(row => row.assetId !== id)
+        for (const list of catalog.collections) list.members = list.members.filter(member => member !== id)
+        await writeCatalog(db, owner, catalog)
+      }
+    }
     await db.table('galleryImages').delete(id)
     await db.table('imageJobs').filter((j: ImageJob) => j.assetId === id).modify({ decision: 'discarded', assetId: undefined })
   })

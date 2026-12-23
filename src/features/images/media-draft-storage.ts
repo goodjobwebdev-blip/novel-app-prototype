@@ -33,7 +33,9 @@ export function loadMediaWorkspaceDraft(bookId?: string): Promise<ImageWorkspace
       return {
         tab: 'gallery' as const,
         draft: { ...saved.value, sources: sources.value },
-        gallery: { query: '', limit: 40, ...browser?.value, scope: bookId ? 'book' : 'all' },
+        gallery: { query: '', limit: 40, ...browser?.value,
+          ...(bookId && browser?.value?.scope === 'all' && { collection: undefined }),
+          scope: bookId ? 'book' : 'all' },
       }
     })
   })

@@ -60,6 +60,15 @@ test('collections share identities, stay scoped and survive binary Book import w
   assert.equal(catalog.labels.find(row => row.cover).assetId, version.id)
   assert.equal(catalog.labels.find(row => row.favorite).assetId, portrait.id)
   assert.notEqual(portrait.id, root.id)
+  const { deleteGalleryImage } = await import('../src/features/images/image-store.ts')
+  await deleteGalleryImage(root.id)
+  const after = await organization(id)
+  assert.equal(after.labels.has(root.id), false)
+  assert.deepEqual(after.collections[0].members, [derived.id])
+  const [survivor] = (await p.readBookArchive(id)).galleryImages
+  assert.equal(survivor.id, derived.id)
+  assert.equal(survivor.lineage.root, derived.id)
+  assert.equal(survivor.lineage.parent, undefined)
 })
 
 test('replaced illustrations lose labels, surviving versions share a safe root, inputs alone never imply descent', () => {
@@ -95,7 +104,7 @@ test('grouping follows the explicit root, preserves individual search and keeps 
 })
 
 test('Codex candidates respect World visibility, default and alternate identity, archive and stale input checks', async t => {
-  const { visibleEntries, entryArtwork, checkSelectedSources } = await import('../src/features/images/codex-media.ts')
+  const { visibleEntries, entryArtwork, checkSelectedSources, eligibleCovers } = await import('../src/features/images/codex-media.ts')
   const { changeReferences, readReferences } = await import('../src/features/codex/visual-reference-service.ts')
   const { createWorld, setBookWorld, setWorldEntryHidden } = await import('../src/features/worlds/world-service.ts')
   const { book: { id } } = await book(t)
@@ -113,13 +122,17 @@ test('Codex candidates respect World visibility, default and alternate identity,
   assert.equal((await visibleEntries(id)).some(row => row.id === entry.id), true)
   await checkSelectedSources(db, id, [source])
   await assert.rejects(checkSelectedSources(db, other.id, [source]), /Replace or remove/)
+  const cover = await p.saveIllustration(entry.id, pixels, { caption: 'Mira', alt: '', cropX: 50, cropY: 50 }, undefined, id)
+  assert.equal((await eligibleCovers([entry.id], id)).has('codex:' + cover.id), true)
   await setWorldEntryHidden(id, entry.id, true)
+  assert.equal((await eligibleCovers([entry.id], id)).size, 0)
   assert.equal((await visibleEntries(id)).some(row => row.id === entry.id), false)
   await assert.rejects(checkSelectedSources(db, id, [source]), /Replace or remove/)
   await setWorldEntryHidden(id, entry.id, false)
   await changeReferences(await readReferences(id, entry.id), { ...add('Revised'), id: night.id })
   await assert.rejects(checkSelectedSources(db, id, [source]), /Replace or remove/)
   await p.archiveCodexEntry(entry.id)
+  assert.equal((await eligibleCovers([entry.id], id)).size, 0)
   assert.equal((await visibleEntries(id)).some(row => row.id === entry.id), false)
 })
 
