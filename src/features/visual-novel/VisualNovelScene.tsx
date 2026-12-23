@@ -389,9 +389,9 @@ function PlayDraft(props: Props) {
         ? 'Generate sends the scene, visible lore and player actions to the selected model. Turns and summaries may cost credits.' +
           (art.enabled && art.model ? ' Automatic illustrations are on and may cost extra credits.' : '')
         : 'Two scripted turns. No AI calls or changes to the Book’s story.'}</p>
-      <VisualNovelSetup {...setup} generating={busy} generationBlocked={live && (!approval || art.loading || art.saving || (playerLocked && !continuity) || staleRestart)} generationError={error}
+      <VisualNovelSetup {...setup} live={live} generating={busy} generationBlocked={live && (!approval || art.loading || art.saving || (playerLocked && !continuity) || staleRestart)} generationError={error}
         onPlayerChange={(_, id) => run(() => choosePlayer(state, id))}
-        onGenerate={() => generate({ kind: 'start' })}
+        onGenerate={(_draft, _player, direction) => generate({ kind: 'start', direction })}
         onOpenBookSettings={props.onOpenBookSettings} onCreateCharacter={props.onCreateCharacter}
         onOpenBookChat={props.onOpenBookChat} onOpenCodex={(_, id) => props.onOpenCodex(id)}
         onNewDraft={onNewDraft} />

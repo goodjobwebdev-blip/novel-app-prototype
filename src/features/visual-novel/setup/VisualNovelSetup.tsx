@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { BookOpen, Globe, Lock, MessageCircle, Plus, UserPlus } from 'lucide-react'
 import Button from '../../../shared/ui/Button'
 import SearchableSelect from '../../../shared/ui/SearchableSelect'
@@ -9,6 +9,7 @@ type DraftKey = ReturnType<typeof resolveVisualNovelSetup>['draft']
 type DraftAction = (draft: DraftKey) => void
 
 export type VisualNovelSetupProps = VisualNovelSetupInput & {
+  live?: boolean
   generating?: boolean
   generationBlocked?: boolean
   generationError?: string
@@ -18,14 +19,23 @@ export type VisualNovelSetupProps = VisualNovelSetupInput & {
   onOpenBookChat: DraftAction
   onOpenCodex: (draft: DraftKey, entryId: string) => void
   onNewDraft: DraftAction
-  onGenerate: (draft: DraftKey, entryId: string) => void
+  onGenerate: (draft: DraftKey, entryId: string, direction?: string) => void
 }
 
 export default function VisualNovelSetup(props: VisualNovelSetupProps) {
-  const { book, playerEntryId, playerLocked, generating, generationError } = props
+  const { book, playerEntryId, playerLocked, live, generating, generationError } = props
   const { draft, narration, options, selected, missingOverview, unavailable, recoveryHelp, canRestoreArticle, canGenerate } = resolveVisualNovelSetup(props)
   const titleId = useId()
   const statusId = useId()
+  const directionId = useId()
+  const [openingDirection, setOpeningDirection] = useState('')
+
+  function generate() {
+    if (!canGenerate || !selected || generating || props.generationBlocked) return
+    const direction = live && openingDirection.trim()
+    if (direction) props.onGenerate(draft, selected.value, direction)
+    else props.onGenerate(draft, selected.value)
+  }
 
   return <section className="vn-setup" aria-labelledby={titleId}>
     <header>
@@ -70,11 +80,20 @@ export default function VisualNovelSetup(props: VisualNovelSetupProps) {
       {!playerLocked && <Button size="small" leadingIcon={<UserPlus />} onClick={() => props.onCreateCharacter(draft)}>Create character</Button>}
       <Button size="small" variant="ghost" leadingIcon={<MessageCircle />} onClick={() => props.onOpenBookChat(draft)}>Book Chat</Button>
     </div>
+    {live && <div className="arc-field">
+      <label className="arc-field__label" htmlFor={directionId}>Opening direction (optional)</label>
+      <textarea className="arc-input" id={directionId} rows={3} disabled={generating}
+        aria-describedby={directionId + '-hint'} placeholder="Open with a knock at the door. Keep the visitor unseen."
+        value={openingDirection} onChange={event => setOpeningDirection(event.target.value)} />
+      <small className="arc-field__description" id={directionId + '-hint'}>
+        Sent to the model for the first turn only. This instruction stays out of the story.
+      </small>
+    </div>}
     {generationError && <p role="alert">{generationError}</p>}
     <footer>
       <Button leadingIcon={<Plus />} onClick={() => props.onNewDraft(draft)}>New draft</Button>
       <Button variant="primary" loading={generating} disabled={!canGenerate || props.generationBlocked} aria-describedby={statusId}
-        onClick={() => { if (canGenerate && selected && !props.generationBlocked) props.onGenerate(draft, selected.value) }}>
+        onClick={generate}>
         Generate
       </Button>
     </footer>

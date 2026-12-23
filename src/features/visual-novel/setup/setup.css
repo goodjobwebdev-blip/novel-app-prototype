@@ -19,6 +19,7 @@
 .vn-setup-locked svg { color: var(--accent); }
 .vn-setup-locked strong { font: 500 22px/1.1 var(--serif); }
 .vn-setup .arc-searchable-select__description { color: var(--soft); font-size: 12px; }
+.vn-setup textarea.arc-input { min-width: 0; resize: vertical; padding-block: var(--space-2); line-height: 1.5; }
 .vn-setup-status { color: var(--accent-bright); }
 .vn-setup-status:empty { display: none; }
 .vn-setup [role="alert"] { color: var(--danger); }

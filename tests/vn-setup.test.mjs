@@ -128,6 +128,37 @@ test('missing setup blocks only generation and all shortcuts identify the same r
   assert.deepEqual(actions.at(-1), ['generate', draft, kate.id])
 })
 
+test('opening direction is optional, editable after cancellation and never submitted in the demo', async t => {
+  const { actions, update } = await mount(t, { playerEntryId: kate.id })
+  const field = () => document.querySelector('.vn-setup textarea')
+  const type = value => act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(field(), value)
+    field().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  assert.ok(!field())
+  await update({ live: true })
+  assert.equal(field().labels[0].textContent, 'Opening direction (optional)')
+  assert.match(document.getElementById(field().getAttribute('aria-describedby')).textContent, /first turn only/)
+  assert.equal(field().value, '')
+  await type('  \n  ')
+  await click(button('Generate'))
+  assert.deepEqual(actions.pop(), ['generate', draft, kate.id])
+
+  await type('  Start at dusk.\nLeave the door open.  ')
+  await click(button('Generate'))
+  assert.deepEqual(actions.pop(), ['generate', draft, kate.id, 'Start at dusk.\nLeave the door open.'])
+  await update({ generating: true })
+  assert.ok(field().disabled)
+  await update({ generating: false, generationError: 'Generation cancelled.' })
+  assert.equal(field().disabled, false)
+  assert.equal(field().value, '  Start at dusk.\nLeave the door open.  ')
+  await type('Try dawn.')
+  await update({ live: false })
+  assert.ok(!field())
+  await click(button('Generate'))
+  assert.deepEqual(actions, [['generate', draft, kate.id]])
+})
+
 test('keyboard selection preserves POV and draft status, and a failed first request keeps the field editable', async t => {
   const { actions, update } = await mount(t)
   await key(trigger(), 'ArrowDown')
