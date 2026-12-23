@@ -39,8 +39,9 @@ export function useMediaWorkspaceDraft() {
       setVisit(current => current === next ? { bookId, state, saved: state } : current)
     }).catch(() => {
       if (pending.current.get(bookId) !== next) return
-      next.error = 'Could not save your media draft. Keep this page open and edit again to retry.'
-      setVisit(current => current === next ? { ...next } : current)
+      const failed = { ...next, error: 'Could not save your media draft. Keep this page open and edit again to retry.' }
+      pending.current.set(bookId, failed)
+      setVisit(current => current === next ? failed : current)
     })
   }
   return { visit, update, open }

@@ -46,7 +46,7 @@ export function ImageAssetPreview({ asset, renderViewerActions, onOpen }: { asse
   return <><button type="button" className="image-result-preview" onClick={() => { onOpen?.(); setOpen(true) }} aria-label={`View ${kind} and prompt`}>{preview && <img loading="lazy" src={preview} alt={asset.prompt || (kind === 'video' ? 'Generated video' : 'Book illustration')} />}{kind === 'video' && <span className="image-video-badge">Video</span>}<Expand aria-hidden="true" size={20} /></button>{open && <GeneratedImageViewer asset={asset} onClose={close} actions={renderViewerActions?.(close)} />}</>
 }
 function JobResult({ job, chat, onAttach }: { job: ImageJob; chat: boolean; onAttach?: ChatImageAttach }) {
-  const { data: asset, error: loadError } = useImageQuery(() => job.assetId ? getGalleryImage(job.assetId) : Promise.resolve(undefined), [job.assetId], undefined)
+  const { data: asset, error: loadError } = useImageQuery(() => job.assetId ? getGalleryImage(job.assetId) : Promise.resolve(undefined), [job.assetId], undefined, true)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const action = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn() } catch (e) { setError(e instanceof Error ? e.message : 'Image action failed.') } finally { setBusy(false) } }
   const kind = job.task?.endsWith('video') ? 'video' : 'image'
@@ -158,15 +158,21 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
       </div>}
     </article>
   }
+  const cleanup = <>
+    <Button disabled={clearing || !saved.length} onClick={() => action(() => clearSavedImageJobs(saved.map(job => job.id)))}>Clear saved from queue</Button>
+    <Button variant="ghost" disabled={clearing} onClick={() => { void clear() }}>Clear queue</Button>
+  </>
   return <div className="image-jobs">
     {matching.length > 0 && <div className="image-queue-actions">
       <span>{matching.length} {matching.length === 1 ? 'generation' : 'generations'}</span>
       <Button variant="primary" disabled={!latest} onClick={() => action(openLatest)}>Open latest result</Button>
       {!chat && <>
         <Button disabled={clearing || !pendingReview.length} onClick={() => onReview ? onReview() : setBatch(pendingReview)}>Review ({pendingReview.length})</Button>
-        {onReview && <small>Clear saved hides kept requests only. Clear queue also cancels pending work and deletes unkept results.</small>}
-        <Button disabled={clearing || !saved.length} onClick={() => action(() => clearSavedImageJobs(saved.map(job => job.id)))}>Clear saved from queue</Button>
-        <Button variant="ghost" disabled={clearing} onClick={() => { void clear() }}>Clear queue</Button>
+        {onReview ? <details className="media-cleanup">
+          <summary>Manage queue</summary>
+          <p>Clear saved hides kept requests only. Clear queue also cancels pending work and deletes unkept results.</p>
+          <div>{cleanup}</div>
+        </details> : cleanup}
       </>}
     </div>}
     {batch && <MediaReview batch={batch} onClose={() => setBatch(undefined)} />}

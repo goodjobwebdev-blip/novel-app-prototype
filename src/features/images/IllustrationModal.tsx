@@ -6,7 +6,7 @@ import { IconButton } from '../../shared/ui/Button'
 // A workspace switch can unmount the fullscreen view before its open sheet.
 // Only the last dialog releases the original document's scroll lock.
 const locks = new WeakMap<HTMLElement, { count: number; overflow: string }>()
-function lockScroll(root: HTMLElement) {
+export function lockScroll(root: HTMLElement) {
   const lock = locks.get(root) ?? { count: 0, overflow: root.style.overflow }
   locks.set(root, lock)
   lock.count++
@@ -48,7 +48,7 @@ export default function IllustrationModal({ title, onClose, children, headerActi
     }
   }, [])
   return createPortal(<dialog ref={dialog} className={`image-modal ${fullScreen ? 'image-modal-full' : 'image-modal-sheet'}`} aria-label={title}
-    onCancel={(event) => { event.preventDefault(); onClose() }} onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose() }} onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <section className="image-modal-panel">
       <header className="image-modal-header"><h2>{title}</h2>{headerActions}<IconButton className="image-modal-close" variant="secondary" onClick={onClose} aria-label={`Close ${title.toLowerCase()}`}><X aria-hidden="true" /></IconButton></header>
       <div className="image-modal-content">{children}</div>

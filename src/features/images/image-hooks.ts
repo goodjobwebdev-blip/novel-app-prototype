@@ -11,7 +11,8 @@ export function useImageQuery<T>(query: () => Promise<T>, deps: DependencyList, 
   useEffect(() => {
     setData(initial)
     setError('')
-    const observe = () => liveQuery(query).subscribe({ next: (value) => { setData(value); setError('') }, error: (e) => setError(e instanceof Error ? e.message : 'Images could not be loaded.') })
+    // Dexie needs an async querier to track reads across the database() await.
+    const observe = () => liveQuery(async () => await query()).subscribe({ next: (value) => { setData(value); setError('') }, error: (e) => setError(e instanceof Error ? e.message : 'Images could not be loaded.') })
     let subscription = observe()
     // Explicit local notifications also recover a subscription after a read error.
     const refresh = () => { subscription.unsubscribe(); subscription = observe() }

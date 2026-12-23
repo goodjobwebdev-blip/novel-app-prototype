@@ -500,7 +500,7 @@ test('Context preview follows live text, cursor and scene changes while the side
   assert.ok(document.querySelector('.settings-sidebar') === sidebar, 'Scene navigation retains the sidebar')
 })
 
-test('Chat stays mounted with its unsent composer draft when Settings opens and closes', async t => {
+test('Chat retains the unsent composer through Settings and a Media visit', async t => {
   await mountWorkspace(t)
   await openBook()
   await click(ariaButton('Open book workspace'))
@@ -517,6 +517,16 @@ test('Chat stays mounted with its unsent composer draft when Settings opens and 
   assert.equal(composer.value, 'Unsent sidebar draft')
   await click(ariaButton('Close settings'))
   await settle(() => !document.querySelector('.settings-sidebar'))
+  assert.equal(composer.value, 'Unsent sidebar draft')
+  await click(ariaButton('Open Media'))
+  await settle(() => document.querySelector('.image-workspace'))
+  assert.equal(document.querySelector('[aria-label="Gallery scope"]').value, 'book')
+  await click(textButton('Create', document.querySelector('.image-tabs-wrap')))
+  await click(textButton('Review', document.querySelector('.image-tabs-wrap')))
+  await click(ariaButton('Back'))
+  await settle(() => !document.querySelector('.image-workspace'))
+  assert.ok(document.querySelector('.functional-chat') === chatNode, 'The same conversation is mounted')
+  assert.ok(document.querySelector('.chat-message-composer textarea') === composer, 'The composer is preserved')
   assert.equal(composer.value, 'Unsent sidebar draft')
 })
 

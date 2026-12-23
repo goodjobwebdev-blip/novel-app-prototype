@@ -8,12 +8,12 @@ import { MediaActivity, RecentMedia } from './MediaActivity'
 import { useImageQuery } from './image-hooks'
 import { emptyImageSettings } from './book-image-settings'
 import { resolveProfileMediaSettings } from '../settings/settings-profiles'
-import { generationTask, modelTasks, type ImageSettings, type MediaKind } from './image-generation-types'
-import { ImageGalleryView } from './MediaGallery'
+import { generationTask, modelTasks, type ImageJob, type ImageSettings, type MediaKind } from './image-generation-types'
+import { ImageGalleryView, MediaThumbnail } from './MediaGallery'
 export { ImageGalleryView } from './MediaGallery'
 import MediaReview from './MediaReview'
 import { reviewBatch, type ReviewItem } from './media-review'
-import { listImageJobs } from './image-store'
+import { getGalleryImage, listImageJobs } from './image-store'
 import './image-generation.css'
 import './media-workspace.css'
 
@@ -50,9 +50,25 @@ export type ImageWorkspaceProps = {
   onSettings?: (mediaKind?: MediaKind) => void
 }
 
-export default function ImageWorkspace({ bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError }: ImageWorkspaceProps) {
+type Queue = { data: ImageJob[]; error: string }
+
+function ReviewCover({ assetId }: { assetId: string }) {
+  const { data: asset } = useImageQuery(() => getGalleryImage(assetId), [assetId], undefined, true)
+  return asset ? <div className="media-review-cover"><MediaThumbnail asset={asset} /></div> : <CheckCheck size={32} />
+}
+
+function StandaloneWorkspace(props: ImageWorkspaceProps) {
+  const queue = useImageQuery(listImageJobs, [], [])
+  return <MediaSurface {...props} queue={queue} />
+}
+
+export default function ImageWorkspace({ queue, ...props }: ImageWorkspaceProps & { queue?: Queue }) {
+  return queue ? <MediaSurface {...props} queue={queue} /> : <StandaloneWorkspace {...props} />
+}
+
+function MediaSurface({ bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError, queue }: ImageWorkspaceProps & { queue: Queue }) {
   const shell = useRef<HTMLElement>(null)
-  const { data: jobs, error } = useImageQuery(listImageJobs, [], [])
+  const { data: jobs, error } = queue
   const visibleJobs = jobs.filter(job => !job.hiddenInQueue && !job.vnShot)
   const ready = reviewBatch(visibleJobs).reverse()
   const [kept, setKept] = useState<string[]>()
@@ -64,7 +80,12 @@ export default function ImageWorkspace({ bookId, bookTitle, state, onStateChange
     const resize = () => {
       element.style.height = (viewport?.height ?? window.innerHeight) + 'px'
       element.style.top = (viewport?.offsetTop ?? 0) + 'px'
-      element.toggleAttribute('data-keyboard', Boolean(viewport && viewport.height < window.innerHeight - 100))
+      const keyboard = Boolean(viewport && viewport.height < window.innerHeight - 100)
+      element.toggleAttribute('data-keyboard', keyboard)
+      const input = document.activeElement
+      if (keyboard && element.contains(input) && input?.matches('textarea, input')) {
+        input.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      }
     }
     resize()
     element.querySelector<HTMLElement>('[aria-selected=true]')?.focus({ preventScroll: true })
@@ -98,7 +119,7 @@ export default function ImageWorkspace({ bookId, bookTitle, state, onStateChange
       </MediaComposer>}
       {state.tab === 'gallery' && <ImageGalleryView bookId={bookId} state={state} onStateChange={onStateChange} />}
       {state.tab === 'review' && <section className="media-empty">
-        <CheckCheck size={32} />
+        {ready.length ? <ReviewCover key={ready[0].assetId} assetId={ready[0].assetId} /> : <CheckCheck size={32} />}
         {kept?.length ? <Button size="large" variant="primary" onClick={() => {
           onStateChange({ ...state, tab: 'gallery', gallery: { scope: 'all', query: '', limit: 40, anchor: kept[0] } })
         }}>Open kept media in Gallery</Button> : null}

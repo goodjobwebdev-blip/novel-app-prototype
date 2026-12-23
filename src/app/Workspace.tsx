@@ -404,8 +404,8 @@ export default function Workspace() {
   const transferScroll = useRef<number | null>(null)
   const [loreMention, setLoreMention] = useState<LoreMentionPopupState | null>(null)
   const { books: bookList, setBooks: setBookList, series: seriesList, setSeries: setSeriesList, state: libraryState, error: libraryError, slow: librarySlow, retry: retryLibrary } = useBookLibrary(initialStoryMarkdown)
-  const { data: imageJobs } = useImageQuery(listImageJobs, [], [])
-  const visibleImageJobs = imageJobs.filter((job) => !job.hiddenInQueue)
+  const mediaQueue = useImageQuery(listImageJobs, [], [])
+  const visibleImageJobs = mediaQueue.data.filter((job) => !job.hiddenInQueue && !job.vnShot)
   const activeImageJobs = visibleImageJobs.filter((job) => job.status === 'queued' || job.status === 'running').length
   const reviewImageJobs = visibleImageJobs.filter((job) => job.status === 'completed' && Boolean(job.assetId) && !job.decision).length
   const attentionImageJobs = visibleImageJobs.filter((job) => ['failed', 'interrupted'].includes(job.status)).length
@@ -3354,7 +3354,7 @@ export default function Workspace() {
   // This keeps the CodeMirror selection, scroll position and unsent Chat input.
   const mediaSurface = inMedia && visit && (settingsScreen
     ? <div className="media-profile-screen">{settingsScreen}</div>
-    : <ImageWorkspace key={visit.bookId ?? 'library'} bookId={visit.bookId}
+    : <ImageWorkspace queue={mediaQueue} key={visit.bookId ?? 'library'} bookId={visit.bookId}
         bookTitle={visit.bookId ? currentBook?.title : undefined}
         storageError={visit.error} state={visit.state} onStateChange={mediaDraft.update}
         onBack={exitMedia} onSettings={(kind = 'image') => { void openSettings('images', 'images', kind) }} />)

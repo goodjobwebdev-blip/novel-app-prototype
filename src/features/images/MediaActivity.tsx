@@ -18,13 +18,13 @@ export function MediaActivity({ jobs, ready, onReview, error }: {
   const [open, setOpen] = useState(false)
   const running = jobs.filter(active).length
   const failed = jobs.filter(attention).length
-  const label = [failed && `${failed} need attention`, running && `${running} active`, ready && `${ready} ready`].filter(Boolean).join(', ')
+  const label = [failed && `${failed} need${failed === 1 ? 's' : ''} attention`, running && `${running} active`, ready && `${ready} ready`].filter(Boolean).join(', ')
   return <>
-    <Button className="media-activity" variant="ghost" aria-label="Activity" title={label || 'Activity'}
+    <Button className="media-activity" variant="ghost" aria-label="Activity" aria-description={label || undefined} title={label || 'Activity'}
       data-state={failed || error ? 'attention' : running ? 'active' : ready ? 'ready' : 'idle'}
       leadingIcon={failed || error ? <CircleAlert /> : running ? <LoaderCircle /> : <Activity />}
       onClick={() => setOpen(true)}>
-      {failed ? failed + ' failed' : error ? 'Error' : running ? running + ' active' : ready ? ready + ' ready' : 'Activity'}
+      {failed ? failed === 1 ? '1 issue' : failed + ' issues' : error ? 'Error' : running ? running + ' active' : ready ? ready + ' ready' : 'Activity'}
     </Button>
     {open && <IllustrationModal title="Activity" onClose={() => setOpen(false)}>
       <div className="image-ui media-activity-body">

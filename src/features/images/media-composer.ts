@@ -50,8 +50,10 @@ export function withModel(draft: StandaloneDraft, model: FavoriteImageModel): St
 export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, kind: MediaKind, sources: GenerationSource[]): StandaloneDraft {
   const task = taskFor(kind, sources)
   const choices = { ...draft.choices, [draft.task ?? 'text-to-image']: options(draft) }
-  const next = { ...draft, ...(choices[task] ?? options({ ...draft, alias: '', size: draft.size,
-    duration: undefined, aspectRatio: undefined, resolution: undefined, fps: undefined, seed: undefined, numFrames: undefined, draftVideo: undefined })),
+  const next = { ...draft, ...(choices[task] ?? {
+    alias: '', duration: undefined, aspectRatio: undefined, resolution: undefined, fps: undefined,
+    seed: undefined, numFrames: undefined, draftVideo: undefined,
+  }),
     task, sources, choices }
   const models = compatibleModels(settings, task)
   const preferred = models.filter(item => sources.length <= (item.maxSourceImages ?? 0))
@@ -67,7 +69,7 @@ export function resolveDraft(draft: StandaloneDraft, settings: ImageSettings) {
   const task = taskFor(outputKind(draft), sources)
   const model = compatibleModels(settings, task).find(item => item.alias === draft.alias)
   if (!model) throw new Error(draft.alias ? `“${draft.alias}” is unavailable. Choose a compatible model.` : 'Choose a compatible model.')
-  if (sources.length > (model.maxSourceImages ?? 0)) throw new Error(`${model.alias} accepts up to ${model.maxSourceImages} references. Remove extras or change model.`)
+  if (sources.length > (model.maxSourceImages ?? 0)) throw new Error(`${model.alias} accepts up to ${model.maxSourceImages} reference${model.maxSourceImages === 1 ? '' : 's'}. Remove extras or change model.`)
   if (sources.some(item => !item.data?.size)) throw new Error('A reference is missing. Remove it or choose it again.')
   if (!model.enabledSizes.includes(draft.size)) throw new Error('Saved size unavailable. Choose another size.')
   const { resolution, duration, aspectRatio, fps, numFrames, seed, draftVideo } = draft

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
+import { lockScroll } from './IllustrationModal'
 
 // One browser entry for the entire visit. Consume Back locally while a modal,
 // settings editor or a Gallery shortcut is above the originating screen.
@@ -7,9 +8,7 @@ export function useMediaNavigation(active: boolean, closeLayer: () => boolean, e
   latest.current = { closeLayer, exit }
   useLayoutEffect(() => {
     if (!active) return
-    const page = document.documentElement
-    const overflow = page.style.overflow
-    page.style.overflow = 'hidden'
+    const releaseScroll = lockScroll(document.documentElement)
     const history = window.history
     const arm = () => history.pushState({ arcMedia: true }, '')
     if (!history.state?.arcMedia) arm()
@@ -24,9 +23,9 @@ export function useMediaNavigation(active: boolean, closeLayer: () => boolean, e
     window.addEventListener('popstate', back)
     return () => {
       window.removeEventListener('popstate', back)
-      page.style.overflow = overflow
+      releaseScroll()
       if (history.state?.arcMedia) history.back()
-      document.querySelector<HTMLElement>('.image-destination-button')?.focus({ preventScroll: true })
+      queueMicrotask(() => document.querySelector<HTMLElement>('.image-destination-button')?.focus({ preventScroll: true }))
     }
   }, [active])
 }

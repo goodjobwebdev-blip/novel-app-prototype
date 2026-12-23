@@ -22,8 +22,11 @@ export async function getImageJob(id: string): Promise<ImageJob | undefined> { r
 export async function getGalleryImage(id: string): Promise<GalleryImage | undefined> { return (await database()).table('galleryImages').get(id) }
 export async function listGalleryImages(bookId?: string): Promise<GalleryImage[]> {
   const db = await database()
-  const generated: GalleryImage[] = await db.table('galleryImages').filter((asset: GalleryImage) => asset.kept && (!bookId || asset.bookId === bookId)).toArray()
-  const uploads: Illustration[] = await db.table('illustrations').filter((item: Illustration) => !bookId || item.bookId === bookId).toArray()
+  const gallery = db.table('galleryImages')
+  const illustrations = db.table('illustrations')
+  const generated: GalleryImage[] = await (bookId ? gallery.where('bookId').equals(bookId) : gallery.toCollection())
+    .filter((asset: GalleryImage) => asset.kept).toArray()
+  const uploads: Illustration[] = await (bookId ? illustrations.where('bookId').equals(bookId) : illustrations).toArray()
   const ids = [...new Set([...generated, ...uploads].flatMap(item => item.bookId ? [item.bookId] : []))]
   const books: { id: string; title: string }[] = await db.table('entities').bulkGet(ids)
   const titles = new Map(books.filter(Boolean).map(book => [book.id, book.title]))
@@ -185,8 +188,9 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
     if (current.vnShot) await deliverShot(db, current, asset)
     else await db.table('galleryImages').add(asset)
     await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id,
-      // Retain only the first frame for comparison until the writer decides.
-      sources: !job.vnShot && job.sources?.length ? job.sources.slice(0, 1) : undefined, editMask: undefined })
+      // A masked edit compares against its saved original. Release the edit
+      // payload as before. Other requests may have a local-only first frame.
+      sources: !job.vnShot && !job.editMask && job.sources?.length ? job.sources.slice(0, 1) : undefined, editMask: undefined })
   })
   notifyImageStore()
 }

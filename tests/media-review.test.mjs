@@ -187,6 +187,11 @@ test('pinching, panning, cancelled swipes and short drags never make review deci
   await drag(surface, -90, 0)
   await current('2 / 3', 'Waves')
   await act(async () => dialog().dispatchEvent(new window.Event('cancel', { cancelable: true })))
+  assert.ok(button('Resume review'))
+  await click('Resume review')
+  await current('2 / 3', 'Waves')
+  await click('Close review')
+  await click('Exit without saving')
   assert.ok(!dialog())
   assert.equal((await assets.get('media-Dawn')).kept, false)
   assert.equal((await jobs.get('Dawn')).decision, undefined)
@@ -241,4 +246,29 @@ test('Review compares the first frozen reference, keeps the result and releases 
   await waitFor(() => !dialog(), 'Review saved')
   assert.equal((await assets.get('media-Dawn')).kept, true)
   assert.equal((await jobs.get('Dawn')).sources, undefined)
+})
+
+test('a failed Finish rolls back earlier choices and lets the same batch retry', async t => {
+  await openReview(t)
+  await click('Keep')
+  await current('2 / 3', 'Waves')
+  await click('Discard')
+  await current('3 / 3', 'Pier')
+  await click('Decide later')
+  const remove = IDBObjectStore.prototype.delete
+  let fail = true
+  t.mock.method(IDBObjectStore.prototype, 'delete', function (...args) {
+    if (this.name === 'galleryImages' && fail) throw new DOMException('Unavailable', 'UnknownError')
+    return remove.apply(this, args)
+  })
+  await click('Finish review')
+  await waitFor(() => dialog()?.querySelector('[role=alert]'), 'Review can be retried')
+  assert.equal((await assets.get('media-Dawn')).kept, false)
+  assert.equal((await jobs.get('Waves')).decision, undefined)
+  fail = false
+  await click('Finish review')
+  await waitFor(() => !dialog(), 'Review saved after retry')
+  assert.equal((await assets.get('media-Dawn')).kept, true)
+  assert.equal(await assets.get('media-Waves'), undefined)
+  assert.equal((await jobs.get('Pier')).decision, undefined)
 })

@@ -102,6 +102,11 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   useEffect(() => {
     if (!settings.loading && !settings.error && !draft.alias && models.length) onChange(changeInputs(draft, settings, kind, sources))
   }, [settings.loading, settings.favorites, draft.alias, task])
+  useEffect(() => {
+    if (!status) return
+    const timer = window.setTimeout(() => setStatus(''), 3500)
+    return () => window.clearTimeout(timer)
+  }, [status])
   const change = (next: StandaloneDraft) => { setError(''); setStatus(''); onChange(next) }
   const replace = (next: GenerationSource[], output = kind) => change(changeInputs(draft, settings, output, next))
   const move = (index: number, by: number) => {

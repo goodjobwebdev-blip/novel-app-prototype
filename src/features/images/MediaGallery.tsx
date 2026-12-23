@@ -36,7 +36,7 @@ export function ImageGalleryView({ bookId, state, onStateChange }: Pick<ImageWor
   const { filter = 'all', query, limit } = gallery
   const scope = bookId && gallery.scope === 'book' ? 'book' : 'all'
   const [revision, retry] = useState(0)
-  const { data: assets, error } = useImageQuery<GalleryImage[] | undefined>(() => listGalleryImages(), [bookId, revision], undefined, true)
+  const { data: assets, error } = useImageQuery<GalleryImage[] | undefined>(() => listGalleryImages(scope === 'book' ? bookId : undefined), [scope, bookId, revision], undefined, true)
   const [selected, setSelected] = useState<string>()
   const [notice, setNotice] = useState('')
   const grid = useRef<HTMLDivElement>(null)
@@ -57,6 +57,8 @@ export function ImageGalleryView({ bookId, state, onStateChange }: Pick<ImageWor
       return !needle || [asset.prompt, asset.modelAlias, asset.model, asset.bookTitle].some(field => field?.toLowerCase().includes(needle))
     }) ?? []
   }, [assets, bookId, filter, scope, query])
+  const anchorIndex = visible.findIndex(asset => asset.id === gallery.anchor)
+  const loaded = Math.max(limit, Math.ceil((anchorIndex + 1) / 40) * 40)
   const index = visible.findIndex(asset => asset.id === selected)
   const tile = (id?: string) => Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('[data-asset]') ?? []).find(button => button.dataset.asset === id)
   const container = () => grid.current?.closest<HTMLElement>('.image-workspace-content')
@@ -121,12 +123,12 @@ export function ImageGalleryView({ bookId, state, onStateChange }: Pick<ImageWor
     ]} />
     {notice && <p role="status">{notice}</p>}
     <div className="image-gallery-grid" ref={grid} tabIndex={-1}>
-      {visible.slice(0, limit).map((asset, position) => {
+      {visible.slice(0, loaded).map((asset, position) => {
         const name = mediaCaption(asset)
         const origin = scope === 'all' ? asset.bookTitle || (asset.bookId ? 'Previous book' : 'Library') : ''
         return <article key={asset.id}>
           <button type="button" className="image-result-preview" data-asset={asset.id} onClick={() => choose(asset, position)}
-            aria-label={`View ${asset.kind ?? 'image'} · ${name}${origin && ' · ' + origin}`}>
+            aria-label={`View ${asset.kind ?? 'image'} · ${name}`} aria-description={origin || undefined}>
             <MediaThumbnail asset={asset} />
           </button>
           <p>{name}</p>
@@ -142,7 +144,7 @@ export function ImageGalleryView({ bookId, state, onStateChange }: Pick<ImageWor
           : <><strong>{scope === 'book' ? 'No saved media in this book' : 'No saved media yet'}</strong>
             <Button size="large" variant="primary" onClick={() => onStateChange({ ...state, tab: 'generate' })}>Create media</Button></>}
       </div>}
-    {limit < visible.length && <Button className="media-more" size="large" onClick={() => update({ limit: limit + 40 })}>Show more media</Button>}
+    {loaded < visible.length && <Button className="media-more" size="large" onClick={() => update({ limit: loaded + 40 })}>Show more media</Button>}
     {index >= 0 && <GalleryViewer asset={visible[index]} position={index} count={visible.length} bookId={bookId}
       onMove={position => choose(visible[position], position)} onClose={close}
       draft={state.draft} onUse={draft => onStateChange({ ...state, draft, fromGallery: true, tab: 'generate' })}
