@@ -4,7 +4,7 @@ import Button, { IconButton } from '../../shared/ui/Button'
 import Tabs from '../../shared/ui/Tabs'
 import MediaComposer from './MediaComposer'
 import type { StandaloneDraft } from './media-composer'
-import ImageJobs from './ImageResults'
+import { MediaActivity, RecentMedia } from './MediaActivity'
 import { useImageQuery } from './image-hooks'
 import { emptyImageSettings } from './book-image-settings'
 import { resolveProfileMediaSettings } from '../settings/settings-profiles'
@@ -53,7 +53,9 @@ export type ImageWorkspaceProps = {
 export default function ImageWorkspace({ bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError }: ImageWorkspaceProps) {
   const shell = useRef<HTMLElement>(null)
   const { data: jobs, error } = useImageQuery(listImageJobs, [], [])
-  const ready = reviewBatch(jobs).reverse()
+  const visibleJobs = jobs.filter(job => !job.hiddenInQueue && !job.vnShot)
+  const ready = reviewBatch(visibleJobs).reverse()
+  const [kept, setKept] = useState<string[]>()
   const [batch, setBatch] = useState<ReviewItem[]>()
   const selectTab = (tab: ImageWorkspaceTab) => onStateChange({ ...state, tab, fromGallery: false })
   useLayoutEffect(() => {
@@ -80,6 +82,7 @@ export default function ImageWorkspace({ bookId, bookTitle, state, onStateChange
     <header className="image-workspace-header">
       <IconButton onClick={() => state.fromGallery ? selectTab('gallery') : onBack()} aria-label="Back"><ArrowLeft /></IconButton>
       <div><h1 id="page-title">Media</h1><p>{bookTitle || 'This device'}</p></div>
+      <MediaActivity jobs={visibleJobs} ready={ready.length} error={error} onReview={() => selectTab('review')} />
       <IconButton disabled={!onSettings} onClick={() => onSettings?.(generationTask(state.draft).endsWith('video') ? 'video' : 'image')} aria-label="Media settings"><Settings /></IconButton>
     </header>
     {storageError && <p role="alert">{storageError}</p>}
@@ -91,16 +94,19 @@ export default function ImageWorkspace({ bookId, bookTitle, state, onStateChange
     <div key={state.tab} className="image-workspace-content" id={`image-panel-${state.tab}`} role="tabpanel" aria-labelledby={`image-tab-${state.tab}`}>
       {state.tab === 'generate' && <MediaComposer bookId={bookId} bookTitle={bookTitle} draft={state.draft}
         onChange={draft => onStateChange({ ...state, draft })} onSettings={onSettings}>
-        <ImageJobs />
+        <RecentMedia jobs={visibleJobs} />
       </MediaComposer>}
       {state.tab === 'gallery' && <ImageGalleryView bookId={bookId} state={state} onStateChange={onStateChange} />}
       {state.tab === 'review' && <section className="media-empty">
         <CheckCheck size={32} />
+        {kept?.length ? <Button size="large" variant="primary" onClick={() => {
+          onStateChange({ ...state, tab: 'gallery', gallery: { scope: 'all', query: '', limit: 40, anchor: kept[0] } })
+        }}>Open kept media in Gallery</Button> : null}
         {error ? <p role="alert">{error}</p> : ready.length ? <>
           <strong>{ready.length} ready on this device</strong>
-          <Button size="large" variant="primary" onClick={() => setBatch(ready)}>Review across all books</Button>
+          <Button size="large" variant="primary" onClick={() => { setKept(undefined); setBatch(ready) }}>Review across all books</Button>
         </> : <><strong>Nothing to review yet</strong><Button size="large" onClick={() => selectTab('generate')}>Create media</Button></>}
-        {batch && <MediaReview batch={batch} onClose={() => setBatch(undefined)} />}
+        {batch && <MediaReview batch={batch} onFinished={setKept} onClose={() => setBatch(undefined)} />}
       </section>}
     </div>
   </main>

@@ -184,7 +184,9 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
     const asset: GalleryImage = { ...output, kind: output.kind ?? outputKind(job), task: generationTask(job), sourceIds: job.sources?.map((source) => source.id), id: imageId('generated'), kept: false, bookId: job.bookId, bookTitle: job.bookTitle, prompt: job.prompt, provider: job.provider, model: job.model, modelAlias: job.modelAlias, requestedSize: job.size.value, createdAt: Date.now(), durationMs: Date.now() - (job.startedAt ?? job.createdAt) }
     if (current.vnShot) await deliverShot(db, current, asset)
     else await db.table('galleryImages').add(asset)
-    await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id, sources: undefined, editMask: undefined })
+    await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id,
+      // Retain only the first frame for comparison until the writer decides.
+      sources: !job.vnShot && job.sources?.length ? job.sources.slice(0, 1) : undefined, editMask: undefined })
   })
   notifyImageStore()
 }
@@ -197,7 +199,7 @@ export async function decideImageJob(id: string, keep: boolean) {
     if (!asset) throw new Error('This image is no longer available.')
     if (keep) await db.table('galleryImages').update(asset.id, { kept: true })
     else await db.table('galleryImages').delete(asset.id)
-    await db.table('imageJobs').update(id, { decision: keep ? 'kept' : 'discarded' })
+    await db.table('imageJobs').update(id, { decision: keep ? 'kept' : 'discarded', sources: undefined })
   })
   notifyImageStore()
 }

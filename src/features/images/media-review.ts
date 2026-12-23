@@ -8,7 +8,7 @@ export type ReviewDecision = ReviewItem & { action: ReviewAction }
 
 // Freeze only identities, in queue order. Don't retain a batch of video blobs.
 export function reviewBatch(jobs: ImageJob[]): ReviewItem[] {
-  return jobs.flatMap(job => job.status === 'completed' && !job.hiddenInQueue && !job.decision && job.assetId
+  return jobs.flatMap(job => job.status === 'completed' && !job.vnShot && !job.hiddenInQueue && !job.decision && job.assetId
     ? [{ jobId: job.id, assetId: job.assetId }] : [])
 }
 
@@ -16,17 +16,19 @@ export async function finishMediaReview(decisions: ReviewDecision[]) {
   const db = await database()
   const jobs = db.table('imageJobs')
   const assets = db.table('galleryImages')
+  const kept: string[] = []
   await db.transaction('rw', jobs, assets, async () => {
     for (const { jobId, assetId, action } of decisions) {
       if (action === 'later') continue
       // Another tab can clear, replace or save a result during the review.
       const job: ImageJob | undefined = await jobs.get(jobId)
-      if (job?.status !== 'completed' || job.hiddenInQueue || job.decision || job.assetId !== assetId) continue
+      if (job?.status !== 'completed' || job.vnShot || job.hiddenInQueue || job.decision || job.assetId !== assetId) continue
       const asset: GalleryImage | undefined = await assets.get(assetId)
       if (!asset || asset.kept) continue
       if (action === 'keep') {
         await assets.update(assetId, { kept: true })
-        await jobs.update(jobId, { decision: 'kept' })
+        await jobs.update(jobId, { decision: 'kept', sources: undefined })
+        kept.push(assetId)
       } else {
         await assets.delete(assetId)
         // Keep the job metadata so chat can still show the discarded result.
@@ -35,4 +37,5 @@ export async function finishMediaReview(decisions: ReviewDecision[]) {
     }
   })
   notifyImageStore()
+  return kept
 }
