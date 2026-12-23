@@ -14,31 +14,39 @@ import { cancelImageJob, clearImageQueue, clearSavedImageJobs, decideImageJob, g
 import { assignImageRequestNumbers, listQueueRequests, type QueueRequest } from './image-request-numbers'
 import { imageProviderNames } from './image-settings'
 import type { GalleryImage, ImageJob } from './image-generation-types'
+export function MediaDownload({ asset, url }: { asset: GalleryImage; url: string }) {
+  const kind = asset.kind ?? 'image'
+  const extension = asset.image.type === 'image/jpeg' ? 'jpg' : asset.image.type === 'image/webp' ? 'webp' : asset.image.type === 'video/webm' ? 'webm' : kind === 'video' ? 'mp4' : 'png'
+  return <a className="image-download" href={url} download={`arc-${kind}-${asset.id}.${extension}`}><Download size={18} /> Download {kind}</a>
+}
+export function MediaDetails({ asset }: { asset: GalleryImage }) {
+  const kind = asset.kind ?? 'image'
+  return <details className="image-result-metadata"><summary>Prompt and {kind} details</summary><p>{asset.prompt || 'Uploaded illustration'}</p>{asset.revisedPrompt && <p>Provider prompt: {asset.revisedPrompt}</p>}<dl><dt>Model</dt><dd>{asset.modelAlias || asset.model || `Uploaded ${kind}`}{asset.provider ? ` · ${imageProviderNames[asset.provider]}` : ''}</dd><dt>Dimensions</dt><dd>{asset.width} × {asset.height}{asset.requestedSize && ` (requested ${asset.requestedSize})`}</dd>{asset.mediaDurationMs !== undefined && <><dt>Video duration</dt><dd>{(asset.mediaDurationMs / 1000).toFixed(1)} s</dd></>}<dt>Created</dt><dd>{new Date(asset.createdAt).toLocaleString()}</dd>{asset.durationMs !== undefined && <><dt>Generation time</dt><dd>{Math.round(asset.durationMs / 1000)} s</dd></>}{asset.seed !== undefined && <><dt>Seed</dt><dd>{asset.seed}</dd></>}{asset.cost !== undefined && <><dt>Provider cost</dt><dd>${asset.cost.toFixed(4)}</dd></>}{asset.bookTitle && <><dt>Book</dt><dd>{asset.bookTitle}</dd></>}</dl></details>
+}
 export function GeneratedImageViewer({ asset, onClose, actions }: { asset: GalleryImage; onClose: () => void; actions?: ReactNode }) {
   const url = useImageUrl(asset.image)
   const [view, setView] = useState({ ...centeredImageView })
   const kind = asset.kind ?? 'image'
-  const extension = asset.image.type === 'image/jpeg' ? 'jpg' : asset.image.type === 'image/webp' ? 'webp' : asset.image.type === 'video/webm' ? 'webm' : kind === 'video' ? 'mp4' : 'png'
   return <IllustrationModal title={kind === 'video' ? 'Video' : 'Image'} fullScreen onClose={onClose}>
     {url && <GeneratedMedia asset={asset} url={url} view={view} onChange={setView} />}
     <div className="image-viewer-actions">
-      {url && <a className="image-download" href={url} download={`arc-${kind}-${asset.id}.${extension}`}><Download size={18} /> Download {kind}</a>}
+      {url && <MediaDownload asset={asset} url={url} />}
       {kind === 'image' && <AreaEditButton bookId={asset.bookId}
         source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height }} />}
       {actions}
     </div>
-    <details className="image-result-metadata"><summary>Prompt and {kind} details</summary><p>{asset.prompt || 'Uploaded illustration'}</p>{asset.revisedPrompt && <p>Provider prompt: {asset.revisedPrompt}</p>}<dl><dt>Model</dt><dd>{asset.modelAlias || asset.model || `Uploaded ${kind}`}{asset.provider ? ` · ${imageProviderNames[asset.provider]}` : ''}</dd><dt>Dimensions</dt><dd>{asset.width} × {asset.height}{asset.requestedSize && ` (requested ${asset.requestedSize})`}</dd>{asset.mediaDurationMs !== undefined && <><dt>Video duration</dt><dd>{(asset.mediaDurationMs / 1000).toFixed(1)} s</dd></>}<dt>Created</dt><dd>{new Date(asset.createdAt).toLocaleString()}</dd>{asset.durationMs !== undefined && <><dt>Generation time</dt><dd>{Math.round(asset.durationMs / 1000)} s</dd></>}{asset.seed !== undefined && <><dt>Seed</dt><dd>{asset.seed}</dd></>}{asset.cost !== undefined && <><dt>Provider cost</dt><dd>${asset.cost.toFixed(4)}</dd></>}{asset.bookTitle && <><dt>Book</dt><dd>{asset.bookTitle}</dd></>}</dl></details>
+    <MediaDetails asset={asset} />
   </IllustrationModal>
 }
 export function ImageAssetPreview({ asset, renderViewerActions, onOpen }: { asset: GalleryImage; renderViewerActions?: (close: () => void) => ReactNode; onOpen?: () => void }) {
   const kind = asset.kind ?? 'image'
-  const preview = useImageUrl(kind === 'video' ? asset.thumbnail : asset.image)
+  const preview = useImageUrl(asset.thumbnail?.size ? asset.thumbnail : kind === 'image' ? asset.image : undefined)
   const [open, setOpen] = useState(false)
   const close = () => setOpen(false)
   return <><button type="button" className="image-result-preview" onClick={() => { onOpen?.(); setOpen(true) }} aria-label={`View ${kind} and prompt`}>{preview && <img loading="lazy" src={preview} alt={asset.prompt || (kind === 'video' ? 'Generated video' : 'Book illustration')} />}{kind === 'video' && <span className="image-video-badge">Video</span>}<Expand aria-hidden="true" size={20} /></button>{open && <GeneratedImageViewer asset={asset} onClose={close} actions={renderViewerActions?.(close)} />}</>
 }
 function JobResult({ job, chat, onAttach }: { job: ImageJob; chat: boolean; onAttach?: ChatImageAttach }) {
-  const { data: asset, error: loadError } = useImageQuery(() => job.assetId ? getGalleryImage(job.assetId) : Promise.resolve(undefined), [job.assetId], undefined)
+  const { data: asset, error: loadError } = useImageQuery(() => job.assetId ? getGalleryImage(job.assetId) : Promise.resolve(undefined), [job.assetId], undefined, true)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const action = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn() } catch (e) { setError(e instanceof Error ? e.message : 'Image action failed.') } finally { setBusy(false) } }
   const kind = job.task?.endsWith('video') ? 'video' : 'image'
@@ -47,7 +55,7 @@ function JobResult({ job, chat, onAttach }: { job: ImageJob; chat: boolean; onAt
     chat && onAttach && <ChatImageActions asset={asset} jobId={job.id} onAttach={onAttach} onClose={close} />} />
   return <div className="image-job-result">{preview ?? <p className="image-job-placeholder">{loadError || `Loading ${kind}…`}</p>}<div className="image-actions">{!job.decision && asset && <><button disabled={busy} type="button" onClick={() => { void action(() => decideImageJob(job.id, true)) }}>Keep {kind}</button><button disabled={busy} type="button" onClick={() => { void action(async () => { await decideImageJob(job.id, false); if (!chat) await clearImageQueue([job.id]) }) }}>Discard</button></>}{job.decision === 'kept' && <span>Saved to gallery</span>}{chat && <button disabled={busy} type="button" onClick={() => { void action(() => hideImageFromChat(job.id)) }}><Trash2 size={16} /> Remove from chat</button>}</div>{error && <p role="alert">{error}</p>}</div>
 }
-export default function ImageJobs({ proposalId, messageId, direct = false, showPrompt = false, onAttach }: { proposalId?: string; messageId?: string; direct?: boolean; showPrompt?: boolean; onAttach?: ChatImageAttach }) {
+export default function ImageJobs({ proposalId, messageId, direct = false, showPrompt = false, onAttach, onReview }: { onReview?: () => void; proposalId?: string; messageId?: string; direct?: boolean; showPrompt?: boolean; onAttach?: ChatImageAttach }) {
   const { data: jobs, error } = useImageQuery(listQueueRequests, [], [])
   const [limit, setLimit] = useState(30), [clearing, setClearing] = useState(false)
   const [expandedJobs, setExpandedJobs] = useState<Set<string>>(() => new Set())
@@ -70,7 +78,7 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
   const matching = useMemo(() => jobs.filter(job => {
     if (direct) return job.messageId === messageId && Boolean(job.directUserMessageId) && !job.hiddenInChat
     if (proposalId) return job.proposalId === proposalId && job.messageId === messageId && !job.hiddenInChat
-    return !job.hiddenInQueue
+    return !job.hiddenInQueue && !job.vnShot
   }).sort((a, b) => b.createdAt - a.createdAt || (b.requestNumber ?? -1) - (a.requestNumber ?? -1) || b.id.localeCompare(a.id)), [jobs, direct, messageId, proposalId])
   const pendingReview = useMemo(() => chat ? [] : reviewBatch(matching), [chat, matching])
   const [batch, setBatch] = useState<ReviewItem[]>()
@@ -105,7 +113,7 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
     const warning = [
       'Clear the queue?',
       activeJobs ? 'Queued work will be cancelled and active requests stopped locally.' : '',
-      unkept ? 'Unkept images will be discarded, including their chat results.' : '',
+      unkept ? 'Unkept images and videos will be discarded, including their chat results.' : '',
       'Kept gallery images and their chat attachments stay saved.',
       matching.some((j) => j.status === 'running') ? 'The provider may still finish or charge for requests already sent.' : '',
     ].filter(Boolean).join(' ')
@@ -122,36 +130,49 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
     const expanded = expandedJobs.has(job.id)
     const bodyId = `${idPrefix}-${job.id}`
     const size = job.size.kind ? job.size.value : `${job.size.width} × ${job.size.height}`
-    return <article className="image-job" key={job.id}>
+    return <article className="image-job" data-attention={['failed', 'interrupted'].includes(job.status)} key={job.id}>
       <header><button type="button" className="image-job-toggle" aria-expanded={expanded} aria-controls={bodyId} onClick={() => toggleJob(job.id)}>
         {expanded ? <ChevronDown aria-hidden="true" size={18} /> : <ChevronRight aria-hidden="true" size={18} />}
-        <span className="image-job-heading"><strong>#{job.requestNumber ?? '…'} {excerpt}</strong><small>{job.modelAlias} · {job.task?.endsWith('video') ? `${job.video?.resolution ?? size}${job.video?.duration ? ` · ${job.video.duration} s` : ''}` : size}{!chat && job.bookTitle ? ` · ${job.bookTitle}` : ''}</small></span>
+        <span className="image-job-heading"><strong>#{job.requestNumber ?? '…'} {excerpt}</strong><small>{job.modelAlias} · {job.task?.endsWith('video') ? `${job.video?.resolution ?? size}${job.video?.duration ? ` · ${job.video.duration} s` : ''}` : size}{!chat ? ` · ${job.bookTitle || 'Library'}` : ''}</small></span>
         <span className="image-job-status">{job.status === 'running' ? `Generating · ${Math.max(0, Math.floor((now - (job.startedAt ?? now)) / 1000))} s` : job.status === 'queued' ? `Queued · position ${jobs.filter((item) => item.provider === job.provider && item.status === 'queued').findIndex((item) => item.id === job.id) + 1}` : job.decision === 'kept' ? 'Saved' : job.status}</span>
       </button></header>
       {expanded && <div id={bodyId} className="image-job-body">
         {(showPrompt || !chat) && <p className="image-prompt-preview">{job.prompt}</p>}
+        {!chat && <strong>{job.bookTitle || 'Library'}</strong>}
         {job.error && <p role="alert">{job.error}</p>}
         {pending && <div className="image-job-result"><div className="image-job-placeholder">
           <span>Waiting for preview</span>
           {job.status === 'running' && <small>Stopping does not guarantee the provider cancels its charge.</small>}
         </div></div>}
         {job.status === 'completed' && <JobResult job={job} chat={chat} onAttach={onAttach} />}
+        {['failed', 'interrupted', 'cancelled'].includes(job.status) && <p className="image-help">{job.providerJobId
+          ? 'Check the existing provider request without submitting another.'
+          : 'Retrying creates a new generation and may charge you again. Check the provider first.'}</p>}
         <div className="image-actions">
           {pending && <button type="button" onClick={() => action(() => cancelImageJob(job.id))}>{job.status === 'running' ? 'Stop waiting' : 'Cancel queued image'}</button>}
-          {['failed', 'interrupted', 'cancelled'].includes(job.status) && <button type="button" onClick={() => action(() => retryImageJob(job.id))}>{job.providerJobId ? 'Check existing result' : 'Retry as new generation'}</button>}
+          {['failed', 'interrupted', 'cancelled'].includes(job.status) && <button type="button" onClick={() => {
+            if (job.providerJobId || window.confirm('Start a new generation? You may be charged again.')) action(() => retryImageJob(job.id))
+          }}>{job.providerJobId ? 'Check existing result' : 'Retry as new generation'}</button>}
           {!chat && !pending && (job.status !== 'completed' || job.decision || !job.assetId) && <button type="button" disabled={clearing} onClick={() => action(() => clearImageQueue([job.id]))}>Remove from queue</button>}
         </div>
       </div>}
     </article>
   }
+  const cleanup = <>
+    <Button disabled={clearing || !saved.length} onClick={() => action(() => clearSavedImageJobs(saved.map(job => job.id)))}>Clear saved from queue</Button>
+    <Button variant="ghost" disabled={clearing} onClick={() => { void clear() }}>Clear queue</Button>
+  </>
   return <div className="image-jobs">
     {matching.length > 0 && <div className="image-queue-actions">
       <span>{matching.length} {matching.length === 1 ? 'generation' : 'generations'}</span>
       <Button variant="primary" disabled={!latest} onClick={() => action(openLatest)}>Open latest result</Button>
       {!chat && <>
-        <Button disabled={clearing || !pendingReview.length} onClick={() => setBatch(pendingReview)}>Review ({pendingReview.length})</Button>
-        <Button disabled={clearing || !saved.length} onClick={() => action(() => clearSavedImageJobs(saved.map(job => job.id)))}>Clear saved from queue</Button>
-        <Button variant="ghost" disabled={clearing} onClick={() => { void clear() }}>Clear queue</Button>
+        <Button disabled={clearing || !pendingReview.length} onClick={() => onReview ? onReview() : setBatch(pendingReview)}>Review ({pendingReview.length})</Button>
+        {onReview ? <details className="media-cleanup">
+          <summary>Manage queue</summary>
+          <p>Clear saved hides kept requests only. Clear queue also cancels pending work and deletes unkept results.</p>
+          <div>{cleanup}</div>
+        </details> : cleanup}
       </>}
     </div>}
     {batch && <MediaReview batch={batch} onClose={() => setBatch(undefined)} />}

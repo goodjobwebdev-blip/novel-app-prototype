@@ -43,8 +43,7 @@ import ContinueWriting from './ContinueWriting'
 import { compareOutlineSiblings, orderedBookOutline } from '../data/outline-order'
 import { getChat } from '../features/chat/chat-service'
 import { NoteSourceLink, type ReplySource } from '../features/chat/ReplyNotes'
-import { loadBookImageSettings } from '../features/images/book-image-settings'
-import { createImageWorkspaceState } from '../features/images/ImageWorkspace'
+import { useMediaNavigation } from '../features/images/useMediaNavigation'
 import { sceneBeats, prepareAutomaticBeat, beatPassage, bindBeatPassage, passageMarkers, passageMarker } from '../features/writing/scene-beats'
 import { generateSceneBeat } from '../features/writing/scene-beat-generation'
 import ProseRewriteDialog from '../features/writing/ProseRewriteDialog'
@@ -286,7 +285,7 @@ const chats = [
 
 function ImageActivityBadge({ active, review, attention }: { active: number; review: number; attention: number }) {
   if (attention) return <span className="image-activity-badge attention" aria-label={`${attention} image ${attention === 1 ? 'generation needs' : 'generations need'} attention`}>!</span>
-  if (review) return <span className="image-activity-badge review" aria-label={`${review} generated ${review === 1 ? 'image needs' : 'images need'} review`}>{review > 9 ? '9+' : review}</span>
+  if (review) return <span className="image-activity-badge review" aria-label={`${review} awaiting review`}>{review > 9 ? '9+' : review}</span>
   if (active) return <span className="image-activity-badge active" aria-label={`${active} image ${active === 1 ? 'generation is' : 'generations are'} active`}>{active > 9 ? '9+' : active}</span>
   return null
 }
@@ -338,7 +337,7 @@ export default function Workspace() {
   useEffect(() => startImageQueue(), [])
   const [returnScreen, setReturnScreen] = useState<Screen>('home')
   const [imageReturnScreen, setImageReturnScreen] = useState<ContentScreen>('home')
-  const [imageWorkspaceState, setImageWorkspaceState, imageDraftError] = useMediaWorkspaceDraft()
+  const mediaDraft = useMediaWorkspaceDraft()
   const [leftOpen, setLeftOpen] = useState(false)
   const settingsPanelRef = useRef<SettingsPanelHandle | null>(null)
   const workspaceRef = useRef<HTMLElement | null>(null)
@@ -405,8 +404,8 @@ export default function Workspace() {
   const transferScroll = useRef<number | null>(null)
   const [loreMention, setLoreMention] = useState<LoreMentionPopupState | null>(null)
   const { books: bookList, setBooks: setBookList, series: seriesList, setSeries: setSeriesList, state: libraryState, error: libraryError, slow: librarySlow, retry: retryLibrary } = useBookLibrary(initialStoryMarkdown)
-  const { data: imageJobs } = useImageQuery(listImageJobs, [], [])
-  const visibleImageJobs = imageJobs.filter((job) => !job.hiddenInQueue)
+  const mediaQueue = useImageQuery(listImageJobs, [], [])
+  const visibleImageJobs = mediaQueue.data.filter((job) => !job.hiddenInQueue && !job.vnShot)
   const activeImageJobs = visibleImageJobs.filter((job) => job.status === 'queued' || job.status === 'running').length
   const reviewImageJobs = visibleImageJobs.filter((job) => job.status === 'completed' && Boolean(job.assetId) && !job.decision).length
   const attentionImageJobs = visibleImageJobs.filter((job) => ['failed', 'interrupted'].includes(job.status)).length
@@ -2275,27 +2274,28 @@ export default function Workspace() {
   async function openImages(from: ContentScreen, settingsChecked = false) {
     if (leftOpen && !settingsChecked) { leaveSidebar(() => { void openImages(from, true) }); return }
     if (from === 'editor' && !canUnmountEditor(Boolean(generationAbortRef.current || generationPreflightRef.current))) {
-      showToast('Stop generation before opening Images.')
+      showToast('Stop generation before opening Media.')
       return
     }
     const expectedBookId = from === 'home' ? undefined : currentBookIdRef.current ?? undefined
-    let emptyDraft: ReturnType<typeof createImageWorkspaceState> | undefined
-    if (!imageWorkspaceState.draft.prompt.trim() && !imageWorkspaceState.draft.sources?.length) {
-      try { emptyDraft = createImageWorkspaceState(await loadBookImageSettings(expectedBookId)) }
-      catch (error) { showToast(error instanceof Error ? error.message : 'Media profiles could not be loaded.'); return }
+    const stillHere = () => screenRef.current === from && (from === 'home' || currentBookIdRef.current === expectedBookId)
+    try {
+      if (!await mediaDraft.open(expectedBookId, stillHere)) return
+    } catch {
+      showToast('Could not restore the media draft. Try opening Media again.')
+      return
     }
-    if (screenRef.current !== from || (from !== 'home' && currentBookIdRef.current !== expectedBookId)) return
     const opened = await navigateAfterRequiredSave(
       from === 'editor' || Boolean(bookSettingsSave.current),
       saveBeforeNavigation,
       () => {
-        if (emptyDraft) setImageWorkspaceState({ ...imageWorkspaceState, draft: emptyDraft.draft })
+        if (!stillHere()) return
         setImageReturnScreen(from)
         setScreen('images')
         setRightOpen(false)
       },
     )
-    if (!opened) showToast('Could not save the current document. Images was not opened because its book context could be stale.')
+    if (!opened) showToast('Could not save the current document. Media was not opened because its book context could be stale.')
   }
 
   async function openSettings(from: Screen, tab?: 'ai' | 'profiles' | 'images' | 'sync', mediaKind?: 'image' | 'video') {
@@ -3321,7 +3321,20 @@ export default function Workspace() {
   const responseToast = currentBook && !focus.active &&
     <ChatResponseToast key={`chat-ready-${currentBook.id}`} bookId={currentBook.id} onOpen={openReadyChat} />
 
-  if (screen === 'settings') return <>{responseToast}<AiSettingsScreen panelRef={settingsPanelRef} initialTab={settingsInitialTab}
+  const inMedia = screen === 'images' || (screen === 'settings' && returnScreen === 'images')
+  const visit = mediaDraft.visit
+  const exitMedia = () => setScreen(imageReturnScreen)
+  useMediaNavigation(inMedia, () => {
+    if (screen === 'settings') {
+      settingsPanelRef.current?.requestLeave(() => setScreen('images'))
+      return true
+    }
+    if (!visit?.state.fromGallery) return false
+    mediaDraft.update({ ...visit.state, fromGallery: false, tab: 'gallery' })
+    return true
+  }, exitMedia)
+
+  const settingsScreen = screen === 'settings' && <AiSettingsScreen panelRef={settingsPanelRef} initialTab={settingsInitialTab}
     initialProfileId={settingsInitialProfileId}
     onLastBook={lastBook ? () => { void returnToLastBook() } : undefined}
     lastBookTitle={lastBook?.title}
@@ -3332,30 +3345,28 @@ export default function Workspace() {
     onSaved={(settings) => {
       if (returnScreen === 'home' || (returnScreen === 'images' && imageReturnScreen === 'home')) setAiReady(textAiIsConfigured(settings))
     }}
-  /></>
+  />
+  if (settingsScreen && !inMedia) return <>{responseToast}{settingsScreen}</>
 
   if (uiKitOpen) return <UiKitScreen onHome={() => { setUiKitOpen(false); setRightOpen(false); setScreen('home') }} />
 
-  if (screen === 'images') {
-    const imageBook = imageReturnScreen === 'home' ? undefined : currentBook ?? undefined
-    return <>{responseToast}<ImageWorkspace
-      bookId={imageBook?.id}
-      bookTitle={imageBook?.title}
-      storageError={imageDraftError}
-      state={imageWorkspaceState}
-      onStateChange={setImageWorkspaceState}
-      onBack={() => setScreen(imageReturnScreen)}
-      onSettings={(kind = 'image') => { void openSettings('images', 'images', kind) }}
-    /></>
-  }
+  // Leave the original editor or conversation mounted and inert behind Media.
+  // This keeps the CodeMirror selection, scroll position and unsent Chat input.
+  const mediaSurface = inMedia && visit && (settingsScreen
+    ? <div className="media-profile-screen">{settingsScreen}</div>
+    : <ImageWorkspace queue={mediaQueue} key={visit.bookId ?? 'library'} bookId={visit.bookId}
+        bookTitle={visit.bookId ? currentBook?.title : undefined}
+        storageError={visit.error} state={visit.state} onStateChange={mediaDraft.update}
+        onBack={exitMedia} onSettings={(kind = 'image') => { void openSettings('images', 'images', kind) }} />)
 
   if (screen === 'worlds') return <WorldBuilding key={selectedWorldId ?? 'all-worlds'} initialWorldId={selectedWorldId} onOpen={openWorldBuilding} onHome={() => setScreen('home')} />
 
-  if (screen === 'home') return (
-    <>{responseToast}<main className="library-screen">
+  const origin = screen === 'images' || screen === 'settings' ? imageReturnScreen : screen
+  if (origin === 'home') return (
+    <>{responseToast}{mediaSurface}<main inert={inMedia} className="library-screen">
       {autotitleOverlay}
       {workspaceToast}
-      <header className="library-top"><div className="arc-brand"><Feather aria-hidden="true" /> ARC</div><IconButton className="ui-kit-entry" type="button" onClick={() => setUiKitOpen(true)} aria-label="Open UI Kit" title="UI Kit"><Palette aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages('home') }} aria-label="Open images and gallery"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton><IconButton type="button" onClick={() => openSettings('home')} aria-label="Open default settings"><Settings2 aria-hidden="true" /></IconButton></header>
+      <header className="library-top"><div className="arc-brand"><Feather aria-hidden="true" /> ARC</div><IconButton className="ui-kit-entry" type="button" onClick={() => setUiKitOpen(true)} aria-label="Open UI Kit" title="UI Kit"><Palette aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages('home') }} aria-label="Open Media" title="Media"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton><IconButton type="button" onClick={() => openSettings('home')} aria-label="Open default settings"><Settings2 aria-hidden="true" /></IconButton></header>
       <section className="library-content">
         <div className="library-title"><div><small>Your library</small><h1>Books</h1></div></div>
         {libraryState === 'ready' && lastBook && <ContinueWriting key={lastBook.id} book={lastBook} lastDocumentId={lastBookLocation?.documentId} onContinue={sceneId => {
@@ -3379,9 +3390,10 @@ export default function Workspace() {
   return (
     <>
     {responseToast}
+    {mediaSurface}
     {characterTimeline.dialog}
     {currentBook?.type === 'book' && planContent?.bookId === currentBook.id &&
-      <BookPlan key={currentBook.id} visible={screen === 'plan'} book={currentBook} entities={planContent.structural}
+      <BookPlan key={currentBook.id} visible={origin === 'plan'} book={currentBook} entities={planContent.structural}
         entries={planContent.codexEntries} summaries={planContent.sceneSummaries} summaryStates={planContent.summaryStates}
         onBack={() => setScreen('editor')} onOpenScene={scene => loadDocument(scene)}
         onCreateChapter={async (title, parentId = currentBook.id) => {
@@ -3395,12 +3407,12 @@ export default function Workspace() {
         onSaveThread={(thread, previous) => savePlanChange(currentBook.id, () => savePlotThread(currentBook.id, thread, previous))}
         onSaveThreadLinks={(scene, links) => savePlanChange(scene.bookId, () => saveThreadLinks(scene, links))}
         onSavePlan={savePlan} onMoveScene={placeOutlineScene} />}
-    {screen === 'plan' && workspaceToast}
-    {screen !== 'plan' && <main ref={workspaceRef} data-focus-mode={focus.active || undefined} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${screen === 'chat' ? 'chat-active' : ''}`}>
+    {origin === 'plan' && workspaceToast}
+    {origin !== 'plan' && <main inert={inMedia} ref={workspaceRef} data-focus-mode={focus.active || undefined} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${origin === 'chat' ? 'chat-active' : ''}`}>
       <header className="floating-controls">
-        <div className="floating-control-group" inert={focus.active}><IconButton type="button" onClick={() => openSettings(screen)} aria-label={isWorldWorkspace ? 'Open current World settings' : 'Open current book settings'} title={isWorldWorkspace ? 'World settings' : 'Book settings'}><PanelLeftOpen aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages(screen) }} aria-label="Open images and gallery" title="Images and gallery"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton>
-          {screen === 'editor' && currentBook?.type === 'book' && <IconButton aria-label="Open book plan" title="Book plan" onClick={() => { void openBookPlan() }}><ListTree /></IconButton>}
-          {(screen === 'chat' || activeDocument?.type === 'codexEntry') && activeSceneId &&
+        <div className="floating-control-group" inert={focus.active}><IconButton type="button" onClick={() => openSettings(origin)} aria-label={isWorldWorkspace ? 'Open current World settings' : 'Open current book settings'} title={isWorldWorkspace ? 'World settings' : 'Book settings'}><PanelLeftOpen aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages(origin) }} aria-label="Open Media" title="Media"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton>
+          {origin === 'editor' && currentBook?.type === 'book' && <IconButton aria-label="Open book plan" title="Book plan" onClick={() => { void openBookPlan() }}><ListTree /></IconButton>}
+          {(origin === 'chat' || activeDocument?.type === 'codexEntry') && activeSceneId &&
             lastDraft.current?.bookId === currentBook?.id && lastDraft.current?.sceneId === activeSceneId &&
             lastDraft.current.format === 'visualNovel' &&
             <IconButton aria-label="Return to Visual Novel" title="Return to Visual Novel" onClick={() => {
@@ -3412,7 +3424,7 @@ export default function Workspace() {
             focus.enter?.()
           }}><Focus /></IconButton>}
         </div>
-        {playable && !saveWarning && screen === 'editor'
+        {playable && !saveWarning && origin === 'editor'
           ? <div className="vn-draft-menu" inert={leftOpen || rightOpen || Boolean(drafts.sheet)}>{drafts.selector}</div>
           : <span inert={focus.active && !focusMode.keepSaveIndicator && !saveWarning} role={saveWarning ? 'alert' : undefined} className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`} title={syncStatus.message || (saveState === 'error' ? 'Local save failed; your current editor text remains in memory.' : undefined)}><i /> {saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? 'Save failed' : 'Saved'}{syncStatus.label ? ` · ${syncStatus.label}` : ''}</span>}
         {manuscriptId && writingSession && uiSettings.showSessionWordCount !== false && (!focus.active || focusMode.keepWordCount) && !saveWarning &&
@@ -3450,7 +3462,7 @@ export default function Workspace() {
       {generationDetailsOpen && generationDetails && <GenerationDetailsDialog details={generationDetails} elapsedSeconds={generationElapsedSeconds} onClose={() => setGenerationDetailsOpen(false)} />}
       {loreMention && <LoreMentionPopover state={loreMention} onClose={() => setLoreMention(null)} onSelect={previewReference} />}
       {autotitleOverlay}
-      {screen === 'editor' && !playable && currentBook && activeDocument && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && !generationActive && !quickTool && !beatRewrite && !placeholders.busy && !discussion && selectedProse?.documentId === activeDocument.id && <SelectionTools
+      {origin === 'editor' && !playable && currentBook && activeDocument && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && !generationActive && !quickTool && !beatRewrite && !placeholders.busy && !discussion && selectedProse?.documentId === activeDocument.id && <SelectionTools
         allowVoice={Boolean(manuscriptId && !editorBusy)}
         onAsk={manuscriptId && !editorBusy ? askChat : undefined} onConvertPlaceholder={manuscriptId && !editorBusy ? placeholders.convert : undefined} selection={selectedProse.selection} open={(tool) => setQuickTool({ tool, capture: { alternateDraft: drafts.alternate, bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), document: { ...activeDocument }, snapshot: selectedProse.selection.snapshot } })} />}
       {placeholders.sheet}
@@ -3465,7 +3477,7 @@ export default function Workspace() {
       {quickTool?.tool.kind === 'rewrite' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <QuickRewriteDialog key={`${quickTool.tool.id}-${quickTool.capture.snapshot.revision}`} tool={quickTool.tool} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
       {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title="Regenerate scene beat" original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ alternateDraft: drafts.alternate, bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => Boolean(editorRef.current?.replaceRange(beatRewrite.snapshot, `\n\n${text.trim()}\n\n`, false, 'ai'))} close={() => setBeatRewrite(null)} />}
 
-      {screen === 'editor' && currentBook?.type === 'book' && activeDocument?.type === 'scene' && playable ?
+      {origin === 'editor' && currentBook?.type === 'book' && activeDocument?.type === 'scene' && playable ?
         <section className="vn-workspace" aria-label="Visual Novel" inert={leftOpen || rightOpen || Boolean(drafts.sheet)}>
           {saveWarning && drafts.selector}
           <VisualNovelScene key={JSON.stringify([sceneDraftKey(activeDocument, playable.id), playerImportRevision])}
@@ -3476,7 +3488,7 @@ export default function Workspace() {
             onOpenCodex={entryId => { setRightTab('codex'); void openArticle(entryId) }}
             onNewDraft={() => drafts.open(activeDocument, 'visualNovel')} />
         </section> :
-      screen === 'editor' ? <div className={pinned ? 'writing-surfaces is-pinned' : 'writing-surfaces'}>
+      origin === 'editor' ? <div className={pinned ? 'writing-surfaces is-pinned' : 'writing-surfaces'}>
         {reference && <ReferencePanel reference={reference} pinned={pinned} onPinnedChange={pinReference} onClose={closeReference}
           onOpen={() => { closeReference(); void loadDocument(reference.entryId) }} />}
         <article ref={manuscript} data-typewriter={typewriterSpace} className={`story-editor ${isReferenceDocument ? 'story-editor--reference' : ''}`}>
@@ -3528,11 +3540,11 @@ export default function Workspace() {
         sourceMessageId={chatTarget && !('query' in chatTarget) && chatTarget.chatId === activeChatId ? chatTarget.messageId : undefined}
         onSourceHandled={() => setChatTarget(undefined)}
         searchTarget={chatTarget && 'query' in chatTarget ? chatTarget : undefined} onSearchHandled={() => setChatTarget(undefined)}
-        visible={!leftOpen && !rightOpen} key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenPassage={isWorldWorkspace ? undefined : openPassage} onOpenDiscussion={isWorldWorkspace ? undefined : openPassage} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
+        visible={!inMedia && !leftOpen && !rightOpen} key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenPassage={isWorldWorkspace ? undefined : openPassage} onOpenDiscussion={isWorldWorkspace ? undefined : openPassage} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
 
 
-      {screen === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions"><GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: () => setImageInsertRequest(activeDocument.id) }]} /></div>}
-      {screen === 'editor' && activeDocument?.type === 'summary' && !activeSummarySourceArchived && <div className="summary-generate-wrap"><button className="summary-generate" type="button" onClick={generationActive ? stopGeneration : generate}>{generationActive ? <Square aria-hidden="true" fill="currentColor" /> : <RefreshCw aria-hidden="true" />} {generationActive ? 'Stop' : openSummaryState === 'missing' ? 'Summarize' : 'Re-summarize'}</button></div>}
+      {origin === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions"><GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: () => setImageInsertRequest(activeDocument.id) }]} /></div>}
+      {origin === 'editor' && activeDocument?.type === 'summary' && !activeSummarySourceArchived && <div className="summary-generate-wrap"><button className="summary-generate" type="button" onClick={generationActive ? stopGeneration : generate}>{generationActive ? <Square aria-hidden="true" fill="currentColor" /> : <RefreshCw aria-hidden="true" />} {generationActive ? 'Stop' : openSummaryState === 'missing' ? 'Summarize' : 'Re-summarize'}</button></div>}
       {drafts.sheet}
       {continuations.controls}
       {manuscriptId && activeDocument?.type === 'scene' &&
@@ -3541,7 +3553,7 @@ export default function Workspace() {
           focused={focus.active} busy={generationActive || inlineDictationActive(sttState)} requesting={autocomplete.requesting}>
           {generationControls}
         </ArcDrawer>}
-      {screen === 'editor' && activeDocument?.type === 'codexEntry' && !activeCodexArchived &&
+      {origin === 'editor' && activeDocument?.type === 'codexEntry' && !activeCodexArchived &&
         !(timelineView?.entryId === activeDocument.id && timelineView?.nonBaseline) && <Composer key={activeDocument.id} className={`workspace-composer ${drawerCollapsed ? 'is-collapsed' : ''}`} strip={drawerCollapsed ? null :
         <div className="workspace-composer-header"><details className="chat-config-strip">
           <summary><span role="status">{generationActive && generationPhase ? `${generationPhaseLabel(generationPhase)} · ${generationElapsedSeconds}s` : generationDetails ? `${generationDetails.status === 'complete' ? 'Complete' : generationDetails.status === 'cancelled' ? 'Stopped' : 'Failed'} · ${generationElapsedSeconds}s` : 'Ready to generate'}{autocomplete.requesting && <span className="autocomplete-request-status"> / Auto completing…</span>}</span><small>Thoughts and status</small><ChevronDown aria-hidden="true" /></summary>
@@ -3566,21 +3578,21 @@ export default function Workspace() {
       </aside>}
 
       {rightOpen && <aside className="book-panel">
-        <header><div><small>{formatSeries(currentBook, seriesList)}</small><strong>{currentBook?.title ?? 'Untitled Book'}</strong></div><div className="book-panel-header-actions">{(screen === 'editor' && characterTimeline.returnAction) || (activeSceneId && <IconButton type="button" onClick={() => { void loadScene(activeSceneId) }} aria-label="Return to Scene" title="Return to Scene"><CornerUpLeft aria-hidden="true" /></IconButton>)}<IconButton type="button" onClick={() => { void changeBookPanel() }} aria-label={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'} title={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'}><X aria-hidden="true" /></IconButton></div></header>
+        <header><div><small>{formatSeries(currentBook, seriesList)}</small><strong>{currentBook?.title ?? 'Untitled Book'}</strong></div><div className="book-panel-header-actions">{(origin === 'editor' && characterTimeline.returnAction) || (activeSceneId && <IconButton type="button" onClick={() => { void loadScene(activeSceneId) }} aria-label="Return to Scene" title="Return to Scene"><CornerUpLeft aria-hidden="true" /></IconButton>)}<IconButton type="button" onClick={() => { void changeBookPanel() }} aria-label={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'} title={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'}><X aria-hidden="true" /></IconButton></div></header>
         <nav>{([['book', Settings2], ['outline', BookOpenText], ['notes', NotebookPen], ['codex', WandSparkles], ['chat', MessageCircle]] as const).map(([tab, Icon]) => <button type="button" className={rightTab === tab ? 'active' : ''} onClick={() => { void changeBookPanel(tab) }} key={tab}><Icon aria-hidden="true" /><span>{isWorldWorkspace ? tab === 'book' ? 'World' : tab === 'outline' ? 'Books' : tab[0].toUpperCase() + tab.slice(1) : tab}</span></button>)}</nav>
         <div className="panel-content">{isWorldWorkspace && currentBook?.type === 'world' && (rightTab === 'book' || rightTab === 'outline') ? <WorldWorkspacePanel world={currentBook} tab={rightTab === 'book' ? 'world' : 'books'} beforeChange={beforeWorldCodexChange} onOpenBook={id => { void openBook(id) }} onRefresh={refreshWorldCodexWorkspace} onHome={() => { void goHome() }} /> :
           rightTab === 'book' ? <BookSettings saveRef={bookSettingsSave} outline={outlineEntities} planning={<AuthorGoalsTasks key={`planning-${currentBook?.id}`} bookId={currentBook?.id ?? ''} liveScene={activeDocument?.type === 'scene' && !playable && !drafts.alternate ? { id: activeDocument.id, content: storyMarkdown } : undefined} onOpen={id => { void getEntity<EditableEntity>(id).then(entity => { if (!entity) return; if (entity.type === 'chapter') void openSummary(entity as unknown as StructuralEntity); else void loadDocument(id) }) }} />} onBeforeExport={prepareBookExport} onImported={importedBook} book={currentBook?.type === 'book' ? currentBook : null} books={bookList} series={seriesList} onSave={saveBookMetadata} onWorldChange={changeBookWorld} onOpenWorld={worldId => { void openWorldBuilding(worldId) }} onCreateSeries={addSeries} onRenameSeries={renameSeries} onDelete={removeCurrentBookFromSettings} /> :
           rightTab === 'outline' ? <Outline onDrafts={drafts.open} onPlaceholder={(scene, item) => {
             void loadDocument(scene.id, true, undefined, { scene, item }).catch(() => showToast('Could not open this placeholder.'))
-          }} onPlan={screen === 'editor' ? () => { void openBookPlan() } : undefined} book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId, format) => { void addOutlineEntity(type, parentId, format) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onPlaceScene={placeOutlineScene} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
-          rightTab === 'notes' ? <Notes onVoiceMemo={memo.start} speechBusy={speechBusy} onPreview={screen === 'editor' ? previewReference : undefined} notes={notes} activeId={activeDocument?.type === 'note' ? activeDocument.id : null} onCreate={() => { void addNote() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readNote(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> :
-          rightTab === 'codex' ? <CodexDashboard currentSceneId={activeSceneId ?? undefined} onPreview={screen === 'editor' ? previewReference : undefined} ownerKind={isWorldWorkspace ? 'world' : 'book'} key={currentBook?.id} management={<LoreTypesManager key={currentBook?.id} bookId={currentBook?.id ?? ''} />} dependencies={codexDependencies} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} bookId={currentBook?.id ?? ''} entries={codexEntries} activeId={activeDocument?.type === 'codexEntry' ? activeDocument.id : null} summaryStates={summaryStates} onCreate={() => { void addCodexEntry() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onArchive={(entity) => { void archiveCodex(entity) }} onRestore={(entity) => { void restoreCodex(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> : <ChatSidebar initialSearch={chatSearch} onSearchChange={setChatSearch}
+          }} onPlan={origin === 'editor' ? () => { void openBookPlan() } : undefined} book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId, format) => { void addOutlineEntity(type, parentId, format) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onPlaceScene={placeOutlineScene} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
+          rightTab === 'notes' ? <Notes onVoiceMemo={memo.start} speechBusy={speechBusy} onPreview={origin === 'editor' ? previewReference : undefined} notes={notes} activeId={activeDocument?.type === 'note' ? activeDocument.id : null} onCreate={() => { void addNote() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readNote(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> :
+          rightTab === 'codex' ? <CodexDashboard currentSceneId={activeSceneId ?? undefined} onPreview={origin === 'editor' ? previewReference : undefined} ownerKind={isWorldWorkspace ? 'world' : 'book'} key={currentBook?.id} management={<LoreTypesManager key={currentBook?.id} bookId={currentBook?.id ?? ''} />} dependencies={codexDependencies} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} bookId={currentBook?.id ?? ''} entries={codexEntries} activeId={activeDocument?.type === 'codexEntry' ? activeDocument.id : null} summaryStates={summaryStates} onCreate={() => { void addCodexEntry() }} onOpen={(id) => { void loadDocument(id) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRename={(entity) => { void renameContentEntity(entity) }} onArchive={(entity) => { void archiveCodex(entity) }} onRestore={(entity) => { void restoreCodex(entity) }} onDelete={(entity) => { void removeContentEntity(entity) }} /> : <ChatSidebar initialSearch={chatSearch} onSearchChange={setChatSearch}
             onDeleted={id => {
               // A newer selection may have opened while the deletion was committing.
               setActiveChatId(current => current === id ? '' : current)
               setChatTarget(current => current?.chatId === id ? undefined : current)
             }}
-            onOpenMessage={target => { void openChat(target.chatId, undefined, false, target) }} ownerKind={isWorldWorkspace ? 'world' : 'book'} currentSceneId={activeSceneId || undefined} bookId={currentBook?.id ?? ''} activeChatId={screen === 'chat' ? activeChatId : ''} onBeforeCreate={saveSidebarContext} onOpen={openChat} />}</div>
+            onOpenMessage={target => { void openChat(target.chatId, undefined, false, target) }} ownerKind={isWorldWorkspace ? 'world' : 'book'} currentSceneId={activeSceneId || undefined} bookId={currentBook?.id ?? ''} activeChatId={origin === 'chat' ? activeChatId : ''} onBeforeCreate={saveSidebarContext} onOpen={openChat} />}</div>
       </aside>}
     </main>}
     </>

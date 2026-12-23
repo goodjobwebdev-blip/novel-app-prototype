@@ -80,7 +80,7 @@ async function unmountRoot(root) {
 
 const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')], { type: 'image/png' })
 
-test('standalone workspace has Generate/Gallery tabs and wires its header', async (t) => {
+test('standalone workspace opens Gallery and has three labeled tabs and wires its header', async (t) => {
   configure()
   const state = createImageWorkspaceState()
   let backCalls = 0, settingsCalls = 0, changed
@@ -91,16 +91,16 @@ test('standalone workspace has Generate/Gallery tabs and wires its header', asyn
       bookTitle: 'A Book of Images', state, onStateChange: (next) => { changed = next },
       onBack: () => { backCalls++ }, onSettings: () => { settingsCalls++ },
     })))
-    assert.equal(document.querySelector('#page-title').textContent, 'Images')
+    assert.equal(document.querySelector('#page-title').textContent, 'Media')
     assert.match(document.querySelector('.image-workspace-header').textContent, /A Book of Images/)
-    assert.deepEqual([...document.querySelectorAll('.image-tabs-wrap [role=tab]')].map((tab) => tab.textContent.trim()), ['Generate', 'Gallery'])
+    assert.deepEqual([...document.querySelectorAll('.image-tabs-wrap [role=tab]')].map((tab) => tab.textContent.trim()), ['Gallery', 'Create', 'Review'])
     assert.equal([...document.querySelectorAll('.image-tabs-wrap [role=tab]')].some((tab) => tab.textContent.trim() === 'Settings'), false)
     await click('Back')
-    await click('Image settings')
-    await click('Gallery')
+    await click('Media settings')
+    await click('Review')
     assert.equal(backCalls, 1)
     assert.equal(settingsCalls, 1)
-    assert.equal(changed.tab, 'gallery')
+    assert.equal(changed.tab, 'review')
   } finally { await unmountRoot(root) }
 })
 
@@ -112,18 +112,20 @@ test('parent-owned workspace state preserves prompt, tab, and gallery filters ac
   t.after(() => unmountRoot(root))
   try {
     await act(async () => root.render(h(ControlledWorkspace, { revision: 0, bookId: book.id, bookTitle: book.title })))
+    await click('Create')
     await input(document.querySelector('textarea'), 'Moonlit harbor concept')
     await click('Gallery')
-    await click('This book')
+    const scope = document.querySelector('[aria-label="Gallery scope"]')
+    await act(async () => { scope.value = 'book'; scope.dispatchEvent(new Event('change', { bubbles: true })) })
     await input(document.querySelector('input[type=search]'), 'harbor')
 
     await act(async () => root.render(h(ControlledWorkspace, { revision: 1, bookId: book.id, bookTitle: 'Retitled Parent' })))
     assert.equal(document.querySelector('[role=tab][aria-selected=true]').textContent.trim(), 'Gallery')
     assert.equal(document.querySelector('input[type=search]').value, 'harbor')
-    assert.equal(button('This book').getAttribute('aria-pressed'), 'true')
+    assert.equal(document.querySelector('[aria-label="Gallery scope"]').value, 'book')
     assert.match(document.querySelector('.image-workspace-header').textContent, /Retitled Parent/)
 
-    await click('Generate')
+    await click('Create')
     assert.equal(document.querySelector('textarea').value, 'Moonlit harbor concept')
   } finally { await unmountRoot(root) }
 })
@@ -135,17 +137,18 @@ test('Generate is disabled for an empty prompt and queues a valid configured dra
   t.after(() => unmountRoot(root))
   try {
     await act(async () => root.render(h(ControlledWorkspace)))
+    await click('Create')
     const generate = document.querySelector('.image-primary-action')
     assert.equal(generate.disabled, true)
     await input(document.querySelector('textarea'), '  ')
     assert.equal(generate.disabled, true)
     await input(document.querySelector('textarea'), 'A lighthouse above a storm')
-    assert.equal(generate.disabled, false)
+    await settle(() => !generate.disabled)
     await act(async () => {
       generate.click()
       for (let i = 0; i < 100 && (await store.listImageJobs()).length !== 1; i++) await new Promise((resolve) => setTimeout(resolve, 10))
     })
-    assert.equal(document.querySelector('.image-queue-status').textContent, 'Queued')
+    await settle(() => document.querySelector('.image-queue-status').textContent === 'Queued')
     const jobs = await store.listImageJobs()
     assert.equal(jobs.length, 1)
     assert.equal(jobs[0].prompt, 'A lighthouse above a storm')
@@ -175,6 +178,7 @@ test('queue numbers survive cleanup and latest result follows completion order',
   t.after(() => unmountRoot(root))
   const titles = () => [...document.querySelectorAll('.image-job-toggle strong')].map(item => item.textContent)
   await act(async () => root.render(h(ControlledWorkspace)))
+  await click('Activity')
   await settle(() => titles().length === 3 && titles()[0].includes('#2'))
   assert.deepEqual(titles(), ['#2 Harbor lights', '#1 Morning fog', '#0 Rocky coast'])
   for (const toggle of document.querySelectorAll('.image-job-toggle')) {
@@ -186,6 +190,7 @@ test('queue numbers survive cleanup and latest result follows completion order',
   await click('Open latest result')
   await settle(() => document.querySelector('dialog[open] .image-result-metadata p')?.textContent === 'Rocky coast')
   await click('Close image')
+  await act(async () => document.querySelector('.media-cleanup summary').click())
   await click('Clear saved from queue')
   await settle(() => titles().length === 2)
   assert.deepEqual(titles(), ['#2 Harbor lights', '#1 Morning fog'])
@@ -199,8 +204,9 @@ test('queue numbers survive cleanup and latest result follows completion order',
     await db.table('imageJobs').delete('old')
     await store.enqueueImageJob(settings.resolveImageSpec('Night sky'))
   })
-  await click('Gallery')
-  await click('Generate')
+  await click('Close activity')
+  await click('Create')
+  await click('Activity')
   await settle(() => titles()[0]?.includes('#3'))
   assert.deepEqual(titles(), ['#3 Night sky', '#2 Harbor lights', '#1 Morning fog'])
 })
@@ -216,6 +222,7 @@ test('an older active request stays on the page when it finishes and earlier his
   const root = createRoot(document.getElementById('root'))
   t.after(() => unmountRoot(root))
   await act(async () => root.render(h(ControlledWorkspace)))
+  await click('Activity')
   const toggles = () => [...document.querySelectorAll('.image-job-toggle')]
   await settle(() => toggles().length === 31)
   const anchor = toggles().at(-1)
@@ -254,7 +261,8 @@ test('gallery card actions appear only after opening the image viewer', async (t
     assert.equal([...card.querySelectorAll('button')].some((item) => ['Delete image', 'Use in Codex'].includes(item.textContent.trim())), false)
     assert.equal(card.querySelector('.image-download'), null)
 
-    await click('View image and prompt')
+    await click('View image · Gallery viewer image')
+    await click('More')
     await settle(() => Boolean(document.querySelector('dialog[open] .image-gallery-viewer-actions')))
     assert.ok(button('Delete image'))
     assert.ok(button('Use in Codex'))
@@ -277,7 +285,7 @@ test('gallery thumbnails add ordered sources to the draft, including older image
   const root = createRoot(document.getElementById('root'))
   t.after(() => unmountRoot(root))
   await act(async () => root.render(h(ControlledWorkspace)))
-  await click('Image to image')
+  await click('Create')
   await settle(() => button('Choose from gallery') && !button('Choose from gallery').disabled)
   await click('Choose from gallery')
   await settle(() => button('Still 41')?.querySelector('img'))
@@ -287,14 +295,14 @@ test('gallery thumbnails add ordered sources to the draft, including older image
   await click('Still 0')
   await click('Still 41')
   await click('Cancel')
-  assert.equal(document.querySelectorAll('.image-source-list li').length, 0)
+  assert.equal(document.querySelectorAll('.media-references li').length, 0)
   await click('Choose from gallery')
   await settle(() => button('Still 41'))
   await click('Show more images')
   for (const name of ['Still 0', 'Still 41', 'Still 4', 'Still 7']) await click(name)
   assert.ok(button('Still 2').disabled, 'The model accepts up to four references')
   await click('Add to sources')
-  const previews = () => [...document.querySelectorAll('.image-source-list li > span')].map(node => node.textContent)
+  const previews = () => [...document.querySelectorAll('.media-references li > span')].map(node => node.textContent)
   await settle(() => previews().length === 4)
   assert.deepEqual(previews(), ['Still 0', 'Still 41', 'Still 4', 'Still 7'])
   assert.equal(button('Choose from gallery').disabled, true)
@@ -302,11 +310,13 @@ test('gallery thumbnails add ordered sources to the draft, including older image
   const otherImage = () => [...document.querySelectorAll('.image-gallery-grid article')].find(card => card.querySelector('p')?.textContent === 'Still 40')
   await settle(otherImage)
   await act(async () => otherImage().querySelector('button').click())
-  await settle(() => button('Use as source') && !button('Use as source').disabled)
-  await click('Use as source')
+  await click('More')
+  await settle(() => button('Add as reference') && !button('Add as reference').disabled)
+  await click('Add as reference')
   await settle(() => document.querySelector('dialog [role=alert]')?.textContent.includes('up to 4'))
+  await click('Close media actions')
   await click('Close image')
-  await click('Generate')
+  await click('Create')
   assert.deepEqual(previews(), ['Still 0', 'Still 41', 'Still 4', 'Still 7'])
   await click('Remove Still 4')
   await click('Choose from gallery')
@@ -315,7 +325,7 @@ test('gallery thumbnails add ordered sources to the draft, including older image
   assert.equal((await store.listImageJobs()).length, 0)
 })
 
-test('Use as source switches the existing draft to image editing and queues only on Generate', async t => {
+test('Add as reference switches the existing draft to image editing and queues only on Generate', async t => {
   configure()
   await clearImageData()
   const db = await p.database()
@@ -326,21 +336,23 @@ test('Use as source switches the existing draft to image editing and queues only
   const root = createRoot(document.getElementById('root'))
   t.after(() => unmountRoot(root))
   await act(async () => root.render(h(ControlledWorkspace)))
+  await click('Create')
   await input(document.querySelector('textarea'), 'Paint this at dusk')
   for (let visit = 0; visit < 2; visit++) {
     await click('Gallery')
-    await settle(() => button('View image and prompt'))
-    await click('View image and prompt')
-    await settle(() => button('Use as source') && !button('Use as source').disabled)
-    await click('Use as source')
-    await settle(() => document.querySelector('.image-source-list li'))
+    await settle(() => button('View image · Tide pools'))
+    await click('View image · Tide pools')
+    await click('More')
+    await settle(() => button('Add as reference') && !button('Add as reference').disabled)
+    await click('Add as reference')
+    await settle(() => document.querySelector('.media-references li'))
     assert.equal(document.querySelector('textarea').value, 'Paint this at dusk')
-    assert.equal(document.querySelector('.image-source-list').children.length, 1)
-    assert.equal(document.querySelector('.image-generation-task-control [aria-selected=true]').textContent.trim(), 'Image to image')
+    assert.equal(document.querySelector('.media-references').children.length, 1)
+    assert.equal(document.querySelector('[aria-label="Media prompt"]').placeholder, 'What should change?')
   }
   assert.equal((await store.listImageJobs()).length, 0)
   await act(async () => document.querySelector('.image-primary-action').click())
-  await settle(() => document.querySelector('.image-job-toggle'))
+  await settle(() => document.querySelector('.image-queue-status').textContent === 'Queued')
   const [job] = await store.listImageJobs()
   assert.equal(job.modelAlias, 'Portrait')
   assert.equal(job.task, 'image-to-image')
@@ -348,7 +360,7 @@ test('Use as source switches the existing draft to image editing and queues only
   assert.equal(job.sources[0].data.size, png.size)
 })
 
-test('image previews use the full-quality image, video previews use the poster, and URLs are released', async (t) => {
+test('image previews use the thumbnail, video previews use the poster, and URLs are released', async (t) => {
   const root = createRoot(document.getElementById('root'))
   t.after(() => unmountRoot(root))
   const originalCreate = URL.createObjectURL, originalRevoke = URL.revokeObjectURL
@@ -361,7 +373,7 @@ test('image previews use the full-quality image, video previews use the poster, 
   try {
     await act(async () => root.render(h(ImageAssetPreview, { asset })))
     const imageUrl = document.querySelector('.image-result-preview img').getAttribute('src')
-    assert.ok(blobs.get(imageUrl) === png, 'Image preview uses original pixels, not the low-resolution thumbnail')
+    assert.ok(blobs.get(imageUrl) === thumbnail, 'Browsing uses the thumbnail')
     assert.equal(document.querySelector('.image-result-preview img').getAttribute('loading'), 'lazy')
     await click('View image and prompt')
     const viewerUrl = document.querySelector('dialog[open] .image-gesture img').getAttribute('src')
@@ -369,9 +381,10 @@ test('image previews use the full-quality image, video previews use the poster, 
     await click('Close image')
     assert.ok(revoked.has(viewerUrl), 'Closing the viewer releases its URL')
 
-    await act(async () => root.render(h(ImageAssetPreview, { asset: { ...asset, kind: 'video', image: new Blob(['video'], { type: 'video/mp4' }) } })))
+    const poster = new Blob(['video poster'], { type: 'image/webp' })
+    await act(async () => root.render(h(ImageAssetPreview, { asset: { ...asset, kind: 'video', thumbnail: poster, image: new Blob(['video'], { type: 'video/mp4' }) } })))
     const posterUrl = document.querySelector('.image-result-preview img').getAttribute('src')
-    assert.ok(blobs.get(posterUrl) === thumbnail, 'Videos still display their image poster')
+    assert.ok(blobs.get(posterUrl) === poster, 'Videos still display their image poster')
     assert.equal(document.querySelector('.image-video-badge').textContent, 'Video')
     assert.ok(revoked.has(imageUrl), 'Changing the preview releases the previous URL')
     await unmountRoot(root)
@@ -380,4 +393,247 @@ test('image previews use the full-quality image, video previews use the poster, 
     await unmountRoot(root)
     URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke
   }
+})
+
+test('Book drafts never adopt v1, Library recovers it once, deletion rejects late writes', async () => {
+  const { saveMediaWorkspaceDraft: save, loadMediaWorkspaceDraft: load } = await moduleAt('features/images/media-draft-storage')
+  const { mediaDraftKeys } = await moduleAt('features/images/media-draft-keys')
+  const db = await p.database()
+  const a = (await p.createBook(initialAiSettings, 'North')).book.id
+  const b = (await p.createBook(initialAiSettings, 'South')).book.id
+  const state = name => ({ ...createImageWorkspaceState(), draft: {
+    prompt: name, alias: name, size: '1024x1024', enhancementGuidance: 'Dawn',
+    sources: [{ id: 'a', data: png }, { id: 'b', data: png }],
+  }, gallery: { query: name, limit: 80, scope: 'all' } })
+  const legacy = 'image-workspace-draft-v1'
+  await db.table('meta').put({ key: legacy, value: state('Legacy') })
+  assert.equal(await load(a), undefined)
+  await Promise.all([save(state('First'), a), save(state('South'), b), save(state('North'), a)])
+  assert.equal((await load()).draft.prompt, 'Legacy')
+  assert.equal(await db.table('meta').get(legacy), undefined)
+  await save(state('New Library'))
+  await db.table('meta').put({ key: legacy, value: state('Older') })
+  assert.equal((await load()).draft.prompt, 'New Library')
+  const north = await load(a)
+  assert.equal(north.gallery.query, 'North')
+  assert.equal(north.gallery.scope, 'book')
+  assert.deepEqual(north.draft.sources.map(item => item.id), ['a', 'b'])
+  assert.equal(north.draft.enhancementGuidance, 'Dawn')
+  await p.deleteEntityTree(a)
+  await assert.rejects(save(north, a), /no longer exists/)
+  assert.ok((await db.table('meta').bulkGet(mediaDraftKeys(a))).every(value => !value))
+  assert.equal((await load(b)).draft.alias, 'South')
+})
+
+test('mixed gallery pages, keyboard browsing, video safety and concurrent removal', async t => {
+  await clearImageData()
+  const db = await p.database()
+  const rows = Array.from({ length: 43 }, (_, i) => ({
+    id: 'item-' + i, prompt: 'Coast ' + i, image: png, thumbnail: png, width: 1, height: 1, createdAt: 50 - i, kept: true,
+    ...(i === 40 && { kind: 'video', mediaDurationMs: 5000 }),
+    ...(i === 0 && { thumbnail: undefined }),
+  }))
+  await db.table('galleryImages').bulkPut(rows)
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ControlledWorkspace)))
+  await settle(() => button('View image · Coast 39'))
+  await click('View image · Coast 39')
+  await act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight' })))
+  assert.equal(document.querySelector('video').autoplay, false)
+  assert.equal(document.querySelector('.media-review-progress').textContent, '41 / 43')
+  await click('More')
+  assert.ok(!button('Edit area') && !button('Use as source'))
+  await click('Close media actions')
+  await click('Close video')
+  await settle(() => document.activeElement?.dataset.asset === 'item-40')
+  await click('Videos')
+  await input(document.querySelector('input[type=search]'), 'Coast')
+  assert.equal(document.querySelectorAll('.image-gallery-grid article').length, 1)
+  assert.equal(document.querySelector('.media-video-duration').textContent.trim(), '0:05')
+  await click('View video · Coast 40')
+  await act(async () => { await db.table('galleryImages').delete('item-40') })
+  await settle(() => !document.querySelector('dialog[open]'))
+  assert.ok(button('Clear filters'))
+  assert.equal((await store.listImageJobs()).length, 0)
+})
+
+test('all four composer tasks preserve text, options and excess references without a submission', async () => {
+  const { changeInputs, resolveDraft } = await moduleAt('features/images/media-composer')
+  const favorites = ['gpt-image-1', 'p-video'].map(id => settings.imageFavorite(settings.documentedImageModels.find(model => model.id === id), []))
+  const profiles = { favorites, defaultAlias: favorites[0].alias }
+  const sources = ['A', 'B'].map(id => ({ id, data: png, mime: 'image/png', width: 1, height: 1 }))
+  const initial = { ...createImageWorkspaceState(profiles).draft, prompt: 'Clouds', size: '1536x1024' }
+  assert.equal(resolveDraft(initial, profiles).task, 'text-to-image')
+  const edit = changeInputs(initial, profiles, 'image', sources)
+  assert.equal(resolveDraft(edit, profiles).task, 'image-to-image')
+  const invalid = changeInputs(edit, profiles, 'video', sources)
+  assert.throws(() => resolveDraft(invalid, profiles), /up to 1/)
+  assert.equal(invalid.sources.length, 2)
+  const video = changeInputs(invalid, profiles, 'video', sources.slice(0, 1))
+  assert.equal(resolveDraft(video, profiles).task, 'image-to-video')
+  assert.equal(resolveDraft(video, profiles).video.duration, 5)
+  assert.throws(() => resolveDraft({ ...video, duration: 7 }, profiles), /unavailable/)
+  assert.equal(resolveDraft(changeInputs(video, profiles, 'video', []), profiles).task, 'text-to-video')
+  const back = changeInputs(invalid, profiles, 'image', invalid.sources)
+  assert.equal(back.size, '1536x1024')
+  assert.equal(back.prompt, 'Clouds')
+  assert.deepEqual(back.sources.map(s => s.id), ['A', 'B'])
+  assert.throws(() => resolveDraft(back, { ...profiles, favorites: [] }), /unavailable/)
+})
+
+test('Animate from page two keeps the original and only enqueues on Generate', async t => {
+  await clearImageData()
+  const profiles = await moduleAt('features/settings/settings-profiles')
+  const library = profiles.loadSettingsProfiles()
+  const profile = library.profiles.find(item => item.id === library.defaults.video)
+  const model = settings.imageFavorite(settings.prunaImageModels.find(item => item.id === 'p-video'), [])
+  profiles.saveSettingsProfile({ ...profile, media: { favorites: [model], defaultAlias: model.alias } })
+  t.after(() => profiles.saveSettingsProfile(profile))
+  const db = await p.database()
+  await db.table('galleryImages').bulkPut(Array.from({ length: 41 }, (_, i) => ({
+    id: 'mira-' + i, prompt: 'Mira ' + i, createdAt: i, image: png, width: 1, height: 1, thumbnail: png, kept: true,
+  })))
+  const original = globalThis.createImageBitmap
+  globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} })
+  t.after(() => { globalThis.createImageBitmap = original })
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ControlledWorkspace)))
+  await settle(() => button('Show more media'))
+  await click('Show more media')
+  await click('View image · Mira 0')
+  await settle(() => button('Animate') && !button('Animate').disabled)
+  await click('Animate')
+  await settle(() => button('Generate video'))
+  assert.equal(document.querySelector('textarea').placeholder, 'What should move?')
+  await input(document.querySelector('textarea'), 'Turn to the sea')
+  assert.equal((await store.listImageJobs()).length, 0)
+  await settle(() => !button('Generate video').disabled)
+  await click('Generate video')
+  await settle(() => document.querySelector('.image-queue-status').textContent === 'Queued')
+  const jobs = await store.listImageJobs()
+  assert.equal(jobs.length, 1)
+  assert.equal(jobs[0].video.duration, 5)
+  assert.equal(jobs[0].sources[0].id, 'mira-0')
+  assert.deepEqual(await jobs[0].sources[0].data.arrayBuffer(), await png.arrayBuffer())
+  assert.equal(document.querySelector('textarea').value, 'Turn to the sea')
+  await click('Back')
+  await settle(() => button('View image · Mira 0'))
+  assert.equal((await store.getGalleryImage('mira-0')).kept, true)
+})
+
+test('failed draft writes remain editable per Book and retry with all source bytes', async t => {
+  const { useMediaWorkspaceDraft } = await moduleAt('features/images/useMediaWorkspaceDraft')
+  const { loadMediaWorkspaceDraft } = await moduleAt('features/images/media-draft-storage')
+  const { mediaDraftKeys } = await moduleAt('features/images/media-draft-keys')
+  const owner = (await p.createBook(initialAiSettings, 'Dunes')).book.id
+  const other = (await p.createBook(initialAiSettings, 'Ice')).book.id
+  const original = IDBObjectStore.prototype.put
+  let fail = true
+  t.mock.method(IDBObjectStore.prototype, 'put', function (row, ...args) {
+    if (fail && this.name === 'meta' && row.key === mediaDraftKeys(owner)[1]) throw new DOMException('Full', 'QuotaExceededError')
+    return original.call(this, row, ...args)
+  })
+  let control
+  function Visit() { control = useMediaWorkspaceDraft(); return null }
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(Visit)))
+  const open = id => act(async () => { await control.open(id, () => true) })
+  await open(owner)
+  const state = control.visit.state
+  await act(async () => control.update({ ...state, draft: { ...state.draft, prompt: 'Dunes', sources: [{ id: 'sun', data: png }] } }))
+  await settle(() => control.visit.error)
+  assert.equal(await loadMediaWorkspaceDraft(owner), undefined)
+  await open(other)
+  assert.equal(control.visit.state.draft.prompt, '')
+  await open(owner)
+  assert.equal(control.visit.state.draft.prompt, 'Dunes')
+  fail = false
+  await act(async () => control.update({ ...control.visit.state, tab: 'generate' }))
+  await settle(() => !control.visit.error)
+  assert.equal((await loadMediaWorkspaceDraft(owner)).draft.sources[0].data.size, png.size)
+  assert.equal(await loadMediaWorkspaceDraft(other), undefined)
+})
+
+test('failed enqueue leaves the prompt available, and a double tap saves one request', async t => {
+  configure()
+  await clearImageData()
+  const original = IDBObjectStore.prototype.add
+  let fail = true
+  t.mock.method(IDBObjectStore.prototype, 'add', function (...args) {
+    if (this.name === 'imageJobs' && fail) throw new DOMException('No storage available', 'QuotaExceededError')
+    return original.apply(this, args)
+  })
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ControlledWorkspace)))
+  await click('Create')
+  await input(document.querySelector('textarea'), 'Lights on the water')
+  const generate = document.querySelector('.image-primary-action')
+  await settle(() => !generate.disabled)
+  await act(async () => generate.click())
+  await settle(() => document.querySelector('.media-submit [role=alert]'))
+  assert.equal((await store.listImageJobs()).length, 0)
+  assert.equal(document.querySelector('textarea').value, 'Lights on the water')
+  assert.notEqual(document.querySelector('.image-queue-status').textContent, 'Queued')
+  fail = false
+  await act(async () => { generate.click(); generate.click() })
+  await settle(() => document.querySelector('.image-queue-status').textContent === 'Queued')
+  assert.equal((await store.listImageJobs()).length, 1)
+})
+
+test('Activity distinguishes a provider ticket from a new paid retry without changing the draft', async t => {
+  configure()
+  await clearImageData()
+  const db = await p.database()
+  const spec = settings.resolveImageSpec('Moonlight')
+  await db.table('imageJobs').bulkAdd([
+    { ...spec, id: 'a', bookTitle: 'Coast', status: 'failed', createdAt: 1 },
+    { ...spec, id: 'b', bookTitle: 'Ocean', status: 'interrupted', providerJobId: 'ticket', createdAt: 2 },
+    { ...spec, id: 'private', vnShot: {}, status: 'failed', createdAt: 3 },
+  ])
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ControlledWorkspace)))
+  await click('Create')
+  await input(document.querySelector('textarea'), 'A separate draft')
+  await settle(() => button('Activity')?.textContent.includes('2 issues'))
+  await click('Activity')
+  await settle(() => document.querySelectorAll('.image-job-toggle').length === 2)
+  await act(async () => document.querySelectorAll('.image-job-toggle').forEach(item => item.click()))
+  assert.ok(button('Check existing result'))
+  const confirm = t.mock.method(window, 'confirm', () => false)
+  await click('Retry as new generation')
+  assert.match(confirm.mock.calls[0].arguments[0], /charged again/)
+  assert.equal((await store.listImageJobs()).length, 3)
+  await click('Close activity')
+  assert.equal(document.querySelector('textarea').value, 'A separate draft')
+})
+
+test('cancelling the mobile model picker keeps its output sheet and draft open', async t => {
+  configure()
+  const original = window.matchMedia
+  window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} })
+  t.after(() => { window.matchMedia = original })
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ControlledWorkspace)))
+  await click('Create')
+  await input(document.querySelector('textarea'), 'Through the mist')
+  await click('Model and output settings')
+  const trigger = () => document.querySelector('.media-options .arc-searchable-select__trigger')
+  await settle(() => trigger() && !trigger().disabled)
+  await act(async () => trigger().click())
+  const cancel = async selector => {
+    const target = document.querySelector(selector)
+    assert.ok(target, 'Dialog is open')
+    await act(async () => target.dispatchEvent(new window.Event('cancel', { cancelable: true })))
+  }
+  await cancel('dialog.arc-searchable-select__modal[open]')
+  assert.equal(document.querySelectorAll('dialog[open]').length, 1)
+  await cancel('dialog[aria-label="Model and output"][open]')
+  assert.equal(document.querySelectorAll('dialog[open]').length, 0)
+  assert.equal(document.querySelector('textarea').value, 'Through the mist')
 })

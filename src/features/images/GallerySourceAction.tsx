@@ -1,13 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
+import { Clapperboard, CopyPlus, Images, RotateCcw } from 'lucide-react'
 import Button from '../../shared/ui/Button'
-import { modelTasks, type GalleryImage, type MediaGenerationDraft } from './image-generation-types'
+import type { GalleryImage, GenerationSource } from './image-generation-types'
+import { outputKind } from './image-generation-types'
 import { useImageSettings } from './image-hooks'
 import { sourceFromGallery } from './generation-source'
+import { savedRequest, savedStill } from './image-store'
+import { changeInputs, compatibleModels, withModel, type StandaloneDraft } from './media-composer'
+import { normalizeMediaPromptDraft, selectedMediaPrompt } from './media-prompt'
 
-/** The button lives in the viewer. Closing the viewer cancels a pending handoff. */
-export default function GallerySourceAction({ asset, bookId, draft, onUse }: {
-  asset: GalleryImage; bookId?: string; draft: MediaGenerationDraft; onUse: (next: MediaGenerationDraft) => void
-}) {
+type Intent = 'variation' | 'animate' | 'add' | 'reuse'
+type Props = {
+  asset: GalleryImage
+  bookId?: string
+  draft: StandaloneDraft
+  onUse: (next: StandaloneDraft) => void
+  secondary?: boolean
+}
+
+export default function GallerySourceAction({ asset, bookId, draft, onUse, secondary }: Props) {
   const settings = useImageSettings(bookId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -15,31 +26,75 @@ export default function GallerySourceAction({ asset, bookId, draft, onUse }: {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const latest = useRef({ settings, draft, onUse })
   latest.current = { settings, draft, onUse }
-  const useSource = async () => {
+
+  async function prepare(intent: Intent) {
+    const reuse = intent === 'reuse'
+    const append = intent === 'add'
+    const existing = draft.sources ?? []
+    const replacing = !append && existing.length && (reuse || existing.length > 1 || existing[0].id !== asset.id)
+    if (replacing || (reuse && selectedMediaPrompt(draft).trim())) {
+      if (!window.confirm(reuse ? 'Replace the draft prompt, output options and references with available saved settings?'
+        : 'Replace your draft references with this still? Your prompt will stay.')) return
+    }
     setBusy(true)
     setError('')
     try {
-      const source = draft.sources?.find(item => item.id === asset.id) ?? await sourceFromGallery(asset)
+      const job = reuse ? await savedRequest(asset.id) : undefined
+      const ids = reuse ? asset.sourceIds ?? [] : [asset.id]
+      const sources: GenerationSource[] = append ? [...existing] : []
+      for (const id of ids) {
+        if (!mounted.current) return
+        if (sources.some(item => item.id === id)) continue
+        const original = await savedStill(id)
+        if (!original) {
+          if (reuse) continue
+          throw new Error('This still is no longer available. Return to Gallery and choose another.')
+        }
+        sources.push(await sourceFromGallery(original))
+      }
       if (!mounted.current) return
-      const { draft: current, settings, onUse } = latest.current
-      if (settings.error) throw new Error(settings.error)
-      const compatible = settings.favorites.filter(model => modelTasks(model).includes('image-to-image') && (model.maxSourceImages ?? 0) > 0)
-      const model = compatible.find(model => model.alias === current.alias)
-        ?? compatible.find(model => model.alias === settings.defaultAliases?.['image-to-image']) ?? compatible[0]
-      if (!model) throw new Error('Add an Image to image favorite in global Settings to use a gallery image as a source.')
-      const existing = current.sources ?? []
-      const sources = existing.some(item => item.id === source.id) ? existing : [...existing, source]
-      if (sources.length > (model.maxSourceImages ?? 0)) throw new Error(`${model.alias} accepts up to ${model.maxSourceImages} source images. Remove a source from your draft first.`)
-      const size = model.enabledSizes.includes(current.size) ? current.size : model.defaultSize
-      onUse({ ...current, task: 'image-to-image', alias: model.alias, size, sources })
+      const current = latest.current
+      if (current.draft !== draft) throw new Error('Your draft changed. Try this action again.')
+      const kind = reuse ? asset.kind ?? 'image' : append ? outputKind(draft) : intent === 'animate' ? 'video' : 'image'
+      let next = changeInputs(draft, current.settings, kind, sources)
+      const models = compatibleModels(current.settings, next.task!)
+      if (append && models.length && !models.some(model => (model.maxSourceImages ?? 0) >= sources.length)) {
+        throw new Error(`Available models accept up to ${Math.max(...models.map(model => model.maxSourceImages ?? 0))} references. Remove one first.`)
+      }
+      if (reuse) {
+        const original = models.find(model => model.alias === asset.modelAlias && model.id === asset.model && model.provider === asset.provider)
+        const notices = ['Review settings before generating. Current profile defaults apply.']
+        if (ids.length > sources.length || (asset.task?.startsWith('image-') && !sources.length)) notices.push('Some original references are unavailable.')
+        if (!original) notices.push('The original model is unavailable.')
+        const recorded = job?.video
+        const size = asset.requestedSize ?? job?.size.value
+        next = { ...normalizeMediaPromptDraft(next), prompt: asset.prompt, choices: next.choices,
+          fps: undefined, seed: undefined, numFrames: undefined, draftVideo: undefined }
+        if (original) {
+          next = withModel({ ...next, size: size ?? original.defaultSize, resolution: recorded?.resolution,
+            aspectRatio: recorded?.aspectRatio, duration: recorded?.duration }, original)
+          if (size !== next.size || (recorded && (recorded.duration !== next.duration || recorded.resolution !== next.resolution || recorded.aspectRatio !== next.aspectRatio))) {
+            notices.push('Some saved options are unavailable.')
+          }
+        }
+        if (kind === 'video' && !recorded) notices.push('Video options were not recorded.')
+        next.reuseNotice = notices.join(' ')
+      } else next.reuseNotice = undefined
+      current.onUse(next)
     } catch (reason) {
-      if (mounted.current) setError(reason instanceof Error ? reason.message : 'Could not use this image.')
-    } finally {
-      if (mounted.current) setBusy(false)
-    }
+      if (mounted.current) setError(reason instanceof Error ? reason.message : 'Could not load this source. Try another still.')
+    } finally { if (mounted.current) setBusy(false) }
   }
+  const disabled = busy || settings.loading
+  const still = asset.kind !== 'video'
   return <>
-    <Button disabled={settings.loading} loading={busy} onClick={() => { void useSource() }}>Use as source</Button>
+    {secondary ? <>
+      {still && <Button disabled={disabled} leadingIcon={<Images />} onClick={() => void prepare('add')}>Add as reference</Button>}
+      {!asset.entryId && asset.prompt && <Button disabled={disabled} leadingIcon={<RotateCcw />} onClick={() => void prepare('reuse')}>Reuse prompt and settings</Button>}
+    </> : still && <>
+      <Button disabled={disabled} leadingIcon={<CopyPlus />} onClick={() => void prepare('variation')}>Make variation</Button>
+      <Button disabled={disabled} variant="primary" leadingIcon={<Clapperboard />} onClick={() => void prepare('animate')}>Animate</Button>
+    </>}
     {error && <p role="alert">{error}</p>}
   </>
 }

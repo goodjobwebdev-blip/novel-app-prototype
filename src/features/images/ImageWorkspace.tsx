@@ -1,29 +1,29 @@
-import { selectedMediaPrompt } from './media-prompt'
-import { useState } from 'react'
-import { ArrowLeft, Search, Settings } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ArrowLeft, Settings, Images, Sparkles, CheckCheck } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
-import Input from '../../shared/ui/Input'
-import Select from '../../shared/ui/Select'
 import Tabs from '../../shared/ui/Tabs'
-import ImageGenerationControls, { type ImageDraft } from './ImageGenerationControls'
-import GallerySourceAction from './GallerySourceAction'
-import ImageJobs, { ImageAssetPreview } from './ImageResults'
-import { useImageQuery, useImageSettings } from './image-hooks'
-import { availableImageCodex, deleteGalleryImage, enqueueImageJob, listGalleryImages, notifyImageStore } from './image-store'
-import { resolveImageSpec } from './image-settings'
+import MediaComposer from './MediaComposer'
+import type { StandaloneDraft } from './media-composer'
+import { MediaActivity, RecentMedia } from './MediaActivity'
+import { useImageQuery } from './image-hooks'
 import { emptyImageSettings } from './book-image-settings'
 import { resolveProfileMediaSettings } from '../settings/settings-profiles'
-import { checkStorageHeadroom, prepareIllustration } from './illustration-image'
-import { getIllustration, removeIllustration, saveIllustration } from '../../data/persistence'
-import { generationTask, modelTasks, type GalleryImage, type ImageSettings, type MediaKind } from './image-generation-types'
+import { generationTask, modelTasks, type ImageJob, type ImageSettings, type MediaKind } from './image-generation-types'
+import { ImageGalleryView, MediaThumbnail } from './MediaGallery'
+export { ImageGalleryView } from './MediaGallery'
+import MediaReview from './MediaReview'
+import { reviewBatch, type ReviewItem } from './media-review'
+import { getGalleryImage, listImageJobs } from './image-store'
 import './image-generation.css'
+import './media-workspace.css'
 
-export type ImageWorkspaceTab = 'generate' | 'gallery'
+export type ImageWorkspaceTab = 'generate' | 'gallery' | 'review'
 export type ImageGalleryScope = 'all' | 'book'
 export type ImageWorkspaceState = {
   tab: ImageWorkspaceTab
-  draft: ImageDraft
-  gallery: { query: string; scope: ImageGalleryScope; limit: number }
+  fromGallery?: boolean
+  draft: StandaloneDraft
+  gallery: { query: string; scope: ImageGalleryScope; limit: number; filter?: 'all' | 'images' | 'videos' | 'codex'; scroll?: number; anchor?: string }
 }
 
 export function createImageWorkspaceState(settings?: ImageSettings): ImageWorkspaceState {
@@ -34,117 +34,10 @@ export function createImageWorkspaceState(settings?: ImageSettings): ImageWorksp
   const alias = settings.defaultAliases?.['text-to-image'] ?? settings.defaultAlias
   const favorite = settings.favorites.find((model) => model.alias === alias && modelTasks(model).includes('text-to-image'))
   return {
-    tab: 'generate',
+    tab: 'gallery',
     draft: { prompt: '', alias: favorite?.alias ?? '', size: favorite?.defaultSize ?? '1024x1024', task: 'text-to-image', sources: [] },
     gallery: { query: '', scope: 'all', limit: 40 },
   }
-}
-
-type ImageWorkspaceViewProps = {
-  bookId?: string
-  state: ImageWorkspaceState
-  onStateChange: (state: ImageWorkspaceState) => void
-  onSettings?: (mediaKind?: MediaKind) => void
-}
-
-export function ImageGenerateView({ bookId, state, onStateChange, onSettings }: ImageWorkspaceViewProps) {
-  const settings = useImageSettings(bookId)
-  const [error, setError] = useState('')
-  const [status, setStatus] = useState('')
-  const [busy, setBusy] = useState(false)
-  const favorite = settings.favorites.find((model) => model.alias === state.draft.alias)
-  const validSize = Boolean(favorite?.enabledSizes.includes(state.draft.size) && favorite.sizes.some((size) => size.value === state.draft.size))
-  const task = generationTask(state.draft)
-  const needsSource = task === 'image-to-image' || task === 'image-to-video'
-  const canGenerate = Boolean(!settings.loading && !settings.error && selectedMediaPrompt(state.draft).trim() && favorite && modelTasks(favorite).includes(task) && validSize && (!needsSource || state.draft.sources?.length))
-  const setDraft = (draft: ImageDraft) => onStateChange({ ...state, draft })
-  const generate = async () => {
-    setBusy(true)
-    setError('')
-    setStatus('Queued')
-    try {
-      await enqueueImageJob(resolveImageSpec(selectedMediaPrompt(state.draft), state.draft.alias, state.draft.size, undefined, settings, task, state.draft.sources ?? [], { resolution: state.draft.resolution, duration: state.draft.duration, aspectRatio: state.draft.aspectRatio, fps: state.draft.fps, numFrames: state.draft.numFrames, seed: state.draft.seed, draft: state.draft.draftVideo }), { bookId })
-    } catch (reason) {
-      setStatus('')
-      setError(reason instanceof Error ? reason.message : 'Could not queue image.')
-    } finally { setBusy(false) }
-  }
-  return <section className="image-generate-view" aria-labelledby="image-generate-heading">
-    <div className="image-composer">
-      <h2 id="image-generate-heading">Create visual media</h2>
-      <ImageGenerationControls bookId={bookId} value={state.draft} onChange={setDraft} disabled={busy} />
-
-      {(!settings.favorites.length || settings.error) && <button type="button" disabled={!onSettings} onClick={() => onSettings?.(task.endsWith('video') ? 'video' : 'image')}>Set up {task.endsWith('video') ? 'video' : 'image'} models</button>}
-      <div className="image-generate-actions">
-        <button className="image-primary-action" type="button" disabled={busy || !canGenerate} onClick={() => { void generate() }}>Generate</button>
-      </div>
-      <p className="image-queue-status" role="status" aria-live="polite">{status}</p>
-      {error && <p role="alert">{error}</p>}
-      <p className="image-help">Each tap queues one output. Source images are frozen with the request. Your draft stays here and the queue continues while you switch chats or books. Keep the app open while generating; interrupted requests are never automatically resubmitted.</p>
-    </div>
-    <div className="image-queue-pane"><h2>Generation queue</h2><ImageJobs /></div>
-  </section>
-}
-
-export function ImageGalleryView({ bookId, state, onStateChange }: Omit<ImageWorkspaceViewProps, 'onSettings'>) {
-  const scope = bookId && state.gallery.scope === 'book' ? 'book' : 'all'
-  const { data: assets, error } = useImageQuery(() => listGalleryImages(scope === 'book' ? bookId : undefined), [scope, bookId], [])
-  const { data: entries } = useImageQuery(() => availableImageCodex(bookId), [bookId], [])
-  const [entryId, setEntryId] = useState('')
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
-  const updateGallery = (patch: Partial<ImageWorkspaceState['gallery']>) => onStateChange({ ...state, gallery: { ...state.gallery, ...patch } })
-  const action = async (fn: () => Promise<void>) => {
-    setMessage('')
-    setBusy(true)
-    try { await fn() } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Image action failed.') } finally { setBusy(false) }
-  }
-  const attach = async (asset: GalleryImage) => {
-    if (!entryId) return false
-    const previous = await getIllustration(entryId)
-    if (previous && !window.confirm('Replace this Codex entry’s illustration? You can undo it from the entry.')) return false
-    if ((asset.kind ?? 'image') !== 'image') throw new Error('Only still images can be used as Codex illustrations.')
-    const pixels = await prepareIllustration(asset.image)
-    await checkStorageHeadroom(pixels.image.size + pixels.thumbnail.size)
-    await saveIllustration(entryId, pixels, { caption: asset.prompt.slice(0, 2000), alt: '', cropX: 50, cropY: 50 }, previous?.id)
-    window.dispatchEvent(new CustomEvent('arc-illustrations-changed', { detail: { entryId } }))
-    notifyImageStore()
-    setMessage('Added to Codex entry')
-    return true
-  }
-  const remove = async (asset: GalleryImage) => {
-    if (asset.entryId) {
-      await removeIllustration(asset.entryId, asset.illustrationId!)
-      window.dispatchEvent(new CustomEvent('arc-illustrations-changed', { detail: { entryId: asset.entryId } }))
-    } else await deleteGalleryImage(asset.id)
-  }
-  const normalizedQuery = state.gallery.query.toLowerCase()
-  const visible = assets.filter((asset) => `${asset.prompt} ${asset.modelAlias || ''} ${asset.bookTitle || ''}`.toLowerCase().includes(normalizedQuery))
-  return <section className="image-gallery-view" aria-labelledby="image-gallery-heading">
-    <h2 id="image-gallery-heading">Your gallery</h2>
-    <div className="image-gallery-tools">
-      <div className="image-scope-chips" aria-label="Gallery scope">
-        <button type="button" aria-pressed={scope === 'all'} onClick={() => updateGallery({ scope: 'all', limit: 40 })}>All</button>
-        {bookId && <button type="button" aria-pressed={scope === 'book'} onClick={() => updateGallery({ scope: 'book', limit: 40 })}>This book</button>}
-      </div>
-      <Input className="image-gallery-search" type="search" aria-label="Search gallery" placeholder="Search images" leadingIcon={<Search aria-hidden="true" />} value={state.gallery.query} onChange={(event) => updateGallery({ query: event.target.value, limit: 40 })} />
-    </div>
-    <p className="image-help">All kept images and Codex illustrations on this device. Removing an image from chat keeps its gallery copy.</p>
-    {(error || message) && <p role="status">{error || message}</p>}
-    <div className="image-gallery-grid">{visible.slice(0, state.gallery.limit).map((asset) => <article key={asset.id}>
-      <ImageAssetPreview asset={asset} onOpen={() => { setEntryId(''); setMessage('') }} renderViewerActions={(close) => <div className="image-gallery-viewer-actions">
-        {asset.kind !== 'video' && <GallerySourceAction key={bookId} asset={asset} bookId={bookId} draft={state.draft}
-          onUse={draft => { close(); onStateChange({ ...state, tab: 'generate', draft }) }} />}
-        {bookId && (asset.kind ?? 'image') === 'image' && <div className="image-codex-action"><Select label="Codex entry" value={entryId} onChange={(event) => setEntryId(event.target.value)}><option value="">Choose an entry</option>{entries.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}</Select>{!entries.length && <p>Create a Codex entry in this book first.</p>}<Button disabled={!entryId || busy} onClick={() => { void action(async () => { if (await attach(asset)) close() }) }}>Use in Codex</Button></div>}
-        <Button className="image-danger-action" variant="danger" disabled={busy} onClick={() => { const kind = asset.kind ?? 'image'; const confirmed = window.confirm(asset.entryId ? 'Remove this illustration from its Codex entry? You can undo it from the entry.' : `Delete this ${kind} from the gallery and its chat results? Download it first if you want a backup.`); if (confirmed) void action(async () => { await remove(asset); close() }) }}>Delete {asset.kind ?? 'image'}</Button>
-        {message && <p role="alert">{message}</p>}
-      </div>} />
-      <p className="image-prompt-preview">{asset.prompt || 'Codex illustration'}</p>
-      <small>{asset.modelAlias || 'Uploaded illustration'}</small>
-    </article>)}</div>
-    {!visible.length && <p>No media match. Generate and keep an image or video, or upload a Codex illustration.</p>}
-    {visible.length > state.gallery.limit && <Button onClick={() => updateGallery({ limit: state.gallery.limit + 40 })}>Show more images</Button>}
-  </section>
 }
 
 export type ImageWorkspaceProps = {
@@ -157,21 +50,85 @@ export type ImageWorkspaceProps = {
   onSettings?: (mediaKind?: MediaKind) => void
 }
 
-export default function ImageWorkspace({ bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError }: ImageWorkspaceProps) {
-  const selectTab = (tab: ImageWorkspaceTab) => onStateChange({ ...state, tab })
-  return <main className="image-ui image-workspace">
+type Queue = { data: ImageJob[]; error: string }
+
+function ReviewCover({ assetId }: { assetId: string }) {
+  const { data: asset } = useImageQuery(() => getGalleryImage(assetId), [assetId], undefined, true)
+  return asset ? <div className="media-review-cover"><MediaThumbnail asset={asset} /></div> : <CheckCheck size={32} />
+}
+
+function StandaloneWorkspace(props: ImageWorkspaceProps) {
+  const queue = useImageQuery(listImageJobs, [], [])
+  return <MediaSurface {...props} queue={queue} />
+}
+
+export default function ImageWorkspace({ queue, ...props }: ImageWorkspaceProps & { queue?: Queue }) {
+  return queue ? <MediaSurface {...props} queue={queue} /> : <StandaloneWorkspace {...props} />
+}
+
+function MediaSurface({ bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError, queue }: ImageWorkspaceProps & { queue: Queue }) {
+  const shell = useRef<HTMLElement>(null)
+  const { data: jobs, error } = queue
+  const visibleJobs = jobs.filter(job => !job.hiddenInQueue && !job.vnShot)
+  const ready = reviewBatch(visibleJobs).reverse()
+  const [kept, setKept] = useState<string[]>()
+  const [batch, setBatch] = useState<ReviewItem[]>()
+  const selectTab = (tab: ImageWorkspaceTab) => onStateChange({ ...state, tab, fromGallery: false })
+  useLayoutEffect(() => {
+    const element = shell.current!
+    const viewport = window.visualViewport
+    const resize = () => {
+      element.style.height = (viewport?.height ?? window.innerHeight) + 'px'
+      element.style.top = (viewport?.offsetTop ?? 0) + 'px'
+      const keyboard = Boolean(viewport && viewport.height < window.innerHeight - 100)
+      element.toggleAttribute('data-keyboard', keyboard)
+      const input = document.activeElement
+      if (keyboard && element.contains(input) && input?.matches('textarea, input')) {
+        input.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      }
+    }
+    resize()
+    element.querySelector<HTMLElement>('[aria-selected=true]')?.focus({ preventScroll: true })
+    viewport?.addEventListener('resize', resize)
+    viewport?.addEventListener('scroll', resize)
+    window.addEventListener('resize', resize)
+    return () => {
+      viewport?.removeEventListener('resize', resize)
+      viewport?.removeEventListener('scroll', resize)
+      window.removeEventListener('resize', resize)
+    }
+  }, [])
+
+  return <main className="image-ui image-workspace" ref={shell} aria-label="Media">
     <header className="image-workspace-header">
-      <IconButton onClick={onBack} aria-label="Back"><ArrowLeft aria-hidden="true" /></IconButton>
-      <div><h1 id="page-title">Images</h1>{bookTitle && <p>{bookTitle}</p>}</div>
-      <IconButton disabled={!onSettings} onClick={() => onSettings?.(generationTask(state.draft).endsWith('video') ? 'video' : 'image')} aria-label="Image settings"><Settings aria-hidden="true" /></IconButton>
+      <IconButton onClick={() => state.fromGallery ? selectTab('gallery') : onBack()} aria-label="Back"><ArrowLeft /></IconButton>
+      <div><h1 id="page-title">Media</h1><p>{bookTitle || 'This device'}</p></div>
+      <MediaActivity jobs={visibleJobs} ready={ready.length} error={error} onReview={() => selectTab('review')} />
+      <IconButton disabled={!onSettings} onClick={() => onSettings?.(generationTask(state.draft).endsWith('video') ? 'video' : 'image')} aria-label="Media settings"><Settings /></IconButton>
     </header>
     {storageError && <p role="alert">{storageError}</p>}
-    <div className="image-tabs-wrap"><Tabs label="Image workspace" value={state.tab} onChange={selectTab} items={[
-      { value: 'generate', label: 'Generate', id: 'image-tab-generate', panelId: 'image-panel-generate' },
-      { value: 'gallery', label: 'Gallery', id: 'image-tab-gallery', panelId: 'image-panel-gallery' },
+    <div className="image-tabs-wrap"><Tabs label="Media workspace" value={state.tab} onChange={selectTab} items={[
+      { value: 'gallery', icon: <Images />, label: 'Gallery', id: 'image-tab-gallery', panelId: 'image-panel-gallery' },
+      { value: 'generate', icon: <Sparkles />, label: 'Create', id: 'image-tab-generate', panelId: 'image-panel-generate' },
+      { value: 'review', icon: <CheckCheck />, label: ready.length ? `Review (${ready.length})` : 'Review', id: 'image-tab-review', panelId: 'image-panel-review' },
     ]} /></div>
-    <div className="image-workspace-content" id={`image-panel-${state.tab}`} role="tabpanel" aria-labelledby={`image-tab-${state.tab}`}>
-      {state.tab === 'generate' ? <ImageGenerateView bookId={bookId} state={state} onStateChange={onStateChange} onSettings={onSettings} /> : <ImageGalleryView bookId={bookId} state={state} onStateChange={onStateChange} />}
+    <div key={state.tab} className="image-workspace-content" id={`image-panel-${state.tab}`} role="tabpanel" aria-labelledby={`image-tab-${state.tab}`}>
+      {state.tab === 'generate' && <MediaComposer bookId={bookId} bookTitle={bookTitle} draft={state.draft}
+        onChange={draft => onStateChange({ ...state, draft })} onSettings={onSettings}>
+        <RecentMedia jobs={visibleJobs} />
+      </MediaComposer>}
+      {state.tab === 'gallery' && <ImageGalleryView bookId={bookId} state={state} onStateChange={onStateChange} />}
+      {state.tab === 'review' && <section className="media-empty">
+        {ready.length ? <ReviewCover key={ready[0].assetId} assetId={ready[0].assetId} /> : <CheckCheck size={32} />}
+        {kept?.length ? <Button size="large" variant="primary" onClick={() => {
+          onStateChange({ ...state, tab: 'gallery', gallery: { scope: 'all', query: '', limit: 40, anchor: kept[0] } })
+        }}>Open kept media in Gallery</Button> : null}
+        {error ? <p role="alert">{error}</p> : ready.length ? <>
+          <strong>{ready.length} ready on this device</strong>
+          <Button size="large" variant="primary" onClick={() => { setKept(undefined); setBatch(ready) }}>Review across all books</Button>
+        </> : <><strong>Nothing to review yet</strong><Button size="large" onClick={() => selectTab('generate')}>Create media</Button></>}
+        {batch && <MediaReview batch={batch} onFinished={setKept} onClose={() => setBatch(undefined)} />}
+      </section>}
     </div>
   </main>
 }

@@ -94,3 +94,48 @@
 @media (max-width: 374px) {
   .media-review-controls .arc-button__icon { display: none; }
 }
+.review-origin { flex: none; text-align: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--soft); margin: 0 0 8px; }
+.review-preview, .review-original, .review-result {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.review-preview strong { display: none; }
+.review-switch { margin-bottom: 8px; flex: none; }
+.image-modal .review-switch button.arc-segmented-control__option {
+  flex: 1;
+  min-height: 44px;
+  padding: 6px;
+  border: none;
+  background: transparent;
+  color: var(--soft);
+  font-size: 14px;
+}
+.image-modal .review-switch button.arc-segmented-control__option[aria-checked=true] {
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+  color: var(--accent-bright);
+}
+.review-leave { width: 100%; text-align: center; }
+.review-leave strong { display: block; margin-bottom: 12px; }
+.review-leave .arc-button { margin: 4px; }
+.image-modal .media-review-controls .arc-button { min-height: 44px; }
+.image-modal .media-review-controls .arc-icon-button { width: 44px; }
+.image-modal .media-review-controls .arc-button--primary { color: var(--deep); background: var(--accent); }
+.image-modal-footer:has(.media-review-controls) { padding-inline: max(4px, env(safe-area-inset-left)); }
+.media-review-controls { gap: 5px; }
+.media-review-controls .arc-button:last-child:not(.arc-button--primary):not(:disabled) { color: var(--accent-bright); }
+.media-review-controls .arc-button:nth-child(2):not(:last-child) { color: var(--danger); }
+@media (max-width: 419px) {
+  .media-review-controls .arc-button__icon { display: none; }
+  .image-modal .media-review-controls .arc-button:not(.arc-icon-button) { padding-inline: 6px; font-size: 13px; }
+}
+@media (max-width: 759px) {
+  .review-preview[data-view=original] .review-result, .review-preview[data-view=result] .review-original { display: none; }
+}
+@media (min-width: 760px) {
+  .review-preview.comparing { flex-direction: row; gap: 12px; }
+  .review-preview.comparing strong { display: block; font-size: 14px; text-align: center; margin-bottom: 8px; }
+  .image-modal .review-switch { display: none; }
+}

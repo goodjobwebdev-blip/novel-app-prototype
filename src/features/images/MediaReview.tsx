@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUp, Info, Undo2 } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
+import SegmentedControl from '../../shared/ui/SegmentedControl'
 import GeneratedMedia from './GeneratedMedia'
 import IllustrationModal from './IllustrationModal'
 import type { GalleryImage } from './image-generation-types'
 import { centeredImageView } from './image-gestures'
 import { useImageUrl } from './image-hooks'
-import { getGalleryImage } from './image-store'
+import { getGalleryImage, getImageJob, savedStill } from './image-store'
 import { finishMediaReview, type ReviewAction, type ReviewDecision, type ReviewItem } from './media-review'
 import './media-review.css'
 
@@ -59,9 +60,60 @@ function ReviewStage({ asset, url, decide }: {
   </div>
 }
 
-export default function MediaReview({ batch, onClose }: { batch: ReviewItem[]; onClose: () => void }) {
+function Comparison({ asset, url, current, decide }: {
+  asset: GalleryImage; url: string; current: ReviewItem; decide: (action: ReviewAction) => void
+}) {
+  const [original, setOriginal] = useState<GalleryImage>()
+  const [missing, setMissing] = useState(false)
+  const [mode, setMode] = useState<'original' | 'result'>('result')
+  const [view, setView] = useState(centeredImageView)
+  const originalUrl = useImageUrl(original?.image)
+  const first = asset.sourceIds?.[0]
+  useEffect(() => {
+    let disposed = false
+    async function read() {
+      const job = await getImageJob(current.jobId)
+      const frame = job?.assetId === asset.id ? job.sources?.[0] : undefined
+      if (frame?.data?.size && (!first || frame.id === first)) {
+        return { id: frame.id, image: frame.data, thumbnail: frame.data, prompt: frame.name || 'Original',
+          kept: false, width: frame.width, height: frame.height, createdAt: asset.createdAt }
+      }
+      if (first) return savedStill(first)
+    }
+    void read().then(source => {
+      if (!disposed) { setOriginal(source); setMissing(!source && Boolean(first || asset.task?.startsWith('image-'))) }
+    }).catch(() => { if (!disposed) setMissing(true) })
+    return () => { disposed = true }
+  }, [asset, current, first])
+  const label = asset.kind === 'video' ? 'Starting frame' : 'Original'
+  const comparing = original && originalUrl
+  return <>
+    <div className="review-origin">{asset.bookTitle || 'Library'}
+      {(asset.sourceIds?.length ?? 0) > 1 && <span> · Reference 1 of {asset.sourceIds!.length}</span>}
+    </div>
+    {missing && <small className="review-origin">Original unavailable</small>}
+    {comparing && <SegmentedControl fullWidth className="review-switch" label="Compare" value={mode} onChange={setMode}
+      options={[{ value: 'original', label }, { value: 'result', label: asset.kind === 'video' ? 'Video result' : 'Result' }]} />}
+    <div className={comparing ? 'review-preview comparing' : 'review-preview'} data-view={mode}>
+      {comparing && <div className="review-original">
+        <strong>{label}</strong>
+        <GeneratedMedia asset={original} url={originalUrl} view={view} onChange={setView} />
+      </div>}
+      <div className="review-result">
+        {comparing && <strong>Result</strong>}
+        <ReviewStage key={mode} asset={asset} url={url} decide={decide} />
+      </div>
+    </div>
+    {mode === 'original' && <small className="review-origin">Decisions apply to the result only</small>}
+  </>
+}
+
+export default function MediaReview({ batch, onClose, onFinished }: {
+  batch: ReviewItem[]; onClose: () => void; onFinished?: (kept: string[]) => void
+}) {
   const [history, setHistory] = useState<ReviewDecision[]>([])
   const [details, setDetails] = useState(false)
+  const [leaving, setLeaving] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const current = batch[history.length]
@@ -96,7 +148,8 @@ export default function MediaReview({ batch, onClose }: { batch: ReviewItem[]; o
     setSaving(true)
     setError('')
     try {
-      await finishMediaReview(history)
+      const ids = await finishMediaReview(history)
+      onFinished?.(ids)
       onClose()
     } catch {
       setError('Could not save your review. No decisions were applied. Try again.')
@@ -111,7 +164,11 @@ export default function MediaReview({ batch, onClose }: { batch: ReviewItem[]; o
     <span className="media-review-progress" role="status">{history.length + 1} / {batch.length}</span>
     <IconButton aria-label="Generation details" aria-expanded={details} disabled={!asset} onClick={() => setDetails(!details)}><Info /></IconButton>
   </>
-  const controls = <div className="media-review-controls">
+  const controls = leaving ? <div className="review-leave">
+    <strong>Leave without applying these decisions?</strong>
+    <Button onClick={onClose}>Exit without saving</Button>
+    <Button variant="primary" onClick={() => setLeaving(false)}>Resume review</Button>
+  </div> : <div className="media-review-controls">
     <IconButton aria-label="Undo" disabled={!history.length || saving} onClick={() => navigate(history.slice(0, -1))}><Undo2 /></IconButton>
     {current ? <>
       <Button disabled={!url} leadingIcon={<ArrowLeft />} onClick={() => decide('discard')}>Discard</Button>
@@ -119,14 +176,14 @@ export default function MediaReview({ batch, onClose }: { batch: ReviewItem[]; o
       <Button disabled={!url} trailingIcon={<ArrowRight />} onClick={() => decide('keep')}>Keep</Button>
     </> : <Button variant="primary" loading={saving} onClick={() => void finish()}>Finish review</Button>}
   </div>
-  return <IllustrationModal title="Review" fullScreen headerActions={header} footer={controls} onClose={() => { if (!saving) onClose() }}>
+  return <IllustrationModal title="Review" fullScreen headerActions={header} footer={controls} onClose={() => { if (!saving) history.length ? setLeaving(!leaving) : onClose() }}>
     {details && asset && <div className="media-review-details">
       <strong>{asset.modelAlias || asset.model}</strong>
       {asset.modelAlias && asset.model && asset.modelAlias !== asset.model && <span> · {asset.model}</span>}
       <p>{asset.prompt}</p>
     </div>}
-    {current ? asset && url
-      ? <ReviewStage key={current.jobId} asset={asset} url={url} decide={decide} />
+    {leaving ? null : current ? asset && url
+      ? <Comparison key={current.jobId} asset={asset} url={url} current={current} decide={decide} />
       : !error && <p role="status">Loading result…</p>
       : <div className="media-review-summary">
         <strong role="status">{kept} kept · {discarded} discarded · {postponed} postponed</strong>

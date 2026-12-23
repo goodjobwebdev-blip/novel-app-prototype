@@ -9,7 +9,7 @@ import './illustrations.css'
 function GalleryChoice({ asset, selected, disabled, onSelect }: {
   asset: GalleryImage; selected: boolean; disabled: boolean; onSelect: () => void
 }) {
-  const src = useImageUrl(asset.thumbnail)
+  const src = useImageUrl(asset.thumbnail?.size ? asset.thumbnail : asset.image)
   const label = asset.prompt?.trim() || asset.bookTitle || 'Untitled illustration'
   return <Button className="gallery-picker-choice" aria-pressed={selected} disabled={disabled} onClick={onSelect} title={label}>
     {src && <img src={src} alt="" loading="lazy" />}
@@ -32,7 +32,7 @@ type GalleryPickerProps = {
 export default function GalleryPicker({ bookId, excludeEntryId, attachedIds = [], capacity, confirmLabel, busy = false, error, onClose, onConfirm }: GalleryPickerProps) {
   const { data: images, error: loadError } = useImageQuery<GalleryImage[] | undefined>(
     async () => (await listGalleryImages(bookId)).filter(asset => asset.kind !== 'video' && (!excludeEntryId || asset.entryId !== excludeEntryId)),
-    [bookId, excludeEntryId], undefined,
+    [bookId, excludeEntryId], undefined, true,
   )
   const [ids, setIds] = useState<string[]>([])
   const [limit, setLimit] = useState(40)

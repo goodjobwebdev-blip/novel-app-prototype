@@ -125,6 +125,7 @@ for (const mode of ['workspace', 'panel']) {
     await settle(() => [...f.host.querySelectorAll('article')].some(node => node.textContent.includes('Legacy editor copy')))
     const card = [...f.host.querySelectorAll('article')].find(node => node.textContent.includes('Legacy editor copy'))
     if (mode === 'workspace') await act(async () => card.querySelector('.image-result-preview').click())
+    if (mode === 'workspace') await act(async () => document.querySelector('dialog[open] [aria-label="More"]').click())
     const remove = button(mode === 'workspace' ? document : card, 'Delete image')
     assert.ok(remove, 'Copy has a delete action')
     await act(async () => remove.click())

@@ -1,0 +1,85 @@
+import { modelTasks, outputKind, type FavoriteImageModel, type GenerationSource, type GenerationTask, type ImageSettings, type MediaGenerationDraft, type MediaKind } from './image-generation-types'
+import { imageRatio, resolveImageSpec } from './image-settings'
+import { selectedMediaPrompt } from './media-prompt'
+
+type Choices = Pick<MediaGenerationDraft, 'alias' | 'size' | 'resolution' | 'duration' | 'aspectRatio' | 'fps' | 'numFrames' | 'seed' | 'draftVideo'>
+export type StandaloneDraft = MediaGenerationDraft & {
+  choices?: Partial<Record<GenerationTask, Choices>>
+  reuseNotice?: string
+}
+
+export function taskFor(kind: MediaKind, sources: GenerationSource[]): GenerationTask {
+  if (kind === 'video') return sources.length ? 'image-to-video' : 'text-to-video'
+  return sources.length ? 'image-to-image' : 'text-to-image'
+}
+
+export function compatibleModels(settings: ImageSettings, task: GenerationTask) {
+  return settings.favorites.filter(model => modelTasks(model).includes(task) &&
+    (!task.startsWith('image-') || Boolean(model.maxSourceImages)))
+}
+
+function options({ alias, size, resolution, duration, aspectRatio, fps, numFrames, seed, draftVideo }: StandaloneDraft): Choices {
+  return { alias, size, resolution, duration, aspectRatio, fps, numFrames, seed, draftVideo }
+}
+
+export function videoChoices(model: FavoriteImageModel, size: string) {
+  const format = model.sizes.find(item => item.value === size)
+  const ratio = format && imageRatio(format, model)
+  return {
+    durations: model.videoDurations?.length ? model.videoDurations : [5],
+    resolutions: model.videoResolutions ?? [],
+    formats: model.aspectRatios?.length ? model.aspectRatios : ratio ? [ratio] : [],
+  }
+}
+
+export function withModel(draft: StandaloneDraft, model: FavoriteImageModel): StandaloneDraft {
+  const size = model.enabledSizes.includes(draft.size) ? draft.size : model.defaultSize
+  const next = { ...draft, alias: model.alias, size }
+  if (outputKind(draft) !== 'video') return next
+  const { durations, resolutions, formats } = videoChoices(model, size)
+  return {
+    ...next,
+    duration: durations.find(value => value === draft.duration) ?? durations[0],
+    resolution: resolutions.find(value => value === draft.resolution) ?? resolutions[0],
+    aspectRatio: formats.find(value => value === draft.aspectRatio) ?? formats[0],
+  }
+}
+
+// Only explicit user actions choose a new model. A stale nonempty alias on
+// restore stays visible and blocks submission until the writer resolves it.
+export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, kind: MediaKind, sources: GenerationSource[]): StandaloneDraft {
+  const task = taskFor(kind, sources)
+  const choices = { ...draft.choices, [draft.task ?? 'text-to-image']: options(draft) }
+  const next = { ...draft, ...(choices[task] ?? {
+    alias: '', duration: undefined, aspectRatio: undefined, resolution: undefined, fps: undefined,
+    seed: undefined, numFrames: undefined, draftVideo: undefined,
+  }),
+    task, sources, choices }
+  const models = compatibleModels(settings, task)
+  const preferred = models.filter(item => sources.length <= (item.maxSourceImages ?? 0))
+  const model = preferred.find(item => item.alias === next.alias)
+    ?? preferred.find(item => item.alias === draft.alias)
+    ?? preferred.find(item => item.alias === settings.defaultAliases?.[task])
+    ?? preferred[0] ?? models[0]
+  return model ? withModel(next, model) : { ...next, alias: '' }
+}
+
+export function resolveDraft(draft: StandaloneDraft, settings: ImageSettings) {
+  const sources = draft.sources ?? []
+  const task = taskFor(outputKind(draft), sources)
+  const model = compatibleModels(settings, task).find(item => item.alias === draft.alias)
+  if (!model) throw new Error(draft.alias ? `“${draft.alias}” is unavailable. Choose a compatible model.` : 'Choose a compatible model.')
+  if (sources.length > (model.maxSourceImages ?? 0)) throw new Error(`${model.alias} accepts up to ${model.maxSourceImages} reference${model.maxSourceImages === 1 ? '' : 's'}. Remove extras or change model.`)
+  if (sources.some(item => !item.data?.size)) throw new Error('A reference is missing. Remove it or choose it again.')
+  if (!model.enabledSizes.includes(draft.size)) throw new Error('Saved size unavailable. Choose another size.')
+  const { resolution, duration, aspectRatio, fps, numFrames, seed, draftVideo } = draft
+  if (task.endsWith('video')) {
+    const { durations, formats, resolutions } = videoChoices(model, draft.size)
+    if ((duration != null && !durations.includes(duration)) || (aspectRatio && !formats.includes(aspectRatio)) || (resolution && !resolutions.includes(resolution))) {
+      throw new Error('Saved video settings unavailable. Review output options.')
+    }
+  }
+  if (!selectedMediaPrompt(draft).trim()) throw new Error('Enter a prompt to generate.')
+  return resolveImageSpec(selectedMediaPrompt(draft), model.alias, draft.size, undefined, settings, task, sources,
+    { resolution, duration, aspectRatio, fps, numFrames, seed, draft: draftVideo })
+}

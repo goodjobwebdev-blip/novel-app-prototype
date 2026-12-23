@@ -1,3 +1,4 @@
+import { mediaDraftKeys } from '../features/images/media-draft-keys'
 import type { ReferenceSlot, VisualReference } from '../features/codex/visual-references.ts'
 import type { IllustrationTiming } from '../features/settings/visual-novel-profile-schema.ts'
 import type { IllustrationReferences } from '../features/settings/illustration-references.ts'
@@ -1904,7 +1905,7 @@ export async function deleteEntityTree(
     if (root?.type === 'book') {
       await db.table('syncLinks').delete(root.id)
       await db.table('syncState').delete(root.id)
-      await db.table('meta').delete(preservedAiId(root.id))
+      await db.table('meta').bulkDelete([preservedAiId(root.id), ...mediaDraftKeys(root.id)])
     }
     await touchAncestors(db, root?.parentId, Date.now(), root?.type === 'scene' || root?.type === 'chapter' || root?.type === 'act', removedDraft)
   })
@@ -1931,7 +1932,7 @@ export async function deleteEntity(id: string) {
     if (linked?.type === 'book') {
       await db.table('syncLinks').delete(id)
       await db.table('syncState').delete(id)
-      await db.table('meta').delete(preservedAiId(id))
+      await db.table('meta').bulkDelete([preservedAiId(id), ...mediaDraftKeys(id)])
     }
     await db.table('codexDependencies').where('sourceId').equals(id).delete()
     await db.table('codexDependencies').where('targetId').equals(id).delete()

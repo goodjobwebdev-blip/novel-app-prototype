@@ -1,14 +1,20 @@
-# AI image and video generation
+# Media workspace
 
-Open the standalone **Images** workspace with the image button in the Library, editor, or Chat. Its workspace tabs are **Generate** and **Gallery**. The gear opens the main **Settings > Images** screen, where provider keys, favorite models, sizes, and generation defaults remain configured. Returning from Settings restores the Images tab, generation draft, and Gallery search, scope, and pagination state held by Workspace.
+Open **Media** with the picture button in the Library, manuscript or Chat. On a phone, use **Gallery**, **Create** and **Review** along the bottom. **Activity** in the header opens the device queue from any tab. Back closes the top sheet, then the viewer. From a Gallery shortcut, Back returns to the selected tile. Leaving Media returns to your writing or unsent conversation.
 
-Images opened from the Library have no book context. Opening from the editor or Chat carries the current book into Images: its title is shown, new direct generations are attributed to it, and Gallery offers **This book** filtering and **Use in Codex** for that book. The queue, the **All** Gallery scope, and image settings are device-global for this browser origin; they are not cross-device or cloud data.
+| Find a portrait | Open the original | Animate it |
+| --- | --- | --- |
+| <img src="media-phase-1/gallery.jpg" width="216" alt="Gallery with saved stills and a five-second video"> | <img src="media-phase-1/viewer.jpg" width="216" alt="Full-screen portrait with variation and animation actions"> | <img src="media-phase-1/create.jpg" width="216" alt="Video draft with a first frame, motion prompt and five-second settings"> |
+
+The editor and Chat open Gallery in **This book**. **All on device** lets you browse other books without changing the destination of your next generation. The Library has its own draft and starts with the device collection. The private Visual Novel gallery stays separate. Only explicitly saved copies appear in Media.
+
+Each book remembers its prompt, enhancement guidance, ordered references and output choices in this browser. Profile settings return to the same draft. If a favorite disappears, choose another compatible model before submitting. If saving fails, keep the page open and edit again to retry. Deleting a book also deletes its local draft. An older draft with no book identity is recovered once in an empty Library draft.
 
 ## Set up and generate
 
-1. Open the Images gear, then in **Settings > Images** expand **Provider API keys**. An explicit visual-generation key takes priority. NanoGPT and OpenAI otherwise use the matching provider key in the originating book’s saved AI settings, then global AI defaults. Pruna uses the LiteLLM connection from AI settings; its optional image-specific LiteLLM key overrides the AI-settings LiteLLM key.
+1. Open the gear to edit the active Image or Video profile under **Settings → AI → Models**. Check **Provider API keys**. An explicit visual-generation key takes priority. NanoGPT and OpenAI otherwise use the matching provider key in the originating book’s saved AI settings, then global AI defaults. Pruna uses the LiteLLM connection from AI settings; its optional image-specific LiteLLM key overrides the AI-settings LiteLLM key.
 2. Expand **Add a favorite model**, then refresh models or load the curated Pruna catalog. Favorites record explicit T2I, I2I, T2V, and I2V capabilities, source limits, dimensions, video resolutions, and defaults. OpenAI GPT Image 2.5 favorites also support Low, Medium, High, Extra high, Maximum, and Auto quality.
-3. Choose a generation mode using the **Text → Image**, **Image → Image**, **Text → Video**, or **Image → Video** icons. Each icon has a tooltip and an accessible name. For **Image → Image** or **Image → Video**, use **Upload image** or **Choose from gallery**. Select thumbnails in reference order and press **Add to sources**. **Show more images** lets you browse older stills. You can also open a still in the Gallery and press **Use as source** to add it to an image-to-image draft. Press **Generate** when you’re ready to submit the prompt and references.
+3. In **Create**, choose **Image** or **Video**. Without references, the app uses text-to-image or text-to-video. Add stills with **Gallery** or **Upload** to use image-to-image or image-to-video. Use the arrows to reorder references. The first still is the starting frame for a single-frame model. Open the model row to choose an available model, size or video options. If the model accepts fewer references, remove extras or change model. Check the destination and estimated cost before pressing **Generate image** or **Generate video**.
 4. Chat uses `propose_image_generation` with an optional `task`. Chat creates an editable proposal only; the user reviews the draft, selects source images if needed, and presses **Generate** to approve and queue it in one action. Approval and the queued request are saved together; a failed save leaves the proposal unapproved.
 5. Each **Generate** tap saves an independent immutable request with the prompt, task, model, options, source bytes, and source chat/book. Changing or deleting a gallery source later does not alter the queued request.
 6. **Keep image/video** saves a result to the shared gallery. The viewer zooms still images, plays videos with native controls, shows provider metadata, and downloads the original MIME type.
@@ -81,33 +87,48 @@ For local development, also allow `http://localhost:5173` and, if used, `http://
 
 A browser network error can still represent gateway CORS, connectivity, TLS, or a rejected redirect. Check Pruna's prediction history before starting a new generation to avoid duplicate charges; a recorded prediction ID can resume the existing job. Do not use a public CORS proxy or `no-cors`: source images are private and opaque responses cannot be read by the app.
 
+## Review and comparison
+
+**Review** shows a count of undecided results from all books on this device. Start a batch to freeze the list. Later completions wait for the next batch. Tap **Original** or **Starting frame** to inspect the first reference, then **Result** or **Video result**. Wide layouts show both together. A missing original does not prevent review.
+
+| Check an interrupted job | Inspect the starting frame | Review the video |
+| --- | --- | --- |
+| <img src="media-phase-1/activity.jpg" width="216" alt="Activity with a recoverable provider request"> | <img src="media-phase-1/starting-frame.jpg" width="216" alt="Starting frame selected"> | <img src="media-phase-1/review.jpg" width="216" alt="Video result paused in Review"> |
+
+**Keep**, **Decide later** and **Discard** target the result only. Swipe right, up or left respectively, or use the buttons. For video, swipe only on the strip below the player. **Undo** is available even on the summary. Back with staged choices offers **Resume review** or **Exit without saving**. Check the counts before **Finish review** permanently deletes discarded results. If the transaction fails, retry from the summary. Open kept results in Gallery to reuse them. Deferred results stay in Review.
+
 ## Queue, badges, and recovery
+
+**Create** shows recent previews and pending work. Open **Activity** to expand a request, check progress or see earlier generations. **Manage queue** separates cleanup from recovery.
+
 
 The Chat **Generation tool** popup contains a live queue for that proposal, including each queued prompt, progress, results, Keep/Discard, retry, and cancel controls. It stays open after Generate so you can edit the next draft, queue more generations, and review results without reopening the tool. Closing it preserves the draft and shows the same jobs below the chat proposal.
 
 The queue lists the newest request first. Each card shows its device-local request number (starting at #0) and the beginning of its prompt. Status changes update the same card in place. **Open latest result** opens the most recently finished available image or video in the current queue, including results beyond the displayed page.
 
-The Images buttons in the Library and book workspace show queue badges. An exclamation mark takes priority when failed or interrupted jobs need attention; otherwise the badge shows the number needing review, then the number active (counts above nine display as `9+`). Open Images for the full queue and controls.
+The Media buttons in the Library and book workspace show queue badges. An exclamation mark takes priority when failed or interrupted jobs need attention; otherwise the badge shows the number needing review, then the number active (counts above nine display as `9+`). Open Media and select **Activity** for the full queue and controls.
 
-Workspace starts and owns the in-browser queue coordination while the app is open. Jobs and results are in IndexedDB, so moving between books, Chat, Images, and Settings does not move or lose them. Each provider runs up to three requests in parallel; providers can also run concurrently. New requests fill free slots while earlier ones are still running, and further jobs wait in queue order. The concurrency cap is enforced transactionally across tabs. Queue position and elapsed generation seconds are displayed. Browser Web Locks and transactional claims coordinate multiple tabs. Without Web Locks, transactional claims and stale heartbeat recovery prevent reusing an active claim.
+Workspace starts and owns the in-browser queue coordination while the app is open. Jobs and results are in IndexedDB, so moving between books, Chat, Media, and Settings does not move or lose them. Each provider runs up to three requests in parallel; providers can also run concurrently. New requests fill free slots while earlier ones are still running, and further jobs wait in queue order. The concurrency cap is enforced transactionally across tabs. Queue position and elapsed generation seconds are displayed. Browser Web Locks and transactional claims coordinate multiple tabs. Without Web Locks, transactional claims and stale heartbeat recovery prevent reusing an active claim.
 
-**Clear saved from queue** hides only kept results from the standalone queue. Their gallery copies and chat attachments stay available. **Clear queue** removes all listed generations, including earlier history, from the Generate view. It cancels queued work, stops local waiting for running jobs, and discards unkept images (also from their chat results). Kept gallery images and their chat attachments remain available. You are asked to confirm if there is active work or an unkept result. **Remove from queue** clears one finished job; **Discard** also removes an unwanted result from this view. Clearing persists across reloads and does not affect new jobs added after you click.
+**Clear saved from queue** hides only kept results from the standalone queue. Their gallery copies and chat attachments stay available. **Clear queue** removes all listed generations, including earlier history, from Activity. It cancels queued work, stops local waiting for running jobs, and discards unkept images (also from their chat results). Kept gallery images and their chat attachments remain available. You are asked to confirm if there is active work or an unkept result. **Remove from queue** clears one finished job; **Discard** also removes an unwanted result from this view. Clearing persists across reloads and does not affect new jobs added after you click.
 
-Keep the app open while generating. Mobile OS suspension or closing the browser can interrupt network activity; there is no server worker or background completion promise. Queued jobs resume on return. A recorded Pruna prediction ID resumes polling the existing request. Interrupted synchronous requests are **not** automatically resubmitted: **Retry as new generation** is an explicit new request that may incur another charge. **Stop waiting** aborts local waiting; it cannot guarantee provider cancellation or a refund. Provider IDs, keys, and pending requests are not included in book backups.
+Keep the app open while generating. Mobile OS suspension or closing the browser can interrupt network activity; there is no server worker or background completion promise. Queued jobs resume on return. With a saved provider ticket, **Check existing result** checks the same request. Interrupted synchronous requests are **not** automatically resubmitted: **Retry as new generation** is an explicit new request that may incur another charge. **Stop waiting** aborts local waiting; it cannot guarantee provider cancellation or a refund. Provider IDs, keys, and pending requests are not included in book backups.
 
 Provider errors remain visible with explicit retry controls and key redaction. Storage headroom is checked before starting a request, and jobs/results commit with ownership checks so a late response cannot restore a cancelled/deleted job. PNG/JPEG/WebP outputs are bounded to 20 MB and 40 megapixels. MP4/WebM outputs are bounded to 200 MB and receive a locally generated poster thumbnail. Storage estimates cannot guarantee that a later write will succeed.
 
 ## Gallery, deletion, and backups
 
-The **All** Gallery scope includes kept generations from all books plus current uploaded Codex illustrations on this device. When Images has book context, **This book** filters by that source book. Images generated from the Library have no source book.
+Search by prompt, model or book. Combine the current scope with **All**, **Images**, **Videos** or **Codex**. The grid loads thumbnails and video posters in groups of 40. An older still without a thumbnail falls back to its original. Videos never play automatically.
 
-Open a Gallery thumbnail to access actions in the full-screen viewer. Download is always available. With book context, **Use in Codex** remains available only for still images. Videos use an inline player and cannot be attached as Codex illustrations.
+Open a still and choose **Make variation** or **Animate**. Your prompt stays editable and replacing existing references requires confirmation. Under **More**, **Add as reference** appends a still in order. **Reuse prompt and settings** restores the available recorded choices and flags missing inputs. Check the current model settings. Opening a shortcut never submits a generation.
+
+Use the arrows or swipe to browse. Pinch or use the zoom buttons for a still. **More** also contains details, original download, deletion and **Edit area** for stills. With book context, **Use in Codex** remains available only for still images. Videos use an inline player and cannot be attached as Codex illustrations.
 
 Removing a result from chat hides only that attachment. Deleting a chat/book removes its jobs and unkept outputs, but kept generated images remain in the gallery. Deleting a generated image from the gallery removes its chat attachments too. Uploaded Codex illustrations retain their existing entry ownership and undo behavior. Forked chats share visible kept images; they do not copy running requests or authorize new generation.
 
-Database v6 only adds `imageJobs` and `galleryImages` stores. Existing books, text, illustrations, and undo records retain their stores and identities. API keys remain in existing AI settings or the separate device image-settings record; they are never stored in jobs, image metadata, or chat proposals.
+The existing IndexedDB meta store keeps draft fields, ordered source bytes and Gallery preferences in separate records. The workspace requires no database upgrade or reset. For comparison, a completed request may keep its first input until the result is kept, discarded or cleared. Masked edits release their payload on completion and look up the saved original.
 
-Image-only `.arcbook` backups remain version 2. Backups containing kept videos use version 3 and store the original MP4/WebM plus its poster. Source blobs, queued/running jobs, unkept results, provider IDs, ownership state, and API keys are excluded. Imports continue reading versions 1 and 2, create new identities, stale old proposals, and never submit generation.
+The book archive format and synchronization behavior are unchanged. Kept media retain their original files and video posters. Local drafts, queued work, unkept results, comparison source bytes, provider request IDs and API keys stay out of book backups. Importing does not submit a generation.
 
 ## Leonardo.AI (experimental direct-browser transport)
 

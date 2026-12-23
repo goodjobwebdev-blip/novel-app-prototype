@@ -364,11 +364,12 @@ for (const scope of ['global', 'book']) {
   test(`${scope} media Settings deep-links image and video profiles and returns to the same media surface`, async t => {
     await mountWorkspace(t)
     if (scope === 'book') await openBook()
-    await click(ariaButton('Open images and gallery'))
+    await click(ariaButton('Open Media'))
     await settle(() => document.querySelector('.image-workspace'))
+    await click(textButton('Create', document.querySelector('.image-tabs-wrap')))
     for (const kind of ['image', 'video']) {
-      if (kind === 'video') await click(textButton('Text to video', document.querySelector('[aria-label="Generation type"]')))
-      await click(ariaButton('Image settings'))
+      if (kind === 'video') await click(textButton('Video', document.querySelector('[aria-label="Output"]')))
+      await click(ariaButton('Media settings'))
       const expectedId = scope === 'book' ? selections[kind] : profiles.loadSettingsProfiles().defaults[kind]
       await settle(() => field('Profile / preset')?.value === expectedId)
       assert.equal(field('Model profile type').value, kind)
@@ -377,7 +378,7 @@ for (const scope of ['global', 'book']) {
       await assertUi(defaultUi)
       await click(ariaButton('Close settings'))
       await settle(() => document.querySelector('.image-workspace'))
-      assert.equal(document.querySelector('.image-workspace-header p')?.textContent ?? '', scope === 'book' ? fixture.book.title : '')
+      assert.equal(document.querySelector('.image-workspace-header p')?.textContent ?? '', scope === 'book' ? fixture.book.title : 'This device')
       await assertUi(scope === 'book' ? bookUi : defaultUi)
     }
     await click(ariaButton('Back'))
@@ -499,7 +500,7 @@ test('Context preview follows live text, cursor and scene changes while the side
   assert.ok(document.querySelector('.settings-sidebar') === sidebar, 'Scene navigation retains the sidebar')
 })
 
-test('Chat stays mounted with its unsent composer draft when Settings opens and closes', async t => {
+test('Chat retains the unsent composer through Settings and a Media visit', async t => {
   await mountWorkspace(t)
   await openBook()
   await click(ariaButton('Open book workspace'))
@@ -516,6 +517,16 @@ test('Chat stays mounted with its unsent composer draft when Settings opens and 
   assert.equal(composer.value, 'Unsent sidebar draft')
   await click(ariaButton('Close settings'))
   await settle(() => !document.querySelector('.settings-sidebar'))
+  assert.equal(composer.value, 'Unsent sidebar draft')
+  await click(ariaButton('Open Media'))
+  await settle(() => document.querySelector('.image-workspace'))
+  assert.equal(document.querySelector('[aria-label="Gallery scope"]').value, 'book')
+  await click(textButton('Create', document.querySelector('.image-tabs-wrap')))
+  await click(textButton('Review', document.querySelector('.image-tabs-wrap')))
+  await click(ariaButton('Back'))
+  await settle(() => !document.querySelector('.image-workspace'))
+  assert.ok(document.querySelector('.functional-chat') === chatNode, 'The same conversation is mounted')
+  assert.ok(document.querySelector('.chat-message-composer textarea') === composer, 'The composer is preserved')
   assert.equal(composer.value, 'Unsent sidebar draft')
 })
 

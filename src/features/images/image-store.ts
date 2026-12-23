@@ -22,12 +22,19 @@ export async function getImageJob(id: string): Promise<ImageJob | undefined> { r
 export async function getGalleryImage(id: string): Promise<GalleryImage | undefined> { return (await database()).table('galleryImages').get(id) }
 export async function listGalleryImages(bookId?: string): Promise<GalleryImage[]> {
   const db = await database()
-  const generated: GalleryImage[] = await db.table('galleryImages').toArray()
-  const uploads: Illustration[] = await db.table('illustrations').toArray()
+  const gallery = db.table('galleryImages')
+  const illustrations = db.table('illustrations')
+  const generated: GalleryImage[] = await (bookId ? gallery.where('bookId').equals(bookId) : gallery.toCollection())
+    .filter((asset: GalleryImage) => asset.kept).toArray()
+  const uploads: Illustration[] = await (bookId ? illustrations.where('bookId').equals(bookId) : illustrations).toArray()
+  const ids = [...new Set([...generated, ...uploads].flatMap(item => item.bookId ? [item.bookId] : []))]
+  const books: { id: string; title: string }[] = await db.table('entities').bulkGet(ids)
+  const titles = new Map(books.filter(Boolean).map(book => [book.id, book.title]))
   // Gallery records are independent assets, including older editor copies that
   // accidentally retained the live Codex illustration's identity fields.
-  return [...generated.filter((a) => a.kept).map(({ entryId: _entryId, illustrationId: _illustrationId, ...asset }) => asset), ...uploads.map((a): GalleryImage => ({ id: `codex:${a.id}`, entryId: a.entryId, illustrationId: a.id, bookId: a.bookId, prompt: a.caption, image: a.image, thumbnail: a.thumbnail, width: a.width, height: a.height, createdAt: a.createdAt, kept: true }))]
-    .filter((a) => !bookId || a.bookId === bookId).sort((a, b) => b.createdAt - a.createdAt)
+  return [...generated.map(({ entryId: _entryId, illustrationId: _illustrationId, ...asset }) => asset), ...uploads.map((a): GalleryImage => ({ id: `codex:${a.id}`, entryId: a.entryId, illustrationId: a.id, bookId: a.bookId, prompt: a.caption, image: a.image, thumbnail: a.thumbnail, width: a.width, height: a.height, createdAt: a.createdAt, kept: true }))]
+    .map(asset => ({ ...asset, bookTitle: titles.get(asset.bookId ?? '') ?? asset.bookTitle }))
+    .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
 }
 export type ImageJobOrigin = { vnShot?: ImageJob['vnShot']; replaceShot?: boolean; bookId?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string }
 function assertUnchangedMediaModel(displayed: ImageGenerationSpec, current: ImageGenerationSpec) {
@@ -180,7 +187,10 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
     const asset: GalleryImage = { ...output, kind: output.kind ?? outputKind(job), task: generationTask(job), sourceIds: job.sources?.map((source) => source.id), id: imageId('generated'), kept: false, bookId: job.bookId, bookTitle: job.bookTitle, prompt: job.prompt, provider: job.provider, model: job.model, modelAlias: job.modelAlias, requestedSize: job.size.value, createdAt: Date.now(), durationMs: Date.now() - (job.startedAt ?? job.createdAt) }
     if (current.vnShot) await deliverShot(db, current, asset)
     else await db.table('galleryImages').add(asset)
-    await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id, sources: undefined, editMask: undefined })
+    await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id,
+      // A masked edit compares against its saved original. Release the edit
+      // payload as before. Other requests may have a local-only first frame.
+      sources: !job.vnShot && !job.editMask && job.sources?.length ? job.sources.slice(0, 1) : undefined, editMask: undefined })
   })
   notifyImageStore()
 }
@@ -193,7 +203,7 @@ export async function decideImageJob(id: string, keep: boolean) {
     if (!asset) throw new Error('This image is no longer available.')
     if (keep) await db.table('galleryImages').update(asset.id, { kept: true })
     else await db.table('galleryImages').delete(asset.id)
-    await db.table('imageJobs').update(id, { decision: keep ? 'kept' : 'discarded' })
+    await db.table('imageJobs').update(id, { decision: keep ? 'kept' : 'discarded', sources: undefined })
   })
   notifyImageStore()
 }
@@ -321,3 +331,21 @@ export async function availableImageCodex(bookId?: string): Promise<ArcEntity[]>
   return bookId ? (await (await database()).table('entities').where('bookId').equals(bookId).toArray()).filter((e: ArcEntity) => e.type === 'codexEntry' && !e.archivedAt) : []
 }
 export { getEntity }
+
+// Resolve only stills the Gallery may expose. An old ID must never fall back to
+// a replacement illustration, an undecided output or a private scene image.
+export async function savedStill(id: string): Promise<GalleryImage | undefined> {
+  const db = await database()
+  if (id.startsWith('codex:')) {
+    const row: Illustration | undefined = await db.table('illustrations').get(id.slice(6))
+    if (row) return { ...row, prompt: row.caption, id, kept: true, illustrationId: row.id }
+    return
+  }
+  const asset = await getGalleryImage(id)
+  if (asset?.kept && asset.kind !== 'video') return asset
+}
+
+export async function savedRequest(assetId: string): Promise<ImageJob | undefined> {
+  return (await database()).table('imageJobs').filter((job: ImageJob) =>
+    job.assetId === assetId && !job.vnShot && job.decision === 'kept').first()
+}
