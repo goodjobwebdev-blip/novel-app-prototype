@@ -52,6 +52,7 @@ export type ImageSettings = {
   defaultAliases?: Partial<Record<GenerationTask, string>>
 }
 export type ImageGenerationSpec = OpenAIImageOptions & {
+  lineage?: import('./media-catalog').Derivation
   // A matching PNG. Transparent pixels are editable, opaque pixels protected.
   editMask?: Blob
   leonardoOptions?: LeonardoOptions
@@ -66,6 +67,7 @@ export type ImageGenerationSpec = OpenAIImageOptions & {
   video?: VideoGenerationOptions
 }
 export type MediaGenerationDraft = {
+  derive?: { action: 'variation' | 'animate'; parent: string }
   promptHistory?: string[]
   enhancementGuidance?: string
   // Compatibility fields for drafts persisted before the single-prompt editor.
@@ -105,6 +107,7 @@ export type ImageJob = ImageGenerationSpec & {
   providerJobId?: string; owner?: string; heartbeat?: number
 }
 export type GalleryImage = {
+  lineage?: import('./media-catalog').Derivation
   id: string; bookId?: string; bookTitle?: string; prompt: string; provider?: ImageProvider; model?: string; modelAlias?: string
   requestedSize?: string; width: number; height: number; createdAt: number; durationMs?: number
   seed?: number; cost?: number; revisedPrompt?: string; kept: boolean

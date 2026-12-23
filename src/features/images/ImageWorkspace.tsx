@@ -23,7 +23,7 @@ export type ImageWorkspaceState = {
   tab: ImageWorkspaceTab
   fromGallery?: boolean
   draft: StandaloneDraft
-  gallery: { query: string; scope: ImageGalleryScope; limit: number; filter?: 'all' | 'images' | 'videos' | 'codex'; scroll?: number; anchor?: string }
+  gallery: { favorites?: boolean; collection?: string; grouped?: boolean; query: string; scope: ImageGalleryScope; limit: number; filter?: 'all' | 'images' | 'videos' | 'codex'; scroll?: number; anchor?: string }
 }
 
 export function createImageWorkspaceState(settings?: ImageSettings): ImageWorkspaceState {

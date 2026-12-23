@@ -1,3 +1,4 @@
+import { portableCatalog, portableVersions, publicMediaIds } from '../features/images/media-catalog.ts'
 import { hasVisualReferences, validateVisualReferences, type VisualReference } from '../features/codex/visual-references.ts'
 import { validateVisualNovelArchive } from './vn-archive-validation.ts'
 import { galleryCopyId, validateShotAssets } from './vn-archive-images.ts'
@@ -302,7 +303,8 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     snapshots: data.snapshots.map(row => remap(row)),
     dependencies: data.dependencies.map(row => ({ ...remap(row), bookId })),
     illustrations: data.illustrations.map(row => ({ ...remap(row), bookId })),
-    galleryImages: data.galleryImages?.map(row => ({ ...remap(independentEditorImage(row)), bookId })),
+    mediaCatalog: portableCatalog(data.mediaCatalog, publicMediaIds(data.galleryImages ?? [], data.illustrations), ids),
+    galleryImages: data.galleryImages && portableVersions(data.galleryImages, data.illustrations, ids).map(row => ({ ...remap(independentEditorImage(row)), bookId })),
     imageJobs: data.imageJobs?.map(row => remap(row)),
   }
 }
@@ -312,17 +314,18 @@ export function encodeBookArchive(data: BookArchiveData): Blob {
   data = portableBookData(data)
   valid(data.entities.every(entity => entity.type !== 'world' && !entity.worldId))
   const images: StoredImage[] = data.illustrations.map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
-  const gallery: StoredGalleryImage[] = (data.galleryImages ?? []).map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
+  const mediaCatalog = portableCatalog(data.mediaCatalog, publicMediaIds(data.galleryImages ?? [], data.illustrations))
+  const gallery: StoredGalleryImage[] = portableVersions(data.galleryImages ?? [], data.illustrations).map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
   const entities = data.entities.map((entity) => entity.type === 'settings' ? withoutKeys(entity.settingsType === 'ai' ? { ...entity, value: sanitizeProfileSettings(entity.value as Parameters<typeof sanitizeProfileSettings>[0]) } : entity) : entity.type === 'chatMessage' && Array.isArray(entity.imageGenerations) ? { ...entity, imageGenerations: entity.imageGenerations.map((proposal: any) => ({ ...proposal, ...(proposal.draft ? { draft: { ...proposal.draft, sources: [], promptHistory: undefined } } : {}) })) } : entity)
   const settingsProfiles = portableProfiles(entities, data.settingsProfiles)
   const references = hasVisualReferences(entities, data.visualReferences) ? (data.visualReferences ?? []).map(
     ({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }),
   ) : undefined
   const version = references ? 6 : data.visualNovel ? 5 : settingsProfiles ? 4 : (data.galleryImages ?? []).some((asset) => asset.kind === 'video') ? 3 : 2
-  const jobs = (data.imageJobs ?? []).map(({ sources: _sources, providerJobId: _providerJobId, owner: _owner, heartbeat: _heartbeat, ...job }) => job)
+  const jobs = (data.imageJobs ?? []).map(({ lineage: _lineage, sources: _sources, providerJobId: _providerJobId, owner: _owner, heartbeat: _heartbeat, ...job }) => job)
   // A validated alias map may have a story alias such as "secret". Its
   // typed values must survive the general settings credential filter.
-  const metadata = withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs, visualReferences: references })
+  const metadata = withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs, mediaCatalog, visualReferences: references })
   const manifest = new TextEncoder().encode(JSON.stringify({ ...metadata, visualNovel: data.visualNovel }))
   if (manifest.length > MAX_MANIFEST) throw new Error('Book metadata is too large for this archive version.')
   const header = new Uint8Array(12)
@@ -492,7 +495,9 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   valid(offset === file.size)
   for (const entity of entities) if (entity.primaryImageId) valid(illustrations.some((image) => image.id === entity.primaryImageId && image.entryId === entity.id))
   for (const entity of entities) if (entity.type === 'book' && entity.authorPlanning) validateAuthorPlanning(entity.authorPlanning as AuthorPlanning, entity.id, entities, entity.authorPlanning as AuthorPlanning)
-  const data = { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations, galleryImages, imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
+  const mediaCatalog = portableCatalog(manifest.mediaCatalog, publicMediaIds(galleryImages, illustrations))
+  const data = { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations,
+    ...(mediaCatalog && { mediaCatalog }), galleryImages: portableVersions(galleryImages, illustrations), imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
   validateBookGameplay(data)
   return data
 }
@@ -665,7 +670,8 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
     ...(data.visualReferences && { visualReferences: data.visualReferences.map(row => ({
       ...row, id: `reference-${newId()}`, entryId: ids.get(row.entryId)!, bookId: book.id,
     })) }),
-    galleryImages: data.galleryImages?.map((row) => remap(row)),
+    mediaCatalog: portableCatalog(data.mediaCatalog, publicMediaIds(data.galleryImages ?? [], data.illustrations), ids, newId),
+    galleryImages: data.galleryImages && portableVersions(data.galleryImages, data.illustrations, ids).map(row => remap(row)),
     imageJobs: data.imageJobs?.map((row) => remap(row)),
   } }
 }

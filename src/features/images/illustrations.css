@@ -72,3 +72,31 @@
 .storage-meter-label meter { width: 100%; height: 14px; }
 @media (min-width: 768px) { .image-modal-sheet[open] { align-items: center; } .image-modal-sheet .image-modal-panel { border: 1px solid var(--line); border-radius: var(--overlay-radius); max-height: calc(100% - 48px); } }
 @media (max-height: 480px) { .image-modal-header { padding-top: 4px; padding-bottom: 4px; } .image-modal-footer { padding-top: 6px; padding-bottom: max(6px, env(safe-area-inset-bottom)); } .image-gesture-crop .image-gesture-surface { width: min(100%, 220px); } }
+.media-organize-bar, .collection-edit, .collection-line {
+  clear: both;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+.media-organize-bar .arc-button, .collection-line .arc-icon-button { min-width: 44px; min-height: 44px; padding-inline: 5px; }
+.media-organize-bar .arc-icon-button { flex: 0 0 44px; }
+.image-ui .media-organize-bar select:not(.arc-select), .media-organize-bar select {
+  flex: 1;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 13px;
+  min-height: 44px;
+  min-width: 0;
+  width: 0;
+}
+.media-organize-bar button[aria-pressed=true], .organize-item button[aria-pressed=true] { color: var(--accent-bright); }
+.collection-line { border-top: 1px solid var(--line); padding-block-start: 10px; }
+.collection-line > div, .collection-edit .arc-field { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.collection-line small { display: block; color: var(--soft); }
+.collection-edit { flex-wrap: wrap; }
+.collection-edit .arc-field { flex-basis: 130px; }
+.collection-edit input { font-size: 16px; }

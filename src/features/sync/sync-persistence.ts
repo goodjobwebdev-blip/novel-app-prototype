@@ -1,3 +1,4 @@
+import { writeCatalog } from '../images/media-catalog.ts'
 import { playTables } from '../../data/visual-novel-tables.ts'
 import { installVisualNovelArchive } from '../../data/vn-archive-storage.ts'
 import type { ShotBinding } from '../interactive-story/types.ts'
@@ -129,7 +130,7 @@ async function assertNoTableCollisions(table: any, rows: Array<{ id: string }>, 
 }
 
 function archiveTables(db: Dexie) {
-  return [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('visualReferences'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)]
+  return [db.table('meta'), db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('visualReferences'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)]
 }
 
 async function addArchiveRows(db: Dexie, data: BookArchiveData, entities: ArcEntity[]) {
@@ -139,6 +140,7 @@ async function addArchiveRows(db: Dexie, data: BookArchiveData, entities: ArcEnt
     await assertNoTableCollisions(db.table('vnTurns'), data.visualNovel.turns, 'Visual Novel turn history')
     await assertNoTableCollisions(db.table('vnFrames'), data.visualNovel.frames, 'Visual Novel context history')
   }
+  await writeCatalog(db, archiveBook(data).id, data.mediaCatalog)
   await db.table('galleryImages').bulkAdd(data.galleryImages ?? [])
   await db.table('imageJobs').bulkAdd(data.imageJobs ?? [])
   await db.table('entities').bulkAdd(entities)
@@ -236,7 +238,7 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
   const db: Dexie = await database()
   const incomingBook = archiveBook(data)
   if (incomingBook.id !== bookId) throw new Error('The remote archive belongs to a different book.')
-  const result = await db.transaction('rw', [...archiveTables(db), db.table('meta'), db.table('illustrationUndo'), db.table('syncLinks'), db.table('syncState')], async () => {
+  const result = await db.transaction('rw', [...archiveTables(db), db.table('illustrationUndo'), db.table('syncLinks'), db.table('syncState')], async () => {
     const link = await db.table('syncLinks').get(bookId) as SyncLink | undefined
     if (!link) throw new Error('This book is no longer connected to cloud sync.')
     if (!sameLink(link, expectedLink)) throw new Error('The sync connection changed. Retry sync before applying a cloud archive.')

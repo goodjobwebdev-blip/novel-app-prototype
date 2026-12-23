@@ -87,3 +87,15 @@
   .gallery-viewer-footer:has(.arc-button--primary) .viewer-next { grid-row: 2; grid-column: 2; justify-self: end; }
   .gallery-viewer-footer:has(.arc-button--primary) .viewer-more { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
 }
+.media-gallery .arc-segmented-control { margin-bottom: 0; }
+.media-gallery .image-result-preview :is(.media-heart, .media-check) {
+  position: absolute; top: 6px; left: 6px;
+  width: 26px; height: 26px; border-radius: 50%;
+  color: white; background: #070a11b8; display: grid; place-items: center;
+}
+.media-gallery .image-result-preview .media-check { left: auto; right: 6px; border: 2px solid white; }
+.media-gallery .image-result-preview :is(.media-check, .media-heart) svg { position: static; height: 15px; width: 15px; }
+.media-gallery .image-result-preview[aria-pressed=true] { outline: 3px solid var(--accent); outline-offset: -3px; }
+.media-bulk { position: sticky; bottom: 0; padding-block: 8px; background: var(--canvas); z-index: 1; }
+.media-bulk button { width: 100%; }
+@media (min-width: 760px) { .media-gallery .media-organize-bar { max-width: 520px; } }
