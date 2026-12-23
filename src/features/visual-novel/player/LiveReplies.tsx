@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import { Check, ChevronDown, Clapperboard, Footprints, MessageCircle, Pencil, RotateCcw } from 'lucide-react'
 import Button from '../../../shared/ui/Button'
+import ExpandableTextInput from '../../../shared/ui/ExpandableTextInput'
 import ActionMenu from '../../../shared/ui/ActionMenu'
 import type { ReplyPart } from '../../interactive-story/types'
 import { ReplySuggestions } from './ReplySuggestions'
@@ -36,6 +37,7 @@ const empty: Draft = { text: '', extra: '', paired: false }
 
 export function LiveReplies({ live, busy, original, submit, onDismissRetry, onContinue, regenerate, finish, closeEdit }: Props) {
   const inputId = useId()
+  const extraId = useId()
   const initial = original?.[0]
   const [mode, setMode] = useState<Mode>(closeEdit && initial ? initial.kind : 'say')
   const [writing, setWriting] = useState(!!closeEdit)
@@ -108,15 +110,18 @@ export function LiveReplies({ live, busy, original, submit, onDismissRetry, onCo
     }
   }}>
     <div className="vn-row">
-      <label htmlFor={inputId}>{editing ? 'Edit original reply' : hints[mode]}</label>
+      <label id={inputId + '-label'} htmlFor={inputId}>{editing ? 'Edit original reply' : hints[mode]}</label>
       {!editing && picker}
     </div>
-    <textarea id={inputId} key={mode} ref={primary} rows={2} autoFocus disabled={busy} required
-      value={draft.text} onChange={event => change({ text: event.target.value })} />
-    {draft.paired && <label>{hints[other]}
-      <textarea rows={2} autoFocus required disabled={busy} value={draft.extra}
-        onChange={event => change({ extra: event.target.value })} />
-    </label>}
+    <ExpandableTextInput className="arc-input" id={inputId} key={mode} ref={primary} rows={2} autoFocus disabled={busy} required
+      aria-labelledby={inputId + '-label'} aria-label={labels[mode]} dialogTitle={editing ? 'Edit original reply' : labels[mode]}
+      value={draft.text} onChange={text => change({ text })} />
+    {draft.paired && <>
+      <label id={extraId + '-label'} htmlFor={extraId}>{hints[other]}</label>
+      <ExpandableTextInput className="arc-input" id={extraId} rows={2} autoFocus required disabled={busy}
+        aria-labelledby={extraId + '-label'} aria-label={labels[other]} dialogTitle={labels[other]}
+        value={draft.extra} onChange={extra => change({ extra })} />
+    </>}
     {mode !== 'guide' && <Button variant="ghost" disabled={busy} onClick={() => change({ paired: !draft.paired })}>
       {draft.paired ? 'Remove' : '+ Add'} {other === 'say' ? 'speech' : 'action'}
     </Button>}

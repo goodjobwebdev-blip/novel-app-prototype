@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { BookOpen, Globe, Lock, MessageCircle, Plus, UserPlus } from 'lucide-react'
 import Button from '../../../shared/ui/Button'
+import ExpandableTextInput from '../../../shared/ui/ExpandableTextInput'
 import SearchableSelect from '../../../shared/ui/SearchableSelect'
 import { resolveVisualNovelSetup, type VisualNovelSetupInput } from './setup'
 import './setup.css'
@@ -82,9 +83,10 @@ export default function VisualNovelSetup(props: VisualNovelSetupProps) {
     </div>
     {live && <div className="arc-field">
       <label className="arc-field__label" htmlFor={directionId}>Opening direction (optional)</label>
-      <textarea className="arc-input" id={directionId} rows={3} disabled={generating}
+      <ExpandableTextInput className="arc-input" id={directionId} rows={3} disabled={generating}
+        aria-label="Opening direction" dialogTitle="Opening direction"
         aria-describedby={directionId + '-hint'} placeholder="Open with a knock at the door. Keep the visitor unseen."
-        value={openingDirection} onChange={event => setOpeningDirection(event.target.value)} />
+        value={openingDirection} onChange={setOpeningDirection} />
       <small className="arc-field__description" id={directionId + '-hint'}>
         Sent to the model for the first turn only. This instruction stays out of the story.
       </small>

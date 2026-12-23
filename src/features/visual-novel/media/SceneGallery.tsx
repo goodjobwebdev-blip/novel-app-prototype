@@ -2,6 +2,7 @@ import { liveQuery } from 'dexie'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Images, ImageOff, LoaderCircle, Plus, RotateCcw, X } from 'lucide-react'
 import Button, { IconButton } from '../../../shared/ui/Button'
+import ExpandableTextInput from '../../../shared/ui/ExpandableTextInput'
 import { useImageUrl } from '../../images/image-hooks'
 import type { Story } from '../../interactive-story/types'
 import { readSceneGallery, saveToGallery, type ScenePicture } from './gallery'
@@ -25,6 +26,7 @@ function Thumbnail({ item, selected, select }: { item: ScenePicture; selected: b
 }
 
 function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
+  const directionId = useId()
   const [editing, setEditing] = useState(false)
   const [review, setReview] = useState<Awaited<ReturnType<typeof reviewIllustration>>>()
   const [direction, setDirection] = useState('')
@@ -74,11 +76,12 @@ function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
     {item.error && <span role="status">{item.asset && 'Your original is safe. '}{item.error}</span>}
     {error && <span role="alert">{error}</span>}
     {editing && !item.pending ? <>
-      <label>One-time instructions (optional)
-        <textarea autoFocus rows={2} maxLength={2000} value={direction} disabled={working}
-          placeholder="For example, move the train farther back."
-          onChange={event => setDirection(event.target.value)} />
-      </label>
+      <div className="arc-field">
+        <label className="arc-field__label" htmlFor={directionId}>One-time instructions (optional)</label>
+        <ExpandableTextInput className="arc-input" id={directionId} aria-label="One-time instructions" dialogTitle="Image instructions"
+          autoFocus rows={2} maxLength={2000} value={direction} disabled={working}
+          placeholder="For example, move the train farther back." onChange={setDirection} />
+      </div>
       {!review && !error && <small role="status">Checking model and reference images…</small>}
       {review && <>
         <small>{review.label}</small>

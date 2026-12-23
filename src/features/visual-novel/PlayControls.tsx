@@ -100,7 +100,10 @@ export function PlayControls({ label, progress, activity, hint, illustrated, gal
     {gallery}
     {open && <dialog id={panelId} className="vn-play-panel" ref={dialog} aria-labelledby={heading}
       onFocusCapture={event => {
-        if (event.target.matches('input:not([type=checkbox]), textarea')) lastField.current = event.target
+        // The expanded editor lives in a portal and disappears before focus returns.
+        if (event.currentTarget.contains(event.target) && event.target.matches('input:not([type=checkbox]), textarea')) {
+          lastField.current = event.target
+        }
       }}
       onKeyDown={event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return

@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { CornerDownLeft, RotateCcw } from 'lucide-react'
 import Button from '../../../shared/ui/Button'
+import ExpandableTextInput from '../../../shared/ui/ExpandableTextInput'
 import { LiveReplies } from './LiveReplies'
 import type { ReplyPart } from '../../interactive-story/types'
 import type { VisualNovelPlayerProps } from './VisualNovelPlayer'
@@ -14,6 +15,7 @@ type Props = Pick<VisualNovelPlayerProps, 'live' | 'onRespond' | 'onContinue' | 
 export function TurnActions({ live, original, busy, submit, canExtend = true, onRespond, onContinue, onRegenerate, onFinish, finishPrompt, onDismissRetry }: Props) {
   const [mode, setMode] = useState<'respond' | 'regenerate' | 'finish' | null>(null)
   const [text, setText] = useState('')
+  const inputId = useId()
 
   function changeMode(next: typeof mode) {
     onDismissRetry?.()
@@ -43,24 +45,24 @@ export function TurnActions({ live, original, busy, submit, canExtend = true, on
   </div>
 
   const reply = mode === 'respond'
+  const label = reply ? 'Your words or action' : 'One-time direction for the whole turn (optional)'
   const value = text.trim()
   return <form className="vn-composer" onSubmit={event => {
     event.preventDefault()
     if (reply && !value) return
     submit(() => reply ? onRespond(value) : onRegenerate(value || undefined))
   }}>
-    <label>
-      {reply ? 'Your words or action' : 'One-time direction for the whole turn (optional)'}
-      <textarea rows={2} autoFocus required={reply} disabled={busy} value={text}
-        onChange={event => { onDismissRetry?.(); setText(event.target.value) }}
-        onKeyDown={event => {
-          if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
-            event.preventDefault()
-            event.stopPropagation()
-            changeMode(null)
-          }
-        }} />
-    </label>
+    <label htmlFor={inputId}>{label}</label>
+    <ExpandableTextInput className="arc-input" id={inputId} aria-label={label} dialogTitle={reply ? 'Respond' : 'Regeneration direction'}
+      rows={2} autoFocus required={reply} disabled={busy} value={text}
+      onChange={value => { onDismissRetry?.(); setText(value) }}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.preventDefault()
+          event.stopPropagation()
+          changeMode(null)
+        }
+      }} />
     <div className="vn-row">
       <Button variant="ghost" disabled={busy} onClick={() => changeMode(null)}>Cancel</Button>
       <Button type="submit" variant="primary" disabled={busy || (reply && !value)}

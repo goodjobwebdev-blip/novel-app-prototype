@@ -31,7 +31,9 @@ A quick review question for each result is “Would this response still make sen
 
 At the end of a turn, replace **Respond** with a compact split button. Keep **Continue** beside it. **Say** is the default. Tapping the label opens the composer immediately. The adjacent chevron opens a menu with three single-line choices. Show a small check beside the active choice. A tap outside or Escape closes the menu without sending anything.
 
-Use the existing [Button and IconButton](../src/shared/ui/Button.tsx), [ActionMenu](../src/shared/ui/ActionMenu.tsx) behavior and [reader styles](../src/features/visual-novel/player/player.css). Match the current Continue button’s height, type, colors and corner radius. Give the two segments one outline and a thin divider. Keep the existing 44 px touch targets, including the chevron. Preserve the reader’s narrow-screen reflow. Avoid large icon tiles, extra explanatory rows and a second permanent toolbar. Put each hint inside the composer.
+Use the shared [Button and IconButton](../src/shared/ui/Button.tsx) and [ActionMenu](../src/shared/ui/ActionMenu.tsx). Follow the [UI kit sizing rules](UI_KIT_SCREEN_AUDIT.md#density-contract) on desktop and mobile. Match the split button to **Continue** in height. Keep the outer corners rounded and the adjoining edges square with a thin divider. Let actions wrap on narrow screens.
+
+Use [ExpandableTextInput](../src/shared/ui/ExpandableTextInput.tsx) for multiline fields, including opening direction, replies and Guide. **Apply** updates the local draft. Closing the expanded editor discards only the edits made inside it. Sending, generating or saving still requires a separate action.
 
 Anchor the menu to the chevron. Use the existing viewport-aware placement so the menu can open above the controls near the bottom of a phone. Give the chevron an accessible name and expanded state. Return focus to the trigger on dismissal and focus the text field on selection. Preserve the reading position and draft when the keyboard opens.
 
