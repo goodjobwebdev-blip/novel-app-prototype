@@ -1,7 +1,7 @@
 import { liveQuery } from 'dexie'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ShotBinding, Story } from '../../interactive-story/types.ts'
-import type { PlayerImage } from '../player/index'
+import type { PlayerImage, ReviewPosition } from '../player/index'
 import { readShotBindings, readShotMedia, type ImageRequest } from './queue.ts'
 import { visibleBindings, visibleShot } from './shots.ts'
 
@@ -15,8 +15,8 @@ async function readPicture(row: ShotBinding): Promise<Picture | undefined> {
 }
 
 /** Subscribe only to saved work. A render, resume or navigation cannot start an image job. */
-export function useSceneArt(story: Story | null, showPrompt = false): { image?: PlayerImage; request?: ImageRequest } {
-  const view = useMemo(() => story ? visibleShot(story) : undefined, [story])
+export function useSceneArt(story: Story | null, showPrompt = false, review?: ReviewPosition): { image?: PlayerImage; request?: ImageRequest } {
+  const view = useMemo(() => story ? visibleShot(story, review) : undefined, [story, review])
   const [frame, setFrame] = useState<Frame>()
   const snapshot = useRef<typeof view>(undefined)
 

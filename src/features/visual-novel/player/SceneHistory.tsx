@@ -1,16 +1,36 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Maximize2, Minimize2, X } from 'lucide-react'
 import Button, { IconButton } from '../../../shared/ui/Button'
+import { useImageUrl } from '../../images/image-hooks'
+import type { ScenePicture } from '../media/gallery'
+import { useScenePictures, type ReadPictures } from '../media/useScenePictures'
 import type { PlayerTurn } from './VisualNovelPlayer'
 
 type Props = {
   turns: readonly PlayerTurn[]
   busy: boolean
+  readPictures?: ReadPictures
   onDelete: (turnId: string) => void
   onClose: () => void
 }
 
-export function SceneHistory({ turns, busy, onDelete, onClose }: Props) {
+function HistoryPicture({ picture }: { picture: ScenePicture }) {
+  const [expanded, setExpanded] = useState(false)
+  const [failed, setFailed] = useState<Blob>()
+  const asset = picture.asset
+  const thumb = useImageUrl(asset?.thumbnail)
+  const full = useImageUrl(expanded || !asset?.thumbnail || failed === asset.thumbnail ? asset?.image : undefined)
+  const url = full ?? thumb
+  if (!asset || failed === asset.image || !url) return null
+  const label = `Illustration for turn ${picture.turn}, line ${picture.line}`
+  return <button type="button" className="vn-history-picture" aria-expanded={expanded}
+    aria-label={label} onClick={() => setExpanded(!expanded)}>
+    <img alt="" src={url} loading="lazy" onError={() => setFailed(full ? asset.image : asset.thumbnail)} />
+    {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+  </button>
+}
+
+export function SceneHistory({ turns, busy, readPictures, onDelete, onClose }: Props) {
   const title = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const [target, setTarget] = useState<string | null>(null)
@@ -19,6 +39,9 @@ export function SceneHistory({ turns, busy, onDelete, onClose }: Props) {
   const count = Math.max(activeCount, turns[index]?.deletionCount ?? 0)
   const confirming = index >= 0
   const leave = () => confirming ? setTarget(null) : onClose()
+  const pictures = useScenePictures(readPictures)
+  const byLine = useMemo(() => new Map(pictures?.rows?.filter(row => row.asset).map(row =>
+    [JSON.stringify([row.shot.turnId, row.shot.elementIndex]), row])), [pictures?.rows])
 
   useLayoutEffect(() => {
     const node = dialog.current!
@@ -51,6 +74,7 @@ export function SceneHistory({ turns, busy, onDelete, onClose }: Props) {
         <h2 id={title} tabIndex={-1}>History</h2>
         <IconButton aria-label="Close history" onClick={onClose}><X /></IconButton>
       </header>
+      {pictures?.failed && <small role="status">Illustrations could not be loaded.</small>}
       <ol>
         {turns.map((turn, i) => <li key={turn.id}>
           <div className="vn-row">
@@ -65,9 +89,13 @@ export function SceneHistory({ turns, busy, onDelete, onClose }: Props) {
               {part.kind === 'say' ? 'Say' : 'Do'} · {part.text}
             </div>)}
           </details>}
-          {turn.elements.map((line, j) => <p key={j}>
-            <strong>{line.speakerLabel?.trim() || 'Narrator'}</strong>{line.text}
-          </p>)}
+          {turn.elements.map((line, j) => {
+            const picture = byLine.get(JSON.stringify([turn.id, j]))
+            return <div key={j} className="vn-history-line">
+              {picture && <HistoryPicture picture={picture} />}
+              <p><strong>{line.speakerLabel?.trim() || 'Narrator'}</strong>{line.text}</p>
+            </div>
+          })}
         </li>)}
       </ol>
     </>}

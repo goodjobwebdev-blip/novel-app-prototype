@@ -167,6 +167,14 @@
 .vn-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--control-gap); }
 .vn-progress { color: #d3d2d3; font-size: 13px; font-variant-numeric: tabular-nums; }
 .vn-progress .arc-button { color: var(--accent); }
+.vn-progress > span { flex: 1; text-align: center; }
+.vn-progress + .vn-current-actions:not(:empty) { margin-top: var(--control-gap); }
+.vn-current-actions[hidden] { display: none; }
+.vn-latest { display: flex; margin: var(--field-gap) auto 0; }
+@container reader (max-width: 22rem) {
+  .vn-progress { gap: var(--field-gap); font-size: 12px; }
+  .vn-progress .arc-button { padding-inline: var(--space-1); gap: var(--field-gap); }
+}
 .vn-choices { justify-content: flex-start; }
 .vn-choices .arc-button:last-child { margin-left: auto; }
 .vn-error { margin-bottom: 12px; color: var(--danger); }
@@ -194,6 +202,36 @@
   white-space: pre-wrap;
   margin: 10px 0 18px;
 }
+.vn-history-line { display: flex; align-items: flex-start; gap: var(--space-3); }
+.vn-history-line p { min-width: 0; overflow-wrap: anywhere; }
+.vn-history-picture {
+  position: relative;
+  flex: none;
+  width: clamp(4rem, 19vw, 6.5rem);
+  aspect-ratio: 4 / 3;
+  margin-block: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  padding: 0;
+  background: var(--vn-night);
+  color: var(--ink);
+  cursor: zoom-in;
+}
+.vn-history-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.vn-history-picture svg {
+  position: absolute;
+  right: var(--space-1);
+  bottom: var(--space-1);
+  width: 19px;
+  height: 19px;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: #070b13b8;
+}
+.vn-history-line:has(.vn-history-picture[aria-expanded=true]) { display: block; }
+.vn-history-picture[aria-expanded=true] { display: block; width: 100%; aspect-ratio: auto; cursor: zoom-out; }
+.vn-history-picture[aria-expanded=true] img { height: auto; max-height: 55dvh; object-fit: contain; }
 @container reader (max-width: 34rem) {
   .vn-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vn-choices .arc-button:last-child { margin-left: 0; }
