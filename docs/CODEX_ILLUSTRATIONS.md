@@ -29,6 +29,8 @@ References retain the supplied file, including embedded metadata, and a fitted p
 
 IndexedDB v10 adds the visualReferences store without resetting data. Records follow the owning Book or World entry. Linked Books see shared changes, and independent copies receive independent image records. Archived entries are read-only. Permanent deletion releases the associated records.
 
+In [Media → Create](IMAGE_GENERATION.md#choose-artwork-in-order), open **Codex** to select a cover, a default or an alternate variation from the current Book or a visible World entry. Only selected stills enter the draft. Gallery hearts and group covers do not affect reference defaults. **Use in Codex → Visual reference** copies a saved still into an existing slot. An empty slot adopts its first image as the default. **Primary illustration** changes the entry cover separately. Videos cannot be used for either action.
+
 In a [Visual Novel](VISUAL_NOVEL_ILLUSTRATION_REFERENCES.md), enable **Prefer character sheets when available** or **Prefer location environment references when available** to send a copy of the starred image to the selected image provider. Both preferences start off. Changing the star affects future requests, including manual regeneration.
 
 ## Storage and image processing
@@ -88,6 +90,8 @@ The header remains the eight ASCII bytes `ARCBK001`, followed by an unsigned big
 | 6 | Adds visual references or custom reference slots, with optional playable drafts |
 
 Book archives with reference images or custom slots use **v6** and World archives with these features use **v2**. Reference image and thumbnail pairs follow the existing media section. Older formats remain readable and are still written for content without references or custom slots. Update all devices before syncing these new features.
+
+The optional Book manifest field `mediaCatalog` carries display names, favorites, group covers and collection memberships for exported Gallery identities. The `lineage` field on a saved result identifies an explicit derivative. These fields add no binary sections or required version bump. Older archives without either field remain valid. Update older clients before editing a synced Book to avoid losing these optional fields.
 
 Each illustration/gallery asset records MIME types and byte lengths. Primary and thumbnail binary data follow the manifest, first illustrations then gallery assets. Media is not base64-encoded; this is an app-specific binary archive, not ZIP. Current limits are 2,000,000,000 bytes per archive and 64 MiB of manifest metadata.
 
