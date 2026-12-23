@@ -79,3 +79,17 @@ test('replaced illustrations lose labels, surviving versions share a safe root, 
   assert.equal(video.lineage.parent, b.id)
   assert.equal(independent.lineage, undefined)
 })
+
+test('grouping follows the explicit root, preserves individual search and keeps animations in Videos', async () => {
+  const { collapseVersions, versionGroups, versionKey, emptyOrganization } = await import('../src/features/images/gallery-organization.ts')
+  const root = still('owner', 'Portrait')
+  const variation = still('owner', 'Outfit', { action: 'variation', root: root.id, parent: root.id })
+  const scene = { ...still('owner', 'Street'), sourceIds: [root.id] }
+  const clip = { ...still('owner', 'Wave', { action: 'animate', parent: variation.id, root: root.id }), kind: 'video' }
+  const images = [clip, variation, scene, root]
+  const data = { ...emptyOrganization, labels: new Map([[root.id, { assetId: root.id, cover: true }]]) }
+  assert.deepEqual(collapseVersions(images, data).map(row => row.id), [clip.id, root.id, scene.id])
+  assert.deepEqual(collapseVersions(matchMedia(images, data, 'Outfit'), data).map(row => row.id), [variation.id])
+  assert.equal(versionGroups(images).get(versionKey(root)).length, 3)
+  assert.equal(versionGroups([variation, clip, scene]).get(versionKey(variation)).length, 2)
+})

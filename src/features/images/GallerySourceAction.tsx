@@ -80,6 +80,8 @@ export default function GallerySourceAction({ asset, bookId, draft, onUse, secon
         if (kind === 'video' && !recorded) notices.push('Video options were not recorded.')
         next.reuseNotice = notices.join(' ')
       } else next.reuseNotice = undefined
+      next.derive = (intent === 'variation' || intent === 'animate') && asset.bookId === bookId
+        ? { action: intent, parent: asset.id } : undefined
       current.onUse(next)
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error ? reason.message : 'Could not load this source. Try another still.')

@@ -4,6 +4,7 @@ import Button, { IconButton } from '../../shared/ui/Button'
 import Select from '../../shared/ui/Select'
 import { getIllustration, removeIllustration, saveIllustration } from '../../data/persistence'
 import AreaEditButton from './AreaEditor'
+import MediaVersions from './MediaVersions'
 import { OrganizeItem } from './MediaOrganization'
 import type { Organization } from './gallery-organization'
 import GallerySourceAction from './GallerySourceAction'
@@ -17,6 +18,7 @@ import { checkStorageHeadroom, prepareIllustration } from './illustration-image'
 import type { GalleryImage, MediaGenerationDraft } from './image-generation-types'
 
 type Props = {
+  group: GalleryImage[]
   catalog: Organization
   asset: GalleryImage
   bookId?: string
@@ -31,10 +33,16 @@ type Props = {
 
 // Retain the opened bytes through live query refreshes, never an adjacent index.
 export default function GalleryViewer(props: Props) {
-  return <ViewerItem key={props.asset.id} {...props} />
+  return <GroupViewer key={props.asset.id} {...props} />
 }
 
-function ViewerItem({ catalog, asset: initial, bookId, draft, position, count, onMove, onClose, onUse, onDone }: Props) {
+function GroupViewer(props: Props) {
+  const [id, select] = useState(props.asset.id)
+  const asset = props.group.find(item => item.id === id) ?? props.asset
+  return <ViewerItem key={asset.id} {...props} asset={asset} select={select} />
+}
+
+function ViewerItem({ group, select, catalog, asset: initial, bookId, draft, position, count, onMove, onClose, onUse, onDone }: Props & { select: (id: string) => void }) {
   const [asset] = useState(initial)
   const url = useImageUrl(asset.image)
   const video = asset.kind === 'video'
@@ -48,6 +56,7 @@ function ViewerItem({ catalog, asset: initial, bookId, draft, position, count, o
   }
   useEffect(() => {
     function key(event: KeyboardEvent) {
+      if (document.querySelector('dialog[aria-label="Compare versions"][open]')) return
       if (more || view.zoom !== 1 || event.altKey || event.metaKey || event.ctrlKey || (event.target as HTMLElement)?.tagName === 'VIDEO') return
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault()
@@ -84,11 +93,12 @@ function ViewerItem({ catalog, asset: initial, bookId, draft, position, count, o
       {url && <GeneratedMedia asset={asset} url={url} view={view} onChange={next => { if (next.zoom !== 1) cancel(); setView(next) }} />}
       {video && <div className="gallery-video-swipe">Swipe to browse</div>}
     </div>
-    {more && <GalleryActions catalog={catalog} draft={draft} onUse={onUse} asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
+    <MediaVersions group={group} active={initial} catalog={catalog} select={select} />
+    {more && <GalleryActions group={group} catalog={catalog} draft={draft} onUse={onUse} asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
   </IllustrationModal>
 }
 
-function GalleryActions({ catalog, asset, url, bookId, draft, onUse, onClose, onDone }: Pick<Props, 'catalog' | 'asset' | 'bookId' | 'draft' | 'onUse' | 'onClose' | 'onDone'> & { url?: string }) {
+function GalleryActions({ group, catalog, asset, url, bookId, draft, onUse, onClose, onDone }: Pick<Props, 'group' | 'catalog' | 'asset' | 'bookId' | 'draft' | 'onUse' | 'onClose' | 'onDone'> & { url?: string }) {
   const { data: entries } = useImageQuery(() => availableImageCodex(bookId), [bookId], [])
   const [entryId, setEntryId] = useState('')
   const [message, setMessage] = useState('')
@@ -139,7 +149,7 @@ function GalleryActions({ catalog, asset, url, bookId, draft, onUse, onClose, on
       </>}
       {message && <p role="alert">{message}</p>}
       <Button className="image-danger-action" variant="danger" disabled={busy} onClick={() => {
-        if (window.confirm(warning)) void action(async () => {
+        if (window.confirm(warning + (group.length > 1 ? " Only this version will be removed. Other versions and clips will stay." : ""))) void action(async () => {
           await remove(asset)
           onDone(asset.entryId ? 'Illustration removed. Undo in Codex.' : 'Deleted from Gallery and Chat.')
         })

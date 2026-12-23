@@ -94,3 +94,34 @@ export function matchMedia(assets: GalleryImage[], catalog: Organization, query:
     return !needle || [label?.name, asset.prompt, asset.modelAlias, asset.model, asset.bookTitle].some(value => value?.toLowerCase().includes(needle))
   })
 }
+
+export const versionKey = (asset: GalleryImage) => JSON.stringify([asset.bookId, asset.lineage?.root ?? asset.id])
+
+// Build once per query. Clips are discoverable from the strip and keep their
+// own tiles even when stills are collapsed into groups.
+export function versionGroups(assets: GalleryImage[]) {
+  const groups = new Map<string, GalleryImage[]>()
+  for (const asset of assets) {
+    const key = versionKey(asset)
+    const group = groups.get(key)
+    if (group) group.push(asset)
+    else groups.set(key, [asset])
+  }
+  for (const group of groups.values()) group.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+  return groups
+}
+
+export function collapseVersions(matches: GalleryImage[], data: Organization) {
+  const visible: GalleryImage[] = []
+  const positions = new Map<string, number>()
+  for (const item of matches) {
+    if (item.kind === 'video') { visible.push(item); continue }
+    const key = versionKey(item)
+    const position = positions.get(key)
+    if (position === undefined) {
+      positions.set(key, visible.length)
+      visible.push(item)
+    } else if (data.labels.get(item.id)?.cover) visible[position] = item
+  }
+  return visible
+}

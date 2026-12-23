@@ -54,7 +54,8 @@ export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, ki
     alias: '', duration: undefined, aspectRatio: undefined, resolution: undefined, fps: undefined,
     seed: undefined, numFrames: undefined, draftVideo: undefined,
   }),
-    task, sources, choices }
+    task, sources, choices,
+    derive: draft.derive && draft.task === task && sources[0]?.id === draft.derive.parent ? draft.derive : undefined }
   const models = compatibleModels(settings, task)
   const preferred = models.filter(item => sources.length <= (item.maxSourceImages ?? 0))
   const model = preferred.find(item => item.alias === next.alias)

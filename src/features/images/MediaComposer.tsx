@@ -112,7 +112,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const move = (index: number, by: number) => {
     const ordered = [...sources]
     ordered.splice(index + by, 0, ...ordered.splice(index, 1))
-    change({ ...draft, sources: ordered })
+    change({ ...draft, sources: ordered, derive: ordered[0]?.id === draft.derive?.parent ? draft.derive : undefined })
   }
   async function add(items: (File | GalleryImage)[]) {
     if (lock.current || !items.length) return
@@ -151,7 +151,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     setStatus('')
     setError('')
     try {
-      await enqueueImageJob(spec, { bookId })
+      await enqueueImageJob(spec, { bookId }, draft.derive)
       if (mounted.current) setStatus('Queued')
     } catch (e) {
       if (mounted.current) setError(e instanceof Error ? e.message : 'Could not queue this request.')
@@ -178,6 +178,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
             move={by => move(index, by)} remove={() => replace(sources.filter(item => item !== source))} />)}
         </ol>}
         {!capacity && !sources.length && !settings.loading && <small>Add a {kind} model that accepts references to use Gallery or Upload.</small>}
+        {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'animate' ? 'Animation of' : 'Variation of'} reference 1</small>
+          <Button variant="ghost" onClick={() => change({ ...draft, derive: undefined })}>Make independent</Button>
+        </div>}
         {draft.reuseNotice && <small role="status">{draft.reuseNotice}</small>}
         <MediaPromptEditor value={draft} bookId={bookId} onChange={change} placeholder={hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'} />
