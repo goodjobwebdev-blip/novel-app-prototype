@@ -63,3 +63,19 @@
   .media-submit .image-primary-action { min-height: 44px; }
   .image-workspace[data-keyboard] .image-workspace-header { display: none; }
 }
+.media-reference-tools strong { flex-basis: 100%; }
+.media-reference-tools > button { flex: 1; min-width: 0; }
+.media-references li { flex-basis: 110px; }
+.media-references li > small, .media-source-notice { display: block; font-size: 12px; color: var(--soft); }
+.media-references li > div .arc-button:not(.arc-icon-button) { width: auto; font-size: 13px; }
+.media-references li > span { white-space: normal; overflow-wrap: anywhere; }
+.media-references li > .arc-icon-button { width: 44px; height: 44px; }
+.codex-media-list { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.codex-media-list > div > button { width: 100%; text-align: left; justify-content: space-between; white-space: normal; overflow-wrap: anywhere; }
+.codex-media-list small { color: var(--soft); display: block; font-weight: normal; }
+.codex-media-art { display: grid; gap: 6px; margin-block: 8px 14px; grid-template-columns: minmax(0, 1fr); }
+.codex-media-choice { position: relative; text-align: start; padding: 6px; }
+.codex-media-choice > span { width: 100%; display: flex; gap: 12px; align-items: center; white-space: normal; overflow-wrap: anywhere; }
+.codex-media-choice img { width: 72px; height: 72px; flex: none; object-fit: contain; border-radius: var(--radius); background: var(--deep); }
+.codex-media-choice b { margin-left: auto; padding: 4px 8px; border-radius: 20px; background: var(--accent); color: var(--deep); }
+.codex-media-choice[aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb,var(--accent) 10%,var(--surface)); }

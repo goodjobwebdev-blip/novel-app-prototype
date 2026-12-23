@@ -29,7 +29,7 @@ type GalleryPickerProps = {
   busy?: boolean
   error?: string
   onClose: () => void
-  onConfirm: (assets: GalleryImage[]) => void
+  onConfirm: (assets: (GalleryImage & { displayName?: string })[]) => void
 }
 
 export default function GalleryPicker({ bookId, excludeEntryId, attachedIds = [], capacity, confirmLabel, busy = false, error, onClose, onConfirm }: GalleryPickerProps) {
@@ -50,7 +50,7 @@ export default function GalleryPicker({ bookId, excludeEntryId, attachedIds = []
   }
   return <IllustrationModal title="Choose from gallery" onClose={onClose} footer={<>
     <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-    <Button variant="primary" disabled={!selected.length || selected.length > capacity || Boolean(loadError)} loading={busy} onClick={() => onConfirm(selected)}>{confirmLabel}</Button>
+    <Button variant="primary" disabled={!selected.length || selected.length > capacity || Boolean(loadError)} loading={busy} onClick={() => onConfirm(selected.map(row => ({ ...row, displayName: data.labels.get(row.id)?.name })))}>{confirmLabel}</Button>
   </>}>
     {(loadError || error) && <p className="illustration-error" role="alert">{loadError || error}</p>}
     {!loadError && !images && <p role="status">Loading gallery…</p>}

@@ -16,6 +16,7 @@ export function taskFor(kind: MediaKind, sources: GenerationSource[]): Generatio
 export function compatibleModels(settings: ImageSettings, task: GenerationTask) {
   return settings.favorites.filter(model => modelTasks(model).includes(task) &&
     (!task.startsWith('image-') || Boolean(model.maxSourceImages)))
+    .map(model => task === 'image-to-video' ? { ...model, maxSourceImages: 1 } : model)
 }
 
 function options({ alias, size, resolution, duration, aspectRatio, fps, numFrames, seed, draftVideo }: StandaloneDraft): Choices {
@@ -58,7 +59,8 @@ export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, ki
     derive: draft.derive && draft.task === task && sources[0]?.id === draft.derive.parent ? draft.derive : undefined }
   const models = compatibleModels(settings, task)
   const preferred = models.filter(item => sources.length <= (item.maxSourceImages ?? 0))
-  const model = preferred.find(item => item.alias === next.alias)
+  const current = models.find(item => item.alias === draft.alias)
+  const model = (draft.task === task ? current : undefined) ?? preferred.find(item => item.alias === next.alias)
     ?? preferred.find(item => item.alias === draft.alias)
     ?? preferred.find(item => item.alias === settings.defaultAliases?.[task])
     ?? preferred[0] ?? models[0]

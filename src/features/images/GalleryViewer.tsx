@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
-import Select from '../../shared/ui/Select'
-import { getIllustration, removeIllustration, saveIllustration } from '../../data/persistence'
+import SaveToCodex from './SaveToCodex'
+import { removeIllustration } from '../../data/persistence'
 import AreaEditButton from './AreaEditor'
 import MediaVersions from './MediaVersions'
 import { OrganizeItem } from './MediaOrganization'
@@ -12,9 +12,8 @@ import GeneratedMedia from './GeneratedMedia'
 import IllustrationModal from './IllustrationModal'
 import { MediaDetails, MediaDownload } from './ImageResults'
 import { centeredImageView } from './image-gestures'
-import { useImageQuery, useImageUrl } from './image-hooks'
-import { availableImageCodex, deleteGalleryImage, notifyImageStore } from './image-store'
-import { checkStorageHeadroom, prepareIllustration } from './illustration-image'
+import { useImageUrl } from './image-hooks'
+import { deleteGalleryImage } from './image-store'
 import type { GalleryImage, MediaGenerationDraft } from './image-generation-types'
 
 type Props = {
@@ -99,26 +98,13 @@ function ViewerItem({ group, select, catalog, asset: initial, bookId, draft, pos
 }
 
 function GalleryActions({ group, catalog, asset, url, bookId, draft, onUse, onClose, onDone }: Pick<Props, 'group' | 'catalog' | 'asset' | 'bookId' | 'draft' | 'onUse' | 'onClose' | 'onDone'> & { url?: string }) {
-  const { data: entries } = useImageQuery(() => availableImageCodex(bookId), [bookId], [])
-  const [entryId, setEntryId] = useState('')
+  const [codex, setCodex] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const action = async (fn: () => Promise<void>) => {
     setMessage('')
     setBusy(true)
     try { await fn() } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Image action failed.') } finally { setBusy(false) }
-  }
-  const attach = async (asset: GalleryImage) => {
-    if (!entryId) return false
-    const previous = await getIllustration(entryId)
-    if (previous && !window.confirm('Replace this Codex entry’s illustration? You can undo it from the entry.')) return false
-    if ((asset.kind ?? 'image') !== 'image') throw new Error('Only still images can be used as Codex illustrations.')
-    const pixels = await prepareIllustration(asset.image)
-    await checkStorageHeadroom(pixels.image.size + pixels.thumbnail.size)
-    await saveIllustration(entryId, pixels, { caption: asset.prompt.slice(0, 2000), alt: '', cropX: 50, cropY: 50 }, previous?.id)
-    window.dispatchEvent(new CustomEvent('arc-illustrations-changed', { detail: { entryId } }))
-    notifyImageStore()
-    onDone('Added to Codex entry')
   }
   const remove = async (asset: GalleryImage) => {
     if (asset.entryId) {
@@ -138,14 +124,9 @@ function GalleryActions({ group, catalog, asset, url, bookId, draft, onUse, onCl
       {url && <MediaDownload asset={asset} url={url} />}
       {kind === 'image' && <>
         <AreaEditButton bookId={bookId} disabled={busy} source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height }} />
-        {bookId && <div className="image-codex-action">
-          <Select label="Codex entry" value={entryId} onChange={event => setEntryId(event.target.value)}>
-            <option value="">Choose an entry</option>
-            {entries.map(entry => <option key={entry.id} value={entry.id}>{entry.title}</option>)}
-          </Select>
-          {!entries.length && <p>Create a Codex entry in this book first.</p>}
-          <Button disabled={!entryId || busy} onClick={() => void action(async () => { await attach(asset) })}>Use in Codex</Button>
-        </div>}
+        {bookId && <Button disabled={busy} onClick={() => setCodex(true)}>Use in Codex</Button>}
+        {bookId && codex && <SaveToCodex bookId={bookId} asset={asset} name={catalog.labels.get(asset.id)?.name}
+          onClose={() => setCodex(false)} onDone={onDone} />}
       </>}
       {message && <p role="alert">{message}</p>}
       <Button className="image-danger-action" variant="danger" disabled={busy} onClick={() => {

@@ -4,7 +4,7 @@ import Button from '../../shared/ui/Button'
 import type { GalleryImage, GenerationSource } from './image-generation-types'
 import { outputKind } from './image-generation-types'
 import { useImageSettings } from './image-hooks'
-import { sourceFromGallery } from './generation-source'
+import { selectedGallerySource } from './generation-source'
 import { savedRequest, savedStill } from './image-store'
 import { changeInputs, compatibleModels, withModel, type StandaloneDraft } from './media-composer'
 import { normalizeMediaPromptDraft, selectedMediaPrompt } from './media-prompt'
@@ -50,7 +50,7 @@ export default function GallerySourceAction({ asset, bookId, draft, onUse, secon
           if (reuse) continue
           throw new Error('This still is no longer available. Return to Gallery and choose another.')
         }
-        sources.push(await sourceFromGallery(original))
+        sources.push(await selectedGallerySource(original))
       }
       if (!mounted.current) return
       const current = latest.current

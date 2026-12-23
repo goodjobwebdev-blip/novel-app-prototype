@@ -93,3 +93,43 @@ test('grouping follows the explicit root, preserves individual search and keeps 
   assert.equal(versionGroups(images).get(versionKey(root)).length, 3)
   assert.equal(versionGroups([variation, clip, scene]).get(versionKey(variation)).length, 2)
 })
+
+test('Codex candidates respect World visibility, default and alternate identity, archive and stale input checks', async t => {
+  const { visibleEntries, entryArtwork, checkSelectedSources } = await import('../src/features/images/codex-media.ts')
+  const { changeReferences, readReferences } = await import('../src/features/codex/visual-reference-service.ts')
+  const { createWorld, setBookWorld, setWorldEntryHidden } = await import('../src/features/worlds/world-service.ts')
+  const { book: { id } } = await book(t)
+  const { book: other } = await book(t)
+  const world = await createWorld('Shared')
+  await setBookWorld(id, world.id)
+  const entry = await p.createCodexEntry(world.id, 'Mira')
+  const slot = 'lore-character:character-sheet'
+  const add = name => ({ action: 'save', slotId: slot, pixels, details: { name, description: '', tags: [] } })
+  for (const name of ['Day', 'Night']) await changeReferences(await readReferences(id, entry.id), add(name))
+  const [day, night] = await entryArtwork(id, entry)
+  assert.equal(day.preferred, true)
+  assert.equal(night.preferred, false)
+  const source = { id: night.id, name: night.name, codex: { entryId: entry.id, owner: world.id, slot, updatedAt: night.updatedAt } }
+  assert.equal((await visibleEntries(id)).some(row => row.id === entry.id), true)
+  await checkSelectedSources(db, id, [source])
+  await assert.rejects(checkSelectedSources(db, other.id, [source]), /Replace or remove/)
+  await setWorldEntryHidden(id, entry.id, true)
+  assert.equal((await visibleEntries(id)).some(row => row.id === entry.id), false)
+  await assert.rejects(checkSelectedSources(db, id, [source]), /Replace or remove/)
+  await setWorldEntryHidden(id, entry.id, false)
+  await changeReferences(await readReferences(id, entry.id), { ...add('Revised'), id: night.id })
+  await assert.rejects(checkSelectedSources(db, id, [source]), /Replace or remove/)
+  await p.archiveCodexEntry(entry.id)
+  assert.equal((await visibleEntries(id)).some(row => row.id === entry.id), false)
+})
+
+test('prompt revisions deduplicate, bound and isolate accepted text from submission context', async () => {
+  const { revisePrompt, assembleMediaEnhancementRequest } = await import('../src/features/images/media-prompt.ts')
+  let draft = { prompt: 'Oldest', alias: 'A', size: '1024x1024' }
+  for (let i = 0; i < 15; i++) draft = revisePrompt(draft, 'Revision ' + i)
+  assert.equal(draft.promptHistory.length, 10)
+  assert.equal(draft.promptHistory[0], 'Revision 13')
+  assert.equal(draft.promptHistory.includes('Oldest'), false)
+  assert.doesNotMatch(JSON.stringify(assembleMediaEnhancementRequest(draft, 'Still').providerMessages), /Revision 13/)
+  assert.equal(revisePrompt(draft, 'Revision 13').promptHistory.includes('Revision 13'), false)
+})

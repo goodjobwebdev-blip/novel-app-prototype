@@ -1,3 +1,4 @@
+import { checkSelectedSources } from './codex-media'
 import { activeShot, deliverShot, ownsShot, reserveReplacement, shotKey, shotTables } from '../visual-novel/media/bindings'
 import { assertAreaEdit } from './area-pixels'
 import { assignImageRequestNumbers } from './image-request-numbers'
@@ -54,7 +55,7 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
       clean.lineage = { action, parent: parent.id, root: parent.lineage?.root ?? parent.id }
     }
   }
-  return queueImageJob(clean, origin)
+  return queueImageJob(clean, origin, undefined, undefined, !origin.vnShot)
 }
 /** Called by the writer's Generate action: approve the shown draft and queue it atomically. */
 export async function enqueueImageProposal(draft: MediaGenerationDraft, origin: Required<Pick<ImageJobOrigin, 'bookId' | 'chatId' | 'messageId' | 'proposalId'>> & Pick<ImageJobOrigin, 'submissionId'>, displayedSettings?: ImageSettings): Promise<ImageJob> {
@@ -80,7 +81,7 @@ function assertGenerationSources(spec: ImageGenerationSpec) {
 function immutableRequestSignature(spec: ImageGenerationSpec) {
   return JSON.stringify({ prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), quality: spec.quality, moderation: spec.moderation, video: spec.video, leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion })
 }
-async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob): Promise<ImageJob> {
+async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob, verifySources = false): Promise<ImageJob> {
   // Validate frozen bytes without resolving the old alias against mutable favorites.
   assertGenerationSources(spec)
   if (spec.editMask !== undefined) await assertAreaEdit(spec)
@@ -90,7 +91,10 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
   const localConnectionFingerprint = await imageConnectionFingerprint(clean.provider, captureImageCredentials(clean.provider))
   const db = await database()
   const shot = origin.vnShot
-  const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), ...(shot ? shotTables(db) : []), ...(replaceShot ? [db.table('galleryImages')] : []), async () => {
+  const verify = verifySources && clean.sources?.some(item => item.codex || item.gallery)
+  const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), ...(shot ? shotTables(db) : []), ...(replaceShot || verify ? [db.table('galleryImages')] : []),
+    ...(verify ? [db.table('illustrations'), db.table('visualReferences')] : []), async () => {
+    if (verify) await checkSelectedSources(db, origin.bookId, clean.sources!)
     const book = origin.bookId ? await db.table('entities').get(origin.bookId) : undefined
     if (origin.bookId && book?.type !== 'book') throw new Error('This book no longer exists.')
     let approval: { id: string; imageGenerations: ChatImageProposal[] } | undefined

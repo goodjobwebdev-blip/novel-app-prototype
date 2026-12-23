@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Image, Images, SlidersHorizontal, Upload, Video, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, Image, Images, SlidersHorizontal, Upload, Video, X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import Select from '../../shared/ui/Select'
+import CodexPicker from './CodexPicker'
+import { codexSource, type CodexStill } from './codex-media'
 import GalleryPicker from './GalleryPicker'
 import IllustrationModal from './IllustrationModal'
 import { ImageModelPicker } from './ImageGenerationControls'
 import MediaPromptEditor from './MediaPromptEditor'
-import { sourceFromBlob, sourceFromGallery } from './generation-source'
+import { sourceFromBlob, selectedGallerySource } from './generation-source'
 import { outputKind, type FavoriteImageModel, type GalleryImage, type GenerationSource, type MediaKind } from './image-generation-types'
 import { useImageSettings, useImageUrl } from './image-hooks'
 import { imageProviderNames, imageRatio } from './image-settings'
@@ -28,8 +30,8 @@ type Props = {
   children?: ReactNode
 }
 
-function Reference({ source, index, count, move, remove }: {
-  source: GenerationSource; index: number; count: number; move: (by: number) => void; remove: () => void
+function Reference({ source, index, count, move, remove, replace }: {
+  source: GenerationSource; index: number; count: number; move: (by: number) => void; remove: () => void; replace: () => void
 }) {
   const url = useImageUrl(source.data)
   const name = source.name || 'Reference ' + (index + 1)
@@ -38,6 +40,8 @@ function Reference({ source, index, count, move, remove }: {
     <b>{index + 1}</b>
     <span title={name}>{name}</span>
     <IconButton aria-label={`Remove ${name}`} onClick={remove}><X /></IconButton>
+    <small>{source.codex ? 'Codex' : source.id.startsWith('upload:') ? 'Upload' : 'Gallery'}</small>
+    <div><Button variant="ghost" aria-label={'Replace ' + name} onClick={replace}>Replace</Button></div>
     {count > 1 && <div>
       <IconButton aria-label={`Move reference ${index + 1} earlier`} disabled={!index} onClick={() => move(-1)}><ArrowLeft /></IconButton>
       <IconButton aria-label={`Move reference ${index + 1} later`} disabled={index + 1 === count} onClick={() => move(1)}><ArrowRight /></IconButton>
@@ -86,9 +90,10 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const task = taskFor(kind, sources)
   const models = compatibleModels(settings, task)
   const model = models.find(item => item.alias === draft.alias)
-  const capacity = Math.max(0, Math.max(0, ...compatibleModels(settings, kind === 'image' ? 'image-to-image' : 'image-to-video')
+  const [replacement, setReplacement] = useState<number>()
+  const capacity = replacement !== undefined ? 1 : Math.max(0, Math.max(0, ...compatibleModels(settings, kind === 'image' ? 'image-to-image' : 'image-to-video')
     .map(item => item.maxSourceImages ?? 0)) - sources.length)
-  const [sheet, setSheet] = useState<'options' | 'gallery'>()
+  const [sheet, setSheet] = useState<'options' | 'gallery' | 'codex' | 'replace'>()
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
@@ -114,7 +119,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     ordered.splice(index + by, 0, ...ordered.splice(index, 1))
     change({ ...draft, sources: ordered, derive: ordered[0]?.id === draft.derive?.parent ? draft.derive : undefined })
   }
-  async function add(items: (File | GalleryImage)[]) {
+  const attached = sources.filter((_, i) => i !== replacement).map(source => source.id)
+  const closePicker = () => { if (!reading) { setReplacement(undefined); setSheet(undefined); setError('') } }
+  async function add(items: (File | GalleryImage | CodexStill)[]) {
     if (lock.current || !items.length) return
     lock.current = true
     setReading(true)
@@ -124,13 +131,19 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       const added: GenerationSource[] = []
       for (const item of items) {
         if (!mounted.current) return
-        added.push('image' in item ? await sourceFromGallery(item) : await sourceFromBlob(item, 'upload:' + crypto.randomUUID(), item.name))
+        if ('owner' in item) added.push(await codexSource(item))
+        else if ('image' in item) added.push(await selectedGallerySource(item, (item as GalleryImage & { displayName?: string }).displayName))
+        else added.push(await sourceFromBlob(item, 'upload:' + crypto.randomUUID(), item.name))
       }
       if (!mounted.current) return
       const { draft, settings, onChange } = latest.current
-      const ordered = new Map((draft.sources ?? []).map(item => [item.id, item]))
-      for (const source of added) if (!ordered.has(source.id)) ordered.set(source.id, source)
-      onChange(changeInputs(draft, settings, outputKind(draft), [...ordered.values()]))
+      if (draft.sources !== sources && draft.sources !== undefined) throw new Error('References changed. Choose your images again.')
+      const ordered = [...sources]
+      if (replacement !== undefined) ordered.splice(replacement, 1, ...added)
+      else ordered.push(...added)
+      if (new Set(ordered.map(source => source.id)).size !== ordered.length) throw new Error('That image is already selected.')
+      onChange(changeInputs(draft, settings, outputKind(draft), ordered))
+      setReplacement(undefined)
       setStatus('')
       setSheet(undefined)
     } catch (reason) {
@@ -168,15 +181,19 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           options={[{ value: 'image', label: 'Image', icon: <Image /> }, { value: 'video', label: 'Video', icon: <Video /> }]} />
         <div className="media-reference-tools">
           <strong>{video && sources.length === 1 ? 'First frame' : 'References'}</strong>
+          {bookId && <Button size="large" variant="ghost" leadingIcon={<BookOpen />} disabled={!capacity} onClick={() => { setError(''); setSheet('codex') }}>Codex</Button>}
           <Button size="large" variant="ghost" leadingIcon={<Images />} aria-label="Choose from gallery" disabled={!capacity} onClick={() => { setError(''); setSheet('gallery') }}>Gallery</Button>
-          <Button size="large" variant="ghost" leadingIcon={<Upload />} disabled={!capacity} onClick={() => upload.current?.click()}>Upload</Button>
+          <Button size="large" variant="ghost" leadingIcon={<Upload />} disabled={!capacity} onClick={() => { setReplacement(undefined); upload.current?.click() }}>Upload</Button>
           <input ref={upload} hidden aria-label="Upload references" type="file" accept="image/png,image/jpeg,image/webp" multiple={capacity > 1}
             onChange={event => { void add(Array.from(event.target.files ?? [])); event.target.value = '' }} />
         </div>
         {!!sources.length && <ol className="media-references" aria-label="Ordered references">
-          {sources.map((source, index) => <Reference key={source.id} source={source} index={index} count={sources.length}
+          {sources.map((source, index) => <Reference replace={() => { setError(''); setReplacement(index); setSheet('replace') }} key={source.id} source={source} index={index} count={sources.length}
             move={by => move(index, by)} remove={() => replace(sources.filter(item => item !== source))} />)}
         </ol>}
+        {!!sources.length && <small className="media-source-notice">
+          {model ? imageProviderNames[model.provider] + ' · ' + sources.length + ' / ' + model.maxSourceImages : 'Choose a compatible model'} · Sent in order only on Generate
+        </small>}
         {!capacity && !sources.length && !settings.loading && <small>Add a {kind} model that accepts references to use Gallery or Upload.</small>}
         {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'animate' ? 'Animation of' : 'Variation of'} reference 1</small>
           <Button variant="ghost" onClick={() => change({ ...draft, derive: undefined })}>Make independent</Button>
@@ -197,8 +214,18 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       <div><span>{bookTitle || 'Library'}</span><span>{model?.cost != null ? 'Est. $' + model.cost.toFixed(4) : 'Cost unavailable'}</span></div>
       <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || reading} loading={busy} onClick={() => void generate()}>Generate {kind}</Button>
     </div>
-    {sheet === 'gallery' && <GalleryPicker capacity={capacity} attachedIds={sources.map(source => source.id)} busy={reading} error={error}
-      confirmLabel="Add to sources" onConfirm={items => void add(items)} onClose={() => { if (!reading) setSheet(undefined) }} />}
+    {sheet === 'replace' && <IllustrationModal title={'Replace reference ' + ((replacement ?? 0) + 1)} onClose={closePicker}>
+      <div className="image-sheet-actions">
+        {bookId && <Button disabled={reading} onClick={() => setSheet('codex')}>Codex</Button>}
+        <Button disabled={reading} onClick={() => setSheet('gallery')}>Gallery</Button>
+        <Button disabled={reading} onClick={() => upload.current?.click()}>Upload</Button>
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </IllustrationModal>}
+    {sheet === 'codex' && bookId && <CodexPicker bookId={bookId} capacity={capacity} attached={attached} busy={reading}
+      error={error} confirm={items => void add(items)} close={closePicker} />}
+    {sheet === 'gallery' && <GalleryPicker capacity={capacity} attachedIds={attached} busy={reading} error={error}
+      confirmLabel="Add to sources" onConfirm={items => void add(items)} onClose={closePicker} />}
     {sheet === 'options' && <IllustrationModal title="Model and output" onClose={() => setSheet(undefined)}
       footer={<>{setup}<Button variant="primary" onClick={() => setSheet(undefined)}>Done</Button></>}>
       <div className="media-options">

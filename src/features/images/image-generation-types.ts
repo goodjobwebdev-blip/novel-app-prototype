@@ -14,6 +14,8 @@ export type ImageSize =
   | { value: string; kind: 'ratio' | 'preset'; width?: never; height?: never }
 export const isImageRatio = (value: string) => /^[1-9]\d{0,4}(?:\.\d{1,4})?:[1-9]\d{0,4}(?:\.\d{1,4})?$/.test(value)
 export type GenerationSource = {
+  codex?: { entryId: string; owner: string; slot?: string; updatedAt: number }
+  gallery?: { owner?: string; createdAt: number }
   id: string
   name?: string
   mime: 'image/png' | 'image/jpeg' | 'image/webp'
