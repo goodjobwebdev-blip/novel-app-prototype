@@ -1,6 +1,6 @@
 import { selectedMediaPrompt } from './media-prompt'
-import { useState } from 'react'
-import { ArrowLeft, Search, Settings } from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ArrowLeft, Search, Settings, Images, Sparkles, CheckCheck } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import Input from '../../shared/ui/Input'
 import Select from '../../shared/ui/Select'
@@ -16,12 +16,17 @@ import { resolveProfileMediaSettings } from '../settings/settings-profiles'
 import { checkStorageHeadroom, prepareIllustration } from './illustration-image'
 import { getIllustration, removeIllustration, saveIllustration } from '../../data/persistence'
 import { generationTask, modelTasks, type GalleryImage, type ImageSettings, type MediaKind } from './image-generation-types'
+import MediaReview from './MediaReview'
+import { reviewBatch, type ReviewItem } from './media-review'
+import { listImageJobs } from './image-store'
 import './image-generation.css'
+import './media-workspace.css'
 
-export type ImageWorkspaceTab = 'generate' | 'gallery'
+export type ImageWorkspaceTab = 'generate' | 'gallery' | 'review'
 export type ImageGalleryScope = 'all' | 'book'
 export type ImageWorkspaceState = {
   tab: ImageWorkspaceTab
+  fromGallery?: boolean
   draft: ImageDraft
   gallery: { query: string; scope: ImageGalleryScope; limit: number }
 }
@@ -34,7 +39,7 @@ export function createImageWorkspaceState(settings?: ImageSettings): ImageWorksp
   const alias = settings.defaultAliases?.['text-to-image'] ?? settings.defaultAlias
   const favorite = settings.favorites.find((model) => model.alias === alias && modelTasks(model).includes('text-to-image'))
   return {
-    tab: 'generate',
+    tab: 'gallery',
     draft: { prompt: '', alias: favorite?.alias ?? '', size: favorite?.defaultSize ?? '1024x1024', task: 'text-to-image', sources: [] },
     gallery: { query: '', scope: 'all', limit: 40 },
   }
@@ -158,20 +163,54 @@ export type ImageWorkspaceProps = {
 }
 
 export default function ImageWorkspace({ bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError }: ImageWorkspaceProps) {
-  const selectTab = (tab: ImageWorkspaceTab) => onStateChange({ ...state, tab })
-  return <main className="image-ui image-workspace">
+  const shell = useRef<HTMLElement>(null)
+  const { data: jobs, error } = useImageQuery(listImageJobs, [], [])
+  const ready = reviewBatch(jobs).reverse()
+  const [batch, setBatch] = useState<ReviewItem[]>()
+  const selectTab = (tab: ImageWorkspaceTab) => onStateChange({ ...state, tab, fromGallery: false })
+  useLayoutEffect(() => {
+    const element = shell.current!
+    const viewport = window.visualViewport
+    const resize = () => {
+      element.style.height = (viewport?.height ?? window.innerHeight) + 'px'
+      element.style.top = (viewport?.offsetTop ?? 0) + 'px'
+      element.toggleAttribute('data-keyboard', Boolean(viewport && viewport.height < window.innerHeight - 100))
+    }
+    resize()
+    element.querySelector<HTMLElement>('[aria-selected=true]')?.focus({ preventScroll: true })
+    viewport?.addEventListener('resize', resize)
+    viewport?.addEventListener('scroll', resize)
+    window.addEventListener('resize', resize)
+    return () => {
+      viewport?.removeEventListener('resize', resize)
+      viewport?.removeEventListener('scroll', resize)
+      window.removeEventListener('resize', resize)
+    }
+  }, [])
+
+  return <main className="image-ui image-workspace" ref={shell} aria-label="Media">
     <header className="image-workspace-header">
-      <IconButton onClick={onBack} aria-label="Back"><ArrowLeft aria-hidden="true" /></IconButton>
-      <div><h1 id="page-title">Images</h1>{bookTitle && <p>{bookTitle}</p>}</div>
-      <IconButton disabled={!onSettings} onClick={() => onSettings?.(generationTask(state.draft).endsWith('video') ? 'video' : 'image')} aria-label="Image settings"><Settings aria-hidden="true" /></IconButton>
+      <IconButton onClick={() => state.fromGallery ? selectTab('gallery') : onBack()} aria-label="Back"><ArrowLeft /></IconButton>
+      <div><h1 id="page-title">Media</h1><p>{bookTitle || 'This device'}</p></div>
+      <IconButton disabled={!onSettings} onClick={() => onSettings?.(generationTask(state.draft).endsWith('video') ? 'video' : 'image')} aria-label="Media settings"><Settings /></IconButton>
     </header>
     {storageError && <p role="alert">{storageError}</p>}
-    <div className="image-tabs-wrap"><Tabs label="Image workspace" value={state.tab} onChange={selectTab} items={[
-      { value: 'generate', label: 'Generate', id: 'image-tab-generate', panelId: 'image-panel-generate' },
-      { value: 'gallery', label: 'Gallery', id: 'image-tab-gallery', panelId: 'image-panel-gallery' },
+    <div className="image-tabs-wrap"><Tabs label="Media workspace" value={state.tab} onChange={selectTab} items={[
+      { value: 'gallery', icon: <Images />, label: 'Gallery', id: 'image-tab-gallery', panelId: 'image-panel-gallery' },
+      { value: 'generate', icon: <Sparkles />, label: 'Create', id: 'image-tab-generate', panelId: 'image-panel-generate' },
+      { value: 'review', icon: <CheckCheck />, label: ready.length ? `Review (${ready.length})` : 'Review', id: 'image-tab-review', panelId: 'image-panel-review' },
     ]} /></div>
-    <div className="image-workspace-content" id={`image-panel-${state.tab}`} role="tabpanel" aria-labelledby={`image-tab-${state.tab}`}>
-      {state.tab === 'generate' ? <ImageGenerateView bookId={bookId} state={state} onStateChange={onStateChange} onSettings={onSettings} /> : <ImageGalleryView bookId={bookId} state={state} onStateChange={onStateChange} />}
+    <div key={state.tab} className="image-workspace-content" id={`image-panel-${state.tab}`} role="tabpanel" aria-labelledby={`image-tab-${state.tab}`}>
+      {state.tab === 'generate' && <ImageGenerateView bookId={bookId} state={state} onStateChange={onStateChange} onSettings={onSettings} />}
+      {state.tab === 'gallery' && <ImageGalleryView bookId={bookId} state={state} onStateChange={onStateChange} />}
+      {state.tab === 'review' && <section className="media-empty">
+        <CheckCheck size={32} />
+        {error ? <p role="alert">{error}</p> : ready.length ? <>
+          <strong>{ready.length} ready on this device</strong>
+          <Button size="large" variant="primary" onClick={() => setBatch(ready)}>Review across all books</Button>
+        </> : <><strong>Nothing to review yet</strong><Button size="large" onClick={() => selectTab('generate')}>Create media</Button></>}
+        {batch && <MediaReview batch={batch} onClose={() => setBatch(undefined)} />}
+      </section>}
     </div>
   </main>
 }

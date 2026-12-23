@@ -1,22 +1,47 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { createImageWorkspaceState, type ImageWorkspaceState } from './ImageWorkspace'
 import { loadBookImageSettings } from './book-image-settings'
+import { emptyImageSettings } from './book-image-settings'
 import { loadMediaWorkspaceDraft, saveMediaWorkspaceDraft } from './media-draft-storage'
 
+type Visit = { bookId?: string; state: ImageWorkspaceState; saved?: ImageWorkspaceState; error?: string }
+
 export function useMediaWorkspaceDraft() {
-  const [state, setState] = useState(() => createImageWorkspaceState())
-  const [error, setError] = useState('')
-  const revision = useRef(0)
-  useEffect(() => {
-    let cancelled = false
-    const captured = revision.current
-    void loadMediaWorkspaceDraft().then(async saved => saved ?? createImageWorkspaceState(await loadBookImageSettings())).then(saved => { if (!cancelled && captured === revision.current) setState(saved) }).catch(() => { if (!cancelled) setError('Could not restore the saved media draft.') })
-    return () => { cancelled = true }
-  }, [])
-  const update = useCallback((next: ImageWorkspaceState) => {
-    const captured = ++revision.current
-    setState(next)
-    void saveMediaWorkspaceDraft(next).then(() => { if (captured === revision.current) setError('') }).catch(() => { if (captured === revision.current) setError('Could not save this media draft. Keep this page open and try editing again.') })
-  }, [])
-  return [state, update, error] as const
+  const [visit, setVisit] = useState<Visit>()
+  const opening = useRef(0)
+  // Keep failed writes available even after switching Books. Successful drafts
+  // are read from IndexedDB on the next visit, so other tabs' edits are visible.
+  const pending = useRef(new Map<string | undefined, Visit>())
+
+  async function open(bookId: string | undefined, stillHere: () => boolean) {
+    const id = ++opening.current
+    const saved = await loadMediaWorkspaceDraft(bookId)
+    const previous = pending.current.get(bookId)
+    const state = previous?.state ?? saved ?? createImageWorkspaceState(await loadBookImageSettings(bookId).catch(emptyImageSettings))
+    if (opening.current !== id || !stillHere()) return false
+    setVisit({ bookId, saved, error: previous?.error, state: {
+      draft: state.draft, tab: 'gallery', gallery: { ...state.gallery, scope: bookId ? 'book' : 'all' },
+    } })
+    return true
+  }
+
+  function update(state: ImageWorkspaceState) {
+    if (!visit) return
+    const { bookId } = visit
+    const next = { ...visit, state }
+    setVisit(next)
+    pending.current.set(bookId, next)
+    // Diff against the last committed version. A failed source write must be
+    // retried even if the next change only edits the prompt.
+    void saveMediaWorkspaceDraft(state, bookId, visit.saved).then(() => {
+      if (pending.current.get(bookId) !== next) return
+      pending.current.delete(bookId)
+      setVisit(current => current === next ? { bookId, state, saved: state } : current)
+    }).catch(() => {
+      if (pending.current.get(bookId) !== next) return
+      next.error = 'Could not save your media draft. Keep this page open and edit again to retry.'
+      setVisit(current => current === next ? { ...next } : current)
+    })
+  }
+  return { visit, update, open }
 }

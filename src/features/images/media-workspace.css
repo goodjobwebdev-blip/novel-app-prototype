@@ -1,0 +1,74 @@
+.media-profile-screen, .image-workspace {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--canvas);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.image-workspace {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.image-workspace-header { flex: none; }
+.image-workspace-header h1 { font-family: inherit; font-weight: 650; font-size: 16px; }
+.image-workspace-header p { font-size: 12px; line-height: 1.15; }
+.image-workspace > [role=alert] { margin: 4px var(--page-padding); font-size: 14px; }
+.image-workspace-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-block: 12px;
+}
+.image-workspace .image-tabs-wrap {
+  order: 2;
+  flex: none;
+  padding: 4px max(8px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.image-tabs-wrap .arc-tabs {
+  padding: 0;
+  border: 0;
+  background: none;
+  justify-content: center;
+  margin-inline: auto;
+}
+.image-tabs-wrap .arc-tabs button {
+  flex: 1;
+  min-width: 0;
+  max-width: 180px;
+  min-height: 50px;
+  padding: 4px;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--soft);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.image-tabs-wrap .arc-tabs button > svg { width: 20px; height: 20px; }
+.image-tabs-wrap .arc-tabs button[aria-selected="true"] {
+  color: var(--accent-bright);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: transparent;
+  box-shadow: none;
+}
+.image-workspace[data-keyboard] .image-tabs-wrap,
+body:has(dialog[open]) .image-workspace .image-tabs-wrap { display: none; }
+.media-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  min-height: 65%;
+  text-align: center;
+}
+.media-empty > svg { color: var(--soft); }
+@media (min-width: 760px) {
+  .image-workspace .image-tabs-wrap { order: 0; border-top: none; border-bottom: 1px solid var(--line); }
+  .image-tabs-wrap .arc-tabs button { flex-direction: row; gap: 8px; min-height: 44px; font-size: 14px; }
+}

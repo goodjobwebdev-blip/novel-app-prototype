@@ -364,11 +364,12 @@ for (const scope of ['global', 'book']) {
   test(`${scope} media Settings deep-links image and video profiles and returns to the same media surface`, async t => {
     await mountWorkspace(t)
     if (scope === 'book') await openBook()
-    await click(ariaButton('Open images and gallery'))
+    await click(ariaButton('Open Media'))
     await settle(() => document.querySelector('.image-workspace'))
+    await click(textButton('Create', document.querySelector('.image-tabs-wrap')))
     for (const kind of ['image', 'video']) {
       if (kind === 'video') await click(textButton('Text to video', document.querySelector('[aria-label="Generation type"]')))
-      await click(ariaButton('Image settings'))
+      await click(ariaButton('Media settings'))
       const expectedId = scope === 'book' ? selections[kind] : profiles.loadSettingsProfiles().defaults[kind]
       await settle(() => field('Profile / preset')?.value === expectedId)
       assert.equal(field('Model profile type').value, kind)
@@ -377,7 +378,7 @@ for (const scope of ['global', 'book']) {
       await assertUi(defaultUi)
       await click(ariaButton('Close settings'))
       await settle(() => document.querySelector('.image-workspace'))
-      assert.equal(document.querySelector('.image-workspace-header p')?.textContent ?? '', scope === 'book' ? fixture.book.title : '')
+      assert.equal(document.querySelector('.image-workspace-header p')?.textContent ?? '', scope === 'book' ? fixture.book.title : 'This device')
       await assertUi(scope === 'book' ? bookUi : defaultUi)
     }
     await click(ariaButton('Back'))

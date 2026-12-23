@@ -80,7 +80,7 @@ async function unmountRoot(root) {
 
 const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')], { type: 'image/png' })
 
-test('standalone workspace has Generate/Gallery tabs and wires its header', async (t) => {
+test('standalone workspace opens Gallery and has three labeled tabs and wires its header', async (t) => {
   configure()
   const state = createImageWorkspaceState()
   let backCalls = 0, settingsCalls = 0, changed
@@ -91,16 +91,16 @@ test('standalone workspace has Generate/Gallery tabs and wires its header', asyn
       bookTitle: 'A Book of Images', state, onStateChange: (next) => { changed = next },
       onBack: () => { backCalls++ }, onSettings: () => { settingsCalls++ },
     })))
-    assert.equal(document.querySelector('#page-title').textContent, 'Images')
+    assert.equal(document.querySelector('#page-title').textContent, 'Media')
     assert.match(document.querySelector('.image-workspace-header').textContent, /A Book of Images/)
-    assert.deepEqual([...document.querySelectorAll('.image-tabs-wrap [role=tab]')].map((tab) => tab.textContent.trim()), ['Generate', 'Gallery'])
+    assert.deepEqual([...document.querySelectorAll('.image-tabs-wrap [role=tab]')].map((tab) => tab.textContent.trim()), ['Gallery', 'Create', 'Review'])
     assert.equal([...document.querySelectorAll('.image-tabs-wrap [role=tab]')].some((tab) => tab.textContent.trim() === 'Settings'), false)
     await click('Back')
-    await click('Image settings')
-    await click('Gallery')
+    await click('Media settings')
+    await click('Review')
     assert.equal(backCalls, 1)
     assert.equal(settingsCalls, 1)
-    assert.equal(changed.tab, 'gallery')
+    assert.equal(changed.tab, 'review')
   } finally { await unmountRoot(root) }
 })
 
@@ -112,6 +112,7 @@ test('parent-owned workspace state preserves prompt, tab, and gallery filters ac
   t.after(() => unmountRoot(root))
   try {
     await act(async () => root.render(h(ControlledWorkspace, { revision: 0, bookId: book.id, bookTitle: book.title })))
+    await click('Create')
     await input(document.querySelector('textarea'), 'Moonlit harbor concept')
     await click('Gallery')
     await click('This book')
@@ -123,7 +124,7 @@ test('parent-owned workspace state preserves prompt, tab, and gallery filters ac
     assert.equal(button('This book').getAttribute('aria-pressed'), 'true')
     assert.match(document.querySelector('.image-workspace-header').textContent, /Retitled Parent/)
 
-    await click('Generate')
+    await click('Create')
     assert.equal(document.querySelector('textarea').value, 'Moonlit harbor concept')
   } finally { await unmountRoot(root) }
 })
@@ -135,6 +136,7 @@ test('Generate is disabled for an empty prompt and queues a valid configured dra
   t.after(() => unmountRoot(root))
   try {
     await act(async () => root.render(h(ControlledWorkspace)))
+    await click('Create')
     const generate = document.querySelector('.image-primary-action')
     assert.equal(generate.disabled, true)
     await input(document.querySelector('textarea'), '  ')
@@ -200,7 +202,7 @@ test('queue numbers survive cleanup and latest result follows completion order',
     await store.enqueueImageJob(settings.resolveImageSpec('Night sky'))
   })
   await click('Gallery')
-  await click('Generate')
+  await click('Create')
   await settle(() => titles()[0]?.includes('#3'))
   assert.deepEqual(titles(), ['#3 Night sky', '#2 Harbor lights', '#1 Morning fog'])
 })
@@ -277,6 +279,7 @@ test('gallery thumbnails add ordered sources to the draft, including older image
   const root = createRoot(document.getElementById('root'))
   t.after(() => unmountRoot(root))
   await act(async () => root.render(h(ControlledWorkspace)))
+  await click('Create')
   await click('Image to image')
   await settle(() => button('Choose from gallery') && !button('Choose from gallery').disabled)
   await click('Choose from gallery')
@@ -306,7 +309,7 @@ test('gallery thumbnails add ordered sources to the draft, including older image
   await click('Use as source')
   await settle(() => document.querySelector('dialog [role=alert]')?.textContent.includes('up to 4'))
   await click('Close image')
-  await click('Generate')
+  await click('Create')
   assert.deepEqual(previews(), ['Still 0', 'Still 41', 'Still 4', 'Still 7'])
   await click('Remove Still 4')
   await click('Choose from gallery')
@@ -326,6 +329,7 @@ test('Use as source switches the existing draft to image editing and queues only
   const root = createRoot(document.getElementById('root'))
   t.after(() => unmountRoot(root))
   await act(async () => root.render(h(ControlledWorkspace)))
+  await click('Create')
   await input(document.querySelector('textarea'), 'Paint this at dusk')
   for (let visit = 0; visit < 2; visit++) {
     await click('Gallery')
@@ -380,4 +384,34 @@ test('image previews use the full-quality image, video previews use the poster, 
     await unmountRoot(root)
     URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke
   }
+})
+
+test('Book drafts never adopt v1, Library recovers it once, deletion rejects late writes', async () => {
+  const { saveMediaWorkspaceDraft: save, loadMediaWorkspaceDraft: load } = await moduleAt('features/images/media-draft-storage')
+  const { mediaDraftKeys } = await moduleAt('features/images/media-draft-keys')
+  const db = await p.database()
+  const a = (await p.createBook(initialAiSettings, 'North')).book.id
+  const b = (await p.createBook(initialAiSettings, 'South')).book.id
+  const state = name => ({ ...createImageWorkspaceState(), draft: {
+    prompt: name, alias: name, size: '1024x1024', enhancementGuidance: 'Dawn',
+    sources: [{ id: 'a', data: png }, { id: 'b', data: png }],
+  }, gallery: { query: name, limit: 80, scope: 'all' } })
+  const legacy = 'image-workspace-draft-v1'
+  await db.table('meta').put({ key: legacy, value: state('Legacy') })
+  assert.equal(await load(a), undefined)
+  await Promise.all([save(state('First'), a), save(state('South'), b), save(state('North'), a)])
+  assert.equal((await load()).draft.prompt, 'Legacy')
+  assert.equal(await db.table('meta').get(legacy), undefined)
+  await save(state('New Library'))
+  await db.table('meta').put({ key: legacy, value: state('Older') })
+  assert.equal((await load()).draft.prompt, 'New Library')
+  const north = await load(a)
+  assert.equal(north.gallery.query, 'North')
+  assert.equal(north.gallery.scope, 'book')
+  assert.deepEqual(north.draft.sources.map(item => item.id), ['a', 'b'])
+  assert.equal(north.draft.enhancementGuidance, 'Dawn')
+  await p.deleteEntityTree(a)
+  await assert.rejects(save(north, a), /no longer exists/)
+  assert.ok((await db.table('meta').bulkGet(mediaDraftKeys(a))).every(value => !value))
+  assert.equal((await load(b)).draft.alias, 'South')
 })
