@@ -43,6 +43,10 @@ The saved turn keeps the original assistant JSON. For automatic illustrations th
 
 ## Replies and one-time directions
 
+Before pressing **Generate** in **Live AI** setup, optionally enter an **Opening direction** such as *Open with a knock at the door. Keep the visitor unseen.* You can edit it and press **Generate** again after a failure or cancellation. The field resets when you leave setup or switch drafts.
+
+The model receives the trimmed instruction as `direction` alongside the `start` action for this request only. Blank input omits the field. The app saves the generated events without adding the instruction to the opening, player action or scene plan. Later requests, including regeneration, omit the instruction.
+
 At the end of a Live AI turn, tap **Say** to write dialogue or use the chevron to open **Do** or **Guide**. Each mode has a separate draft. Add the other kind of input to combine speech and action. The order of entry is the order of presentation. **Continue** advances the world without deciding for the player.
 
 **Guide** sends `{"action":{"kind":"continue"},"direction":"Let Kate slip up."}` once, to the turn provider. Only Continue and the resulting events are saved. The direction is absent from future exchanges, History, memory, summaries and backups. An explicit retry resends a failed request. A successful turn resets the composer to Say.

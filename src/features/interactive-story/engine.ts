@@ -149,7 +149,7 @@ function prepare(story: Story, intent: Intent): TurnRequest {
         && action.kind === 'respond' && 'parts' in action, 'Only the current reply can be edited')
       path.pop()
     } else check(intent.mode === 'append', 'Unknown request mode')
-    check(direction === undefined || action.kind === 'continue', 'Directions require Continue')
+    check(direction === undefined || action.kind === 'start' || action.kind === 'continue', 'Directions require Start or Continue')
   }
   validateAction(action, !path.length)
   // No directions from earlier turns belong in a new request.
@@ -163,8 +163,8 @@ function prepare(story: Story, intent: Intent): TurnRequest {
   })
 }
 
-export function start(story: Story) {
-  return prepare(story, { mode: 'append', action: { kind: 'start' } })
+export function start(story: Story, direction?: string) {
+  return prepare(story, { mode: 'append', action: { kind: 'start' }, direction })
 }
 
 export function respond(story: Story, value: string | ReplyPart[]) {
@@ -202,7 +202,7 @@ export function acceptTurn(
   const turn: TurnRecord = structuredClone({
     ...candidate as TurnCandidate, ...key(story.state), id: turnId,
     parentTurnId: source.parentTurnId, contextId: source.contextId, action: source.action,
-    // Preserve legacy regeneration provenance. Guide exists only on the pending request.
+    // Only regeneration keeps its direction. Opening and Guide instructions are request-only.
     ...(source.mode === 'replace' && source.direction !== undefined && { direction: source.direction }),
     ...(illustrationFrequency === undefined ? {} : { illustrationFrequency }),
     ...(illustrationMode === undefined ? {} : { illustrationMode }),

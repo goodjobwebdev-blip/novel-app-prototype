@@ -70,6 +70,34 @@ test('live generation commits a whole turn once and restores local speakers with
   assert.equal((await p.listEntitiesByBook(state.bookId, 'codexEntry')).length, 1)
 })
 
+test('opening direction reaches only the current Start request, even after reload and regeneration', async t => {
+  const state = await fixture(t)
+  const direction = 'PRIVATE_OPENING'
+  await play(state, { kind: 'start', direction }, async (_, messages) => {
+    assert.doesNotMatch(JSON.stringify(messages.slice(0, -1)), /PRIVATE_OPENING/)
+    const current = JSON.parse(messages.at(-1).content)
+    assert.deepEqual(current.action, start)
+    assert.equal(current.direction, direction)
+    return { raw: opening }
+  })
+  const saved = await readPlay(state)
+  assert.doesNotMatch(JSON.stringify(saved), /PRIVATE_OPENING/)
+  const revealed = await advancePlay(saved.state)
+  const never = async () => assert.fail('Unexpected provider request')
+  await assert.rejects(play(revealed.state, { kind: 'start', direction }, never), /first turn/)
+  const replacement = await play(revealed.state, { kind: 'regenerate' }, async (_, messages) => {
+    assert.doesNotMatch(JSON.stringify(messages), /PRIVATE_OPENING/)
+    assert.deepEqual(JSON.parse(messages.at(-1).content).action, start)
+    return { raw: opening }
+  })
+  const ready = await advancePlay(replacement.saved.state)
+  await play(ready.state, next, async (_, messages) => {
+    assert.doesNotMatch(JSON.stringify(messages), /PRIVATE_OPENING/)
+    assert.equal(messages.at(-2).content, opening)
+    return { raw: second }
+  })
+})
+
 test('live turns reload Story selections, scan accepted history and fit the updated context before sending', async t => {
   const state = await fixture(t)
   const id = state.bookId
