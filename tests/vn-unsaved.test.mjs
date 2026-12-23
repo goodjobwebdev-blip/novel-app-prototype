@@ -99,6 +99,40 @@ async function open(t) {
   return { visits, key, session }
 }
 
+test('expanded fields edit locally without dismissing play settings or losing the unsaved guard', async t => {
+  const { key, session } = await open(t)
+  const expanded = () => find('.expandable-text-backdrop[open] textarea')
+  await click('Edit Ada')
+  const appearance = find('.vn-discovery textarea[aria-label="Appearance"]')
+  const original = appearance.value
+  await click('Expand Appearance')
+  assert.equal(expanded().value, original)
+  await type(expanded(), 'Discard this.')
+  await escape(expanded())
+  assert.ok(!expanded() && find('.vn-play-panel[open]') && !button('Keep editing'))
+  assert.equal(appearance.value, original)
+
+  await click('Expand Description')
+  await type(expanded(), 'A station conductor.')
+  await click('Apply')
+  const field = find('.vn-discovery textarea[aria-label="Description"]')
+  await waitFor(() => document.activeElement === field, 'Return focus to the compact description')
+  assert.equal(field.value, 'A station conductor.')
+  await escape(field)
+  await click('Keep editing')
+  assert.ok(document.activeElement === field)
+
+  await click('Edit turn prompt')
+  const prompt = find('.vn-quick-profiles textarea')
+  const draft = prompt.value + '\nUse the first person.'
+  await click('Expand Turn system prompt')
+  await type(expanded(), draft)
+  await click('Apply')
+  assert.equal(prompt.value, draft)
+  assert.ok(prompt.closest('[data-unsaved]'))
+  assert.deepEqual((await app.readPlay(key)).state, session.state)
+})
+
 test('protects both editors through close, Escape, native cancel and navigation without saving', async t => {
   const { key, visits, session } = await open(t)
   const original = app.loadSettingsProfiles()

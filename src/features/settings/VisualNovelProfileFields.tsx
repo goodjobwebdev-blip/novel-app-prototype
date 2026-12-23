@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useId, useRef } from 'react'
 import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import { contextLimitInputError } from '../../shared/context/context-limit'
 import { getCachedModelCatalog, type ProviderModel } from '../../shared/ai/model-catalog'
@@ -7,6 +7,7 @@ import { FAKE_PROVIDER_MODEL } from '../../shared/ai/fake-provider'
 import SearchableSelect from '../../shared/ui/SearchableSelect'
 import Select from '../../shared/ui/Select'
 import Input from '../../shared/ui/Input'
+import ExpandableTextInput from '../../shared/ui/ExpandableTextInput'
 import Checkbox from '../../shared/ui/Checkbox'
 import Button from '../../shared/ui/Button'
 import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
@@ -154,7 +155,9 @@ export function NovelPromptFields({ kind, value, onChange }: {
   onChange: (template: string) => void
 }) {
   const field = useRef<HTMLTextAreaElement>(null)
+  const promptId = useId()
   const turn = kind === 'vnPrompt'
+  const label = turn ? 'Turn system prompt' : 'Image prompt template'
   const original = turn ? defaultTurnPrompt : defaultImagePrompt
   const error = templateError(kind, value)
   function insert(token: string) {
@@ -166,13 +169,14 @@ export function NovelPromptFields({ kind, value, onChange }: {
     requestAnimationFrame(() => field.current?.setSelectionRange(index + token.length, index + token.length))
   }
   return <div className="vn-profile-fields">
-    <label className="arc-field">
-      <span className="arc-field__label">{turn ? 'Turn system prompt' : 'Image prompt template'}</span>
-      <textarea className="arc-input" ref={field} rows={7} value={value} aria-invalid={Boolean(error)} onChange={event => onChange(event.target.value)} />
-      <span className="arc-field__description">{turn
+    <div className="arc-field">
+      <label className="arc-field__label" htmlFor={promptId}>{label}</label>
+      <ExpandableTextInput className="arc-input" id={promptId} ref={field} rows={7} value={value} onChange={onChange}
+        aria-label={label} dialogTitle={label} aria-invalid={Boolean(error)} aria-describedby={promptId + '-hint'} />
+      <span className="arc-field__description" id={promptId + '-hint'}>{turn
         ? 'The app adds the response format, scene context and history automatically.'
         : 'The app adds the shot direction if omitted. Put optional details on separate lines to hide missing values.'}</span>
-    </label>
+    </div>
     {error && <span role="alert" className="arc-field__error">{error}</span>}
     <div className="vn-template-tokens" role="group" aria-label="Insert a variable">
       {(turn ? turnVariables : imageVariables).map(token =>

@@ -1,6 +1,6 @@
 .vn-profile-fields { display: grid; min-width: 0; gap: var(--field-stack-gap); overflow-wrap: anywhere; }
 .vn-profile-fields .arc-field { margin: 0; min-width: 0; }
-.vn-profile-fields textarea.arc-input { box-sizing: border-box; height: auto; width: 100%; min-height: 9em; padding: 10px; line-height: 1.5; resize: vertical; }
+.vn-profile-fields .expandable-text-input textarea { height: auto; max-height: none; }
 .vn-template-tokens { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .vn-quick-profiles { min-width: 0; }
 .vn-quick-profiles > summary { cursor: pointer; color: var(--accent); padding-block: 10px; }

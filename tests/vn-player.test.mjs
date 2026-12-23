@@ -2,7 +2,7 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
@@ -120,9 +120,27 @@ test('reopening a revealed prefix on line three and changing or losing artwork n
   assert.ok(find('[role="alert"]') && !button('Next') && !button('Respond'))
 })
 
+test('reader actions inherit the shared control height, icon size and radius', async t => {
+  const style = document.createElement('style')
+  t.after(() => style.remove())
+  style.textContent = ['shared/ui/density.css', 'shared/ui/primitives.css', 'shared/ui/action-menu.css',
+    'shared/ui/generation-controls.css', 'features/visual-novel/player/player.css']
+    .map(path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')).join('\n')
+  document.head.append(style)
+  await mount(t, { elementIndex: 3, live: { reply() {}, guide() {} } })
+  const css = element => window.getComputedStyle(element)
+  assert.match(css(button('Continue')).minHeight, /^(36px|var\(--control-height\))$/)
+  assert.equal(css(button('Continue')).borderRadius, 'var(--radius)')
+  assert.match(css(button('Actions for turn')).minHeight, /^(30px|var\(--icon-button-size\))$/)
+  await click('Say')
+  assert.match(css(button('Expand Say')).width, /^(30px|var\(--icon-button-size\))$/)
+  assert.equal(css(find('.vn-composer textarea')).borderRadius, 'var(--radius)')
+})
+
 test('a reply cannot double submit and survives pending, failure, retry and cancellation', async t => {
   const { actions, update } = await mount(t, { elementIndex: 3 })
   await click('Respond')
+  assert.ok(button('Expand Your words or action'))
   await type('   ')
   assert.equal(button('Send reply').disabled, true)
   const text = '<i>I kept it.</i>\n[[safe text]]'
@@ -137,6 +155,7 @@ test('a reply cannot double submit and survives pending, failure, retry and canc
   await update({ image: { status: 'pending' } })
   assert.equal(button('Send reply').disabled, true)
   await update({ status: 'pending' })
+  assert.ok(button('Expand Your words or action').disabled)
   await click('Send reply')
   assert.deepEqual(actions, [['respond', text]])
   await update({ status: 'failed' })
@@ -160,6 +179,7 @@ test('one-time direction stays separate from replies and can be omitted', async 
   await type('This is a reply.')
   await press(find('textarea'), 'Escape')
   await click('Regenerate')
+  assert.ok(find('.vn-composer .expandable-text-trigger'))
   assert.equal(find('textarea').value, '')
   await type('Keep the train offstage.')
   await click('Regenerate turn')
@@ -440,6 +460,7 @@ for (const width of [320, 1366]) test(`Live controls at ${width}px preserve draf
   await type('Wait.')
   await click('Actions for reply mode')
   await click('Guide')
+  assert.ok(button('Expand Guide'))
   assert.equal(find('textarea').value, '')
   await type('Let Kate slip up')
   await click('Actions for reply mode')
@@ -450,6 +471,7 @@ for (const width of [320, 1366]) test(`Live controls at ${width}px preserve draf
   assert.equal(find('textarea').value, '')
   await type('turn the envelope over')
   await click('+ Add speech')
+  assert.ok(button('Expand Do') && button('Expand Say'))
   await act(async () => {
     const input = document.querySelectorAll('textarea')[1]
     Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(input, 'who else saw this')

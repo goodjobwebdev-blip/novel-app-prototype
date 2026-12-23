@@ -22,7 +22,6 @@
   pointer-events: auto;
   font-size: 13px;
 }
-.vn-draft-menu .scene-draft-selector { min-height: 44px; padding-inline: var(--space-2); }
 .vn-demo {
   flex: 1;
   display: flex;
@@ -40,7 +39,7 @@
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: 44px;
+  min-height: var(--control-height);
   padding: 0 var(--space-1);
   border: none;
   border-radius: var(--radius);
@@ -81,7 +80,7 @@
   max-height: 88dvh;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--overlay-radius);
   background: var(--deep);
   color: var(--soft);
   overflow: auto;
@@ -99,7 +98,6 @@
   top: 0;
   z-index: 1;
   background: var(--deep);
-  --icon-button-size: 44px;
 }
 .vn-play-panel h2 { color: var(--ink); font: 500 21px/1.3 var(--serif); margin: 0; }
 .vn-play-options {
@@ -180,10 +178,8 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   padding: 0 var(--space-1) 0 var(--space-3);
-  --icon-button-size: 44px;
 }
 .vn-review-notice > span { padding-block: var(--space-1); }
-.vn-review-notice > .arc-button { min-height: 44px; }
 .vn-review-details { overflow-wrap: anywhere; }
 .vn-ending-actions {
   display: grid;
@@ -193,7 +189,7 @@
   border-top: 1px solid var(--line);
 }
 .vn-ending-actions p { margin: 0; color: var(--ink); }
-.vn-ending-actions .arc-button { min-height: 44px; white-space: normal; }
+.vn-ending-actions .arc-button { white-space: normal; }
 .vn-review-details summary { padding-block: var(--space-2); cursor: pointer; }
 .vn-change { border-top: 1px solid var(--line); }
 .vn-change summary { color: var(--ink); font-weight: 600; }
@@ -202,12 +198,11 @@
 .vn-change dd { margin: 0 0 var(--space-2); white-space: pre-wrap; color: var(--ink); }
 .vn-demo > .vn-stage { flex: 1; min-height: min(22rem, 55dvh); border-radius: var(--radius); }
 @media (max-width: 720px) {
-  .vn-demo-bar .arc-button, .vn-workspace > .scene-draft-selector { min-height: 44px; }
   .vn-play-panel {
     width: 100%;
     max-width: 100%;
     margin: auto auto 0;
-    border-radius: 16px 16px 0 0;
+    border-radius: var(--overlay-radius) var(--overlay-radius) 0 0;
   }
 }
 .vn-mode, .vn-demo > .vn-intro {
