@@ -325,3 +325,21 @@ export async function availableImageCodex(bookId?: string): Promise<ArcEntity[]>
   return bookId ? (await (await database()).table('entities').where('bookId').equals(bookId).toArray()).filter((e: ArcEntity) => e.type === 'codexEntry' && !e.archivedAt) : []
 }
 export { getEntity }
+
+// Resolve only stills the Gallery may expose. An old ID must never fall back to
+// a replacement illustration, an undecided output or a private scene image.
+export async function savedStill(id: string): Promise<GalleryImage | undefined> {
+  const db = await database()
+  if (id.startsWith('codex:')) {
+    const row: Illustration | undefined = await db.table('illustrations').get(id.slice(6))
+    if (row) return { ...row, prompt: row.caption, id, kept: true, illustrationId: row.id }
+    return
+  }
+  const asset = await getGalleryImage(id)
+  if (asset?.kept && asset.kind !== 'video') return asset
+}
+
+export async function savedRequest(assetId: string): Promise<ImageJob | undefined> {
+  return (await database()).table('imageJobs').filter((job: ImageJob) =>
+    job.assetId === assetId && !job.vnShot && job.decision === 'kept').first()
+}

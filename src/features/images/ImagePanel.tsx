@@ -6,9 +6,10 @@ import Input from '../../shared/ui/Input'
 import Select from '../../shared/ui/Select'
 import Tabs from '../../shared/ui/Tabs'
 import type { AiSettings } from '../../shared/ai/ai-settings'
-import { ImageAssetPreview } from './ImageResults'
+import MediaComposer from './MediaComposer'
+import ImageJobs, { ImageAssetPreview } from './ImageResults'
 import GallerySourceAction from './GallerySourceAction'
-import { createImageWorkspaceState, ImageGenerateView } from './ImageWorkspace'
+import { createImageWorkspaceState } from './ImageWorkspace'
 import { useImageQuery, useImageSettings } from './image-hooks'
 import { emptyImageSettings } from './book-image-settings'
 import { availableImageCodex, deleteGalleryImage, listGalleryImages, notifyImageStore } from './image-store'
@@ -74,7 +75,7 @@ export default function ImagePanel({ bookId, onOpenSettings }: { bookId?: string
       {tab === 'gallery' ? <Gallery bookId={bookId} draft={state.draft} onUseSource={draft => {
         setGeneration({ bookId, initialized: true, state: { ...state, draft } })
         setTab('generate')
-      }} /> : <ImageGenerateView key={bookId ?? 'global'} bookId={bookId} state={state} onStateChange={next => setGeneration({ bookId, initialized: true, state: next })} onSettings={onOpenSettings} />}
+      }} /> : <MediaComposer key={bookId ?? 'global'} bookId={bookId} draft={state.draft} onChange={draft => setGeneration({ bookId, initialized: true, state: { ...state, draft } })} onSettings={onOpenSettings}><ImageJobs /></MediaComposer>}
     </div>
   </div>
 }

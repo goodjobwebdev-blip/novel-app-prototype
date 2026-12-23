@@ -368,7 +368,7 @@ for (const scope of ['global', 'book']) {
     await settle(() => document.querySelector('.image-workspace'))
     await click(textButton('Create', document.querySelector('.image-tabs-wrap')))
     for (const kind of ['image', 'video']) {
-      if (kind === 'video') await click(textButton('Text to video', document.querySelector('[aria-label="Generation type"]')))
+      if (kind === 'video') await click(textButton('Video', document.querySelector('[aria-label="Output"]')))
       await click(ariaButton('Media settings'))
       const expectedId = scope === 'book' ? selections[kind] : profiles.loadSettingsProfiles().defaults[kind]
       await settle(() => field('Profile / preset')?.value === expectedId)

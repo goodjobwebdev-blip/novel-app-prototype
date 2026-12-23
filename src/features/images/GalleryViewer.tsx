@@ -72,20 +72,20 @@ function ViewerItem({ asset: initial, bookId, draft, position, count, onMove, on
   return <IllustrationModal fullScreen title={video ? 'Video' : 'Image'} onClose={onClose}
     headerActions={<span className="media-review-progress" role="status">{position + 1} / {count}</span>}
     footer={<div className="gallery-viewer-footer">
-      <IconButton aria-label="Previous item" disabled={!position} onClick={() => browse(-1)}><ChevronLeft /></IconButton>
+      <IconButton aria-label="Previous item" className="viewer-previous" disabled={!position} onClick={() => browse(-1)}><ChevronLeft /></IconButton>
       {!video && <GallerySourceAction asset={asset} bookId={bookId} draft={draft} onUse={onUse} />}
-      <Button leadingIcon={<Ellipsis />} onClick={() => setMore(true)}>More</Button>
-      <IconButton aria-label="Next item" disabled={position + 1 >= count} onClick={() => browse(1)}><ChevronRight /></IconButton>
+      <IconButton aria-label="More" className="viewer-more" onClick={() => setMore(true)}><Ellipsis /></IconButton>
+      <IconButton aria-label="Next item" className="viewer-next" disabled={position + 1 >= count} onClick={() => browse(1)}><ChevronRight /></IconButton>
     </div>}>
     <div className="gallery-stage" onPointerDownCapture={down} onPointerUp={release} onPointerCancel={cancel} onLostPointerCapture={cancel}>
       {url && <GeneratedMedia asset={asset} url={url} view={view} onChange={next => { if (next.zoom !== 1) cancel(); setView(next) }} />}
       {video && <div className="gallery-video-swipe">Swipe to browse</div>}
     </div>
-    {more && <GalleryActions asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
+    {more && <GalleryActions draft={draft} onUse={onUse} asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
   </IllustrationModal>
 }
 
-function GalleryActions({ asset, url, bookId, onClose, onDone }: Pick<Props, 'asset' | 'bookId' | 'onClose' | 'onDone'> & { url?: string }) {
+function GalleryActions({ asset, url, bookId, draft, onUse, onClose, onDone }: Pick<Props, 'asset' | 'bookId' | 'draft' | 'onUse' | 'onClose' | 'onDone'> & { url?: string }) {
   const { data: entries } = useImageQuery(() => availableImageCodex(bookId), [bookId], [])
   const [entryId, setEntryId] = useState('')
   const [message, setMessage] = useState('')
@@ -119,6 +119,7 @@ function GalleryActions({ asset, url, bookId, onClose, onDone }: Pick<Props, 'as
     : `Delete this ${kind} from Gallery and its Chat results? This cannot be undone.`
   return <IllustrationModal title="Media actions" onClose={() => { if (!busy) onClose() }}>
     <div className="image-gallery-viewer-actions">
+      <GallerySourceAction secondary asset={asset} bookId={bookId} draft={draft} onUse={onUse} />
       <MediaDetails asset={asset} />
       {url && <MediaDownload asset={asset} url={url} />}
       {kind === 'image' && <>
