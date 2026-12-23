@@ -13,7 +13,7 @@ import { Discoveries } from './Discoveries'
 import type { TurnStatus } from './live/operation'
 import { PlayControls } from './PlayControls'
 import { EndingActions, ReviewDetails, RestartNotice } from './ReviewNotice'
-import { VisualNovelPlayer } from './player/index'
+import { VisualNovelPlayer, type ReviewPosition } from './player/index'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import { exampleReply, playDemoTurn } from './scripted-demo'
 import { readingView, readSceneSetup, type TurnAction } from './session'
@@ -26,6 +26,7 @@ import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import { IllustrationOptions, useIllustrationOptions } from './media/IllustrationOptions'
 import { queueTurnShots } from './media/queue'
 import { SceneGallery } from './media/SceneGallery'
+import { readSceneGallery } from './media/gallery'
 import { useSceneArt } from './media/useSceneArt'
 import './scene.css'
 
@@ -76,7 +77,12 @@ function PlayDraft(props: Props) {
   const [artError, setArtError] = useState<{ head: string | null; message: string }>()
   const [preparing, setPreparing] = useState<string | null>(null)
   const showDetails = !!art.profile?.visualNovel?.showTurnDetails
-  const { image, request: imageRequest } = useSceneArt(live ? session?.story ?? null : null, panelOpen && showDetails)
+  // Going back changes only this reader. The saved cursor still bounds History and the next action.
+  const [lookback, setLookback] = useState<{ head: string; position: ReviewPosition }>()
+  const review = lookback && lookback.head === session?.state.headTurnId ? lookback.position : undefined
+  const liveStory = live ? session?.story : undefined
+  const readPictures = useMemo(() => liveStory ? () => readSceneGallery(liveStory) : undefined, [liveStory])
+  const { image, request: imageRequest } = useSceneArt(liveStory ?? null, panelOpen && showDetails, review)
   const active = useRef(false)
   const pending = useRef<Promise<boolean> | null>(null)
   const [retry, setRetry] = useState<{ command: Command; message: string }>()
@@ -308,7 +314,9 @@ function PlayDraft(props: Props) {
     : image?.src ? 'Image ready'
     : preparing && preparing === state.headTurnId ? 'Preparing images'
     : imageError ? 'Image failed' : 'No image'
-  const progress = live && view ? `Turn ${view.history.length + 1} · Line ${view.elementIndex + 1} of ${view.turn.elementCount}` : undefined
+  const progress = live && view ? review
+    ? `Rereading · Turn ${review.turnIndex + 1} · Line ${review.elementIndex + 1} of ${view.history[review.turnIndex]?.elements.length ?? view.turn.elementCount}`
+    : `Turn ${view.history.length + 1} · Line ${view.elementIndex + 1} of ${view.turn.elementCount}` : undefined
   const pendingSaves = discoveries.filter(item => !item.entryId && item.saveOnFinish).length
   return <div className="vn-demo">
     {!view && <div className="vn-setup-title">{title}</div>}
@@ -336,7 +344,8 @@ function PlayDraft(props: Props) {
       open={panelOpen} onChange={open => setPanel(open ? 'settings' : undefined)}>{leave => <>
       {stage && <Button onClick={() => request.current?.abort()}>Cancel generation</Button>}
       {error && <span role="alert">{error}</span>}
-      {live && <TurnInspector story={session.story} last={last} image={imageRequest} imageStatus={imageStatus}
+      {live && review && <small>Return to the latest line to inspect the saved turn.</small>}
+      {live && !review && <TurnInspector story={session.story} last={last} image={imageRequest} imageStatus={imageStatus}
         imageError={imageError} enabled={showDetails} disabled={busy || art.saving || panelConflict}
         onChange={art.profile && !finished ? value => run(async () => {
           await saveBookNovelProfile(book.id, art.profile!, { showTurnDetails: value })
@@ -399,10 +408,11 @@ function PlayDraft(props: Props) {
       {!finished && missingOverview && <Button onClick={props.onOpenBookSettings}>Add a Book Overview</Button>}
       {characters && recoveryHelp && !canRestoreArticle && <p role="status">{recoveryHelp}</p>}
       {characters && canRestoreArticle && playerEntryId && <Button onClick={() => props.onOpenCodex(playerEntryId)}>Restore character in Codex</Button>}
-      {!live && !finished && view.elementIndex === view.turn.elementCount - 1 &&
+      {!live && !finished && !review && view.elementIndex === view.turn.elementCount - 1 &&
         <p>{first ? 'Try replying “' + exampleReply + '” or choose Continue.' : 'End of demo. Finish to save this ending locally.'}</p>}
       {error && <p role="alert">{error}</p>}
       <VisualNovelPlayer image={image?.status === 'pending' ? { ...image, status: undefined } : image} title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
+        review={review} onReview={position => setLookback(position && { head: view.turn.id, position })} readPictures={readPictures}
         status={busy ? 'pending' : finished ? 'finished' : retry ? 'failed' : 'idle'} canExtend={live || first}
         onNext={() => run(() => advancePlay(state), 'turn')}
         live={live ? {

@@ -228,6 +228,10 @@ The shape is valid. The adapter rejects the unknown alias because Emily has yet 
 
 **The player** receives only revealed lines, previously read history, the current shot and the total element count. It must not infer the end of a turn from the length of the revealed prefix.
 
+**Back** or the left arrow steps through earlier lines and their illustrations, including across turn boundaries and in finished scenes. **Next** retraces those lines. **Return to latest** jumps to the saved position, where an unsent reply is still available. Rereading makes no generation requests and leaves the saved position unchanged. Reopening a draft resumes at that position.
+
+**History** shows each available illustration beside the line that introduced it. Select a thumbnail to expand or collapse it in place. History follows the saved reading position, so it includes everything already revealed and excludes unread lines and their pictures.
+
 ### Mapping into the engine
 
 | Input | Internal representation and checks |

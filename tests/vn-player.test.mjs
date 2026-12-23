@@ -57,6 +57,7 @@ async function mount(t, extra = {}) {
   t.after(async () => { await act(async () => root.unmount()) })
   const props = {
     title: 'The Station', turn, elementIndex: 0, history: [],
+    onReview: review => render({ review }),
     onNext: () => { actions.push('next'); render({ elementIndex: props.elementIndex + 1 }) },
     onRespond: text => actions.push(['respond', text]),
     onRegenerate: direction => actions.push(['regenerate', direction]),
@@ -99,6 +100,57 @@ test('tap, keyboard and Next reveal one line each without leaking future history
   assert.ok(commands.every(name => !!button(name)) && !button('Next') && !button('Read next line'))
   await press(find('section'), 'Enter')
   assert.deepEqual(actions, ['next', 'next', 'next'])
+})
+
+test('Back crosses turns and Next retraces revealed lines before it can advance the saved position', async t => {
+  const history = [{ id: 'prior', elements: [{ text: 'At dusk.' }, { text: 'At dawn.' }] }]
+  const { actions } = await mount(t, { elementIndex: 1, history })
+  const line = () => find('.vn-copy p').textContent
+  await click('Back')
+  assert.equal(line(), turn.elements[0].text)
+  await press(find('.vn-player'), 'ArrowLeft')
+  assert.equal(line(), 'At dawn.')
+  await click('History')
+  assert.equal(find('dialog').querySelectorAll('li p').length, 4)
+  assert.doesNotMatch(find('dialog').textContent, /slides|still have/)
+  await press(find('dialog'), 'ArrowLeft')
+  await click('Close history')
+  assert.equal(line(), 'At dawn.')
+  await click('Back')
+  assert.equal(line(), 'At dusk.')
+  assert.ok(button('Back').disabled)
+  await click('Next')
+  assert.equal(line(), 'At dawn.')
+  await press(find('.vn-player'), 'ArrowRight')
+  assert.equal(line(), turn.elements[0].text)
+  await click('Read next line')
+  assert.equal(line(), turn.elements[1].text)
+  assert.ok(!button('Return to latest'))
+  assert.deepEqual(actions, [])
+  await click('Next')
+  assert.deepEqual(actions, ['next'])
+})
+
+test('rereading preserves drafts, respects pending actions and works after finishing', async t => {
+  const { actions, update } = await mount(t, { elementIndex: 3 })
+  await click('Respond')
+  await type('Keep this reply.')
+  await press(find('textarea'), 'ArrowLeft')
+  assert.equal(find('.vn-copy p').textContent, turn.elements[3].text)
+  await click('Back')
+  assert.equal(find('.vn-copy p').textContent, turn.elements[2].text)
+  assert.ok(button('Send reply').disabled && button('Send reply').closest('[hidden]'))
+  await click('Return to latest')
+  assert.equal(find('textarea').value, 'Keep this reply.')
+  assert.ok(!button('Send reply').disabled)
+  await update({ status: 'pending' })
+  assert.ok(button('Back').disabled)
+  await update({ status: 'finished' })
+  await click('Back')
+  await click('Next')
+  assert.ok(!button('Next') && !button('Send reply'))
+  assert.match(find('.vn-controls').textContent, /Scene complete/)
+  assert.deepEqual(actions, [])
 })
 
 test('reopening a revealed prefix on line three and changing or losing artwork never advances', async t => {

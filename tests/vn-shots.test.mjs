@@ -64,6 +64,10 @@ test('planning sees the whole turn, but only the latest revealed shot can arrive
   assert.equal(late.current, undefined)
   assert.equal(late.fallback.assetId, 'A', 'An older shot that was still loading when we advanced cannot replace A')
   assert.equal(visibleBindings(final, view, rows).current.assetId, 'C')
+  assert.equal(visibleShot(final, { turnIndex: 0, elementIndex: 0 }), undefined)
+  const earlier = visibleShot(final, { turnIndex: 0, elementIndex: 1 })
+  assert.equal(visibleBindings(final, earlier, rows).current.assetId, 'A')
+  assert.deepEqual([...earlier.visible], [a.requestId])
   const other = { ...picture(c, 'foreign'), sceneId: 'other' }
   assert.equal(visibleBindings(final, view, [other, { ...picture(c, 'stale'), requestId: 'stale' }]).current, undefined)
   assert.notEqual(c.requestId, shotRequestId({ ...story.state, draftId: 'other' }, c.turnId, c.elementIndex))
@@ -90,6 +94,7 @@ test('the first local portrait and location stay on their selected branch after 
   assert.match(waitress.prompt, /Station café/)
   assert.deepEqual(waitress.references, [{ kind: 'asset', role: 'previous', assetId: 'station' }])
   arrival.shots = [...arrival.shots, picture(waitress, 'first-nina')]
+  assert.equal(visibleShot(arrival, { turnIndex: 0, elementIndex: opening.state.cursor.elementIndex }).target, station.requestId)
   const nina = cue({ kind: 'local', localId: 'local-waitress' }, 'Nina', 'Nina places the envelope on the table.')
   const later = acceptTurn(arrival, continueStory(arrival), 'later', candidate([nina]))
   later.shots = [...later.shots, picture(planShots(later)[0], 'second-nina')]

@@ -1,11 +1,11 @@
-import { liveQuery } from 'dexie'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Check, Images, ImageOff, LoaderCircle, Plus, RotateCcw, X } from 'lucide-react'
 import Button, { IconButton } from '../../../shared/ui/Button'
 import ExpandableTextInput from '../../../shared/ui/ExpandableTextInput'
 import { useImageUrl } from '../../images/image-hooks'
 import type { Story } from '../../interactive-story/types'
 import { readSceneGallery, saveToGallery, type ScenePicture } from './gallery'
+import { useScenePictures } from './useScenePictures'
 import { reviewIllustration, regenerateIllustration } from './queue'
 import './gallery.css'
 
@@ -109,8 +109,8 @@ type Props = { story: Story; busy: boolean }
 function GalleryDialog({ story, busy, onClose }: Props & { onClose: () => void }) {
   const title = useId()
   const ref = useRef<HTMLDialogElement>(null)
-  const [rows, setRows] = useState<ScenePicture[]>()
-  const [failed, setFailed] = useState(false)
+  const read = useCallback(() => readSceneGallery(story), [story])
+  const { rows, failed } = useScenePictures(read) ?? {}
   const [selected, setSelected] = useState<string>()
   const item = rows?.find(row => row.shot.requestId === selected) ?? rows?.at(-1)
   const url = useImageUrl(item?.asset?.image)
@@ -120,21 +120,6 @@ function GalleryDialog({ story, busy, onClose }: Props & { onClose: () => void }
     node.showModal()
     return () => node.close()
   }, [])
-
-  useEffect(() => {
-    const sub = liveQuery(async () => await readSceneGallery(story)).subscribe({
-      next: next => setRows(previous => {
-        // Queue heartbeats should never flicker a preview or decode it again.
-        const assets = new Map(previous?.map(row => [row.asset?.id, row.asset]))
-        return next.map(row => {
-          const prior = assets.get(row.asset?.id)
-          return prior && prior.createdAt === row.asset?.createdAt ? { ...row, asset: prior } : row
-        })
-      }),
-      error: () => setFailed(true),
-    })
-    return () => sub.unsubscribe()
-  }, [story])
 
   return <dialog className="vn-gallery" ref={ref} aria-labelledby={title}
     onCancel={event => { event.preventDefault(); onClose() }}>

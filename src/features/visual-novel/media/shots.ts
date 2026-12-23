@@ -5,6 +5,7 @@ import { lastShotIndex, shotFocus } from '../../interactive-story/illustrations.
 import { shotRequestId } from '../../interactive-story/result.ts'
 import type { DraftKey, LoreRef, ShotBinding, Story, TurnChange, TurnRecord } from '../../interactive-story/types.ts'
 import { validateStory } from '../../interactive-story/validation.ts'
+import type { ReviewPosition } from '../player/index.ts'
 import { defaultImagePrompt, renderImagePrompt } from '../live/templates.ts'
 import { defaultReferences, type IllustrationReferences } from '../../settings/illustration-references.ts'
 
@@ -142,14 +143,16 @@ export function planShots(
 
 // Display follows the revealed prefix only. The target changes as soon as
 // the next shot is reached, even if its queue row has not been written yet.
-export function visibleShot(story: Story) {
+export function visibleShot(story: Story, through?: ReviewPosition) {
   const { history, shots } = replay(story)
   const snapshot = byRequest(story.state, shots)
   const visible = new Set<string>()
   let target: string | undefined
   let fallback: ShotBinding | undefined
-  for (const turn of history) {
-    const limit = lastShotIndex(turn)
+  for (const [i, turn] of history.entries()) {
+    if (through && i > through.turnIndex) break
+    const limit = through && i === through.turnIndex
+      ? Math.min(lastShotIndex(turn), through.elementIndex) : lastShotIndex(turn)
     for (const [index, line] of turn.elements.entries()) {
       if (index > limit) break
       if (!line.shot) continue

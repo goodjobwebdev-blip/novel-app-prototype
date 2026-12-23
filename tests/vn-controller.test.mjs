@@ -1,6 +1,7 @@
 import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import assert from 'node:assert/strict'
+import { resolveObjectURL } from 'node:buffer'
 import { after, test } from 'node:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -137,6 +138,9 @@ test('desktop play saves only valid turns, resumes exactly, and asks again after
   await click('Close history')
   await perform(() => find('.vn-player').dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' })))
   assert.match(line(), /John waves/)
+  await click('Back')
+  assert.match(line(), /last train/)
+  assert.equal((await read()).state.cursor.elementIndex, 1)
   await render(null)
   await render()
   assert.match(document.body.textContent, /Line 2 of 4/)
@@ -165,6 +169,13 @@ test('desktop play saves only valid turns, resumes exactly, and asks again after
   assert.equal(find('textarea').value, reply)
   await click('Retry')
   assert.match(line(), /detective/)
+  const saved = (await read()).state
+  await click('Back')
+  assert.match(find('.vn-progress').textContent, /Line 4 of 4/)
+  assert.deepEqual((await read()).state, saved)
+  await click('Next')
+  assert.match(line(), /detective/)
+  assert.deepEqual((await read()).state, saved)
   await click('History')
   assert.ok(find('dialog').textContent.includes(reply))
   assert.doesNotMatch(find('dialog').textContent, /Nina|envelope/)
@@ -648,9 +659,24 @@ test('phone gallery saves private artwork, reviews credit use, and queues only o
   const requestId = JSON.stringify([key.bookId, key.sceneId, key.draftId, state.headTurnId, 0])
   await act(async () => {
     await db.table('galleryImages').add({ bookId: key.bookId, id: assetId, kept: false, createdAt: 12, image: blob,
-      thumbnail: blob, width: 820, height: 1280, prompt: 'A train.' })
+      thumbnail: new Blob(['preview'], { type: 'image/png' }), width: 820, height: 1280, prompt: 'A train.' })
     await db.table('vnShots').add({ ...key, turnId: state.headTurnId, elementIndex: 0, requestId, assetId })
   })
+  await click('History')
+  const preview = () => find('.vn-history-picture img')?.src
+  await waitFor(preview, 'History loads the saved thumbnail')
+  const thumb = preview()
+  assert.equal(await resolveObjectURL(thumb).text(), 'preview')
+  assert.match(find('.vn-history-line').textContent, /At the station/)
+  await click('Illustration for turn 1, line 1')
+  await waitFor(() => preview() && preview() !== thumb, 'The illustration expands in place')
+  const full = preview()
+  assert.equal(await resolveObjectURL(full).text(), 'station')
+  await click('Illustration for turn 1, line 1')
+  assert.equal(preview(), thumb)
+  assert.equal(resolveObjectURL(full), undefined)
+  await click('Close history')
+  assert.equal(resolveObjectURL(thumb), undefined)
   await click('Scene gallery')
   await waitFor(() => button('Save to Gallery'), 'A restored shot is visible in the gallery')
   await click('Save to Gallery')
