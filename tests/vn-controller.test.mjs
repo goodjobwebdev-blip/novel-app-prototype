@@ -657,14 +657,16 @@ test('phone gallery saves private artwork, reviews credit use, and queues only o
   const assetId = crypto.randomUUID()
   const blob = new Blob(['station'], { type: 'image/png' })
   const requestId = JSON.stringify([key.bookId, key.sceneId, key.draftId, state.headTurnId, 0])
+  await click('History')
+  const preview = () => find('.vn-history-picture img')?.src
+  assert.match(find('.vn-history-line').textContent, /At the station/)
+  assert.ok(!preview())
   await act(async () => {
     await db.table('galleryImages').add({ bookId: key.bookId, id: assetId, kept: false, createdAt: 12, image: blob,
       thumbnail: new Blob(['preview'], { type: 'image/png' }), width: 820, height: 1280, prompt: 'A train.' })
     await db.table('vnShots').add({ ...key, turnId: state.headTurnId, elementIndex: 0, requestId, assetId })
   })
-  await click('History')
-  const preview = () => find('.vn-history-picture img')?.src
-  await waitFor(preview, 'History loads the saved thumbnail')
+  await waitFor(preview, 'An illustration arriving while History is open adds its thumbnail')
   const thumb = preview()
   assert.equal(await resolveObjectURL(thumb).text(), 'preview')
   assert.match(find('.vn-history-line').textContent, /At the station/)

@@ -9,7 +9,8 @@ export function useScenePictures(read?: ReadPictures) {
   const [result, setResult] = useState<{ read: ReadPictures; rows?: ScenePicture[]; failed?: boolean }>()
   useEffect(() => {
     if (!read) return
-    const sub = liveQuery(read).subscribe({
+    // Dexie needs an async querier to track reads after awaiting the database.
+    const sub = liveQuery(async () => await read()).subscribe({
       next: rows => setResult(previous => {
         // Keep object URLs stable across job updates with unchanged image bytes.
         const priorRows = previous?.read === read ? previous.rows : undefined
