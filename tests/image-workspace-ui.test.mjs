@@ -611,3 +611,29 @@ test('Activity distinguishes a provider ticket from a new paid retry without cha
   await click('Close activity')
   assert.equal(document.querySelector('textarea').value, 'A separate draft')
 })
+
+test('cancelling the mobile model picker keeps its output sheet and draft open', async t => {
+  configure()
+  const original = window.matchMedia
+  window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} })
+  t.after(() => { window.matchMedia = original })
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ControlledWorkspace)))
+  await click('Create')
+  await input(document.querySelector('textarea'), 'Through the mist')
+  await click('Model and output settings')
+  const trigger = () => document.querySelector('.media-options .arc-searchable-select__trigger')
+  await settle(() => trigger() && !trigger().disabled)
+  await act(async () => trigger().click())
+  const cancel = async selector => {
+    const target = document.querySelector(selector)
+    assert.ok(target, 'Dialog is open')
+    await act(async () => target.dispatchEvent(new window.Event('cancel', { cancelable: true })))
+  }
+  await cancel('dialog.arc-searchable-select__modal[open]')
+  assert.equal(document.querySelectorAll('dialog[open]').length, 1)
+  await cancel('dialog[aria-label="Model and output"][open]')
+  assert.equal(document.querySelectorAll('dialog[open]').length, 0)
+  assert.equal(document.querySelector('textarea').value, 'Through the mist')
+})

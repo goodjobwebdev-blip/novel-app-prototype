@@ -48,7 +48,14 @@ export default function IllustrationModal({ title, onClose, children, headerActi
     }
   }, [])
   return createPortal(<dialog ref={dialog} className={`image-modal ${fullScreen ? 'image-modal-full' : 'image-modal-sheet'}`} aria-label={title}
-    onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose() }} onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    onCancel={event => {
+      // A child picker can be portaled to body while its events still reach us.
+      if (event.target !== event.currentTarget) return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }}
+    onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <section className="image-modal-panel">
       <header className="image-modal-header"><h2>{title}</h2>{headerActions}<IconButton className="image-modal-close" variant="secondary" onClick={onClose} aria-label={`Close ${title.toLowerCase()}`}><X aria-hidden="true" /></IconButton></header>
       <div className="image-modal-content">{children}</div>

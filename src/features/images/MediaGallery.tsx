@@ -109,7 +109,10 @@ export function ImageGalleryView({ bookId, state, onStateChange }: Pick<ImageWor
       target.focus({ preventScroll: true })
     }, 0)
   }
-  const changeFilters = (patch: Partial<Browser>) => update({ limit: 40, scroll: 0, anchor: undefined, ...patch })
+  function changeFilters(patch: Partial<Browser>) {
+    setNotice('')
+    update({ limit: 40, scroll: 0, anchor: undefined, ...patch })
+  }
   const filtered = query.trim() || filter !== 'all'
   return <section className="media-gallery" aria-label="Gallery">
     <div className="media-gallery-tools">

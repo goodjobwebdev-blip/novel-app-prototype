@@ -39,6 +39,7 @@
   border-radius: var(--radius);
   font-size: 12px;
 }
+.recent-media .image-result-preview { border: 0; border-radius: var(--radius); }
 .recent-media .image-result-preview img { object-fit: cover; }
 .recent-media .image-result-preview > svg { display: none; }
 @media (min-width: 900px) {
