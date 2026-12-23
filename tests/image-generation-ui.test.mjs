@@ -543,7 +543,7 @@ test('image jobs collapse independently and retain their positions, focus and ex
   } finally { await act(async () => root.unmount()) }
 })
 
-test('media enhancement replaces the prompt using guidance and late results keep newer edits', async (t) => {
+test('media enhancement previews edits and restores earlier wording using guidance and late results keep newer edits', async (t) => {
   const ai = await moduleAt('shared/ai/ai-settings')
   const fake = await moduleAt('shared/ai/fake-provider')
   const { default: Prompt } = await moduleAt('features/images/MediaPromptEditor')
@@ -567,9 +567,23 @@ test('media enhancement replaces the prompt using guidance and late results keep
     await input(guidance, 'Vintage illustration [DELAY_MS:0]')
     assert.equal(fake.getFakeProviderTrace().length, 0)
     await click('Enhance')
-    await settle(() => document.body.textContent.includes('Prompt enhanced'))
+    await settle(() => Boolean(document.querySelector('[aria-label="Suggested prompt"]')))
+    assert.equal(prompt.value, 'Moonlit harbor')
     const trace = fake.getFakeProviderTrace().at(-1)
-    assert.equal(prompt.value, trace.emittedContent.trim())
+    const suggestion = document.querySelector('[aria-label="Suggested prompt"]')
+    assert.equal(suggestion.value, trace.emittedContent.trim())
+    await input(suggestion, 'Evening at the harbor')
+    await click('Original')
+    assert.equal(document.querySelector('[aria-label="Original prompt"]').value, 'Moonlit harbor')
+    await click('Suggested')
+    await click('Apply')
+    assert.equal(prompt.value, 'Evening at the harbor')
+    await click('Undo')
+    assert.equal(prompt.value, 'Moonlit harbor')
+    await click('History')
+    await click('Restore')
+    assert.equal(prompt.value, 'Evening at the harbor')
+    assert.equal(fake.getFakeProviderTrace().length, 1)
     assert.notEqual(prompt.value, 'Moonlit harbor')
     assert.match(JSON.stringify(trace.messages), /Vintage illustration/)
     const previous = prompt.value

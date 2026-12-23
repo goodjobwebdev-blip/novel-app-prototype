@@ -66,6 +66,7 @@ export type ImageGenerationSpec = OpenAIImageOptions & {
   video?: VideoGenerationOptions
 }
 export type MediaGenerationDraft = {
+  promptHistory?: string[]
   enhancementGuidance?: string
   // Compatibility fields for drafts persisted before the single-prompt editor.
   enhancedPrompt?: string

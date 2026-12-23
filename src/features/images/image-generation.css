@@ -250,3 +250,21 @@
 .media-prompt-editor .media-enhance-action svg { width: 20px; height: 20px; }
 
 .media-prompt-editor [role=status] { margin: 0; color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+.media-prompt-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.media-prompt-tools .arc-button { min-height: 44px; padding-inline: 9px; font-size: 13px; }
+.media-guidance { margin-top: 10px; }
+.prompt-comparison { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.prompt-comparison textarea {
+  min-width: 0;
+  height: clamp(90px, calc(var(--image-viewport-height) - 235px), 56dvh);
+  padding: 14px;
+  resize: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.65;
+}
+.prompt-revision { border-top: 1px solid var(--line); padding-block: 12px; }
+.prompt-revision p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 32dvh; overflow: auto; margin: 0 0 8px; }
