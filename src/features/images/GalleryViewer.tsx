@@ -84,7 +84,7 @@ function ViewerItem({ group, select, catalog, asset: initial, bookId, draft, pos
     headerActions={<span className="media-review-progress" role="status">{position + 1} / {count}</span>}
     footer={<div className="gallery-viewer-footer">
       <IconButton aria-label="Previous item" className="viewer-previous" disabled={!position} onClick={() => browse(-1)}><ChevronLeft /></IconButton>
-      {!video && <GallerySourceAction asset={asset} bookId={bookId} draft={draft} onUse={onUse} />}
+      {!video && <GallerySourceAction displayName={catalog.labels.get(asset.id)?.name} asset={asset} bookId={bookId} draft={draft} onUse={onUse} />}
       <IconButton aria-label="More" className="viewer-more" onClick={() => setMore(true)}><Ellipsis /></IconButton>
       <IconButton aria-label="Next item" className="viewer-next" disabled={position + 1 >= count} onClick={() => browse(1)}><ChevronRight /></IconButton>
     </div>}>
@@ -119,7 +119,7 @@ function GalleryActions({ group, catalog, asset, url, bookId, draft, onUse, onCl
   return <IllustrationModal title="Media actions" onClose={() => { if (!busy) onClose() }}>
     <div className="image-gallery-viewer-actions">
       <OrganizeItem data={catalog} asset={asset} />
-      <GallerySourceAction secondary asset={asset} bookId={bookId} draft={draft} onUse={onUse} />
+      <GallerySourceAction secondary displayName={catalog.labels.get(asset.id)?.name} asset={asset} bookId={bookId} draft={draft} onUse={onUse} />
       <MediaDetails asset={asset} />
       {url && <MediaDownload asset={asset} url={url} />}
       {kind === 'image' && <>

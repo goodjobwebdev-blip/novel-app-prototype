@@ -119,3 +119,10 @@
   .image-modal:has(.version-tools) .image-zoom-controls { padding-top: 0; }
   .image-modal:has(.version-tools) .gallery-video-swipe { padding: 4px; }
 }
+
+.compare-pick { justify-content: center; }
+.compare-pick small { flex: none; }
+@media (max-width: 359px) {
+  .media-organize-bar { gap: 1px; }
+  .image-ui .media-organize-bar select:not(.arc-select) { padding-inline: 2px; }
+}

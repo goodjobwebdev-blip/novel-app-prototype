@@ -2199,7 +2199,6 @@ export async function removeIllustration(entryId: string, expectedImageId: strin
   await db.transaction('rw', db.table('entities'), db.table('illustrations'), db.table('illustrationUndo'), async () => {
     const entry = await db.table('entities').get(entryId) as CodexEntryEntity | undefined
     if (entry?.type !== 'codexEntry') throw new Error('This Codex entry no longer exists.')
-    if (workspaceId && !entityAvailableInOwner(entry, await db.table('entities').get(workspaceId))) throw new Error('This entry is unavailable in this book.')
     if (isCodexEntryArchived(entry)) throw new Error('Restore this archived entry before changing its illustration.')
     const existing = await db.table('illustrations').where('entryId').equals(entryId).first() as Illustration | undefined
     if (existing?.id !== expectedImageId) throw new Error('The illustration changed. Reopen the entry and try again.')

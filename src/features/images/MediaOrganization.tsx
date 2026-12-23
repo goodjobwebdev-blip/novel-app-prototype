@@ -14,7 +14,7 @@ export function OrganizationFilters({ data, filter, change, scoped }: {
     <IconButton variant="ghost" aria-label="Favorites" title="Favorites" aria-pressed={!!filter.favorites}
       onClick={() => change({ favorites: !filter.favorites })}><Heart fill={filter.favorites ? 'currentColor' : 'none'} /></IconButton>
     <select value={filter.collection ?? ''} aria-label="Filter by collection" onChange={event => change({ collection: event.target.value })}>
-      <option value="">All collections</option>
+      <option value="">Collections</option>
       <option value="unassigned">Unassigned</option>
       {data.collections.map(list => <option key={list.id} value={list.id}>{list.name}{!scoped && ' · ' + (list.title || 'Device')}</option>)}
     </select>

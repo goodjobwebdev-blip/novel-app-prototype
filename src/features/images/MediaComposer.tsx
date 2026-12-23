@@ -41,11 +41,11 @@ function Reference({ source, index, count, move, remove, replace }: {
     <span title={name}>{name}</span>
     <IconButton aria-label={`Remove ${name}`} onClick={remove}><X /></IconButton>
     <small>{source.codex ? 'Codex' : source.id.startsWith('upload:') ? 'Upload' : 'Gallery'}</small>
-    <div><Button variant="ghost" aria-label={'Replace ' + name} onClick={replace}>Replace</Button></div>
-    {count > 1 && <div>
-      <IconButton aria-label={`Move reference ${index + 1} earlier`} disabled={!index} onClick={() => move(-1)}><ArrowLeft /></IconButton>
-      <IconButton aria-label={`Move reference ${index + 1} later`} disabled={index + 1 === count} onClick={() => move(1)}><ArrowRight /></IconButton>
-    </div>}
+    <div>
+      {count > 1 && <IconButton aria-label={`Move reference ${index + 1} earlier`} disabled={!index} onClick={() => move(-1)}><ArrowLeft /></IconButton>}
+      <Button variant="ghost" aria-label={'Replace ' + name} onClick={replace}>Replace</Button>
+      {count > 1 && <IconButton aria-label={`Move reference ${index + 1} later`} disabled={index + 1 === count} onClick={() => move(1)}><ArrowRight /></IconButton>}
+    </div>
   </li>
 }
 
@@ -91,8 +91,10 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const models = compatibleModels(settings, task)
   const model = models.find(item => item.alias === draft.alias)
   const [replacement, setReplacement] = useState<number>()
-  const capacity = replacement !== undefined ? 1 : Math.max(0, Math.max(0, ...compatibleModels(settings, kind === 'image' ? 'image-to-image' : 'image-to-video')
-    .map(item => item.maxSourceImages ?? 0)) - sources.length)
+  const referenceModels = compatibleModels(settings, kind === 'image' ? 'image-to-image' : 'image-to-video')
+  const limit = referenceModels.find(item => item.alias === draft.alias)?.maxSourceImages
+    ?? Math.max(0, ...referenceModels.map(item => item.maxSourceImages ?? 0))
+  const capacity = replacement !== undefined ? 1 : Math.max(0, limit - sources.length)
   const [sheet, setSheet] = useState<'options' | 'gallery' | 'codex' | 'replace'>()
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
@@ -121,8 +123,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   }
   const attached = sources.filter((_, i) => i !== replacement).map(source => source.id)
   const closePicker = () => { if (!reading) { setReplacement(undefined); setSheet(undefined); setError('') } }
-  async function add(items: (File | GalleryImage | CodexStill)[]) {
+  async function add(items: (File | (GalleryImage & { displayName?: string }) | CodexStill)[]) {
     if (lock.current || !items.length) return
+    const initial = draft.sources
     lock.current = true
     setReading(true)
     setError('')
@@ -132,12 +135,12 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       for (const item of items) {
         if (!mounted.current) return
         if ('owner' in item) added.push(await codexSource(item))
-        else if ('image' in item) added.push(await selectedGallerySource(item, (item as GalleryImage & { displayName?: string }).displayName))
+        else if ('image' in item) added.push(await selectedGallerySource(item, item.displayName))
         else added.push(await sourceFromBlob(item, 'upload:' + crypto.randomUUID(), item.name))
       }
       if (!mounted.current) return
       const { draft, settings, onChange } = latest.current
-      if (draft.sources !== sources && draft.sources !== undefined) throw new Error('References changed. Choose your images again.')
+      if (draft.sources !== initial) throw new Error('References changed. Choose your images again.')
       const ordered = [...sources]
       if (replacement !== undefined) ordered.splice(replacement, 1, ...added)
       else ordered.push(...added)

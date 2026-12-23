@@ -26,7 +26,7 @@
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
-.media-references li { position: relative; flex: 0 0 96px; min-width: 0; }
+.media-references li { position: relative; flex: 0 0 clamp(156px, calc(50% - 5px), 200px); min-width: 0; }
 .media-references li:only-child { flex-basis: 100%; }
 .media-references img { width: 100%; height: 94px; object-fit: cover; display: block; border-radius: var(--radius); background: var(--deep); }
 .media-references li:only-child img { height: clamp(110px, 21dvh, 220px); object-fit: contain; }
@@ -65,10 +65,10 @@
 }
 .media-reference-tools strong { flex-basis: 100%; }
 .media-reference-tools > button { flex: 1; min-width: 0; }
-.media-references li { flex-basis: 110px; }
+
 .media-references li > small, .media-source-notice { display: block; font-size: 12px; color: var(--soft); }
-.media-references li > div .arc-button:not(.arc-icon-button) { width: auto; font-size: 13px; }
-.media-references li > span { white-space: normal; overflow-wrap: anywhere; }
+.media-references li > div .arc-button:not(.arc-icon-button) { width: auto; font-size: 13px; padding-inline: 3px; }
+.media-references li > span { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; margin-block: 4px; }
 .media-references li > .arc-icon-button { width: 44px; height: 44px; }
 .codex-media-list { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
 .codex-media-list > div > button { width: 100%; text-align: left; justify-content: space-between; white-space: normal; overflow-wrap: anywhere; }

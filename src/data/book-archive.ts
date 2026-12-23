@@ -268,6 +268,8 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     id: sharedIds.has(row.entryId) ? snapshotId(row.id) : row.id,
   }))
   const visualNovel = data.visualNovel && remapVisualNovelArchive(data.visualNovel, ids)
+  const mediaCatalog = portableCatalog(data.mediaCatalog, publicMediaIds(data.galleryImages ?? [], data.illustrations), ids)
+  const { mediaCatalog: _rawCatalog, ...snapshot } = data
   const copyPassages = archiveChatPassages(data.entities, bookId, ids)
   const localTriggers = new Set(data.entities.filter(entity => entity.type === 'codexEntry' && !entity.worldId).flatMap(entity => (entity.autoIncludeTriggers as string[] ?? []).map(trigger => trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase())))
   const remap = (value: any, key = '', depth = 0): any => {
@@ -288,7 +290,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     return value
   }
   return {
-    ...data,
+    ...snapshot,
     ...(visualReferences && { visualReferences }),
     ...(visualNovel && { visualNovel }),
     entities: data.entities.filter(entity => entity.type !== 'world').map(entity => {
@@ -303,7 +305,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     snapshots: data.snapshots.map(row => remap(row)),
     dependencies: data.dependencies.map(row => ({ ...remap(row), bookId })),
     illustrations: data.illustrations.map(row => ({ ...remap(row), bookId })),
-    mediaCatalog: portableCatalog(data.mediaCatalog, publicMediaIds(data.galleryImages ?? [], data.illustrations), ids),
+    ...(mediaCatalog && { mediaCatalog }),
     galleryImages: data.galleryImages && portableVersions(data.galleryImages, data.illustrations, ids).map(row => ({ ...remap(independentEditorImage(row)), bookId })),
     imageJobs: data.imageJobs?.map(row => remap(row)),
   }
@@ -670,7 +672,7 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
     ...(data.visualReferences && { visualReferences: data.visualReferences.map(row => ({
       ...row, id: `reference-${newId()}`, entryId: ids.get(row.entryId)!, bookId: book.id,
     })) }),
-    mediaCatalog: portableCatalog(data.mediaCatalog, publicMediaIds(data.galleryImages ?? [], data.illustrations), ids, newId),
+    ...(data.mediaCatalog && { mediaCatalog: portableCatalog(data.mediaCatalog, publicMediaIds(data.galleryImages ?? [], data.illustrations), ids, newId) }),
     galleryImages: data.galleryImages && portableVersions(data.galleryImages, data.illustrations, ids).map(row => remap(row)),
     imageJobs: data.imageJobs?.map((row) => remap(row)),
   } }

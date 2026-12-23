@@ -30,9 +30,9 @@ function VersionTile({ asset, selected, title, onClick }: {
   </Button>
 }
 
-function Strip({ group, active, catalog, select }: Props) {
+function Strip({ group, active, catalog, select, comparison }: Props & { comparison?: string }) {
   return <div className="version-strip" role="group" aria-label="Related media">
-    {group.map((row, i) => <VersionTile key={row.id} asset={row} selected={row.id === active.id} onClick={() => select(row.id)}
+    {group.map((row, i) => comparison && (row.kind === 'video' || row.id === comparison) ? null : <VersionTile key={row.id} asset={row} selected={row.id === active.id} onClick={() => select(row.id)}
       title={(row.kind === 'video' ? 'Clip ' : 'Version ') + (i + 1) + ' · ' + (catalog.labels.get(row.id)?.name || row.prompt.slice(0, 60))} />)}
   </div>
 }
@@ -58,8 +58,8 @@ function Compare({ group, active, catalog, close }: Omit<Props, 'select'> & { cl
     </div>
     {choices.length > 1 && <div className="compare-pick">
       <small>Choose B</small>
-      <Strip group={group.filter(row => row.kind !== 'video')} active={other} catalog={catalog}
-        select={id => { if (id !== active.id) { setId(id); setSide('result') } else setSide('original') }} />
+      <Strip group={group} active={other} catalog={catalog} comparison={active.id}
+        select={id => { setId(id); setSide('result') }} />
     </div>}
   </IllustrationModal>
 }

@@ -12,13 +12,14 @@ import { normalizeMediaPromptDraft, selectedMediaPrompt } from './media-prompt'
 type Intent = 'variation' | 'animate' | 'add' | 'reuse'
 type Props = {
   asset: GalleryImage
+  displayName?: string
   bookId?: string
   draft: StandaloneDraft
   onUse: (next: StandaloneDraft) => void
   secondary?: boolean
 }
 
-export default function GallerySourceAction({ asset, bookId, draft, onUse, secondary }: Props) {
+export default function GallerySourceAction({ asset, displayName, bookId, draft, onUse, secondary }: Props) {
   const settings = useImageSettings(bookId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -50,7 +51,7 @@ export default function GallerySourceAction({ asset, bookId, draft, onUse, secon
           if (reuse) continue
           throw new Error('This still is no longer available. Return to Gallery and choose another.')
         }
-        sources.push(await selectedGallerySource(original))
+        sources.push(await selectedGallerySource(original, reuse ? undefined : displayName))
       }
       if (!mounted.current) return
       const current = latest.current

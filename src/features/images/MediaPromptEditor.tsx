@@ -55,7 +55,12 @@ export default function MediaPromptEditor({ placeholder, value, onChange, capabi
       setBusy(false)
       setStatus('The draft changed while enhancing. Your edits were kept.')
     }
-    if (patch.prompt !== undefined) setUndo(undefined)
+    if (patch.prompt !== undefined) {
+      // Retain the just-accepted revision when typing resumes. Do not record
+      // intermediate keystrokes or provisional dictation.
+      if (undo !== undefined) patch.promptHistory = revisePrompt(value, patch.prompt).promptHistory
+      setUndo(undefined)
+    }
     onChange({ ...draft, ...patch })
   }
 

@@ -133,3 +133,54 @@ test('prompt revisions deduplicate, bound and isolate accepted text from submiss
   assert.doesNotMatch(JSON.stringify(assembleMediaEnhancementRequest(draft, 'Still').providerMessages), /Revision 13/)
   assert.equal(revisePrompt(draft, 'Revision 13').promptHistory.includes('Revision 13'), false)
 })
+
+test('connected replacement installs Book collections and removes them on a legacy pull', async t => {
+  const { writeConnectedBookArchive, replaceConnectedBookArchive } = await import('../src/features/sync/sync-persistence.ts')
+  const { archiveContentHash } = await import('../src/features/sync/sync-hash.ts')
+  const { book: { id } } = await book(t)
+  const capture = async () => encodeBookArchive(await p.readBookArchive(id))
+  const empty = await capture()
+  await organize(id, { action: 'create', name: 'Sails' })
+  const file = await capture()
+  const link = { bookId: id, remoteBookId: 'remote-' + id, endpoint: 'https://sync.example.test', createdAt: 1, updatedAt: 1 }
+  const state = { bookId: id, status: 'synced', remoteETag: '"r1"', updatedAt: 1, localContentHash: await archiveContentHash(file) }
+  await p.deleteEntityTree(id)
+  await writeConnectedBookArchive(await decodeBookArchive(file), link, state)
+  assert.equal((await readCatalog(db, id)).collections[0].name, 'Sails')
+  const next = { ...state, remoteETag: '"r2"', localContentHash: await archiveContentHash(empty) }
+  assert.equal(await replaceConnectedBookArchive(id, await decodeBookArchive(empty), next), 'replaced')
+  assert.equal((await readCatalog(db, id)).collections.length, 0)
+})
+
+test('queued references retain their snapshot after removal and excess inputs block a one-input model', async t => {
+  const { changeReferences, readReferences } = await import('../src/features/codex/visual-reference-service.ts')
+  const { resolveDraft, withModel } = await import('../src/features/images/media-composer.ts')
+  const profiles = await import('../src/features/settings/settings-profiles.ts')
+  const { enqueueImageJob, getImageJob } = await import('../src/features/images/image-store.ts')
+  const { imageFavorite, documentedImageModels } = await import('../src/features/images/image-settings.ts')
+  const favorite = imageFavorite(documentedImageModels.find(row => row.id === 'gpt-image-1'), [])
+  const single = { ...favorite, alias: 'One input', maxSourceImages: 1 }
+  const library = profiles.loadSettingsProfiles()
+  const profile = library.profiles.find(row => row.id === library.defaults.image)
+  profiles.saveSettingsProfile({ ...profile, media: { favorites: [favorite, single], defaultAlias: favorite.alias } })
+  const { book: { id } } = await book(t)
+  const entry = await p.createCodexEntry(id, 'Ari')
+  const slot = 'lore-character:character-sheet'
+  const read = () => readReferences(id, entry.id)
+  for (const name of ['Day', 'Night']) {
+    await changeReferences(await read(), { action: 'save', slotId: slot, pixels, details: { name, description: '', tags: [] } })
+  }
+  const sources = (await read()).images.map(row => ({ id: row.id, name: row.name, width: 1, height: 1, data: png, mime: png.type,
+    codex: { entryId: entry.id, owner: id, slot, updatedAt: row.updatedAt } }))
+  const draft = { sources, alias: favorite.alias, task: 'image-to-image', prompt: 'Two views', size: favorite.defaultSize }
+  const settings = profiles.resolveProfileMediaSettings()
+  assert.throws(() => resolveDraft(withModel(draft, single), settings), /up to 1 reference/)
+  const spec = resolveDraft(draft, settings)
+  const job = await enqueueImageJob(spec, { bookId: id })
+  await changeReferences(await read(), { action: 'remove', id: sources[0].id })
+  await assert.rejects(enqueueImageJob(spec, { bookId: id }), /Replace or remove/)
+  const saved = await getImageJob(job.id)
+  assert.deepEqual(saved.sources.map(source => source.id), sources.map(source => source.id))
+  assert.equal(saved.sources[0].data.size, png.size)
+  assert.equal(saved.lineage, undefined)
+})

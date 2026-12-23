@@ -2,7 +2,7 @@ import type Dexie from 'dexie'
 import { database, getIllustration, isCodexEntryArchived, listEntitiesByBook, type CodexEntryEntity } from '../../data/persistence.ts'
 import { entityAvailableInBook } from '../worlds/world-service.ts'
 import { readReferences } from '../codex/visual-reference-service.ts'
-import { prepareIllustrationPixels } from './illustration-image.ts'
+import { assertImageFile, prepareIllustrationPixels } from './illustration-image.ts'
 import type { GenerationSource } from './image-generation-types'
 
 export type CodexStill = {
@@ -49,7 +49,8 @@ export async function codexSource(item: CodexStill): Promise<GenerationSource> {
   // Same metadata-free rendering as Visual Novel, always from the original.
   const pixels = await prepareIllustrationPixels(item.image)
   const { entryId, owner, slot, updatedAt } = item
-  return { id: item.id, name: item.name, mime: 'image/webp', data: pixels.image,
+  const mime = await assertImageFile(pixels.image)
+  return { id: item.id, name: item.name, mime, data: pixels.image,
     width: pixels.width, height: pixels.height, codex: { entryId, owner, slot, updatedAt } }
 }
 
