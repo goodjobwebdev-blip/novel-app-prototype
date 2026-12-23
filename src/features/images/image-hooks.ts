@@ -5,16 +5,17 @@ import { IMAGE_SETTINGS_CHANGED } from './image-settings'
 import { SETTINGS_PROFILES_EVENT } from '../settings/settings-profiles'
 import { emptyImageSettings, loadBookImageSettings } from './book-image-settings'
 import type { ImageSettings } from './image-generation-types'
-export function useImageQuery<T>(query: () => Promise<T>, deps: DependencyList, initial: T) {
+export function useImageQuery<T>(query: () => Promise<T>, deps: DependencyList, initial: T, assetsOnly = false) {
   const [data, setData] = useState(initial)
   const [error, setError] = useState('')
   useEffect(() => {
     setData(initial)
+    setError('')
     const observe = () => liveQuery(query).subscribe({ next: (value) => { setData(value); setError('') }, error: (e) => setError(e instanceof Error ? e.message : 'Images could not be loaded.') })
     let subscription = observe()
     // Explicit local notifications also recover a subscription after a read error.
     const refresh = () => { subscription.unsubscribe(); subscription = observe() }
-    window.addEventListener(IMAGE_STORE_CHANGED, refresh)
+    if (!assetsOnly) window.addEventListener(IMAGE_STORE_CHANGED, refresh)
     window.addEventListener('arc-illustrations-changed', refresh)
     window.addEventListener('focus', refresh)
     return () => { subscription.unsubscribe(); window.removeEventListener(IMAGE_STORE_CHANGED, refresh); window.removeEventListener('arc-illustrations-changed', refresh); window.removeEventListener('focus', refresh) }

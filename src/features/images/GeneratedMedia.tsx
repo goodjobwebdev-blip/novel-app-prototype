@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import IllustrationGestures from './IllustrationGestures'
 import type { GalleryImage } from './image-generation-types'
 import type { ImageView } from './image-gestures'
@@ -5,7 +6,12 @@ import type { ImageView } from './image-gestures'
 export default function GeneratedMedia({ asset, url, view, onChange }: {
   asset: GalleryImage; url: string; view: ImageView; onChange: (view: ImageView) => void
 }) {
+  const player = useRef<HTMLVideoElement>(null)
+  useLayoutEffect(() => {
+    const element = player.current
+    return () => { if (element && !element.paused) element.pause() }
+  }, [url])
   return asset.kind === 'video'
-    ? <video className="image-video-player" src={url} controls playsInline preload="metadata" />
+    ? <video ref={player} className="image-video-player" src={url} controls playsInline preload="metadata" />
     : <IllustrationGestures src={url} alt={asset.prompt || 'Book illustration'} image={asset} value={view} onChange={onChange} />
 }

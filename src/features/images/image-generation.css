@@ -6,7 +6,7 @@
 .image-ui h1 { margin: 0; font: 500 32px/1.15 var(--serif); }
 .image-ui h2 { margin: 20px 0 12px; font-size: 20px; }
 .image-ui h3 { font-size: 17px; }
-.image-ui button:not(.arc-button):not(.arc-searchable-select__trigger):not(.arc-searchable-select__option):not(.arc-segmented-control__option):not(.expandable-text-trigger):not(.image-job-toggle):not([role=tab]),
+.image-ui button:not(.arc-button):not(.arc-searchable-select__trigger):not(.arc-searchable-select__option):not(.arc-segmented-control__option):not(.expandable-text-trigger):not(.image-job-toggle):not(.image-result-preview):not([role=tab]),
 .image-ui select:not(.arc-select),
 .image-ui input:not([type=checkbox]):not([type=radio]):not(.arc-input):not(.arc-search-field input),
 .image-ui textarea,

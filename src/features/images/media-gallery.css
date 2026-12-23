@@ -1,0 +1,76 @@
+.media-gallery { min-height: 100%; }
+.media-gallery-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+  margin-bottom: var(--space-2);
+}
+.media-gallery-tools > :first-child { flex: 1; min-width: 0; }
+.image-ui .media-gallery-tools select:not(.arc-select) {
+  flex: none;
+  padding: 6px;
+  max-width: 44%;
+  font-size: 13px;
+  min-height: 44px;
+}
+.media-gallery-tools .arc-search-field { min-height: 44px; }
+.media-gallery .arc-segmented-control { margin-bottom: 12px; }
+.media-gallery .image-gallery-grid { gap: 14px 8px; }
+.media-gallery .image-gallery-grid article {
+  padding: 0;
+  background: none;
+  border: none;
+}
+.image-workspace .media-gallery button.image-result-preview {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.media-gallery .image-result-preview img { object-fit: cover; }
+.media-gallery article :is(p,small) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.media-gallery .image-gallery-grid article p { margin: 6px 2px 0; font-size: 13px; font-weight: 550; }
+.media-gallery .image-gallery-grid article small { margin: 0 2px; font-size: 12px; }
+.media-video-duration {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: #070a11ba;
+  color: white;
+}
+.image-result-preview .media-video-duration svg { position: static; }
+.media-gallery .media-empty { min-height: 35dvh; }
+.media-gallery .media-more { width: 100%; margin-top: 20px; }
+@media (min-width: 760px) {
+  .media-gallery-tools { float: left; width: 52%; margin-bottom: 16px; }
+  .media-gallery .arc-segmented-control { width: 46%; float: right; }
+  .media-gallery .image-gallery-grid { clear: both; gap: 20px 14px; }
+}
+.gallery-stage { min-height: 0; display: flex; flex-direction: column; flex: 1; }
+.gallery-stage video { max-height: none; flex: 1; min-height: 0; }
+.gallery-video-swipe { padding: 14px; touch-action: none; text-align: center; color: var(--soft); font-size: 13px; }
+.gallery-viewer-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  width: 100%;
+}
+.gallery-viewer-footer > .arc-icon-button { width: 44px; height: 44px; }
+.gallery-viewer-footer > button:first-child { margin-right: auto; }
+.gallery-viewer-footer > button:last-of-type { margin-left: auto; }
+.image-modal-sheet .image-gallery-viewer-actions { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.image-gallery-viewer-actions .image-result-metadata { max-height: none; padding: 0; }
+.image-gallery-viewer-actions .image-codex-action { flex-wrap: wrap; min-width: 0; }
+.image-gallery-viewer-actions .image-danger-action { margin-top: 16px; }
+.image-modal-full:has(.gallery-stage) .image-modal-content { padding: 0 0 6px; }
+.image-modal-full:has(.gallery-stage) .image-modal-footer { padding-inline: max(6px, env(safe-area-inset-left)); }

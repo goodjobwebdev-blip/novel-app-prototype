@@ -1,21 +1,18 @@
 import { selectedMediaPrompt } from './media-prompt'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, Search, Settings, Images, Sparkles, CheckCheck } from 'lucide-react'
+import { ArrowLeft, Settings, Images, Sparkles, CheckCheck } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
-import Input from '../../shared/ui/Input'
-import Select from '../../shared/ui/Select'
 import Tabs from '../../shared/ui/Tabs'
 import ImageGenerationControls, { type ImageDraft } from './ImageGenerationControls'
-import GallerySourceAction from './GallerySourceAction'
-import ImageJobs, { ImageAssetPreview } from './ImageResults'
+import ImageJobs from './ImageResults'
 import { useImageQuery, useImageSettings } from './image-hooks'
-import { availableImageCodex, deleteGalleryImage, enqueueImageJob, listGalleryImages, notifyImageStore } from './image-store'
+import { enqueueImageJob } from './image-store'
 import { resolveImageSpec } from './image-settings'
 import { emptyImageSettings } from './book-image-settings'
 import { resolveProfileMediaSettings } from '../settings/settings-profiles'
-import { checkStorageHeadroom, prepareIllustration } from './illustration-image'
-import { getIllustration, removeIllustration, saveIllustration } from '../../data/persistence'
-import { generationTask, modelTasks, type GalleryImage, type ImageSettings, type MediaKind } from './image-generation-types'
+import { generationTask, modelTasks, type ImageSettings, type MediaKind } from './image-generation-types'
+import { ImageGalleryView } from './MediaGallery'
+export { ImageGalleryView } from './MediaGallery'
 import MediaReview from './MediaReview'
 import { reviewBatch, type ReviewItem } from './media-review'
 import { listImageJobs } from './image-store'
@@ -28,7 +25,7 @@ export type ImageWorkspaceState = {
   tab: ImageWorkspaceTab
   fromGallery?: boolean
   draft: ImageDraft
-  gallery: { query: string; scope: ImageGalleryScope; limit: number }
+  gallery: { query: string; scope: ImageGalleryScope; limit: number; filter?: 'all' | 'images' | 'videos' | 'codex'; scroll?: number; anchor?: string }
 }
 
 export function createImageWorkspaceState(settings?: ImageSettings): ImageWorkspaceState {
@@ -88,67 +85,6 @@ export function ImageGenerateView({ bookId, state, onStateChange, onSettings }: 
       <p className="image-help">Each tap queues one output. Source images are frozen with the request. Your draft stays here and the queue continues while you switch chats or books. Keep the app open while generating; interrupted requests are never automatically resubmitted.</p>
     </div>
     <div className="image-queue-pane"><h2>Generation queue</h2><ImageJobs /></div>
-  </section>
-}
-
-export function ImageGalleryView({ bookId, state, onStateChange }: Omit<ImageWorkspaceViewProps, 'onSettings'>) {
-  const scope = bookId && state.gallery.scope === 'book' ? 'book' : 'all'
-  const { data: assets, error } = useImageQuery(() => listGalleryImages(scope === 'book' ? bookId : undefined), [scope, bookId], [])
-  const { data: entries } = useImageQuery(() => availableImageCodex(bookId), [bookId], [])
-  const [entryId, setEntryId] = useState('')
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
-  const updateGallery = (patch: Partial<ImageWorkspaceState['gallery']>) => onStateChange({ ...state, gallery: { ...state.gallery, ...patch } })
-  const action = async (fn: () => Promise<void>) => {
-    setMessage('')
-    setBusy(true)
-    try { await fn() } catch (reason) { setMessage(reason instanceof Error ? reason.message : 'Image action failed.') } finally { setBusy(false) }
-  }
-  const attach = async (asset: GalleryImage) => {
-    if (!entryId) return false
-    const previous = await getIllustration(entryId)
-    if (previous && !window.confirm('Replace this Codex entry’s illustration? You can undo it from the entry.')) return false
-    if ((asset.kind ?? 'image') !== 'image') throw new Error('Only still images can be used as Codex illustrations.')
-    const pixels = await prepareIllustration(asset.image)
-    await checkStorageHeadroom(pixels.image.size + pixels.thumbnail.size)
-    await saveIllustration(entryId, pixels, { caption: asset.prompt.slice(0, 2000), alt: '', cropX: 50, cropY: 50 }, previous?.id)
-    window.dispatchEvent(new CustomEvent('arc-illustrations-changed', { detail: { entryId } }))
-    notifyImageStore()
-    setMessage('Added to Codex entry')
-    return true
-  }
-  const remove = async (asset: GalleryImage) => {
-    if (asset.entryId) {
-      await removeIllustration(asset.entryId, asset.illustrationId!)
-      window.dispatchEvent(new CustomEvent('arc-illustrations-changed', { detail: { entryId: asset.entryId } }))
-    } else await deleteGalleryImage(asset.id)
-  }
-  const normalizedQuery = state.gallery.query.toLowerCase()
-  const visible = assets.filter((asset) => `${asset.prompt} ${asset.modelAlias || ''} ${asset.bookTitle || ''}`.toLowerCase().includes(normalizedQuery))
-  return <section className="image-gallery-view" aria-labelledby="image-gallery-heading">
-    <h2 id="image-gallery-heading">Your gallery</h2>
-    <div className="image-gallery-tools">
-      <div className="image-scope-chips" aria-label="Gallery scope">
-        <button type="button" aria-pressed={scope === 'all'} onClick={() => updateGallery({ scope: 'all', limit: 40 })}>All</button>
-        {bookId && <button type="button" aria-pressed={scope === 'book'} onClick={() => updateGallery({ scope: 'book', limit: 40 })}>This book</button>}
-      </div>
-      <Input className="image-gallery-search" type="search" aria-label="Search gallery" placeholder="Search images" leadingIcon={<Search aria-hidden="true" />} value={state.gallery.query} onChange={(event) => updateGallery({ query: event.target.value, limit: 40 })} />
-    </div>
-    <p className="image-help">All kept images and Codex illustrations on this device. Removing an image from chat keeps its gallery copy.</p>
-    {(error || message) && <p role="status">{error || message}</p>}
-    <div className="image-gallery-grid">{visible.slice(0, state.gallery.limit).map((asset) => <article key={asset.id}>
-      <ImageAssetPreview asset={asset} onOpen={() => { setEntryId(''); setMessage('') }} renderViewerActions={(close) => <div className="image-gallery-viewer-actions">
-        {asset.kind !== 'video' && <GallerySourceAction key={bookId} asset={asset} bookId={bookId} draft={state.draft}
-          onUse={draft => { close(); onStateChange({ ...state, tab: 'generate', draft }) }} />}
-        {bookId && (asset.kind ?? 'image') === 'image' && <div className="image-codex-action"><Select label="Codex entry" value={entryId} onChange={(event) => setEntryId(event.target.value)}><option value="">Choose an entry</option>{entries.map((entry) => <option key={entry.id} value={entry.id}>{entry.title}</option>)}</Select>{!entries.length && <p>Create a Codex entry in this book first.</p>}<Button disabled={!entryId || busy} onClick={() => { void action(async () => { if (await attach(asset)) close() }) }}>Use in Codex</Button></div>}
-        <Button className="image-danger-action" variant="danger" disabled={busy} onClick={() => { const kind = asset.kind ?? 'image'; const confirmed = window.confirm(asset.entryId ? 'Remove this illustration from its Codex entry? You can undo it from the entry.' : `Delete this ${kind} from the gallery and its chat results? Download it first if you want a backup.`); if (confirmed) void action(async () => { await remove(asset); close() }) }}>Delete {asset.kind ?? 'image'}</Button>
-        {message && <p role="alert">{message}</p>}
-      </div>} />
-      <p className="image-prompt-preview">{asset.prompt || 'Codex illustration'}</p>
-      <small>{asset.modelAlias || 'Uploaded illustration'}</small>
-    </article>)}</div>
-    {!visible.length && <p>No media match. Generate and keep an image or video, or upload a Codex illustration.</p>}
-    {visible.length > state.gallery.limit && <Button onClick={() => updateGallery({ limit: state.gallery.limit + 40 })}>Show more images</Button>}
   </section>
 }
 

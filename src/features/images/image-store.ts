@@ -22,12 +22,16 @@ export async function getImageJob(id: string): Promise<ImageJob | undefined> { r
 export async function getGalleryImage(id: string): Promise<GalleryImage | undefined> { return (await database()).table('galleryImages').get(id) }
 export async function listGalleryImages(bookId?: string): Promise<GalleryImage[]> {
   const db = await database()
-  const generated: GalleryImage[] = await db.table('galleryImages').toArray()
-  const uploads: Illustration[] = await db.table('illustrations').toArray()
+  const generated: GalleryImage[] = await db.table('galleryImages').filter((asset: GalleryImage) => asset.kept && (!bookId || asset.bookId === bookId)).toArray()
+  const uploads: Illustration[] = await db.table('illustrations').filter((item: Illustration) => !bookId || item.bookId === bookId).toArray()
+  const ids = [...new Set([...generated, ...uploads].flatMap(item => item.bookId ? [item.bookId] : []))]
+  const books: { id: string; title: string }[] = await db.table('entities').bulkGet(ids)
+  const titles = new Map(books.filter(Boolean).map(book => [book.id, book.title]))
   // Gallery records are independent assets, including older editor copies that
   // accidentally retained the live Codex illustration's identity fields.
-  return [...generated.filter((a) => a.kept).map(({ entryId: _entryId, illustrationId: _illustrationId, ...asset }) => asset), ...uploads.map((a): GalleryImage => ({ id: `codex:${a.id}`, entryId: a.entryId, illustrationId: a.id, bookId: a.bookId, prompt: a.caption, image: a.image, thumbnail: a.thumbnail, width: a.width, height: a.height, createdAt: a.createdAt, kept: true }))]
-    .filter((a) => !bookId || a.bookId === bookId).sort((a, b) => b.createdAt - a.createdAt)
+  return [...generated.map(({ entryId: _entryId, illustrationId: _illustrationId, ...asset }) => asset), ...uploads.map((a): GalleryImage => ({ id: `codex:${a.id}`, entryId: a.entryId, illustrationId: a.id, bookId: a.bookId, prompt: a.caption, image: a.image, thumbnail: a.thumbnail, width: a.width, height: a.height, createdAt: a.createdAt, kept: true }))]
+    .map(asset => ({ ...asset, bookTitle: titles.get(asset.bookId ?? '') ?? asset.bookTitle }))
+    .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
 }
 export type ImageJobOrigin = { vnShot?: ImageJob['vnShot']; replaceShot?: boolean; bookId?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string }
 function assertUnchangedMediaModel(displayed: ImageGenerationSpec, current: ImageGenerationSpec) {

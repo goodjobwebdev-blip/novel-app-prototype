@@ -115,13 +115,14 @@ test('parent-owned workspace state preserves prompt, tab, and gallery filters ac
     await click('Create')
     await input(document.querySelector('textarea'), 'Moonlit harbor concept')
     await click('Gallery')
-    await click('This book')
+    const scope = document.querySelector('[aria-label="Gallery scope"]')
+    await act(async () => { scope.value = 'book'; scope.dispatchEvent(new Event('change', { bubbles: true })) })
     await input(document.querySelector('input[type=search]'), 'harbor')
 
     await act(async () => root.render(h(ControlledWorkspace, { revision: 1, bookId: book.id, bookTitle: 'Retitled Parent' })))
     assert.equal(document.querySelector('[role=tab][aria-selected=true]').textContent.trim(), 'Gallery')
     assert.equal(document.querySelector('input[type=search]').value, 'harbor')
-    assert.equal(button('This book').getAttribute('aria-pressed'), 'true')
+    assert.equal(document.querySelector('[aria-label="Gallery scope"]').value, 'book')
     assert.match(document.querySelector('.image-workspace-header').textContent, /Retitled Parent/)
 
     await click('Create')
@@ -256,7 +257,8 @@ test('gallery card actions appear only after opening the image viewer', async (t
     assert.equal([...card.querySelectorAll('button')].some((item) => ['Delete image', 'Use in Codex'].includes(item.textContent.trim())), false)
     assert.equal(card.querySelector('.image-download'), null)
 
-    await click('View image and prompt')
+    await click('View image · Gallery viewer image')
+    await click('More')
     await settle(() => Boolean(document.querySelector('dialog[open] .image-gallery-viewer-actions')))
     assert.ok(button('Delete image'))
     assert.ok(button('Use in Codex'))
@@ -333,8 +335,8 @@ test('Use as source switches the existing draft to image editing and queues only
   await input(document.querySelector('textarea'), 'Paint this at dusk')
   for (let visit = 0; visit < 2; visit++) {
     await click('Gallery')
-    await settle(() => button('View image and prompt'))
-    await click('View image and prompt')
+    await settle(() => button('View image · Tide pools'))
+    await click('View image · Tide pools')
     await settle(() => button('Use as source') && !button('Use as source').disabled)
     await click('Use as source')
     await settle(() => document.querySelector('.image-source-list li'))
@@ -352,7 +354,7 @@ test('Use as source switches the existing draft to image editing and queues only
   assert.equal(job.sources[0].data.size, png.size)
 })
 
-test('image previews use the full-quality image, video previews use the poster, and URLs are released', async (t) => {
+test('image previews use the thumbnail, video previews use the poster, and URLs are released', async (t) => {
   const root = createRoot(document.getElementById('root'))
   t.after(() => unmountRoot(root))
   const originalCreate = URL.createObjectURL, originalRevoke = URL.revokeObjectURL
@@ -365,7 +367,7 @@ test('image previews use the full-quality image, video previews use the poster, 
   try {
     await act(async () => root.render(h(ImageAssetPreview, { asset })))
     const imageUrl = document.querySelector('.image-result-preview img').getAttribute('src')
-    assert.ok(blobs.get(imageUrl) === png, 'Image preview uses original pixels, not the low-resolution thumbnail')
+    assert.ok(blobs.get(imageUrl) === thumbnail, 'Browsing uses the thumbnail')
     assert.equal(document.querySelector('.image-result-preview img').getAttribute('loading'), 'lazy')
     await click('View image and prompt')
     const viewerUrl = document.querySelector('dialog[open] .image-gesture img').getAttribute('src')
@@ -414,4 +416,37 @@ test('Book drafts never adopt v1, Library recovers it once, deletion rejects lat
   await assert.rejects(save(north, a), /no longer exists/)
   assert.ok((await db.table('meta').bulkGet(mediaDraftKeys(a))).every(value => !value))
   assert.equal((await load(b)).draft.alias, 'South')
+})
+
+test('mixed gallery pages, keyboard browsing, video safety and concurrent removal', async t => {
+  await clearImageData()
+  const db = await p.database()
+  const rows = Array.from({ length: 43 }, (_, i) => ({
+    id: 'item-' + i, prompt: 'Coast ' + i, image: png, thumbnail: png, width: 1, height: 1, createdAt: 50 - i, kept: true,
+    ...(i === 40 && { kind: 'video', mediaDurationMs: 5000 }),
+    ...(i === 0 && { thumbnail: undefined }),
+  }))
+  await db.table('galleryImages').bulkPut(rows)
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ControlledWorkspace)))
+  await settle(() => button('View image · Coast 39'))
+  await click('View image · Coast 39')
+  await act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight' })))
+  assert.equal(document.querySelector('video').autoplay, false)
+  assert.equal(document.querySelector('.media-review-progress').textContent, '41 / 43')
+  await click('More')
+  assert.ok(!button('Edit area') && !button('Use as source'))
+  await click('Close media actions')
+  await click('Close video')
+  await settle(() => document.activeElement?.dataset.asset === 'item-40')
+  await click('Videos')
+  await input(document.querySelector('input[type=search]'), 'Coast')
+  assert.equal(document.querySelectorAll('.image-gallery-grid article').length, 1)
+  assert.equal(document.querySelector('.media-video-duration').textContent.trim(), '0:05')
+  await click('View video · Coast 40')
+  await act(async () => { await db.table('galleryImages').delete('item-40') })
+  await settle(() => !document.querySelector('dialog[open]'))
+  assert.ok(button('Clear filters'))
+  assert.equal((await store.listImageJobs()).length, 0)
 })
