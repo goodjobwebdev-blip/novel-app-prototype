@@ -18,6 +18,9 @@ export type SceneChoices = {
 }
 
 export function parkDraft(draft: StandaloneDraft, others: StandaloneDraft[] = []) {
+  // Reopening the exact same untouched selection needs only one recovery slot.
+  if (!draft.sources?.length && draft.sceneTarget && others.some(row =>
+    !row.sources?.length && JSON.stringify(row) === JSON.stringify(draft))) return others
   return selectedMediaPrompt(draft) || draft.sources?.length || draft.enhancementGuidance ||
     draft.promptHistory?.length || draft.sceneTarget || draft.direction || draft.alias || draft.choices
     ? [draft, ...others] : others
@@ -69,7 +72,7 @@ export async function sceneSuggestions(bookId: string, target: SceneTarget, sele
   }
   const plan = proseText(scene.planDescription ?? '').trim()
   const entries = suggestedEntries(await visibleEntries(bookId, false),
-    [title, excerpt, plan].join('\n'), scene.planCharacterIds ?? [])
+    [title, selection ? excerpt : proseText(draft.content).slice(0, 4000), plan].join('\n'), scene.planCharacterIds ?? [])
   const artwork = new Map((await visibleEntries(bookId)).map(row => [row.id, row]))
   const items: SceneSuggestion[] = []
   if (plan) items.push({ id: scene.id, name: 'Scene plan', label: 'Outline', description: plan,

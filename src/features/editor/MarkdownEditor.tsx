@@ -706,10 +706,17 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     view.requestMeasure({ key: onSelectionChangeRef, read: () => {
       const range = view.state.selection.main
       if (range.empty || view.state.readOnly || activeGenerationRef.current || activeDictationRef.current) return null
-      const from = view.coordsAtPos(range.from), to = view.coordsAtPos(range.to)
+      // CodeMirror can virtualize one end of a long phone selection.
+      const start = view.coordsAtPos(range.from), end = view.coordsAtPos(range.to)
+      const from = start ?? end, to = end ?? start
       if (!from || !to) return null
       const document = view.state.doc.toString()
-      return { snapshot: { editorId: editorIdRef.current, revision: documentRevisionRef.current, document, from: range.from, to: range.to, text: view.state.sliceDoc(range.from, range.to) }, rect: { left: Math.min(from.left, to.left), top: Math.min(from.top, to.top), bottom: Math.max(from.bottom, to.bottom) }, protected: rangeTouchesProtected(document, range.from, range.to), backward: range.head < range.anchor }
+      return {
+        snapshot: { editorId: editorIdRef.current, revision: documentRevisionRef.current,
+          document, from: range.from, to: range.to, text: view.state.sliceDoc(range.from, range.to) },
+        rect: { left: Math.min(from.left, to.left), top: Math.min(from.top, to.top), bottom: Math.max(from.bottom, to.bottom) },
+        protected: rangeTouchesProtected(document, range.from, range.to), backward: range.head < range.anchor,
+      }
     }, write: (selection) => onSelectionChangeRef.current?.(selection) })
   }
 
@@ -778,9 +785,9 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       const anchor = ranges[0]?.from ?? Math.min(view.state.doc.length, Math.max(0, Number.isSafeInteger(passage.from) ? passage.from : 0))
       // Returning from Media can restore the original selection, including
       // which end held the cursor. Never select a different occurrence.
-      const selection = restore && ranges.length
-        ? { anchor: restore.backward ? passage.to : passage.from, head: restore.backward ? passage.from : passage.to }
-        : { anchor, head: ranges.length === 1 ? ranges[0].to : anchor }
+      const selection = !restore ? { anchor, head: ranges.length === 1 ? ranges[0].to : anchor }
+        : !ranges.length ? { anchor: 0 }
+        : { anchor: restore.backward ? passage.to : passage.from, head: restore.backward ? passage.from : passage.to }
       const mark = Decoration.mark({ class: 'cm-discussion-passage' })
       view.dispatch({
         selection,
@@ -790,7 +797,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       if (ranges.length > 0) view.focus()
       const doc = view.dom.ownerDocument
       const page = doc.scrollingElement ?? doc.documentElement
-      if (Number.isFinite(passage.scrollTop)) page.scrollTop = Math.max(0, passage.scrollTop)
+      if (Number.isFinite(passage.scrollTop)) page.scrollTop = restore && !ranges.length ? 0 : Math.max(0, passage.scrollTop)
       return ranges.length > 0
     },
     markVoiceDialogue: (snapshot, ranges) => {

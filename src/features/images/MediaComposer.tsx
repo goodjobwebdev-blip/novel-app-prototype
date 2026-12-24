@@ -11,11 +11,10 @@ import { ImageModelPicker } from './ImageGenerationControls'
 import MediaPromptEditor from './MediaPromptEditor'
 import { sourceFromBlob, selectedGallerySource } from './generation-source'
 import { outputKind, type FavoriteImageModel, type GalleryImage, type GenerationSource, type MediaKind } from './image-generation-types'
-import { useImageSettings, useImageUrl } from './image-hooks'
+import { useImageQuery, useImageSettings, useImageUrl } from './image-hooks'
 import { imageProviderNames, imageRatio } from './image-settings'
 import { enqueueImageJob } from './image-store'
 import { changeInputs, compatibleModels, videoChoices, withModel, type StandaloneDraft } from './media-composer'
-import { useImageQuery } from './image-hooks'
 import type { CodexEntryEntity } from '../../data/persistence'
 import { loadBookCatalog } from './scene-media'
 import { composeSpec, directionSources, presentation, styleStills } from './art-direction'
@@ -232,7 +231,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
             move={by => move(index, by)} remove={() => replace(sources.filter(item => item !== source))} />)}
         </ol>}
         {!!resolved.sources.length && <small className="media-source-notice">
-          {model ? imageProviderNames[model.provider] + ' · ' + resolved.sources.length + ' / ' + model.maxSourceImages : 'Choose a compatible model'}{extra.length ? ` · Includes ${extra.length} style stills last` : ''} · Sent in order only on Generate
+          {model ? imageProviderNames[model.provider] + ' · ' + resolved.sources.length + ' / ' + model.maxSourceImages : 'Choose a compatible model'}{extra.length ? ` · ${extra.length} style ${extra.length === 1 ? 'still' : 'stills'}${sources.length ? ' last' : ''}` : ''} · Sent in order only on Generate
         </small>}
         {!capacity && !resolved.sources.length && !settings.loading && <small>Add a {kind} model that accepts references to add images.</small>}
         {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'animate' ? 'Animation of' : 'Variation of'} reference 1</small>
@@ -242,10 +241,10 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         <MediaPromptEditor key={bookId ?? 'library'} value={draft} bookId={bookId} onChange={change} placeholder={hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'} />
         <div className="media-review-options">
-        <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings" onClick={() => setSheet('options')}>
-          <strong>{model?.alias || 'Choose model'}</strong>{model && <small>{summary}</small>}
-        </Button>
-        <RequestPreview spec={spec} cost={cost} problem={reason} />
+          <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings" onClick={() => setSheet('options')}>
+            <strong>{model?.alias || 'Choose model'}</strong>{model && <small>{summary}</small>}
+          </Button>
+          <RequestPreview spec={spec} cost={cost} problem={reason} />
         </div>
         {(!models.length || settings.error || (!capacity && !resolved.sources.length)) && !settings.loading && setup}
       </fieldset>

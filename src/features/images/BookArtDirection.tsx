@@ -51,18 +51,18 @@ function DirectionSheet({ bookId, title, defaults, draft, onChange, close }: Pro
   }
   const editingBook = mode === 'book'
   const ratios = Array.from(new Set(['1:1', '3:4', '4:3', '2:3', '3:2', '9:16', '16:9', ...(value.ratio ? [value.ratio] : [])]))
-  const invalid = !!value.missing || !!error || !!value.stills.length && (!assets || assets.some(row => !row))
+  const invalid = !!value.missing || !!error || assets?.some(row => !row)
   return <IllustrationModal title={!mode ? 'Art direction' : editingBook ? 'Book art direction' : 'Adjust this request'}
     onClose={() => { if (!busy) close() }} footer={mode && <>
       <Button disabled={busy} onClick={close}>Cancel</Button>
-      <Button variant="primary" loading={busy} disabled={invalid} onClick={() => void save()}>{editingBook ? 'Save for Book' : 'Apply once'}</Button>
+      <Button variant="primary" loading={busy} disabled={invalid || !!value.stills.length && !assets} onClick={() => void save()}>{editingBook ? 'Save for Book' : 'Apply once'}</Button>
     </>}>
     <fieldset className="media-sheet-body" disabled={busy}>
       <strong>{title}</strong>
       {!mode ? <>
         <small>{draft.direction === 'skip' ? 'Skipped for the next generation. Book defaults below.' : draft.direction ? 'Next generation only' : 'Book defaults'}</small>
         <p>{value.style || 'No style instructions'}</p>
-        <small>{value.ratio || 'Model framing'} · {value.stills.length} style stills</small>
+        <small>{value.ratio || 'Model framing'} · {value.stills.length} style {value.stills.length === 1 ? 'still' : 'stills'}</small>
       </> : <>
         <small>{editingBook ? 'Saves defaults for this Book and applies them to this draft. Shared profiles stay unchanged.' : 'Applies to the next generation only. Your Book defaults stay unchanged.'}</small>
         <label className="media-prompt-field">Visual style
@@ -102,7 +102,7 @@ export default function BookArtDirection(props: Props) {
   const direction = draft.direction ?? defaults
   const summary = direction === 'skip' ? 'Skipped this time' : direction
     ? [draft.direction && 'Once', draft.explicitFraming ? 'Custom framing' : direction.ratio,
-      direction.stills.length > 0 && direction.stills.length + ' stills', direction.style].filter(Boolean).join(' · ')
+      direction.stills.length > 0 && direction.stills.length + (direction.stills.length === 1 ? ' still' : ' stills'), direction.style].filter(Boolean).join(' · ')
     : 'Set a Book style'
   return <>
     <Button className="media-context-row" leadingIcon={<Palette />} trailingIcon={<ChevronRight />} onClick={() => setOpen(true)}>

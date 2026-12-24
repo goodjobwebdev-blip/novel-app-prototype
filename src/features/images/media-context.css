@@ -44,16 +44,16 @@
 .media-sheet-body .arc-button, .media-sheet-body .arc-choice { min-height: 44px; white-space: normal; }
 .media-sheet-body small { color: var(--soft); font-size: 13px; }
 .media-sheet-body [role=alert] { color: var(--danger); }
-.media-sheet-body .media-prompt-field textarea { min-height: 145px; font-size: 16px; }
+.media-sheet-body .media-prompt-field textarea { min-height: min(145px, calc(var(--image-viewport-height, 100dvh) * .32)); font-size: 16px; }
 .style-stills { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
 .style-stills > div { position: relative; }
 .style-stills img { width: 100%; height: 110px; object-fit: contain; border-radius: var(--radius); background: var(--deep); }
 .style-stills .arc-icon-button { position: absolute; top: 0; right: 0; width: 44px; color: white; background: #070a11c9; }
 .scene-suggestion { border-top: 1px solid var(--line); padding-block-start: 12px; display: grid; gap: 6px; }
 .scene-suggestion p, .media-sheet-body details blockquote { max-height: 24dvh; overflow-y: auto; }
-.media-final-sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); gap: 12px; padding: 0; list-style: none; margin: 0; }
-.media-final-sources img { width: 100%; height: 115px; object-fit: contain; border-radius: var(--radius); background: var(--deep); }
-.media-final-sources span { font-size: 13px; }
+.media-final-sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr)); gap: 12px; padding: 0; list-style: none; margin: 0; }
+.media-final-sources img { width: 100%; height: clamp(80px, 12dvh, 115px); object-fit: contain; border-radius: var(--radius); background: var(--deep); }
+.media-final-sources span { display: block; font-size: 13px; line-height: 1.4; }
 .media-draft-choice { border-top: 1px solid var(--line); padding-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .media-draft-choice p, .media-draft-choice small { grid-column: 1 / -1; }
 .media-draft-choice p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

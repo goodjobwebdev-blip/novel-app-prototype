@@ -8,7 +8,7 @@ import type { GenerationSource, ImageGenerationSpec } from './image-generation-t
 
 function InputPreview({ item, number }: { item: GenerationSource; number: number }) {
   const url = useImageUrl(item.data)
-  return <li>{url && <img alt="" src={url} />}<span>{number} · {item.name || 'Reference'}</span></li>
+  return <li>{url && <img alt="" src={url} />}<span>{number} · {item.name?.slice(0, 80) || 'Reference'}</span></li>
 }
 
 export default function RequestPreview({ spec, cost, problem }: { spec?: ImageGenerationSpec; cost: string; problem: string }) {

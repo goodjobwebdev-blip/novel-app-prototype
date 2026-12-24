@@ -30,6 +30,10 @@ export default function IllustrationModal({ title, onClose, children, headerActi
     const resize = () => {
       element.style.setProperty('--image-viewport-height', `${viewport?.height ?? window.innerHeight}px`)
       element.style.setProperty('--image-viewport-top', `${viewport?.offsetTop ?? 0}px`)
+      const input = document.activeElement
+      if (viewport && viewport.height < window.innerHeight - 100 && input?.matches('.media-sheet-body textarea') && element.contains(input)) {
+        input.scrollIntoView?.({ block: 'nearest' })
+      }
     }
     resize()
     element.showModal()

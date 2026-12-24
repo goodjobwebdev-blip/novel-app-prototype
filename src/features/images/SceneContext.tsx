@@ -22,7 +22,7 @@ export function DraftSwitcher({ state, onStateChange }: Pick<ImageWorkspaceProps
           const rest = others.filter(item => item !== draft)
           return <div className="media-draft-choice" key={index}>
             <p>{selectedMediaPrompt(draft) || 'Untitled draft'}</p>
-            <small>{draft.alias} · {draft.sources?.length ?? 0} references</small>
+            <small>{[draft.alias, (draft.sources?.length ?? 0) + (draft.sources?.length === 1 ? ' reference' : ' references')].filter(Boolean).join(' · ')}</small>
             <Button onClick={() => {
               onStateChange({ ...state, draft, parked: parkDraft(state.draft, rest) })
               setOpen(false)

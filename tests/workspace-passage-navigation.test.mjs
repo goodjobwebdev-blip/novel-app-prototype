@@ -255,7 +255,7 @@ async function askChat(t, host, button, from, to, scrollTop = 0) {
   return waitFor(() => document.querySelector('.discussion-picker'), 'Discussion picker opens')
 }
 
-for (const change of ['promotion', 'edit', 'deletion']) {
+for (const change of ['promotion', 'edit', 'scene deletion', 'draft deletion']) {
   test('Illustrate selection keeps the original manuscript draft and handles a concurrent ' + change, async t => {
     await p.ensurePrototypeSeed('demo')
     const { book, scene } = await p.createBook(initialAiSettings, 'Illustrated voyage ' + change)
@@ -295,7 +295,9 @@ for (const change of ['promotion', 'edit', 'deletion']) {
         alternatives: [{ id: 'original', name: 'Earlier', content: prose }],
       } })
     } else if (change === 'edit') await table.update(scene.id, { content: 'A new beginning.\n\n' + prose })
-    else await table.delete(scene.id)
+    else if (change === 'draft deletion') {
+      await table.update(scene.id, { sceneDrafts: { main: { id: 'alternate', name: 'Same words' }, alternatives: [] } })
+    } else await table.delete(scene.id)
     await click(host.querySelector('.image-workspace-header [aria-label="Back"]'))
     await waitFor(() => !host.querySelector('.image-workspace'), 'Back exits Media')
     if (change === 'promotion') {
@@ -317,6 +319,42 @@ for (const change of ['promotion', 'edit', 'deletion']) {
     }
   })
 }
+
+test('Storyboard opens an alternate manuscript without promoting it and returns to the selected row', async t => {
+  await p.ensurePrototypeSeed('demo')
+  const { book, scene } = await p.createBook(initialAiSettings, 'Storyboard navigation')
+  await p.updateEntityAtomically(scene.id, row => ({
+    ...row, content: 'First ending.', sceneDrafts: {
+      main: { id: 'original', name: 'Original' },
+      alternatives: [{ id: 'north', name: 'North', content: 'Northward.' }],
+    },
+  }))
+  const { host, button } = await openWorkspaceBook(t, book)
+  const modal = window.HTMLDialogElement.prototype
+  if (!modal.showModal) {
+    modal.showModal = function () { this.setAttribute('open', '') }
+    modal.close = function () { this.removeAttribute('open') }
+    t.after(() => { delete modal.showModal; delete modal.close })
+  }
+  await click(host.querySelector('[aria-label="Open Media"]'))
+  await click(await waitFor(() => button('Storyboard'), 'Gallery offers Storyboard'))
+  const row = () => host.querySelector(`[data-scene="${scene.id}"]`)
+  const panel = () => host.querySelector('.image-workspace-content')
+  await waitFor(row, 'Storyboard loads the scene')
+  panel().scrollTop = 118
+  await click(row())
+  const draft = await waitFor(() => document.querySelector('select[aria-label="Scene draft"]'), 'Scene artwork lists both drafts')
+  await act(async () => { draft.value = 'north'; draft.dispatchEvent(new Event('change', { bubbles: true })) })
+  await click([...document.querySelectorAll('dialog button')].find(item => item.textContent.trim() === 'Open manuscript'))
+  const back = await waitFor(() => !window.history.state?.arcMedia && !panel() && button('Return to storyboard'), 'Manuscript offers a way back')
+  const view = EditorView.findFromDOM(host.querySelector('.story-editor .cm-editor'))
+  assert.equal(view.state.doc.toString(), 'Northward.')
+  assert.equal((await p.getEntity(scene.id)).content, 'First ending.')
+  await click(back)
+  await waitFor(row, 'Returning to Gallery restores Storyboard')
+  assert.equal(panel().scrollTop, 118)
+  assert.equal(document.activeElement?.dataset.scene, scene.id)
+})
 
 test('Ask Chat filters recent conversations by book, preserves an existing draft and quotes only prose', async t => {
   await p.ensurePrototypeSeed('demo')

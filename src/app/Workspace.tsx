@@ -434,6 +434,7 @@ export default function Workspace() {
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const editorRef = useRef<MarkdownEditorHandle | null>(null)
+  const storyboardJump = useRef<string | undefined>(undefined)
   const pendingPassage = useRef<(EditorPassage & { bookId: string; sceneId: string }) | DiscussionPassage | IllustrationPassage | undefined>(undefined)
   const resumeFocusScene = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -441,6 +442,17 @@ export default function Workspace() {
     pendingPassage.current = undefined
     if (screen !== 'editor' || !activeDocument) return
     const reveal = passage && passage.sceneId === activeDocument.id && passage.bookId === currentBook?.id
+    if (storyboardJump.current === activeDocument.id) {
+      storyboardJump.current = undefined
+      // The window can still be scrolled to the previous scene. Start this
+      // one at its heading and keep the way back in view without a keyboard.
+      const frame = requestAnimationFrame(() => {
+        const page = document.scrollingElement ?? document.documentElement
+        page.scrollTop = 0
+        manuscript.current?.querySelector<HTMLElement>('.storyboard-return')?.focus({ preventScroll: true })
+      })
+      return () => cancelAnimationFrame(frame)
+    }
     if (!reveal && resumeFocusScene.current !== activeDocument.id) return
     const frame = requestAnimationFrame(() => {
       resumeFocusScene.current = undefined
@@ -862,6 +874,9 @@ export default function Workspace() {
   }, [libraryState])
 
   function clearDeletedDocument() {
+    // A surviving scene can lose just the selected draft. Its next Outline
+    // visit must not keep requesting the missing draft.
+    if (lastDraft.current?.sceneId === activeDocumentIdRef.current) lastDraft.current = undefined
     activeDocumentIdRef.current = null
     activeSceneIdRef.current = null
     documentBaselineRef.current = null
@@ -1095,8 +1110,8 @@ export default function Workspace() {
         if (!connected || currentBookIdRef.current !== owner.id || !loadSyncSettings().automaticUpload) return
         const result = await (owner.type === 'world' ? syncWorldNow(owner.id, prepareBookExport) : syncBookNow(owner.id, prepareBookExport))
         if (result.kind !== 'pulled' || currentBookIdRef.current !== owner.id) return
-        // Keep open Plan editors and their original versions through a background pull.
-        if (owner.type === 'world' || screenRef.current === 'plan') return refreshWorldCodexWorkspace()
+        // Keep the open Plan or illustration draft through a background pull.
+        if (owner.type === 'world' || screenRef.current === 'plan' || mediaOrigin.current) return refreshWorldCodexWorkspace()
         return importedBook(owner.id)
       })().catch(error => {
         if (autoSyncTimerRef.current === timer) autoSyncTimerRef.current = null
@@ -1332,8 +1347,9 @@ export default function Workspace() {
       !readDrafts(document as StructuralEntity)?.some(row => row.id === draftId && draftFormat(row) === 'manuscript'))) {
       // Do not let a deleted source fall through to the first scene, main
       // draft or an identically worded passage elsewhere in the manuscript.
-      if (illustration && activeDocumentIdRef.current === documentId && !hasUnsavedDocument(documentId) && canLeaveEditor()) {
-        clearDeletedDocument()
+      if (illustration && canLeaveEditor() && (!activeDocumentIdRef.current ||
+        (activeDocumentIdRef.current === documentId && !hasUnsavedDocument(documentId)))) {
+        if (activeDocumentIdRef.current) clearDeletedDocument()
         setScreen('editor')
       }
       showToast('This scene or manuscript draft is no longer available. Choose a scene in Outline.', 'warning', 'Passage unavailable')
@@ -1449,6 +1465,7 @@ export default function Workspace() {
       setActiveSceneId(editableDocument.id)
       scenePovRef.current = typeof editableDocument.pov === 'string' ? editableDocument.pov : ''
     }
+    if (media === 'storyboard') storyboardJump.current = documentId
     if (passage) pendingPassage.current = { ...passage, bookId: expectedBookId, sceneId: documentId }
     storyRef.current = content
     changedSinceSnapshotRef.current = false
@@ -1777,6 +1794,7 @@ export default function Workspace() {
     const content = await readBookContent(bookId)
     if (!isCurrent()) return
     applyBookContent(content)
+    if (documentId && mediaOrigin.current?.sceneId === documentId) return
     // Check availability even while dirty. Never silently discard that draft or
     // keep saving it through a Book that no longer has access to canonical lore.
     if (documentId && !entityAvailableInWorkspace(refreshed, book)) {

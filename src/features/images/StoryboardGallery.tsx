@@ -52,7 +52,11 @@ export default function Storyboard(props: Props) {
     if (scroll) scroll.scrollTop = board.scroll ?? 0
     const row = Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[data-scene]') ?? [])
       .find(item => item.dataset.scene === board.anchor)
-    row?.scrollIntoView?.({ block: 'nearest' })
+    if (row && scroll) {
+      const bounds = row.getBoundingClientRect()
+      const visible = scroll.getBoundingClientRect()
+      if (bounds.bottom <= visible.top || bounds.top >= visible.bottom) row.scrollIntoView?.({ block: 'nearest' })
+    }
     row?.focus({ preventScroll: true })
   }, [model])
   useEffect(() => {
@@ -133,7 +137,7 @@ function SceneRow({ scene, open }: { scene: BoardScene; open: () => void }) {
       <strong>{scene.title}</strong>
       <small>{primary ? <>{primary.kind === 'video' ? 'Video' : 'Image'}{additional > 0 && ' · ' + additional + ' more'}</>
         : drafts[0].main ? 'No artwork' : 'Alternate drafts only'}</small>
-      {alternateCount > 0 && <small>{alternateCount} in alternate drafts</small>}
+      {alternateCount > 0 && <small>{alternateCount} alternate {alternateCount === 1 ? 'item' : 'items'}</small>}
     </span>
     <ChevronRight size={16} aria-hidden="true" />
   </Button>
