@@ -3442,6 +3442,7 @@ export default function Workspace() {
         bookTitle={visit.bookId ? currentBook?.title : undefined}
         onOpenScene={sessionBookId && visit.bookId === sessionBookId ? target => { void openMediaScene(target) } : undefined}
         onCreateScene={sessionBookId && visit.bookId === sessionBookId ? target => mediaDraft.update(prepareSceneDraft(visit.state, target)) : undefined}
+        onKeepBoth={visit.conflict ? mediaDraft.keepBoth : undefined}
         storageError={visit.error} state={visit.state} onStateChange={mediaDraft.update}
         onBack={exitMedia} onSettings={(kind = 'image') => { void openSettings('images', 'images', kind) }} />)
 

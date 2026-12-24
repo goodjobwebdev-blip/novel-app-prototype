@@ -182,6 +182,14 @@ test('pinching, panning, cancelled swipes and short drags never make review deci
     pointer(surface, 'pointercancel', 1, 50, 150)
     pointer(surface, 'pointerup', 1, 50, 150)
   })
+  await act(async () => {
+    for (const [from, to] of [[18, 138], [window.innerWidth - 18, window.innerWidth - 138]]) {
+      pointer(surface, 'pointerdown', 1, from, 150)
+      pointer(surface, 'pointermove', 1, to, 150)
+      pointer(surface, 'pointerup', 1, to, 150)
+    }
+  })
+  assert.equal(progress(), '1 / 3')
   await drag(surface, 20, 0)
   assert.equal(progress(), '1 / 3')
   await drag(surface, -90, 0)

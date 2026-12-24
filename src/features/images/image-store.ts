@@ -27,9 +27,13 @@ export async function listGalleryImages(bookId?: string): Promise<GalleryImage[]
   const db = await database()
   const gallery = db.table('galleryImages')
   const illustrations = db.table('illustrations')
-  const generated: GalleryImage[] = await (bookId ? gallery.where('bookId').equals(bookId) : gallery.toCollection())
-    .filter((asset: GalleryImage) => asset.kept).toArray()
-  const uploads: Illustration[] = await (bookId ? illustrations.where('bookId').equals(bookId) : illustrations).toArray()
+  // Keep the Book index and use IndexedDB's bulk read path. A Dexie filter
+  // before toArray walks a cursor for every record, even on a simple range.
+  const [rows, uploads]: [GalleryImage[], Illustration[]] = await Promise.all([
+    (bookId ? gallery.where('bookId').equals(bookId) : gallery).toArray(),
+    (bookId ? illustrations.where('bookId').equals(bookId) : illustrations).toArray(),
+  ])
+  const generated = rows.filter(asset => asset.kept === true)
   const ids = [...new Set([...generated, ...uploads].flatMap(item => item.bookId ? [item.bookId] : []))]
   const books: { id: string; title: string }[] = await db.table('entities').bulkGet(ids)
   const titles = new Map(books.filter(Boolean).map(book => [book.id, book.title]))

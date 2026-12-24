@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check, FolderCog, Heart, Images, Layers, LayoutGrid, PanelsTopLeft, Search } from 'lucide-react'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { BookOpen, Check, Folder, FolderCog, Heart, Images, Layers, LayoutGrid, PanelsTopLeft, Search, SlidersHorizontal, X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import { collapseVersions, emptyOrganization, matchMedia, organization, versionGroups, versionKey } from './gallery-organization'
 import { Collections, OrganizationFilters } from './MediaOrganization'
@@ -9,7 +9,9 @@ import { useImageQuery } from './image-hooks'
 import { listGalleryImages } from './image-store'
 import type { GalleryImage } from './image-generation-types'
 import type { ImageWorkspaceProps, ImageWorkspaceState } from './ImageWorkspace'
+import IllustrationModal from './IllustrationModal'
 import GalleryViewer from './GalleryViewer'
+import { parkDraft } from './scene-composer'
 import Storyboard from './StoryboardGallery'
 import { mediaCaption, MediaThumbnail } from './MediaThumbnail'
 export { mediaCaption, MediaThumbnail } from './MediaThumbnail'
@@ -25,21 +27,20 @@ export function ImageGalleryView(props: GalleryProps) {
   const [selection, setSelection] = useState<string[]>()
   const previous = useRef<Browser['storyboard']>(undefined)
   if (!bookId || !onOpenScene || !onCreateScene) return <GalleryGrid {...props} selection={selection} setSelection={setSelection} />
-  return <>
-    <SegmentedControl fullWidth label="Gallery view" className="media-gallery-view" disabled={!!selection}
-      value={gallery.storyboard ? 'storyboard' : 'grid'}
-      options={[{ value: 'grid', label: 'Grid', icon: <LayoutGrid /> }, { value: 'storyboard', label: 'Storyboard', icon: <PanelsTopLeft /> }]}
-      onChange={view => {
-        if (gallery.storyboard) previous.current = gallery.storyboard
-        onStateChange({ ...state, gallery: { ...gallery, storyboard: view === 'storyboard' ? previous.current ?? {} : undefined } })
-      }} />
-    {gallery.storyboard ? <Storyboard bookId={bookId} state={state} board={gallery.storyboard}
-      onStateChange={onStateChange} onCreateScene={onCreateScene} onOpenScene={onOpenScene} />
-      : <GalleryGrid {...props} selection={selection} setSelection={setSelection} />}
-  </>
+  const views = <SegmentedControl fullWidth label="Gallery view" className="media-gallery-view" disabled={!!selection}
+    value={gallery.storyboard ? 'storyboard' : 'grid'}
+    options={[{ value: 'grid', label: 'Grid', icon: <LayoutGrid /> }, { value: 'storyboard', label: 'Storyboard', icon: <PanelsTopLeft /> }]}
+    onChange={view => {
+      if (gallery.storyboard) previous.current = gallery.storyboard
+      onStateChange({ ...state, gallery: { ...gallery, storyboard: view === 'storyboard' ? previous.current ?? {} : undefined } })
+    }} />
+  return gallery.storyboard ? <>{views}<Storyboard bookId={bookId} state={state} board={gallery.storyboard}
+      onStateChange={onStateChange} onCreateScene={onCreateScene} onOpenScene={onOpenScene} /></>
+    : <GalleryGrid {...props} views={views} selection={selection} setSelection={setSelection} />
 }
 
-function GalleryGrid({ bookId, state, onStateChange, selection, setSelection }: GalleryProps & {
+function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, views }: GalleryProps & {
+  views?: ReactNode
   selection?: string[]
   setSelection: (ids?: string[]) => void
 }) {
@@ -49,9 +50,10 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection }: 
   const [revision, retry] = useState(0)
   const { data: assets, error } = useImageQuery<GalleryImage[] | undefined>(() => listGalleryImages(scope === 'book' ? bookId : undefined), [scope, bookId, revision], undefined, true)
   const [selected, setSelected] = useState<string>()
-  const [sheet, setSheet] = useState<'collections' | 'organize'>()
+  const [sheet, setSheet] = useState<'collections' | 'organize' | 'options'>()
   const owner = scope === 'book' ? bookId : undefined
   const { data: catalog, error: catalogError } = useImageQuery(() => organization(owner), [owner], emptyOrganization, true)
+  const primary = useMemo(() => new Set(catalog.sceneLinks?.filter(link => link.primary).map(link => link.assetId)), [catalog])
   const [notice, setNotice] = useState('')
   const grid = useRef<HTMLDivElement>(null)
   const restored = useRef(false)
@@ -89,7 +91,7 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection }: 
   const tile = (id?: string) => Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('[data-asset]') ?? []).find(button => button.dataset.asset === id)
   const container = () => grid.current?.closest<HTMLElement>('.image-workspace-content')
   useLayoutEffect(() => {
-    if (!assets || restored.current) return
+    if (!assets || restored.current || (catalog === emptyOrganization && !catalogError)) return
     restored.current = true
     const panel = container()
     if (panel) panel.scrollTop = gallery.scroll ?? 0
@@ -98,7 +100,7 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection }: 
       anchor.scrollIntoView?.({ block: 'nearest' })
       anchor.focus({ preventScroll: true })
     }
-  }, [assets])
+  }, [assets, catalog, catalogError])
   useEffect(() => {
     const panel = container()
     if (!panel) return
@@ -137,31 +139,60 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection }: 
   }
   function changeFilters(patch: Partial<Browser>) {
     setNotice('')
+    const panel = container()
+    if (panel) panel.scrollTop = 0
     update({ limit: 40, scroll: 0, anchor: undefined, ...patch })
   }
   const filtered = query.trim() || filter !== 'all' || gallery.collection || gallery.favorites
+  const collection = gallery.collection === 'unassigned' ? 'Unassigned'
+    : catalog.collections.find(list => list.id === gallery.collection)?.name
+  const actions = <>
+    <IconButton aria-label="Gallery options" aria-haspopup="dialog" title="Collections and versions"
+      onClick={() => setSheet('options')}><SlidersHorizontal /></IconButton>
+    <Button variant="ghost" onClick={() => setSelection(selection ? undefined : [])}>{selection ? 'Cancel' : 'Select'}</Button>
+  </>
   return <section className="media-gallery" aria-label="Gallery">
-    <div className="media-gallery-tools">
-      <Input type="search" aria-label="Search gallery" placeholder="Search media" leadingIcon={<Search />} value={query} onChange={event => changeFilters({ query: event.target.value })} />
-      {bookId && <select aria-label="Gallery scope" value={scope} onChange={event => {
-        setSelection(undefined)
-        changeFilters({ scope: event.target.value === 'all' ? 'all' : 'book', collection: undefined })
-      }}>
-        <option value="book">This book</option><option value="all">All on device</option>
-      </select>}
+    <div className="media-gallery-controls">
+      {views && <div className="media-gallery-modes">{views}{actions}</div>}
+      <div className="media-gallery-tools">
+        <Input type="search" aria-label="Search gallery" placeholder="Search" leadingIcon={<Search />} value={query} onChange={event => changeFilters({ query: event.target.value })} />
+        {bookId && <select aria-label="Gallery scope" value={scope} onChange={event => {
+          setSelection(undefined)
+          changeFilters({ scope: event.target.value === 'all' ? 'all' : 'book', collection: undefined })
+        }}>
+          <option value="book">This book</option><option value="all">All on device</option>
+        </select>}
+        {!views && actions}
+      </div>
+      <div className="media-gallery-types">
+        <SegmentedControl fullWidth label="Media filter" value={filter} onChange={filter => changeFilters({ filter })} options={[
+          { value: 'all', label: 'All' }, { value: 'images', label: 'Images' }, { value: 'videos', label: 'Videos' }, { value: 'codex', label: 'Codex' },
+        ]} />
+        <IconButton aria-label="Favorites" title="Favorites" aria-pressed={!!gallery.favorites}
+          onClick={() => changeFilters({ favorites: !gallery.favorites })}><Heart fill={gallery.favorites ? 'currentColor' : 'none'} /></IconButton>
+      </div>
     </div>
-    <SegmentedControl fullWidth label="Media filter" value={filter} onChange={filter => changeFilters({ filter })} options={[
-      { value: 'all', label: 'All' }, { value: 'images', label: 'Images' }, { value: 'videos', label: 'Videos' }, { value: 'codex', label: 'Codex' },
-    ]} />
-    <div className="media-organize-bar">
-      <OrganizationFilters data={catalog} filter={gallery} change={changeFilters} scoped={!!owner} />
-      {!selection && <IconButton aria-label="Group versions" title="Group versions" variant="ghost" aria-pressed={!!grouped}
-        onClick={() => changeFilters({ grouped: !grouped })}><Layers /></IconButton>}
-      <IconButton aria-label="Manage collections" title="Manage collections" variant="ghost" onClick={() => setSheet('collections')}><FolderCog /></IconButton>
-      <Button variant="ghost" onClick={() => setSelection(selection ? undefined : [])}>{selection ? 'Cancel' : 'Select'}</Button>
-    </div>
+    {(gallery.collection || grouped) && <div className="media-active-filters">
+      {gallery.collection && <Button trailingIcon={<X />} aria-label="Clear collection filter" onClick={() => changeFilters({ collection: undefined })}>
+        {collection ?? 'Unavailable collection'}
+      </Button>}
+      {grouped && <Button trailingIcon={<X />} onClick={() => changeFilters({ grouped: false })}>Grouped versions</Button>}
+    </div>}
+    {sheet === 'options' && <IllustrationModal title="Gallery options" onClose={() => setSheet(undefined)}
+      footer={<Button variant="primary" onClick={() => setSheet(undefined)}>Done</Button>}>
+      <div className="media-sheet-body gallery-options">
+        <strong>Filter by collection</strong>
+        <div className="media-organize-bar">
+          <OrganizationFilters hideFavorites data={catalog} filter={gallery} change={changeFilters} scoped={!!owner} />
+        </div>
+        <Button leadingIcon={<FolderCog />} onClick={() => setSheet('collections')}>Manage collections</Button>
+        <Button leadingIcon={<Layers />} trailingIcon={grouped ? <Check /> : undefined}
+          disabled={!!selection} aria-pressed={!!grouped} onClick={() => changeFilters({ grouped: !grouped })}>Group versions</Button>
+        {selection && <small>Selection shows individual versions.</small>}
+      </div>
+    </IllustrationModal>}
     {catalogError && <p role="alert">{catalogError}</p>}
-    {sheet && <Collections data={catalog} assets={sheet === 'organize' ? picked : []} bookId={owner}
+    {(sheet === 'collections' || sheet === 'organize') && <Collections data={catalog} assets={sheet === 'organize' ? picked : []} bookId={owner}
       onDeleted={id => { if (gallery.collection === id) changeFilters({ collection: undefined }) }}
       close={() => { if (sheet === 'organize') setSelection(undefined); setSheet(undefined) }} />}
     {notice && <p role="status">{notice}</p>}
@@ -172,15 +203,25 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection }: 
         const checked = selection?.includes(asset.id)
         const total = grouped && asset.kind !== 'video' ? groups.get(versionKey(asset))?.filter(item => item.kind !== 'video').length ?? 0 : 0
         const origin = scope === 'all' ? asset.bookTitle || (asset.bookId ? 'Previous book' : 'Library') : ''
+        const assigned = catalog.assigned.has(asset.id)
+        const isPrimary = primary.has(asset.id)
+        const version = asset.lineage?.action === 'area' ? 'Area edit' : asset.lineage?.action === 'variation' ? 'Variation' : undefined
+        const description = [origin, label?.favorite && 'Favorite', assigned && 'In a collection', asset.illustrationId && 'Codex illustration',
+          isPrimary && 'Primary scene artwork', total > 1 ? total + ' versions' : version].filter(Boolean).join(' · ')
         return <article key={asset.id}>
           <button type="button" className="image-result-preview" data-asset={asset.id} aria-pressed={checked} onClick={() => {
               if (selection) setSelection(checked ? selection.filter(id => id !== asset.id) : [...selection, asset.id])
               else choose(asset, position)
             }}
-            aria-label={`${selection ? 'Select' : 'View'} ${asset.kind ?? 'image'} · ${name}`} aria-description={origin || undefined}>
+            aria-label={`${selection ? 'Select' : 'View'} ${asset.kind ?? 'image'} · ${name}`} aria-description={description || undefined}>
             <MediaThumbnail asset={asset} />
             {total > 1 && <span className="media-video-duration">{total} versions</span>}
-            {label?.favorite && <span className="media-heart"><Heart fill="currentColor" /></span>}
+            {(label?.favorite || assigned) && <span className="media-heart">
+              {label?.favorite && <Heart fill="currentColor" />}{assigned && <Folder />}
+            </span>}
+            {(asset.illustrationId || isPrimary || (version && total < 2)) && <span className="media-tile-kind">
+              {asset.illustrationId && <BookOpen />}{isPrimary ? 'Primary' : asset.illustrationId ? 'Codex' : version}
+            </span>}
             {selection && <span className="media-check">{checked && <Check />}</span>}
           </button>
           <p>{name}</p>
@@ -202,7 +243,8 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection }: 
     </div>}
     {index >= 0 && active && <GalleryViewer group={related} catalog={catalog} asset={active} position={index} count={visible.length} bookId={bookId}
       onMove={position => choose(visible[position], position)} onClose={close}
-      draft={state.draft} onUse={draft => onStateChange({ ...state, draft, fromGallery: true, tab: 'generate' })}
+      draft={state.draft} onUse={(draft, park) => onStateChange({ ...state, draft, fromGallery: true, tab: 'generate',
+        parked: park ? parkDraft(state.draft, state.parked) : state.parked })}
       onDone={message => { setNotice(message); setSelected(undefined) }} />}
   </section>
 }

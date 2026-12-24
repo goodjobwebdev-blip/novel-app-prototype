@@ -13,7 +13,7 @@ import { cancelSttSession, getSttState, normalizeTranscriptForInsertion, startSt
 import type { MediaGenerationDraft } from './image-generation-types'
 import { enhanceMediaPrompt, mediaEnhancementFingerprint, normalizeMediaPromptDraft, revisePrompt } from './media-prompt'
 
-export default function MediaPromptEditor({ placeholder, value, onChange, capability, bookId }: { placeholder?: string; value: MediaGenerationDraft; onChange: (value: MediaGenerationDraft) => void; capability: string; bookId?: string }) {
+export default function MediaPromptEditor({ placeholder, value, onChange, capability, bookId, confirmDiscard }: { confirmDiscard?: boolean; placeholder?: string; value: MediaGenerationDraft; onChange: (value: MediaGenerationDraft) => void; capability: string; bookId?: string }) {
   const draft = normalizeMediaPromptDraft(value)
   const [busy, setBusy] = useState(false), [status, setStatus] = useState('')
   const [preview, setPreview] = useState<{ original: string; suggested: string; fingerprint: string }>()
@@ -158,7 +158,7 @@ export default function MediaPromptEditor({ placeholder, value, onChange, capabi
     } finally { if (owner.current === controller) { owner.current = null; setBusy(false) } }
   }
   return <section className="media-prompt-editor">
-    <label className="media-prompt-field"><span>Prompt</span><ExpandableTextInput maxLength={32000} value={draft.prompt} onChange={prompt => change({ prompt })} aria-label="Media prompt" dialogTitle="Media prompt" onOpenChange={open => { expandedEditorOpen.current = open }} placeholder={placeholder ?? "Describe your image or video…"} onDictate={dictatePrompt} dictationStatus={sttState.target === 'media-prompt' ? sttState.status : 'idle'} dictationError={sttState.target === 'media-prompt' ? sttState.error : undefined} dictationDisabled={busy} onStopDictation={() => { if (ownsDictation.current) stopSttSession() }} onCancelDictation={cancelPromptDictation} /></label>
+    <label className="media-prompt-field"><span>Prompt</span><ExpandableTextInput confirmDiscard={confirmDiscard} maxLength={32000} value={draft.prompt} onChange={prompt => change({ prompt })} aria-label="Media prompt" dialogTitle="Media prompt" onOpenChange={open => { expandedEditorOpen.current = open }} placeholder={placeholder ?? "Describe your image or video…"} onDictate={dictatePrompt} dictationStatus={sttState.target === 'media-prompt' ? sttState.status : 'idle'} dictationError={sttState.target === 'media-prompt' ? sttState.error : undefined} dictationDisabled={busy} onStopDictation={() => { if (ownsDictation.current) stopSttSession() }} onCancelDictation={cancelPromptDictation} /></label>
     <div className="media-prompt-tools">
       <Button variant="ghost" className="media-enhance-action" leadingIcon={busy ? <Square /> : <Sparkles />}
         disabled={!busy && !draft.prompt.trim()} onClick={() => busy ? owner.current?.abort() : void enhance()}>
@@ -177,7 +177,7 @@ export default function MediaPromptEditor({ placeholder, value, onChange, capabi
           <Button key={label} onClick={() => change({ enhancementGuidance: [draft.enhancementGuidance, label].filter(Boolean).join('\n').slice(0, 32000) })}>{label}</Button>)}
       </div>
       <div className="media-guidance">
-        <label className="media-prompt-field"><span>Guidance (optional)</span><ExpandableTextInput maxLength={32000} aria-label="Enhancement guidance" dialogTitle="Enhancement guidance" onOpenChange={open => { expandedEditorOpen.current = open }} value={draft.enhancementGuidance ?? ''} onChange={enhancementGuidance => change({ enhancementGuidance })} placeholder="How should the prompt be improved?" /></label>
+        <label className="media-prompt-field"><span>Guidance (optional)</span><ExpandableTextInput confirmDiscard={confirmDiscard} maxLength={32000} aria-label="Enhancement guidance" dialogTitle="Enhancement guidance" onOpenChange={open => { expandedEditorOpen.current = open }} value={draft.enhancementGuidance ?? ''} onChange={enhancementGuidance => change({ enhancementGuidance })} placeholder="How should the prompt be improved?" /></label>
       </div>
     </Disclosure>
     {status && <p role="status">{status}</p>}

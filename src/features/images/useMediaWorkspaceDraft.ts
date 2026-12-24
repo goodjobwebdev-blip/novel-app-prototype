@@ -2,15 +2,17 @@ import { useRef, useState } from 'react'
 import { createImageWorkspaceState, type ImageWorkspaceState } from './ImageWorkspace'
 import { loadBookImageSettings } from './book-image-settings'
 import { emptyImageSettings } from './book-image-settings'
-import { loadMediaWorkspaceDraft, saveMediaWorkspaceDraft } from './media-draft-storage'
+import { DraftConflict, type DraftCursor, loadMediaWorkspaceDraft, saveMediaWorkspaceDraft } from './media-draft-storage'
 import type { DiscussionPassage } from '../chat/discussion-passage'
 import { prepareSceneDraft } from './scene-composer'
 import { textFingerprint } from '../../shared/text-fingerprint'
 
-type Visit = { bookId?: string; state: ImageWorkspaceState; saved?: ImageWorkspaceState; error?: string }
+type Visit = { cursor: DraftCursor; conflict?: boolean; bookId?: string; state: ImageWorkspaceState; saved?: ImageWorkspaceState; error?: string }
 
 export function useMediaWorkspaceDraft() {
   const [visit, setVisit] = useState<Visit>()
+  const latest = useRef(visit)
+  latest.current = visit
   const opening = useRef(0)
   // Keep failed writes available even after switching Books. Successful drafts
   // are read from IndexedDB on the next visit, so other tabs' edits are visible.
@@ -18,13 +20,14 @@ export function useMediaWorkspaceDraft() {
 
   async function open(bookId: string | undefined, stillHere: () => boolean, passage?: DiscussionPassage & { draftId: string }) {
     const id = ++opening.current
+    const cursor: DraftCursor = {}
     const [saved, fingerprint] = await Promise.all([
-      loadMediaWorkspaceDraft(bookId), passage && textFingerprint(passage.text),
+      loadMediaWorkspaceDraft(bookId, cursor), passage && textFingerprint(passage.text),
     ])
     const previous = pending.current.get(bookId)
     const state = previous?.state ?? saved ?? createImageWorkspaceState(await loadBookImageSettings(bookId).catch(emptyImageSettings))
     if (opening.current !== id || !stillHere()) return false
-    const next: Visit = { bookId, saved, error: previous?.error, state: {
+    const next: Visit = { bookId, saved, cursor, ...previous, state: {
       ...state, tab: 'gallery', fromGallery: false, gallery: { ...state.gallery, scope: bookId ? 'book' : 'all' },
     } }
     if (passage) {
@@ -36,7 +39,10 @@ export function useMediaWorkspaceDraft() {
     return true
   }
 
-  function update(state: ImageWorkspaceState, current = visit) {
+  function update(state: ImageWorkspaceState, openingVisit?: Visit) {
+    // A queue commit can finish after the writer opens a different Book.
+    if (!openingVisit && latest.current?.cursor !== visit?.cursor) return
+    const current = openingVisit ?? visit
     if (!current) return
     const { bookId } = current
     const next = { ...current, state }
@@ -44,16 +50,36 @@ export function useMediaWorkspaceDraft() {
     pending.current.set(bookId, next)
     // Diff against the last committed version. A failed source write must be
     // retried even if the next change only edits the prompt.
-    void saveMediaWorkspaceDraft(state, bookId, current.saved).then(() => {
+    if (current.conflict) return
+    void saveMediaWorkspaceDraft(state, bookId, current.saved, current.cursor).then(() => {
       if (pending.current.get(bookId) !== next) return
       pending.current.delete(bookId)
-      setVisit(current => current === next ? { bookId, state, saved: state } : current)
-    }).catch(() => {
+      setVisit(current => current === next ? { bookId, state, saved: state, cursor: next.cursor } : current)
+    }).catch(reason => {
       if (pending.current.get(bookId) !== next) return
-      const failed = { ...next, error: 'Could not save your media draft. Keep this page open and edit again to retry.' }
+      const conflict = reason instanceof DraftConflict
+      const failed = { ...next, conflict, error: conflict
+        ? 'Another tab changed this draft. Keep both to save this one and put the other in Other drafts.'
+        : 'Could not save your media draft. Keep this page open and edit again to retry.' }
       pending.current.set(bookId, failed)
       setVisit(current => current === next ? failed : current)
     })
   }
-  return { visit, update, open }
+  async function keepBoth() {
+    if (!visit?.conflict) return
+    const cursor: DraftCursor = {}
+    const { bookId, state, saved } = visit
+    try {
+      const remote = await loadMediaWorkspaceDraft(bookId, cursor)
+      if (latest.current !== visit) return
+      // Keep newly parked local work and the other tab's complete list. Do
+      // not resurrect parked drafts that were deleted in the other tab.
+      const added = state.parked?.filter(row => !saved?.parked?.includes(row)) ?? []
+      const parked = [...added, ...(remote ? [remote.draft, ...remote.parked ?? []] : [])]
+      update({ ...state, parked }, { bookId, state, saved: remote, cursor })
+    } catch {
+      setVisit(current => current === visit ? { ...visit, error: 'Could not load the other draft. Keep this page open and try again.' } : current)
+    }
+  }
+  return { visit, update, open, keepBoth }
 }

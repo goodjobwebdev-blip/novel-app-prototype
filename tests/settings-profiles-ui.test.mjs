@@ -1618,6 +1618,12 @@ test('Visual Novel model profiles and both prompt editors are accessible during 
   assert.equal(field(editor.host, 'Include previous illustration').checked, true)
   await click(sheet)
   await click(button(editor.host, 'Save profile'))
+  // Saving checks linked Books asynchronously. Observe completion before reading the profile.
+  const saveStatus = () => editor.host.querySelector('.profile-save-bar [role="status"]')?.textContent
+  for (let attempt = 0; attempt < 200 && saveStatus() === 'Saving…'; attempt++) {
+    await act(async () => { await delay() })
+  }
+  assert.equal(saveStatus(), 'Saved')
   assert.equal(profile(models.id).visualNovel.illustrationReferences.characterSheet, true)
   assert.equal(profile(models.id).visualNovel.textModel, 'custom/novel')
   assert.equal(profile(models.id).visualNovel.turnLength, 'short')

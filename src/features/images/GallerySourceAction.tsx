@@ -7,7 +7,7 @@ import { useImageSettings } from './image-hooks'
 import { selectedGallerySource } from './generation-source'
 import { savedRequest, savedStill } from './image-store'
 import { changeInputs, compatibleModels, withModel, type StandaloneDraft } from './media-composer'
-import { normalizeMediaPromptDraft, selectedMediaPrompt } from './media-prompt'
+import { selectedMediaPrompt } from './media-prompt'
 
 type Intent = 'variation' | 'animate' | 'add' | 'reuse'
 type Props = {
@@ -15,7 +15,7 @@ type Props = {
   displayName?: string
   bookId?: string
   draft: StandaloneDraft
-  onUse: (next: StandaloneDraft) => void
+  onUse: (next: StandaloneDraft, park: boolean) => void
   secondary?: boolean
 }
 
@@ -33,8 +33,10 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
     const append = intent === 'add'
     const existing = draft.sources ?? []
     const replacing = !append && existing.length && (reuse || existing.length > 1 || existing[0].id !== asset.id)
-    if (replacing || (reuse && selectedMediaPrompt(draft).trim())) {
-      if (!window.confirm(reuse ? 'Replace the draft prompt, output options and references with available saved settings?'
+    const park = reuse && Boolean(existing.length || selectedMediaPrompt(draft) || draft.promptHistory?.length ||
+      draft.enhancementGuidance || draft.direction || draft.sceneTarget || draft.explicitFraming)
+    if (replacing || park) {
+      if (!window.confirm(reuse ? 'Move your current work to Other drafts and start a draft from the saved prompt and settings?'
         : 'Replace your draft references with this still? Your prompt will stay.')) return
     }
     setBusy(true)
@@ -57,7 +59,10 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
       const current = latest.current
       if (current.draft !== draft) throw new Error('Your draft changed. Try this action again.')
       const kind = reuse ? asset.kind ?? 'image' : append ? outputKind(draft) : intent === 'animate' ? 'video' : 'image'
-      let next = changeInputs(draft, current.settings, kind, sources)
+      // Reuse is a fresh draft. The grid has no scene destination. Only an
+      // explicit Storyboard action may attach its own scene and draft.
+      const base = reuse ? { prompt: asset.prompt.slice(0, asset.basePromptLength), alias: '', size: '1024x1024' } : draft
+      let next = changeInputs(base, current.settings, kind, sources)
       const models = compatibleModels(current.settings, next.task!)
       if (append && models.length && !models.some(model => (model.maxSourceImages ?? 0) >= sources.length)) {
         throw new Error(`Available models accept up to ${Math.max(...models.map(model => model.maxSourceImages ?? 0))} references. Remove one first.`)
@@ -70,9 +75,6 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
         if (!original) notices.push('The original model is unavailable.')
         const recorded = job?.video
         const size = asset.requestedSize ?? job?.size.value
-        next = { ...normalizeMediaPromptDraft(next), prompt: asset.prompt.slice(0, asset.basePromptLength), choices: next.choices,
-          sceneContext: undefined, direction: undefined, explicitFraming: undefined,
-          fps: undefined, seed: undefined, numFrames: undefined, draftVideo: undefined }
         if (original) {
           next = withModel({ ...next, size: size ?? original.defaultSize, resolution: recorded?.resolution,
             aspectRatio: recorded?.aspectRatio, duration: recorded?.duration }, original)
@@ -85,7 +87,7 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
       } else next.reuseNotice = undefined
       next.derive = (intent === 'variation' || intent === 'animate') && asset.bookId === bookId
         ? { action: intent, parent: asset.id } : undefined
-      current.onUse(next)
+      current.onUse(next, park)
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error ? reason.message : 'Could not load this source. Try another still.')
     } finally { if (mounted.current) setBusy(false) }

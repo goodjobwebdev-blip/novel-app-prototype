@@ -10,6 +10,10 @@ The editor and Chat open Gallery in **This book**. **All on device** lets you br
 
 Each book remembers its prompt, enhancement guidance, ordered references and output choices in this browser. Profile settings return to the same draft. If a favorite disappears, choose another compatible model before submitting. If saving fails, keep the page open and edit again to retry. Deleting a book also deletes its local draft. An older draft with no book identity is recovered once in an empty Library draft.
 
+If another tab saved a different draft, keep this page open. **Keep both** saves your edit and puts the other version under **Other drafts**, including its pictures. Unresolved changes live in this tab until saved. In the expanded prompt editor, choose **Apply** before reloading. Closing a changed expanded prompt asks before discarding your edits.
+
+See the [mobile walkthrough and audit](media-phase-4/README.md) for updated layouts and recovery examples.
+
 ## Illustrate a passage
 
 Select manuscript prose and tap **Illustrate selection**. Create opens with the visible words in an editable prompt. The previous unsent prompt, guidance and references are available under **Other drafts** in this Book. Opening the draft makes no model request.
@@ -26,7 +30,7 @@ In the Book's Create tab, tap **Art direction**. **Edit for this Book** saves op
 
 The final prompt uses your wording, then approved descriptions, then the active style. Explicit references come first. A style still already chosen by ID appears only once. Style images count toward the model limit and can change the generation task. A video model with one image input uses that picture as its first frame. Remove extra stills, change model or skip the style as needed. For unsupported ratios, choose a size under **Model and output** or use model framing this time. A missing style image needs removal or replacement before using that style.
 
-**Reuse prompt and settings** restores the base wording and available explicit pictures. Choose descriptions for the current scene and check its current Book style before generating. This keeps previous styles out of the editable text.
+**Reuse prompt and settings** restores the base wording and available explicit pictures. Confirming replacement parks your unfinished draft. Reusing an item from the grid starts without a scene destination. To illustrate a specific scene, start from that Storyboard row. Choose descriptions for the current scene and check its current Book style before generating. This keeps previous styles out of the editable text.
 
 ## Browse the storyboard
 
@@ -40,7 +44,7 @@ Open a Book's **Gallery → Storyboard**. Expand chapters in Outline order, or t
 2. Expand **Add a favorite model**, then refresh models or load the curated Pruna catalog. Favorites record explicit T2I, I2I, T2V, and I2V capabilities, source limits, dimensions, video resolutions, and defaults. OpenAI GPT Image 2.5 favorites also support Low, Medium, High, Extra high, Maximum, and Auto quality.
 3. In **Create**, choose **Image** or **Video**. Without references, the app uses text-to-image or text-to-video. Choose **Codex** from a Book, **Gallery** or **Upload** to use image-to-image or image-to-video. Use the arrows to reorder references. The first still is the starting frame for a single-frame model. Open the model row to choose an available model, size or video options. If the model accepts fewer references, remove extras or change model. Check the destination and estimated cost before pressing **Generate image** or **Generate video**.
 4. Chat uses `propose_image_generation` with an optional `task`. Chat creates an editable proposal only; the user reviews the draft, selects source images if needed, and presses **Generate** to approve and queue it in one action. Approval and the queued request are saved together; a failed save leaves the proposal unapproved.
-5. Each **Generate** tap saves an independent immutable request with the prompt, task, model, options, source bytes, and source chat/book. Changing or deleting a gallery source later does not alter the queued request.
+5. Each approved **Generate** action saves an independent immutable request with the prompt, task, model, options, source bytes, and source chat/book. In Create, wait for the button to become available again after a successful save before requesting another result. Check **Final prompt** beside Generate for the effective request. Changing or deleting a gallery source later does not alter the queued request.
 6. **Keep image/video** saves a result to the shared gallery. The viewer zooms still images, plays videos with native controls, shows provider metadata, and downloads the original MIME type.
 
 ### Try a different prompt
@@ -53,7 +57,7 @@ Tap **Original** and **Suggested** to switch between full-width views. Edit the 
 
 In a Book, tap **Codex** and search by entry name or category. Expand an entry to choose its cover or a specific variation in a reference slot. **Default** marks the entry’s existing choice. To combine a character sheet with an environment, select each still, then tap **Use selected**. The picker reads local artwork only. It never adds other images from that entry.
 
-Check the numbered previews, source names, provider and capacity above the prompt. Use the arrows, **Replace** or × to change the selection. If a model accepts fewer inputs than shown, remove extras or change model. A missing, changed or newly hidden Codex image needs to be selected again. **Generate** freezes the approved bytes in the queue. For Codex sources the app renders a clean copy from the stored still, up to 1,600 pixels on the long side. The slot thumbnail is only for browsing.
+Check the numbered previews, source names, provider and capacity below the prompt. Use the arrows, **Replace** or × to change the selection. If a model accepts fewer inputs than shown, remove extras or change model. A missing, changed or newly hidden Codex image needs to be selected again. **Generate** freezes the approved bytes in the queue. For Codex sources the app renders a clean copy from the stored still, up to 1,600 pixels on the long side. The slot thumbnail is only for browsing.
 
 See [Phase 2 screenshots and verification notes](media-phase-2/README.md).
 
@@ -156,11 +160,11 @@ Provider errors remain visible with explicit retry controls and key redaction. S
 
 Search by display name, prompt, model or book. Combine the current scope with **All**, **Images**, **Videos** or **Codex**. The grid loads thumbnails and video posters in groups of 40. An older still without a thumbnail falls back to its original. Videos never play automatically.
 
-Open **More** in the viewer to save a display name or mark a favorite. The prompt, Codex caption and slot defaults stay intact. Tap the heart to filter favorites, or choose a collection or **Unassigned**. The Gallery reference picker offers the same search and filters for stills.
+Open **More** in the viewer to save a display name or mark a favorite. The prompt, Codex caption and slot defaults stay intact. Tap the heart to filter favorites. Open **Gallery options** (sliders) to choose a collection or **Unassigned**. Tap an active filter chip to clear it. A folder marks collection membership. In This book, **Primary** means the image is primary for at least one linked draft. Check Storyboard for the current main draft. The Gallery reference picker offers the same search and filters for stills.
 
-Tap **Select**, mark individual images and videos, then tap **Organize**. Create a collection and choose **Add** beside each list you want. **Remove** only unlinks the selected items. Use **Manage collections** (folder icon) to rename or delete a collection. All media stays in Gallery. A selection from one Book can create a Book collection. Mixed selections create a device collection, accessible in **All on device**.
+Tap **Select**, mark individual images and videos, then tap **Organize**. Create a collection and choose **Add** beside each list you want. **Remove** only unlinks the selected items. Use **Gallery options → Manage collections** to rename or delete a collection. All media stays in Gallery. A selection from one Book can create a Book collection. Mixed selections create a device collection, accessible in **All on device**.
 
-Turn on **Group versions** (layers icon) to collapse related stills. Tap a thumbnail below the preview to inspect another version or play a related animation. Choose **Compare** to switch between A and B on phones or see both on larger screens. Choose **Set cover** to change the representative tile. Each version keeps its own download, search results and actions. Deleting a version leaves the others intact. Animations also appear in **Videos**.
+Turn on **Gallery options → Group versions** to collapse related stills. Tap a thumbnail below the preview to inspect another version or play a related animation. Choose **Compare** to switch between A and B on phones or see both on larger screens. Choose **Set cover** to change the representative tile. Each version keeps its own download, search results and actions. Deleting a version leaves the others intact. Animations also appear in **Videos**.
 
 Open a still and choose **Make variation** or **Animate**. Your prompt stays editable and replacing existing references requires confirmation. Under **More**, **Add as reference** appends a still in order. **Reuse prompt and settings** restores the available recorded choices and flags missing inputs. Check the current model settings. Opening a shortcut never submits a generation. Variations, area edits and animations from a saved still in the same workspace record a parent when available. Choose **Make independent** before generating to start separate artwork. Ordinary references and shared prompt text do not create groups.
 
