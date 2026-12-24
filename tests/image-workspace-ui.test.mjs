@@ -548,7 +548,10 @@ test('failed draft writes remain editable per Book and retry with all source byt
   await act(async () => control.update({ ...state, draft: { ...state.draft, prompt: 'Dunes', sources: [{ id: 'sun', data: png }] } }))
   await settle(() => control.visit.error)
   assert.equal(await loadMediaWorkspaceDraft(owner), undefined)
+  const lateUpdate = control.update
   await open(other)
+  await act(async () => lateUpdate({ ...state, tab: 'generate' }))
+  assert.equal(control.visit.bookId, other)
   assert.equal(control.visit.state.draft.prompt, '')
   await open(owner)
   assert.equal(control.visit.state.draft.prompt, 'Dunes')
@@ -577,6 +580,7 @@ test('failed enqueue leaves the prompt available, and a double tap saves one req
   await settle(() => !generate.disabled)
   await act(async () => generate.click())
   await settle(() => document.querySelector('.media-submit [role=alert]'))
+  assert.match(document.querySelector('.media-submit [role=alert]').textContent, /Not queued.*storage is full/)
   assert.equal((await store.listImageJobs()).length, 0)
   assert.equal(document.querySelector('textarea').value, 'Lights on the water')
   assert.notEqual(document.querySelector('.image-queue-status').textContent, 'Queued')

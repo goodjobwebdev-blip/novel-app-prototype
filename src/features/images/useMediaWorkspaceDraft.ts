@@ -39,7 +39,10 @@ export function useMediaWorkspaceDraft() {
     return true
   }
 
-  function update(state: ImageWorkspaceState, current = visit) {
+  function update(state: ImageWorkspaceState, openingVisit?: Visit) {
+    // A queue commit can finish after the writer opens a different Book.
+    if (!openingVisit && latest.current?.cursor !== visit?.cursor) return
+    const current = openingVisit ?? visit
     if (!current) return
     const { bookId } = current
     const next = { ...current, state }

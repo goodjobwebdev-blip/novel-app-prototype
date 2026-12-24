@@ -57,6 +57,9 @@
 .media-submit .image-queue-status { color: var(--soft); font-weight: 450; }
 .media-submit .image-queue-status:empty { display: none; }
 .image-ui .media-submit .image-primary-action { min-height: 48px; }
+@media (min-width: 760px) {
+  .image-workspace .media-submit { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+}
 .image-workspace[data-keyboard] .media-submit { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 @media (max-height: 480px) {
   .media-submit { gap: 2px; padding: 4px 0; }

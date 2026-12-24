@@ -212,7 +212,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         setStatus('Queued')
       }
     } catch (e) {
-      if (mounted.current) setError(e instanceof Error ? e.message : 'Could not queue this request.')
+      if (mounted.current) setError(e instanceof Error && e.name === 'QuotaExceededError'
+        ? 'Not queued. Browser storage is full. Free space and try again.'
+        : e instanceof Error ? e.message : 'Could not queue this request.')
     } finally { lock.current = false; if (mounted.current) setBusy(false) }
   }
   const video = kind === 'video'
