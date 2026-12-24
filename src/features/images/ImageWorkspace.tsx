@@ -14,6 +14,7 @@ import { generationTask, modelTasks, type ImageJob, type ImageSettings, type Med
 import { ImageGalleryView, MediaThumbnail } from './MediaGallery'
 export { ImageGalleryView } from './MediaGallery'
 import MediaReview from './MediaReview'
+import { batchTitle, groupBatches } from './media-batch'
 import { reviewBatch, type ReviewItem } from './media-review'
 import { getGalleryImage, listImageJobs } from './image-store'
 import './image-generation.css'
@@ -79,7 +80,7 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
     // The writer may have moved to Review while the queue transaction ran.
     const { state, onStateChange } = latest.current
     if (submitted === state.draft) {
-      onStateChange({ ...state, draft: { ...submitted, direction: undefined, explicitFraming: undefined } })
+      onStateChange({ ...state, draft: { ...submitted, count: undefined, direction: undefined, explicitFraming: undefined } })
     }
   }
   const shell = useRef<HTMLElement>(null)
@@ -87,7 +88,14 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
   const visibleJobs = jobs.filter(job => !job.hiddenInQueue && !job.vnShot)
   const ready = reviewBatch(visibleJobs).reverse()
   const [kept, setKept] = useState<string[]>()
+  const [scoped, setScoped] = useState(false)
   const [batch, setBatch] = useState<ReviewItem[]>()
+  function reviewGroup(items: ReviewItem[]) {
+    setScoped(true)
+    setBatch(items)
+    setKept(undefined)
+    selectTab('review')
+  }
   const [composerSession, setComposerSession] = useState(0)
   function switchDraft(next: ImageWorkspaceState) {
     // Prompt undo, dictation and outstanding enhancement belong to the old draft.
@@ -124,7 +132,7 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
     <header className="image-workspace-header">
       <IconButton onClick={() => state.fromGallery ? selectTab('gallery') : onBack()} aria-label="Back"><ArrowLeft /></IconButton>
       <div><h1 id="page-title">Media</h1><p>{bookTitle || 'This device'}</p></div>
-      <MediaActivity jobs={visibleJobs} ready={ready.length} error={error} onReview={() => selectTab('review')} />
+      <MediaActivity jobs={visibleJobs} ready={ready.length} error={error} onReview={items => items ? reviewGroup(items) : selectTab('review')} />
       <IconButton disabled={!onSettings} onClick={() => onSettings?.(generationTask(state.draft).endsWith('video') ? 'video' : 'image')} aria-label="Media settings"><Settings /></IconButton>
     </header>
     {storageError && <div role="alert">{storageError} {onKeepBoth && <Button size="large" onClick={onKeepBoth}>Keep both</Button>}</div>}
@@ -147,9 +155,13 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
         }}>Open kept media in Gallery</Button> : null}
         {error ? <p role="alert">{error}</p> : ready.length ? <>
           <strong>{ready.length} ready on this device</strong>
-          <Button size="large" variant="primary" onClick={() => { setKept(undefined); setBatch(ready) }}>Review across all books</Button>
+          <Button size="large" variant="primary" onClick={() => { setScoped(false); setKept(undefined); setBatch(ready) }}>Review across all books</Button>
+          {[...groupBatches(visibleJobs.filter(job => job.status === 'completed' && !job.decision && job.assetId)).entries()].reverse().map(([id, group]) =>
+            <Button className="review-batch-link" key={id} onClick={() => reviewGroup(reviewBatch(group))}>
+              {batchTitle(group[0])} · {group.length} of {group[0].batch!.count} ready
+            </Button>)}
         </> : <><strong>Nothing to review yet</strong><Button size="large" onClick={() => selectTab('generate')}>Create media</Button></>}
-        {batch && <MediaReview batch={batch} onFinished={setKept} onClose={() => setBatch(undefined)} />}
+        {batch && <MediaReview scoped={scoped} batch={batch} onFinished={setKept} onClose={() => setBatch(undefined)} />}
       </section>}
     </div>
   </main>

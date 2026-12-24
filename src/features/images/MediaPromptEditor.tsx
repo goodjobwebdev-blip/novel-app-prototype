@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import ExpandableTextInput, { type ExpandableTextInputDictationTarget } from '../../shared/ui/ExpandableTextInput'
 import IllustrationModal from './IllustrationModal'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
@@ -13,7 +13,7 @@ import { cancelSttSession, getSttState, normalizeTranscriptForInsertion, startSt
 import type { MediaGenerationDraft } from './image-generation-types'
 import { enhanceMediaPrompt, mediaEnhancementFingerprint, normalizeMediaPromptDraft, revisePrompt } from './media-prompt'
 
-export default function MediaPromptEditor({ placeholder, value, onChange, capability, bookId, confirmDiscard }: { confirmDiscard?: boolean; placeholder?: string; value: MediaGenerationDraft; onChange: (value: MediaGenerationDraft) => void; capability: string; bookId?: string }) {
+export default function MediaPromptEditor({ children, placeholder, value, onChange, capability, bookId, confirmDiscard }: { children?: ReactNode; confirmDiscard?: boolean; placeholder?: string; value: MediaGenerationDraft; onChange: (value: MediaGenerationDraft) => void; capability: string; bookId?: string }) {
   const draft = normalizeMediaPromptDraft(value)
   const [busy, setBusy] = useState(false), [status, setStatus] = useState('')
   const [preview, setPreview] = useState<{ original: string; suggested: string; fingerprint: string }>()
@@ -159,6 +159,7 @@ export default function MediaPromptEditor({ placeholder, value, onChange, capabi
   }
   return <section className="media-prompt-editor">
     <label className="media-prompt-field"><span>Prompt</span><ExpandableTextInput confirmDiscard={confirmDiscard} maxLength={32000} value={draft.prompt} onChange={prompt => change({ prompt })} aria-label="Media prompt" dialogTitle="Media prompt" onOpenChange={open => { expandedEditorOpen.current = open }} placeholder={placeholder ?? "Describe your image or video…"} onDictate={dictatePrompt} dictationStatus={sttState.target === 'media-prompt' ? sttState.status : 'idle'} dictationError={sttState.target === 'media-prompt' ? sttState.error : undefined} dictationDisabled={busy} onStopDictation={() => { if (ownsDictation.current) stopSttSession() }} onCancelDictation={cancelPromptDictation} /></label>
+    {children}
     <div className="media-prompt-tools">
       <Button variant="ghost" className="media-enhance-action" leadingIcon={busy ? <Square /> : <Sparkles />}
         disabled={!busy && !draft.prompt.trim()} onClick={() => busy ? owner.current?.abort() : void enhance()}>

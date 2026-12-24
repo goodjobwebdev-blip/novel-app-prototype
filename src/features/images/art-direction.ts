@@ -1,3 +1,5 @@
+import { seedFor, seedLimit, setSeed } from './media-batch'
+import { presetText } from './generation-presets'
 import { eligibleCovers } from './codex-media'
 import type { GalleryImage, GenerationSource, ImageGenerationSpec, ImageSettings } from './image-generation-types'
 import { outputKind } from './image-generation-types'
@@ -39,6 +41,13 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
   const models = compatibleModels(settings, task)
   const model = models.find(row => row.alias === resolved.alias)
   let problem = ''
+  const suggestion = draft.preset?.definition.ratio
+  if (!ratio && model && suggestion && !draft.explicitFraming) {
+    const available = kind === 'video' && model.aspectRatios?.length
+      ? model.aspectRatios.includes(suggestion)
+      : model.sizes.some(size => model.enabledSizes.includes(size.value) && imageRatio(size, model) === suggestion)
+    if (available) ratio = suggestion
+  }
   if (model && ratio && !draft.explicitFraming) {
     const sizes = model.sizes.filter(size => model.enabledSizes.includes(size.value) && imageRatio(size, model) === ratio)
     const size = sizes.find(row => row.value === resolved.size) ?? sizes[0]
@@ -54,9 +63,16 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
 
 export function composeSpec(resolved: StandaloneDraft, settings: ImageSettings, context: string[], style: string | undefined, explicitCount: number): ImageGenerationSpec {
   const base = selectedMediaPrompt(resolved)
-  if (!base.trim()) throw new Error('Enter a prompt to generate.')
-  const prompt = composePrompt(base, context, style)
+  const preset = resolved.preset && presetText(resolved.preset, outputKind(resolved), explicitCount)
+  if (!preset && !base.trim()) throw new Error('Enter a prompt to generate.')
+  const prompt = composePrompt(base, preset ? [preset, ...context] : context, style)
   const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings)
+  if (resolved.seedOverride !== undefined && seedLimit(spec.provider, spec.model, !!spec.video) !== undefined) {
+    spec.seedOverride = resolved.seedOverride
+    setSeed(spec, resolved.seedOverride ?? undefined)
+    seedFor(spec)
+  }
+  if (resolved.preset) spec.preset = structuredClone(resolved.preset)
   if (base !== prompt) spec.basePromptLength = base.length
   if (explicitCount < (spec.sources?.length ?? 0)) spec.baseSourceCount = explicitCount
   return spec

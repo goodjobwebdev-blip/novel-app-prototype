@@ -1,3 +1,4 @@
+import { seedFor } from './media-batch'
 import { useState } from 'react'
 import { Eye } from 'lucide-react'
 import Button from '../../shared/ui/Button'
@@ -11,7 +12,7 @@ function InputPreview({ item, number }: { item: GenerationSource; number: number
   return <li>{url && <img alt="" src={url} />}<span>{number} · {item.name?.slice(0, 80) || 'Reference'}</span></li>
 }
 
-export default function RequestPreview({ spec, cost, problem, disabled, destination }: { destination: string; disabled: boolean; spec?: ImageGenerationSpec; cost: string; problem: string }) {
+export default function RequestPreview({ count = 1, spec, cost, problem, disabled, destination }: { count?: number; destination: string; disabled: boolean; spec?: ImageGenerationSpec; cost: string; problem: string }) {
   const [open, setOpen] = useState(false)
   const video = spec?.video
   return <>
@@ -19,14 +20,14 @@ export default function RequestPreview({ spec, cost, problem, disabled, destinat
     {open && <IllustrationModal title="Final prompt" onClose={() => setOpen(false)}
       footer={<><span>{cost}</span><Button variant="primary" onClick={() => setOpen(false)}>Back to Create</Button></>}>
       <div className="media-sheet-body">
-        <span>Destination · {destination}</span>
+        <span>Destination · {destination}{count > 1 && ' · ' + count + ' outputs'}</span>
         {problem && <p role="alert">{problem}</p>}
         {spec && <>
           <strong>{imageProviderNames[spec.provider]} · {spec.modelAlias}</strong>
           <small>{[spec.model, spec.task, spec.size.value, spec.quality, spec.moderation && 'Moderation ' + spec.moderation,
             video?.duration && video.duration + ' s', video?.aspectRatio, video?.resolution,
             video?.fps && video.fps + ' fps', video?.numFrames && video.numFrames + ' frames',
-            video?.seed != null && 'Seed ' + video.seed, video?.draft && 'Draft'].filter(Boolean).join(' · ')}</small>
+            seedFor(spec) != null && 'Seeds ' + Array.from({ length: count }, (_, i) => seedFor(spec, i)).join(', '), video?.draft && 'Draft'].filter(Boolean).join(' · ')}</small>
           {spec.leonardoOptions && <small>{Object.entries(spec.leonardoOptions).map(([key, value]) => key + ' ' + value).join(' · ')}</small>}
           {spec.sources?.length ? <ol className="media-final-sources">{spec.sources.map((item, index) =>
             <InputPreview key={item.id} item={item} number={index + 1} />)}</ol> : <small>No pictures selected</small>}

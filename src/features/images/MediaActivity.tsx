@@ -1,3 +1,4 @@
+import type { ReviewItem } from './media-review'
 import { useState } from 'react'
 import { Activity, CircleAlert, Clock, LoaderCircle } from 'lucide-react'
 import Button from '../../shared/ui/Button'
@@ -13,7 +14,7 @@ const active = (job: ImageJob) => job.status === 'running' || job.status === 'qu
 const attention = (job: ImageJob) => job.status === 'failed' || job.status === 'interrupted'
 
 export function MediaActivity({ jobs, ready, onReview, error }: {
-  jobs: ImageJob[]; ready: number; onReview: () => void; error: string
+  jobs: ImageJob[]; ready: number; onReview: (items?: ReviewItem[]) => void; error: string
 }) {
   const [open, setOpen] = useState(false)
   const running = jobs.filter(active).length
@@ -31,7 +32,7 @@ export function MediaActivity({ jobs, ready, onReview, error }: {
         <strong>All on device</strong>
         <p className="image-help" role="status">{label || 'No pending requests'}</p>
         <p className="image-help">Keep the app open while generating. Closing it or putting it to sleep may interrupt a request.</p>
-        <ImageJobs onReview={() => { setOpen(false); onReview() }} />
+        <ImageJobs onReview={items => { setOpen(false); onReview(items) }} />
       </div>
     </IllustrationModal>}
   </>

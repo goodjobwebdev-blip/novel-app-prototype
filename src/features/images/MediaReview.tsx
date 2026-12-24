@@ -1,3 +1,4 @@
+import BatchOverview from './BatchOverview'
 import { useGestureInterruption } from './useGestureInterruption'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUp, Info, Undo2 } from 'lucide-react'
@@ -93,6 +94,7 @@ function Comparison({ asset, url, current, decide }: {
   const comparing = original && originalUrl
   return <>
     <div className="review-origin">{asset.bookTitle || 'Library'}
+      {asset.batch && <span> · Output {asset.batch.position} of {asset.batch.count}</span>}
       {(asset.sourceIds?.length ?? 0) > 1 && <span> · Reference 1 of {asset.sourceIds!.length}</span>}
     </div>
     {missing && <small className="review-origin">Original unavailable</small>}
@@ -112,9 +114,13 @@ function Comparison({ asset, url, current, decide }: {
   </>
 }
 
-export default function MediaReview({ batch, onClose, onFinished }: {
+export default function MediaReview({ batch: snapshot, onClose, onFinished, scoped }: {
+  scoped?: boolean
   batch: ReviewItem[]; onClose: () => void; onFinished?: (kept: string[]) => void
 }) {
+  const [batch, setBatch] = useState(snapshot)
+  const [overview, setOverview] = useState(!!scoped)
+  const [bulk, setBulk] = useState(false)
   const [history, setHistory] = useState<ReviewDecision[]>([])
   const [details, setDetails] = useState(false)
   const [leaving, setLeaving] = useState(false)
@@ -161,6 +167,15 @@ export default function MediaReview({ batch, onClose, onFinished }: {
     }
   }
 
+  if (overview) return <BatchOverview batch={snapshot} close={onClose} inspect={item => {
+    setBatch([item, ...snapshot.filter(row => row !== item)])
+    setOverview(false)
+  }} keep={selected => {
+    setBatch(snapshot)
+    setHistory(snapshot.map(row => ({ ...row, action: selected.includes(row.assetId) ? 'keep' : 'later' })))
+    setBulk(true)
+    setOverview(false)
+  }} />
   const kept = history.filter(item => item.action === 'keep').length
   const discarded = history.filter(item => item.action === 'discard').length
   const postponed = history.length - kept - discarded
@@ -173,14 +188,17 @@ export default function MediaReview({ batch, onClose, onFinished }: {
     <Button onClick={onClose}>Exit without saving</Button>
     <Button variant="primary" onClick={() => setLeaving(false)}>Resume review</Button>
   </div> : <div className="media-review-controls">
-    <IconButton aria-label="Undo" disabled={!history.length || saving} onClick={() => navigate(history.slice(0, -1))}><Undo2 /></IconButton>
+    <IconButton aria-label="Undo" disabled={!history.length || saving} onClick={() => {
+      if (bulk) { setBulk(false); setOverview(true); navigate([]) }
+      else navigate(history.slice(0, -1))
+    }}><Undo2 /></IconButton>
     {current ? <>
       <Button disabled={!url} leadingIcon={<ArrowLeft />} onClick={() => decide('discard')}>Discard</Button>
       <Button leadingIcon={<ArrowUp />} onClick={() => decide('later')}>Decide later</Button>
       <Button disabled={!url} trailingIcon={<ArrowRight />} onClick={() => decide('keep')}>Keep</Button>
     </> : <Button variant="primary" loading={saving} onClick={() => void finish()}>Finish review</Button>}
   </div>
-  return <IllustrationModal title="Review" fullScreen headerActions={header} footer={controls} onClose={() => { if (!saving) history.length ? setLeaving(!leaving) : onClose() }}>
+  return <IllustrationModal title="Review" fullScreen headerActions={header} footer={controls} onClose={() => { if (!saving) history.length ? setLeaving(!leaving) : scoped ? setOverview(true) : onClose() }}>
     {details && asset && <div className="media-review-details">
       <strong>{asset.modelAlias || asset.model}</strong>
       {asset.modelAlias && asset.model && asset.modelAlias !== asset.model && <span> · {asset.model}</span>}

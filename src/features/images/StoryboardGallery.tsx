@@ -223,7 +223,7 @@ function Artwork({ bookId, state, onStateChange, onCreateScene, onOpenScene, sce
     {picker && <GalleryPicker bookId={bookId} generation={{ bookId }} includeVideos capacity={1}
       attachedIds={art.map(asset => asset.id)} busy={busy} error={error} confirmLabel="Link to draft"
       onClose={() => { if (!busy) { setPicker(false); setError('') } }} onConfirm={items => void change(items[0], 'link')} />}
-    {active && <GalleryViewer asset={active} bookId={bookId} catalog={catalog} group={groups.get(versionKey(active)) ?? []}
+    {active && <GalleryViewer assets={assets} asset={active} bookId={bookId} catalog={catalog} group={groups.get(versionKey(active)) ?? []}
       count={art.length} position={position} onMove={index => setSelected(art[index].id)} onClose={() => setSelected(undefined)}
       draft={prepared.draft} onUse={(draft, park) => onStateChange({ ...prepared, draft: { ...draft, sceneTarget: target }, fromGallery: true, tab: 'generate',
         parked: park && prepared === state ? parkDraft(state.draft, state.parked) : prepared.parked })}

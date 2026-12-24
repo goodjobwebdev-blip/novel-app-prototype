@@ -4,6 +4,7 @@ import type { GalleryImage } from './image-generation-types'
 import { useImageUrl } from './image-hooks'
 
 export function mediaCaption(asset: GalleryImage) {
+  if (asset.batch) return (asset.preset?.definition.name ?? asset.prompt.slice(0, 40)) + ' · ' + asset.batch.position + '/' + asset.batch.count
   return asset.prompt.trim().replace(/\s+/g, ' ').slice(0, 80) ||
     (asset.entryId ? 'Codex illustration' : asset.kind === 'video' ? 'Saved video' : 'Saved image')
 }

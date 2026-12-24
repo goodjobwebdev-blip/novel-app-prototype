@@ -10,6 +10,7 @@ import { listGalleryImages } from './image-store'
 import type { GalleryImage } from './image-generation-types'
 import type { ImageWorkspaceProps, ImageWorkspaceState } from './ImageWorkspace'
 import IllustrationModal from './IllustrationModal'
+import { batchKey } from './media-batch'
 import GalleryViewer from './GalleryViewer'
 import { parkDraft } from './scene-composer'
 import Storyboard from './StoryboardGallery'
@@ -49,6 +50,7 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
   const scope = bookId && gallery.scope === 'book' ? 'book' : 'all'
   const [revision, retry] = useState(0)
   const { data: assets, error } = useImageQuery<GalleryImage[] | undefined>(() => listGalleryImages(scope === 'book' ? bookId : undefined), [scope, bookId, revision], undefined, true)
+  const [batch, setBatch] = useState<string>()
   const [selected, setSelected] = useState<string>()
   const [sheet, setSheet] = useState<'collections' | 'organize' | 'options'>()
   const owner = scope === 'book' ? bookId : undefined
@@ -65,12 +67,13 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
   }
   const matches = useMemo(() => matchMedia(assets ?? [], catalog, query, gallery.collection, gallery.favorites).filter(asset => {
     if (scope === 'book' && asset.bookId !== bookId) return false
+    if (batch && (!asset.batch || batchKey(asset) !== batch)) return false
     if (filter === 'videos') return asset.kind === 'video'
     if (filter === 'images') return asset.kind !== 'video'
     return filter !== 'codex' || !!asset.illustrationId
-  }), [assets, bookId, filter, scope, query, catalog, gallery.collection, gallery.favorites])
+  }), [assets, batch, bookId, filter, scope, query, catalog, gallery.collection, gallery.favorites])
   const groups = useMemo(() => versionGroups(assets ?? []), [assets])
-  const grouped = gallery.grouped && !selection
+  const grouped = gallery.grouped && !selection && !batch
   const visible = useMemo(() => grouped ? collapseVersions(matches, catalog) : matches, [matches, catalog, grouped])
   const active = selected && assets?.find(row => row.id === selected)
   const related = active ? groups.get(versionKey(active)) ?? [] : []
@@ -143,7 +146,7 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
     if (panel) panel.scrollTop = 0
     update({ limit: 40, scroll: 0, anchor: undefined, ...patch })
   }
-  const filtered = query.trim() || filter !== 'all' || gallery.collection || gallery.favorites
+  const filtered = batch || query.trim() || filter !== 'all' || gallery.collection || gallery.favorites
   const collection = gallery.collection === 'unassigned' ? 'Unassigned'
     : catalog.collections.find(list => list.id === gallery.collection)?.name
   const actions = <>
@@ -158,6 +161,7 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
         <Input type="search" aria-label="Search gallery" placeholder="Search" leadingIcon={<Search />} value={query} onChange={event => changeFilters({ query: event.target.value })} />
         {bookId && <select aria-label="Gallery scope" value={scope} onChange={event => {
           setSelection(undefined)
+          setBatch(undefined)
           changeFilters({ scope: event.target.value === 'all' ? 'all' : 'book', collection: undefined })
         }}>
           <option value="book">This book</option><option value="all">All on device</option>
@@ -172,7 +176,8 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
           onClick={() => changeFilters({ favorites: !gallery.favorites })}><Heart fill={gallery.favorites ? 'currentColor' : 'none'} /></IconButton>
       </div>
     </div>
-    {(gallery.collection || grouped) && <div className="media-active-filters">
+    {(gallery.collection || grouped || batch) && <div className="media-active-filters">
+      {batch && <Button trailingIcon={<X />} onClick={() => setBatch(undefined)}>Same batch</Button>}
       {gallery.collection && <Button trailingIcon={<X />} aria-label="Clear collection filter" onClick={() => changeFilters({ collection: undefined })}>
         {collection ?? 'Unavailable collection'}
       </Button>}
@@ -206,7 +211,7 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
         const assigned = catalog.assigned.has(asset.id)
         const isPrimary = primary.has(asset.id)
         const version = asset.lineage?.action === 'area' ? 'Area edit' : asset.lineage?.action === 'variation' ? 'Variation' : undefined
-        const description = [origin, label?.favorite && 'Favorite', assigned && 'In a collection', asset.illustrationId && 'Codex illustration',
+        const description = [origin, asset.batch && 'Batch output ' + asset.batch.position + ' of ' + asset.batch.count, label?.favorite && 'Favorite', assigned && 'In a collection', asset.illustrationId && 'Codex illustration',
           isPrimary && 'Primary scene artwork', total > 1 ? total + ' versions' : version].filter(Boolean).join(' · ')
         return <article key={asset.id}>
           <button type="button" className="image-result-preview" data-asset={asset.id} aria-pressed={checked} onClick={() => {
@@ -233,7 +238,7 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
       : !assets ? <p role="status">Loading gallery…</p>
       : !visible.length && <div className="media-empty">
         <Images size={32} />
-        {filtered ? <><strong>No matching media</strong><Button size="large" onClick={() => changeFilters({ query: '', filter: 'all', collection: undefined, favorites: false })}>Clear filters</Button></>
+        {filtered ? <><strong>No matching media</strong><Button size="large" onClick={() => { setBatch(undefined); changeFilters({ query: '', filter: 'all', collection: undefined, favorites: false }) }}>Clear filters</Button></>
           : <><strong>{scope === 'book' ? 'No saved media in this book' : 'No saved media yet'}</strong>
             <Button size="large" variant="primary" onClick={() => onStateChange({ ...state, tab: 'generate' })}>Create media</Button></>}
       </div>}
@@ -242,6 +247,12 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
       <Button variant="primary" size="large" disabled={!picked.length} onClick={() => setSheet('organize')}>Organize ({picked.length})</Button>
     </div>}
     {index >= 0 && active && <GalleryViewer group={related} catalog={catalog} asset={active} position={index} count={visible.length} bookId={bookId}
+      assets={assets ?? []}
+      showBatch={row => {
+        setSelected(undefined)
+        setBatch(batchKey(row))
+        changeFilters({ query: '', filter: 'all', collection: undefined, favorites: false })
+      }}
       onMove={position => choose(visible[position], position)} onClose={close}
       draft={state.draft} onUse={(draft, park) => onStateChange({ ...state, draft, fromGallery: true, tab: 'generate',
         parked: park ? parkDraft(state.draft, state.parked) : state.parked })}

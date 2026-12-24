@@ -1,16 +1,17 @@
+import { releaseBatch } from './media-batch'
 import { database } from '../../data/persistence'
 import type { GalleryImage, ImageJob } from './image-generation-types'
 import { linkKeptMedia } from './scene-media'
 import { notifyImageStore } from './image-store'
 
-export type ReviewItem = { jobId: string; assetId: string }
+export type ReviewItem = { batch?: ImageJob['batch']; bookId?: string; jobId: string; assetId: string }
 export type ReviewAction = 'keep' | 'discard' | 'later'
 export type ReviewDecision = ReviewItem & { action: ReviewAction }
 
 // Freeze only identities, in queue order. Don't retain a batch of video blobs.
 export function reviewBatch(jobs: ImageJob[]): ReviewItem[] {
   return jobs.flatMap(job => job.status === 'completed' && !job.vnShot && !job.hiddenInQueue && !job.decision && job.assetId
-    ? [{ jobId: job.id, assetId: job.assetId }] : [])
+    ? [{ jobId: job.id, assetId: job.assetId, ...(job.batch && { batch: job.batch, bookId: job.bookId }) }] : [])
 }
 
 export async function finishMediaReview(decisions: ReviewDecision[]) {
@@ -26,6 +27,7 @@ export async function finishMediaReview(decisions: ReviewDecision[]) {
       if (job?.status !== 'completed' || job.vnShot || job.hiddenInQueue || job.decision || job.assetId !== assetId) continue
       const asset: GalleryImage | undefined = await assets.get(assetId)
       if (!asset || asset.kept) continue
+      await releaseBatch(db, job)
       if (action === 'keep') {
         await assets.update(assetId, { kept: true })
         await linkKeptMedia(db, job, asset)

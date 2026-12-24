@@ -21,6 +21,8 @@ import { composeSpec, directionSources, presentation, styleStills } from './art-
 import { sceneSuggestions, selectedContext } from './scene-composer'
 import BookArtDirection from './BookArtDirection'
 import { SceneContext } from './SceneContext'
+import { seedFor, seedLimit, type Approval } from './media-batch'
+import MediaPresets from './MediaPresets'
 import RequestPreview from './RequestPreview'
 import './media-context.css'
 import './media-composer.css'
@@ -65,6 +67,8 @@ function Outputs({ model, draft, change }: {
   const { durations, formats, resolutions } = videoChoices(model, draft.size)
   const video = outputKind(draft) === 'video'
   const defaults = withModel(draft, model)
+  const maxSeed = model.provider === 'nanogpt' && !model.supportsSeed ? undefined : seedLimit(model.provider, model.id, video)
+  const seed = draft.seedOverride === undefined ? model.leonardoOptions?.seed ?? draft.seed : draft.seedOverride
   const invalid = defaults.size !== draft.size || (video && (
     draft.duration != null && draft.duration !== defaults.duration ||
     draft.resolution && draft.resolution !== defaults.resolution ||
@@ -89,6 +93,11 @@ function Outputs({ model, draft, change }: {
         {resolutions.map(value => <option key={value}>{value}</option>)}
       </Select>}
     </>}
+    {maxSeed !== undefined && <label className="preset-fields">Seed (optional)
+      <input type="number" step={1} min={0} max={maxSeed} placeholder="Random" value={seed ?? ''}
+        onChange={event => change({ ...draft, seedOverride: event.target.value === '' ? null : Number(event.target.value) })} />
+      <small>Leave blank for random results. A fixed seed may help repeat a result. Each alternative uses the next seed.</small>
+    </label>}
     <small>{[imageProviderNames[model.provider], model.name, model.quality, model.moderation && 'Moderation ' + model.moderation].filter(Boolean).join(' · ')}</small>
   </>
 }
@@ -198,28 +207,47 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     try { spec = composeSpec(resolved, settings, selectedContext(draft.sceneContext, info), direction?.style, sources.length) }
     catch (e) { reason = e instanceof Error ? e.message : 'Check generation settings.' }
   }
+  const count = draft.count ?? 1
+  const [approval, setApproval] = useState<{ value: Approval; signature: string }>()
+  const [acceptVideo, setAcceptVideo] = useState(false)
+  const signature = count === 1 ? '' : JSON.stringify([bookId, target, spec, count, model?.cost])
+  function request() {
+    if (count === 1) return void generate()
+    if (!spec || lock.current || justQueued) return
+    setAcceptVideo(false)
+    setApproval({ value: { count, id: 'batch-' + crypto.randomUUID(), cost: model?.cost }, signature })
+  }
   async function generate() {
-    if (!spec || justQueued || lock.current) return
+    if (!mounted.current || !spec || justQueued || lock.current || latest.current.draft !== draft) return
+    if (count !== (approval?.value.count ?? 1)) return
+    if (approval && (signature !== approval.signature || (kind === 'video' && !acceptVideo))) return
     lock.current = true
     setBusy(true)
     setStatus('')
     setError('')
     try {
-      await enqueueImageJob(spec, { bookId, sceneTarget: target }, draft.derive)
-      if (draft.direction !== undefined || draft.explicitFraming) onQueued?.(draft)
+      await enqueueImageJob(spec, { bookId, sceneTarget: target }, draft.derive, approval?.value)
+      if (count > 1 || draft.direction !== undefined || draft.explicitFraming) onQueued?.(draft)
       if (mounted.current) {
         setJustQueued(true)
-        setStatus('Queued')
+        setStatus(count > 1 ? count + ' ' + kind + 's queued' : 'Queued')
       }
     } catch (e) {
       if (mounted.current) setError(e instanceof Error && e.name === 'QuotaExceededError'
         ? 'Not queued. Browser storage is full. Free space and try again.'
         : e instanceof Error ? e.message : 'Could not queue this request.')
-    } finally { lock.current = false; if (mounted.current) setBusy(false) }
+    } finally {
+      // Keep the modal over the tabs until a fast second tap has passed.
+      if (approval) await new Promise(resolve => window.setTimeout(resolve, 450))
+      lock.current = false
+      if (mounted.current) { setApproval(undefined); setBusy(false) }
+    }
   }
   const destination = bookTitle || (bookId ? 'This book' : 'Library')
   const video = kind === 'video'
-  const cost = model?.cost != null ? 'Est. $' + model.cost.toFixed(4) : 'Cost unavailable'
+  const cost = model?.cost != null && Number.isFinite(model.cost) && model.cost >= 0
+    ? (count > 1 ? 'Est. total $' : 'Est. $') + (model.cost * count).toFixed(4) : 'Cost unavailable'
+  const generateLabel = count === 1 ? 'Generate ' + kind : 'Generate ' + count + ' ' + kind + 's'
   const effective = model && withModel(resolved, model)
   const summary = video && effective ? [effective.duration + ' s', effective.aspectRatio, effective.resolution].filter(Boolean).join(' · ') : resolved.size.replace('x', ' × ')
   const setup = <Button size="large" disabled={!onSettings} onClick={() => { setSheet(undefined); onSettings?.(kind) }}>Set up {kind} models</Button>
@@ -231,7 +259,19 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
         <MediaPromptEditor confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
           onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={hints[task]}
-          capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'} />
+          capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'}>
+        <div className="media-setup">
+          <MediaPresets draft={draft} bookId={bookId} ratio={effective?.aspectRatio ?? (model && imageRatio(model.sizes.find(s => s.value === resolved.size) ?? model.sizes[0], model))}
+            apply={preset => {
+              const next = preset && preset.definition.kind !== kind ? changeInputs(draft, settings, preset.definition.kind, sources) : draft
+              const recent = preset ? [preset.definition.id, ...(draft.recent ?? []).filter(id => id !== preset.definition.id)].slice(0, 6) : draft.recent
+              change({ ...next, preset, recent })
+            }} />
+          <Select aria-label="Output count" value={count} onChange={event => change({ ...draft, count: Number(event.target.value) as StandaloneDraft['count'] })}>
+            {[1, 2, 4, 8].map(n => <option value={n} key={n}>{n} {n === 1 ? 'output' : 'outputs'}</option>)}
+          </Select>
+        </div>
+        </MediaPromptEditor>
         <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings"
           aria-description={model ? [imageProviderNames[model.provider], model.alias, summary].join(' · ') : 'Choose model'} onClick={() => setSheet('options')}>
           <strong>{model?.alias || 'Choose model'}</strong>
@@ -278,10 +318,26 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         <span>{cost}</span>
       </div>
       <div className="media-review-options">
-        <RequestPreview destination={destination} spec={spec} cost={cost} problem={reason} disabled={reading || busy} />
-        <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || reading || justQueued} loading={busy} onClick={() => void generate()}>Generate {kind}</Button>
+        <RequestPreview count={count} destination={destination} spec={spec} cost={cost} problem={reason} disabled={reading || busy} />
+        <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || reading || justQueued} loading={busy} onClick={request}>{generateLabel}</Button>
       </div>
     </div>
+    {approval && <IllustrationModal title="Confirm batch" onClose={() => { if (!busy) setApproval(undefined) }}
+      footer={<><Button disabled={busy} onClick={() => setApproval(undefined)}>Cancel</Button>
+        <Button variant="primary" loading={busy} disabled={!spec || signature !== approval.signature || (video && !acceptVideo)} onClick={() => void generate()}>{generateLabel}</Button></>}>
+      <div className="media-sheet-body">
+        {busy ? <p role="status">Saving batch…</p> : !spec || approval.signature !== signature ? <p role="alert">The request changed. Cancel and check the new settings.</p> : <>
+          <strong>{count} {kind}s · {cost}</strong>
+          <span>{destination} · {imageProviderNames[spec.provider]} · {spec.modelAlias} ({spec.model})</span>
+          <span>{summary} · {resolved.sources.length} {resolved.sources.length === 1 ? 'reference' : 'references'} per {kind}</span>
+          {seedFor(spec) !== undefined && <span>Seeds · {Array.from({ length: count }, (_, i) => seedFor(spec, i)).join(', ')}</span>}
+          <blockquote>{spec.prompt}</blockquote>
+          <small>Each output is a separate request. Stopping a request after it starts may still incur a charge.</small>
+          {video && <label className="batch-consent"><input type="checkbox" checked={acceptVideo} onChange={e => setAcceptVideo(e.target.checked)} />
+            I approve {count} separate video requests and their charges.</label>}
+        </>}
+      </div>
+    </IllustrationModal>}
     {sheet === 'replace' && <IllustrationModal title={'Replace reference ' + ((replacement ?? 0) + 1)} onClose={closePicker}>
       <div className="image-sheet-actions">
         {bookId && <Button disabled={reading} onClick={() => { setEntry(undefined); setSheet('codex') }}>Codex</Button>}
