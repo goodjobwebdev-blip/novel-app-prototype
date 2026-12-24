@@ -149,7 +149,7 @@ test('explicit Keep links to the captured draft after promotion, skips deleted t
   await assert.rejects(store.enqueueImageJob(spec, origin), /no longer available/)
 })
 
-test('connected imports keep original identities and an older pull clears obsolete preferences and links', async t => {
+test('connected imports keep original identities and an explicitly empty current catalog removes preferences and links', async t => {
   const { writeConnectedBookArchive, replaceConnectedBookArchive } = await import('../src/features/sync/sync-persistence.ts')
   const { archiveContentHash } = await import('../src/features/sync/sync-hash.ts')
   const { book: { id }, scene } = await book(t)

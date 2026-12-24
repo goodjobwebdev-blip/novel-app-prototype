@@ -1,3 +1,4 @@
+import { useGestureInterruption } from './useGestureInterruption'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
@@ -65,6 +66,7 @@ function ViewerItem({ group, select, catalog, asset: initial, bookId, draft, pos
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
+  useGestureInterruption(cancel)
   function down(event: PointerEvent<HTMLDivElement>) {
     if (swipe.current || event.isPrimary === false || event.button || view.zoom !== 1 || more ||
       event.clientX < 24 || event.clientX > window.innerWidth - 24 ||

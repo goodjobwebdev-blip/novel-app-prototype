@@ -183,6 +183,9 @@ test('pinching, panning, cancelled swipes and short drags never make review deci
     pointer(surface, 'pointerup', 1, 50, 150)
   })
   await act(async () => {
+    pointer(surface, 'pointerdown', 1, 150, 150)
+    document.dispatchEvent(new window.Event('visibilitychange'))
+    pointer(surface, 'pointerup', 1, 50, 150)
     for (const [from, to] of [[18, 138], [window.innerWidth - 18, window.innerWidth - 138]]) {
       pointer(surface, 'pointerdown', 1, from, 150)
       pointer(surface, 'pointermove', 1, to, 150)

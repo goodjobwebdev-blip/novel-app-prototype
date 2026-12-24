@@ -1,3 +1,4 @@
+import { useGestureInterruption } from './useGestureInterruption'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUp, Info, Undo2 } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
@@ -26,6 +27,7 @@ function ReviewStage({ asset, url, decide }: {
     start.current = null
     setFeedback(undefined)
   }
+  useGestureInterruption(cancel)
   function down(event: PointerEvent<HTMLDivElement>) {
     // Don't resume a swipe when a second finger lifts, even if a pinch ended at 1×.
     if (start.current || event.isPrimary === false || event.button !== 0 || view.zoom !== 1) return cancel()
