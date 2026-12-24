@@ -33,6 +33,7 @@ export type BookSyncState = {
   lastSyncedAt?: number
   message?: string
   /** Retries and metadata checks cannot authorize resolving divergent copies. */
+  mediaWarning?: string
   unresolvedConflict?: boolean
   updatedAt: number
 }
@@ -226,6 +227,37 @@ async function currentArchive(db: Dexie, book: BookEntity, installedDefinitions?
   }, bookId)
 }
 
+// A legacy writer can preserve an older subset of the catalog while dropping
+// fields it never understood. Compare by identity, including individual flags.
+export function mediaLossWarning(local: BookArchiveData, incoming: BookArchiveData) {
+  const before = local.mediaCatalog
+  const after = incoming.mediaCatalog
+  const loss = new Set<string>()
+  if (before && !incoming.mediaFormat) {
+    const labels = new Map(after?.labels.map(row => [row.assetId, row]))
+    for (const row of before.labels) {
+      const next = labels.get(row.assetId)
+      if (row.name && row.name !== next?.name) loss.add('display names')
+      if (row.favorite && !next?.favorite) loss.add('favorites')
+      if (row.cover && !next?.cover) loss.add('version covers')
+    }
+    const collections = new Map(after?.collections.map(row => [row.id, { name: row.name, members: new Set(row.members) }]))
+    for (const group of before.collections) {
+      const next = collections.get(group.id)
+      if (!next || next.name !== group.name || group.members.some(id => !next.members.has(id))) loss.add('collections')
+    }
+    if (before.artDirection && JSON.stringify(before.artDirection) !== JSON.stringify(after?.artDirection)) loss.add('art direction')
+    const key = (row: {sceneId: string; draftId: string; assetId: string}) => JSON.stringify([row.sceneId, row.draftId, row.assetId])
+    const links = new Map(after?.sceneLinks?.map(row => [key(row), row]))
+    for (const row of before.sceneLinks ?? []) {
+      if (!links.has(key(row))) loss.add('scene artwork links')
+      if (row.primary && !links.get(key(row))?.primary) loss.add('primary storyboard artwork')
+    }
+  }
+  if (loss.size) return 'This cloud copy may come from an older app. Replacing this Book could remove ' +
+    [...loss].join(', ') + '. Nothing was overwritten. Import a separate cloud recovery copy to compare safely.'
+}
+
 export type BookReplacementGuard = { expectedLocalHash: string; expectedLink?: SyncLink; expectedState?: BookSyncState }
 
 export async function replaceConnectedBookArchive(bookId: string, data: BookArchiveData, state: BookSyncState, guard?: BookReplacementGuard): Promise<'replaced' | 'conflict'> {
@@ -247,11 +279,18 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
     const currentState = await db.table('syncState').get(bookId) as BookSyncState | undefined
     // WebCrypto/Blob reads are not IDB requests. Keep the transaction alive
     // exactly as World archive replacement does, while holding every write lock.
-    const currentHash = await Dexie.waitFor(archiveContentHash(encodeBookArchive(await currentArchive(db, currentBook))))
+    const local = await currentArchive(db, currentBook)
+    const currentHash = await Dexie.waitFor(archiveContentHash(encodeBookArchive(local)))
     if (currentHash !== expectedLocalHash || currentState?.remoteETag !== expectedState.remoteETag ||
       currentState?.localContentHash !== expectedState.localContentHash || Boolean(currentState?.unresolvedConflict) !== Boolean(expectedState.unresolvedConflict)) {
       if (!currentState) throw new Error('The sync baseline disappeared. Nothing was overwritten.')
       await db.table('syncState').put({ ...currentState, status: 'conflict', unresolvedConflict: true, message: 'Local content or the sync baseline changed while downloading. Nothing was overwritten. Choose a recovery action.', lastCheckedAt: Date.now(), updatedAt: Date.now() })
+      return 'conflict' as const
+    }
+    const warning = mediaLossWarning(local, data)
+    if (warning) {
+      await db.table('syncState').put({ ...currentState, status: 'conflict', unresolvedConflict: true,
+        mediaWarning: warning, message: warning, lastCheckedAt: Date.now(), updatedAt: Date.now() })
       return 'conflict' as const
     }
     const localJobs = await db.table('imageJobs').where('bookId').equals(bookId).toArray() as ImageJob[]

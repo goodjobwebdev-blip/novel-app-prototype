@@ -857,3 +857,38 @@ test('a mismatched upload receipt cannot become the acknowledged Book baseline',
   assert.equal(state.status, 'error')
   assert.equal((await p.getEntity(f.scene.id)).content, 'Updated manuscript')
 })
+
+for (const legacy of [true, false]) {
+  test(legacy ? 'legacy connected pull preserves local media until explicit recovery' : 'marked empty catalog intentionally clears media', async t => {
+    const f = await fixture(t)
+    const { writeCatalog, readCatalog } = await import('../src/features/images/media-catalog.ts')
+    const db = await p.database()
+    const local = { labels: [], collections: [{ id: 'list', name: 'Ferry', members: [] }], artDirection: { style: 'Fog', stills: [] } }
+    await writeCatalog(db, f.book.id, local)
+    const snapshot = await p.readBookArchive(f.book.id)
+    const old = archives.encodeBookArchive(snapshot, 'legacy')
+    await control.saveSyncConnection(f.link, { ...f.state, localContentHash: await archiveContentHash(old) })
+    const archive = archives.encodeBookArchive({ ...snapshot, mediaCatalog: undefined }, legacy ? 'legacy' : 'current')
+    const transport = await bookTransport(f, { archive })
+    installTransport(t, transport)
+    const result = await service.syncBookNow(f.book.id, noPendingSave)
+    assert.equal(result.kind, legacy ? 'conflict' : 'pulled')
+    assert.equal(transport.writes.length, 0)
+    assert.equal((await readCatalog(db, f.book.id)).artDirection?.style, legacy ? 'Fog' : undefined)
+    if (legacy) {
+      assert.match(result.message, /collections, art direction/)
+      assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'conflict')
+      assert.equal((await control.getBookSyncState(f.book.id)).remoteETag, baselineETag)
+      assert.equal((await archives.decodeBookArchive(archive)).mediaFormat, undefined)
+    }
+  })
+}
+
+test('mixed clients can drop individual labels, members and primary flags without dropping the catalog', () => {
+  const link = { sceneId: 's', draftId: 'd', assetId: 'a' }
+  const group = { id: 'c', name: 'Ferry', members: ['a'] }
+  const old = { mediaCatalog: { labels: [{ assetId: 'a', name: 'Pier', favorite: true, cover: true }], collections: [group], sceneLinks: [{ ...link, primary: true }] } }
+  assert.equal(control.mediaLossWarning(old, old), undefined)
+  const warning = control.mediaLossWarning(old, { mediaCatalog: { labels: [{ assetId: 'a' }], collections: [{ ...group, members: [] }], sceneLinks: [link] } })
+  for (const term of ['favorites', 'display names', 'version covers', 'collections', 'primary storyboard']) assert.ok(warning.includes(term))
+})

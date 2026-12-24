@@ -35,7 +35,7 @@ function configuredSettings() {
 
 function connectionState(bookId: string, etag: string, contentHash: string, status: BookSyncState['status'] = 'synced'): BookSyncState {
   const now = Date.now()
-  return { bookId, status, remoteETag: etag, localContentHash: contentHash, unresolvedConflict: false, lastCheckedAt: now, lastSyncedAt: now, updatedAt: now }
+  return { bookId, status, remoteETag: etag, localContentHash: contentHash, mediaWarning: undefined, unresolvedConflict: false, lastCheckedAt: now, lastSyncedAt: now, updatedAt: now }
 }
 
 function assertEndpoint(link: SyncLink, endpoint: string) {
@@ -124,18 +124,22 @@ export async function syncBookNow(bookId: string, beforeSync: () => Promise<void
   assertEndpoint(link, endpoint)
   await beforeSync()
   if (state.unresolvedConflict || state.status === 'conflict') {
-    await update({ status: 'conflict', unresolvedConflict: true, message: 'Resolve the different local and cloud copies explicitly before syncing.' })
-    return { kind: 'conflict', message: 'Choose a recovery action before syncing these different versions.' }
+    await update({ status: 'conflict', unresolvedConflict: true, message: state.mediaWarning ?? 'Resolve the different local and cloud copies explicitly before syncing.' })
+    return { kind: 'conflict', message: state.mediaWarning ?? 'Choose a recovery action before syncing these different versions.' }
   }
   assertCurrentServer(settings)
   await update({ status: 'syncing', message: undefined })
   try {
     const remote = await getRemoteBook(settings, link.remoteBookId)
     assertRemoteIdentity(remote.book, link)
-    const archive = await localArchive(bookId)
+    const snapshot = await readBookArchive(bookId)
+    const archive = encodeBookArchive(snapshot)
     const hash = await archiveContentHash(archive)
+    // An upgrade alone must not trigger an upload or a false divergence.
+    const unchanged = hash === state.localContentHash ||
+      await archiveContentHash(encodeBookArchive(snapshot, 'legacy')) === state.localContentHash
     if (remote.etag !== state.remoteETag) {
-      if (hash !== state.localContentHash) {
+      if (!unchanged) {
         await update({ status: 'conflict', unresolvedConflict: true, message: 'This device and the cloud both changed. Choose a recovery action.', lastCheckedAt: Date.now() })
         return { kind: 'conflict', message: 'This device and the cloud both changed.' }
       }
@@ -144,10 +148,10 @@ export async function syncBookNow(bookId: string, beforeSync: () => Promise<void
       await checkStorageHeadroom(downloaded.archive.size)
       const decoded = await decodeBookArchive(downloaded.archive)
       const replacement = await replaceConnectedBookArchive(bookId, decoded, connectionState(bookId, downloaded.etag, await archiveContentHash(downloaded.archive)), { expectedLocalHash: hash, expectedLink: link, expectedState: state })
-      if (replacement === 'conflict') return { kind: 'conflict', message: 'Local content changed while downloading. Nothing was overwritten. Choose a recovery action.' }
+      if (replacement === 'conflict') return { kind: 'conflict', message: (await getBookSyncConnection(bookId))?.state.mediaWarning ?? 'Local content changed while downloading. Nothing was overwritten. Choose a recovery action.' }
       return { kind: 'pulled', message: 'Downloaded the newer cloud version.' }
     }
-    if (hash === state.localContentHash) {
+    if (unchanged) {
       await update({ status: 'synced', message: undefined, lastCheckedAt: Date.now() })
       return { kind: 'unchanged', message: 'Already up to date.' }
     }

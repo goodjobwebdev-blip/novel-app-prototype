@@ -1,3 +1,4 @@
+import { useGestureInterruption } from './useGestureInterruption'
 import { IconButton } from '../../shared/ui/Button'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { Minus, Plus, RotateCcw } from 'lucide-react'
@@ -26,6 +27,7 @@ export default function IllustrationGestures({ src, alt, image, value, onChange,
     const rect = surface.current!.getBoundingClientRect()
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }
+  useGestureInterruption(() => points.current.clear())
   function down(event: PointerEvent<HTMLDivElement>) {
     if (disabled || event.button !== 0 || points.current.size >= 2) return
     points.current.set(event.pointerId, position(event))

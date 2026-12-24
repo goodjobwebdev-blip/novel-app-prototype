@@ -2214,6 +2214,7 @@ export async function removeIllustration(entryId: string, expectedImageId: strin
 }
 
 export type BookArchiveData = {
+  mediaFormat?: number
   mediaCatalog?: MediaCatalog
   visualNovel?: VisualNovelArchive
   entities: ArcEntity[]
