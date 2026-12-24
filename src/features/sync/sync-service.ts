@@ -137,7 +137,8 @@ export async function syncBookNow(bookId: string, beforeSync: () => Promise<void
     const hash = await archiveContentHash(archive)
     // An upgrade alone must not trigger an upload or a false divergence.
     const unchanged = hash === state.localContentHash ||
-      await archiveContentHash(encodeBookArchive(snapshot, 'legacy')) === state.localContentHash
+      await archiveContentHash(encodeBookArchive(snapshot, 'legacy')) === state.localContentHash ||
+      await archiveContentHash(encodeBookArchive(snapshot, 'catalog')) === state.localContentHash
     if (remote.etag !== state.remoteETag) {
       if (!unchanged) {
         await update({ status: 'conflict', unresolvedConflict: true, message: 'This device and the cloud both changed. Choose a recovery action.', lastCheckedAt: Date.now() })

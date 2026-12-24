@@ -21,6 +21,7 @@ import { composeSpec, directionSources, presentation, styleStills } from './art-
 import { sceneSuggestions, selectedContext } from './scene-composer'
 import BookArtDirection from './BookArtDirection'
 import { SceneContext } from './SceneContext'
+import MediaPresets from './MediaPresets'
 import RequestPreview from './RequestPreview'
 import './media-context.css'
 import './media-composer.css'
@@ -232,7 +233,14 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         <MediaPromptEditor confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
           onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'} />
-        <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings"
+        <div className="media-setup">
+          <MediaPresets draft={draft} bookId={bookId} ratio={effective?.aspectRatio ?? (model && imageRatio(model.sizes.find(s => s.value === resolved.size) ?? model.sizes[0], model))}
+            apply={preset => {
+              const next = preset && preset.definition.kind !== kind ? changeInputs(draft, settings, preset.definition.kind, sources) : draft
+              change({ ...next, preset })
+            }} />
+        </div>
+        <Button className="media-model-button"  size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings"
           aria-description={model ? [imageProviderNames[model.provider], model.alias, summary].join(' · ') : 'Choose model'} onClick={() => setSheet('options')}>
           <strong>{model?.alias || 'Choose model'}</strong>
           {model && <small>{imageProviderNames[model.provider]} · {summary}</small>}

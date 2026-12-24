@@ -1,3 +1,4 @@
+import { portablePresets, type PresetLibrary } from './generation-presets.ts'
 import type Dexie from 'dexie'
 import { isImageRatio, type GalleryImage } from './image-generation-types.ts'
 
@@ -7,6 +8,7 @@ export type ArtDirection = { style: string; ratio?: string; stills: string[]; mi
 export type SceneTarget = { sceneId: string; draftId: string }
 export type SceneLink = SceneTarget & { assetId: string; primary?: boolean }
 export type MediaCatalog = {
+  presets?: PresetLibrary
   labels: MediaLabel[]
   collections: MediaCollection[]
   artDirection?: ArtDirection
@@ -20,7 +22,7 @@ export async function readCatalog(db: Dexie, owner?: string): Promise<MediaCatal
 }
 
 export function hasCatalog(value: MediaCatalog) {
-  return Boolean(value.labels.length || value.collections.length || value.artDirection || value.sceneLinks?.length)
+  return Boolean(value.presets || value.labels.length || value.collections.length || value.artDirection || value.sceneLinks?.length)
 }
 
 export async function writeCatalog(db: Dexie, owner?: string, value?: MediaCatalog) {
@@ -35,6 +37,7 @@ export async function pruneSceneLinks(db: Dexie, bookId: string, ids: string[], 
   const removed = new Set(ids)
   const catalog = await readCatalog(db, bookId)
   if (removed.has(bookId)) {
+    delete catalog.presets
     delete catalog.artDirection
     delete catalog.sceneLinks
   } else {
@@ -94,6 +97,7 @@ export function portableCatalog(catalog: MediaCatalog | undefined, assets: Set<s
     }
   })
   const result: MediaCatalog = { labels, collections }
+  if (catalog.presets !== undefined) result.presets = portablePresets(catalog.presets, newId)
   if (scope && catalog.artDirection !== undefined) {
     const direction = projectArtDirection(catalog.artDirection, scope.stills, remap)
     if (direction) result.artDirection = direction

@@ -56,7 +56,7 @@ function compositionBoundaries(spec: ImageGenerationSpec) {
       || baseSourceCount !== undefined && (!Number.isSafeInteger(baseSourceCount) || baseSourceCount < 0 || baseSourceCount > (spec.sources?.length ?? 0))) {
     throw new Error('Review the final prompt and references again.')
   }
-  return { ...(basePromptLength !== undefined && { basePromptLength }), ...(baseSourceCount !== undefined && { baseSourceCount }) }
+  return { ...(spec.preset && { preset: structuredClone(spec.preset) }), ...(basePromptLength !== undefined && { basePromptLength }), ...(baseSourceCount !== undefined && { baseSourceCount }) }
 }
 export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin = {}, derive?: MediaGenerationDraft['derive']): Promise<ImageJob> {
   const settings = await loadBookImageSettings(origin.bookId)

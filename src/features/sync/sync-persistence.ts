@@ -254,6 +254,7 @@ export function mediaLossWarning(local: BookArchiveData, incoming: BookArchiveDa
       if (row.primary && !links.get(key(row))?.primary) loss.add('primary storyboard artwork')
     }
   }
+  if (before?.presets && (incoming.mediaFormat ?? 0) < 2 && JSON.stringify(before.presets) !== JSON.stringify(after?.presets)) loss.add('Book presets')
   if (loss.size) return 'This cloud copy may come from an older app. Replacing this Book could remove ' +
     [...loss].join(', ') + '. Nothing was overwritten. Import a separate cloud recovery copy to compare safely.'
 }

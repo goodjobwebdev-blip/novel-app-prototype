@@ -339,7 +339,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
 }
 
 /** A versioned binary archive: JSON metadata followed by image blobs (no base64 overhead). */
-export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'legacy' = 'current'): Blob {
+export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'legacy' | 'catalog' = 'current'): Blob {
   data = portableBookData(data)
   valid(data.entities.every(entity => entity.type !== 'world' && !entity.worldId))
   const images: StoredImage[] = data.illustrations.map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
@@ -355,7 +355,7 @@ export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'le
   // A validated alias map may have a story alias such as "secret". Its
   // typed values must survive the general settings credential filter.
   const metadata = withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs,
-    ...(format === 'legacy' ? { mediaCatalog } : { mediaFormat: 1, mediaCatalog: mediaCatalog ?? { labels: [], collections: [] } }),
+    ...(format === 'legacy' ? { mediaCatalog } : { mediaFormat: format === 'catalog' ? 1 : 2, mediaCatalog: mediaCatalog ?? { labels: [], collections: [] } }),
     visualReferences: references })
   const manifest = new TextEncoder().encode(JSON.stringify({ ...metadata, visualNovel: data.visualNovel }))
   if (manifest.length > MAX_MANIFEST) throw new Error('Book metadata is too large for this archive version.')
@@ -536,7 +536,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   for (const entity of entities) if (entity.type === 'book' && entity.authorPlanning) validateAuthorPlanning(entity.authorPlanning as AuthorPlanning, entity.id, entities, entity.authorPlanning as AuthorPlanning)
   const mediaCatalog = archiveCatalog({ mediaCatalog: manifest.mediaCatalog, entities, galleryImages, illustrations })
   const data = { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations,
-    ...(manifest.mediaFormat === 1 && manifest.mediaCatalog && { mediaFormat: 1 }),
+    ...([1, 2].includes(manifest.mediaFormat) && manifest.mediaCatalog && { mediaFormat: manifest.mediaFormat as number }),
     ...(mediaCatalog && { mediaCatalog }), galleryImages: portableVersions(galleryImages, illustrations), imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
   validateBookGameplay(data)
   return data
