@@ -12,6 +12,8 @@ import 'fake-indexeddb/auto'
 const dom = new JSDOM('<html><body><div id="root"></div></body></html>', { url: 'https://arc.test/' })
 for (const key of ['window', 'document', 'HTMLElement', 'HTMLDialogElement', 'sessionStorage', 'localStorage', 'Event', 'CustomEvent']) globalThis[key] = dom.window[key]
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+globalThis.requestAnimationFrame = callback => setTimeout(callback, 0)
+globalThis.cancelAnimationFrame = clearTimeout
 const visualViewport = new dom.window.EventTarget()
 visualViewport.height = 700
 visualViewport.offsetTop = 0
@@ -744,4 +746,50 @@ test('reuse starts clean, strips appended directions and parks the entire scene 
   for (const field of ['sceneTarget', 'direction', 'promptHistory', 'enhancementGuidance']) assert.equal(result.draft[field], undefined)
   assert.ok(result.parked[0] === state.draft)
   assert.equal((await store.listImageJobs()).length, 0)
+})
+
+test('Back can leave an edited expanded prompt open, Apply is still explicit', async t => {
+  configure()
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  const confirm = t.mock.method(window, 'confirm', () => false)
+  await act(async () => root.render(h(ControlledWorkspace)))
+  await click('Create')
+  const compact = document.querySelector('[aria-label="Media prompt"]')
+  await input(compact, 'Sunrise')
+  await click('Expand Media prompt')
+  const expanded = document.querySelector('[aria-label="Expanded Media prompt"]')
+  await input(expanded, 'Sunset')
+  await act(async () => expanded.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true })))
+  assert.equal(confirm.mock.callCount(), 1)
+  assert.ok(expanded.isConnected)
+  assert.equal(compact.value, 'Sunrise')
+  await click('Apply')
+  assert.equal(compact.value, 'Sunset')
+})
+
+test('Gallery options group versions without hiding clips or disabling individual selection', async t => {
+  await clearImageData()
+  const db = await p.database()
+  const original = { id: 'sun', prompt: 'Sunrise', kept: true, image: png, thumbnail: png, width: 1, height: 1, createdAt: 1 }
+  const derivative = { ...original, lineage: { action: 'variation', root: 'sun', parent: 'sun' } }
+  await db.table('galleryImages').bulkPut([original, { ...derivative, id: 'red', prompt: 'Red sky', createdAt: 2 },
+    { ...derivative, id: 'motion', prompt: 'Moon', kind: 'video', createdAt: 3, lineage: { ...derivative.lineage, action: 'animate' } }])
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ControlledWorkspace)))
+  await settle(() => button('View image · Red sky'))
+  assert.match(button('View image · Red sky').getAttribute('aria-description'), /Variation/)
+  await click('Gallery options')
+  await click('Group versions')
+  await click('Done')
+  assert.ok(!button('View image · Sunrise'))
+  assert.ok(button('View video · Moon'))
+  assert.match(button('View image · Red sky').getAttribute('aria-description'), /2 versions/)
+  await click('Select')
+  await click('Select image · Sunrise')
+  assert.ok(button('Organize (1)'))
+  await click('Cancel')
+  await click('Grouped versions')
+  assert.ok(button('View image · Sunrise'))
 })

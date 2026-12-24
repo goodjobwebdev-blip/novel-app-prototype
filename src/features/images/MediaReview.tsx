@@ -29,6 +29,8 @@ function ReviewStage({ asset, url, decide }: {
   function down(event: PointerEvent<HTMLDivElement>) {
     // Don't resume a swipe when a second finger lifts, even if a pinch ended at 1×.
     if (start.current || event.isPrimary === false || event.button !== 0 || view.zoom !== 1) return cancel()
+    // Reserve the same system Back gesture area as the Gallery viewer.
+    if (event.clientX < 24 || event.clientX > window.innerWidth - 24) return cancel()
     const target = event.target as Element
     const strip = target.closest('.media-review-video-swipe')
     // Native controls retarget pointer events to <video>. Never infer control

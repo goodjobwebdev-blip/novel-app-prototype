@@ -30,6 +30,7 @@ type ExpandableTextInputProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>
   dialogTitle?: string
   /** Opt in to restoring in-progress edits after a reload. Cancel restores the opening value. */
   liveDraft?: boolean
+  confirmDiscard?: boolean
   /** Distinguish typing in the expanded field from rolling back on Cancel. Dictation has no input caret. */
   onLiveDraftInput?: (value: string, field: HTMLTextAreaElement | null) => void
   onOpenChange?: (open: boolean) => void
@@ -52,6 +53,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
   dialogTitle = 'Edit prompt',
   onOpenChange,
   liveDraft = false,
+  confirmDiscard = false,
   onLiveDraftInput,
   onDictate,
   dictationStatus = 'idle',
@@ -197,6 +199,8 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
   }
 
   function closeDialog() {
+    if (confirmDiscard && edited.current && draft !== openingValue.current &&
+      !window.confirm('Discard your changes to this field? Choose Cancel to keep editing.')) return
     // Retyping an identical label can still have detached its reference.
     if (liveDraft && value === draft && (value !== openingValue.current || (onLiveDraftInput && edited.current))) onChange(openingValue.current)
     openRef.current = false

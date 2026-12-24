@@ -225,13 +225,24 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       <fieldset disabled={busy || reading} className="media-fields">
         <SegmentedControl label="Output" fullWidth value={kind} onChange={next => replace(sources, next)}
           options={[{ value: 'image', label: 'Image', icon: <Image /> }, { value: 'video', label: 'Video', icon: <Video /> }]} />
+        {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
+        <MediaPromptEditor confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
+          onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={hints[task]}
+          capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'} />
+        <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings"
+          aria-description={model ? [imageProviderNames[model.provider], model.alias, summary].join(' · ') : 'Choose model'} onClick={() => setSheet('options')}>
+          <strong>{model?.alias || 'Choose model'}</strong>
+          {model && <small>{imageProviderNames[model.provider]} · {summary}</small>}
+        </Button>
         {bookId && <div className="media-context-rows">
           {target && <SceneContext title={bookTitle ?? 'This Book'} info={info} error={scene.error} draft={draft} change={change}
             capacity={capacity} pick={row => { setError(''); setEntry(row); setSheet('codex') }} />}
           <BookArtDirection title={bookTitle ?? 'This Book'} bookId={bookId} defaults={catalog.data?.artDirection} draft={draft} onChange={change} />
         </div>}
         <div className="media-reference-tools">
-          <strong>{video && sources.length === 1 ? 'First frame' : 'References'}</strong>
+          <strong>{video && sources.length === 1 ? 'First frame' : 'References'}
+            {model && !!resolved.sources.length && <small> · {resolved.sources.length} / {model.maxSourceImages}</small>}
+          </strong>
           {bookId && <Button size="large" variant="ghost" leadingIcon={<BookOpen />} disabled={!capacity} onClick={() => { setError(''); setEntry(undefined); setSheet('codex') }}>Codex</Button>}
           <Button size="large" variant="ghost" leadingIcon={<Images />} aria-label="Choose from gallery" disabled={!capacity} onClick={() => { setError(''); setSheet('gallery') }}>Gallery</Button>
           <Button size="large" variant="ghost" leadingIcon={<Upload />} disabled={!capacity} onClick={() => { setReplacement(undefined); upload.current?.click() }}>Upload</Button>
@@ -243,23 +254,13 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
             move={by => move(index, by)} remove={() => replace(sources.filter(item => item !== source))} />)}
         </ol>}
         {!!resolved.sources.length && <small className="media-source-notice">
-          {model ? imageProviderNames[model.provider] + ' · ' + resolved.sources.length + ' / ' + model.maxSourceImages : 'Choose a compatible model'}{extra.length ? ` · ${extra.length} style ${extra.length === 1 ? 'still' : 'stills'}${sources.length ? ' last' : ''}` : ''} · Sent in order only on Generate
+          {extra.length > 0 && <>{extra.length} style {extra.length === 1 ? 'still' : 'stills'}{sources.length ? ' last' : ''} · </>}Sent in order only on Generate
         </small>}
-        {!capacity && !resolved.sources.length && !settings.loading && <small>Add a {kind} model that accepts references to add images.</small>}
+        {!capacity && !resolved.sources.length && !settings.loading && <small>Choose {video ? 'a video' : 'an image'} model that accepts references.</small>}
         {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'animate' ? 'Animation of' : 'Variation of'} reference 1</small>
           <Button variant="ghost" onClick={() => change({ ...draft, derive: undefined })}>Make independent</Button>
         </div>}
         {draft.reuseNotice && <small role="status">{draft.reuseNotice}</small>}
-        {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
-        <MediaPromptEditor key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
-          onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={hints[task]}
-          capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'} />
-        <div className="media-review-options">
-          <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings" onClick={() => setSheet('options')}>
-            <strong>{model?.alias || 'Choose model'}</strong>{model && <small>{summary}</small>}
-          </Button>
-          <RequestPreview spec={spec} cost={cost} problem={reason} />
-        </div>
         {(!models.length || settings.error || (!capacity && !resolved.sources.length)) && !settings.loading && setup}
         {draftSwitcher}
       </fieldset>
@@ -268,8 +269,15 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     <div className="media-submit">
       {error && !sheet && <p role="alert">{error}</p>}
       <span className="image-queue-status" role="status">{reading ? 'Reading references…' : reason || status}</span>
-      <div><span>{bookTitle || 'Library'}</span><span>{cost}</span></div>
-      <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || reading || justQueued} loading={busy} onClick={() => void generate()}>Generate {kind}</Button>
+      <div className="media-destination">
+        <span title={bookTitle}>{bookTitle || 'Library'}</span>
+        {!!resolved.sources.length && <span>{resolved.sources.length} {resolved.sources.length === 1 ? 'picture' : 'pictures'}</span>}
+        <span>{cost}</span>
+      </div>
+      <div className="media-review-options">
+        <RequestPreview spec={spec} cost={cost} problem={reason} disabled={reading || busy} />
+        <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || reading || justQueued} loading={busy} onClick={() => void generate()}>Generate {kind}</Button>
+      </div>
     </div>
     {sheet === 'replace' && <IllustrationModal title={'Replace reference ' + ((replacement ?? 0) + 1)} onClose={closePicker}>
       <div className="image-sheet-actions">

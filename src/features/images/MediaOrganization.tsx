@@ -7,12 +7,12 @@ import { organize, type Change, type Collection, type Organization } from './gal
 import type { GalleryImage } from './image-generation-types'
 
 type Filter = { collection?: string; favorites?: boolean }
-export function OrganizationFilters({ data, filter, change, scoped }: {
-  data: Organization; filter: Filter; change: (patch: Filter) => void; scoped?: boolean
+export function OrganizationFilters({ data, filter, change, scoped, hideFavorites }: {
+  hideFavorites?: boolean; data: Organization; filter: Filter; change: (patch: Filter) => void; scoped?: boolean
 }) {
   return <>
-    <IconButton variant="ghost" aria-label="Favorites" title="Favorites" aria-pressed={!!filter.favorites}
-      onClick={() => change({ favorites: !filter.favorites })}><Heart fill={filter.favorites ? 'currentColor' : 'none'} /></IconButton>
+    {!hideFavorites && <IconButton variant="ghost" aria-label="Favorites" title="Favorites" aria-pressed={!!filter.favorites}
+      onClick={() => change({ favorites: !filter.favorites })}><Heart fill={filter.favorites ? 'currentColor' : 'none'} /></IconButton>}
     <select value={filter.collection ?? ''} aria-label="Filter by collection" onChange={event => change({ collection: event.target.value })}>
       <option value="">Collections</option>
       <option value="unassigned">Unassigned</option>
