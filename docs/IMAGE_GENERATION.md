@@ -1,5 +1,7 @@
 # Media workspace
 
+In a Book, open [Character Studio](media-phase-6/README.md) with the people icon. Choose a character and a Look, then check the proposed inputs before opening Create. Tap **Characters** in Create to add or change a cast member without replacing the draft. After Review, use **Save to Look** on a kept still in this Book to link it to an appearance.
+
 Open **Media** with the picture button in the Library, manuscript or Chat. On a phone, use **Gallery**, **Create** and **Review** along the bottom. **Activity** in the header opens the device queue from any tab. Back closes the top sheet, then the viewer. From a Gallery shortcut, Back returns to the selected tile. Leaving Media returns to your writing or unsent conversation.
 
 | Find a portrait | Open the original | Animate it |
