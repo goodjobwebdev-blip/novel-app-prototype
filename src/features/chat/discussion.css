@@ -4,6 +4,16 @@
 }
 .selection-tools.has-ask button { flex: 1 1 0; text-align: center; padding-inline: 4px; }
 .selection-tools.has-ask button + button { color: var(--accent-bright); }
+.selection-tools.has-art {
+  width: min(292px, calc(100vw - 20px));
+  flex-direction: row;
+  gap: 2px;
+}
+.selection-tools.has-art button { min-width: 0; min-height: 44px; overflow-wrap: anywhere; }
+.selection-tools.has-art button:last-child {
+  flex-grow: 1.65;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
 
 dialog.discussion-picker {
   position: fixed;

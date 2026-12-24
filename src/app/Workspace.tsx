@@ -24,6 +24,8 @@ import BookWorldSelector from '../features/worlds/BookWorldSelector'
 import { codexTriggerConflicts, listWorldEntries, changeBookWorld as applyBookWorldChange, getBookWorldChangeImpact } from '../features/worlds/world-service'
 import NoteRoleControls from '../features/editor/NoteRoleControls'
 import { useMediaWorkspaceDraft } from '../features/images/useMediaWorkspaceDraft'
+import type { SceneTarget } from '../features/images/media-catalog'
+import { prepareSceneDraft } from '../features/images/scene-composer'
 import SynonymsDialog from '../features/writing/SynonymsDialog'
 import SelectionTools from '../features/editor/SelectionTools'
 import PlaceholderOutline from '../features/placeholders/PlaceholderOutline'
@@ -216,7 +218,7 @@ import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleEnt
 import { dismissTtsState, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
 import { useVoiceMemo } from '../features/voice-memos/useVoiceMemo'
 import { useSceneDrafts } from '../features/scene-drafts/useSceneDrafts'
-import { draftFormat, saveSceneDraft, sceneDraftKey, sceneDraftPromotion, sceneDrafts, type DraftFormat, type DraftKey } from '../features/scene-drafts/drafts'
+import { draftFormat, readDrafts, saveSceneDraft, sceneDraftKey, sceneDraftPromotion, sceneDrafts, type DraftFormat, type DraftKey } from '../features/scene-drafts/drafts'
 import { NewSceneButton } from '../features/scene-drafts/SceneFormat'
 import { isPlayableMain, playableSpokenText, playableStatus, projectBookScenes } from '../features/scene-drafts/scene-reader'
 import { usePlayableCounts } from '../features/editor/usePlayableCounts'
@@ -307,6 +309,7 @@ Then the voice on the other side whispered, _Mara Vale_, and every compass in he
 // A navigation preference only. The playthrough and its cursor live in the
 // story store. A replaced scene or a deleted draft must never inherit either.
 type DraftLocation = DraftKey & { createdAt: number; format: DraftFormat }
+type IllustrationPassage = DiscussionPassage & { draftId: string; createdAt: number; backward: boolean }
 const draftLocationKey = (bookId: string) => 'arc.playable-draft.v1.' + bookId
 
 function storedDraftLocation(bookId: string): DraftLocation | undefined {
@@ -338,6 +341,7 @@ export default function Workspace() {
   const [returnScreen, setReturnScreen] = useState<Screen>('home')
   const [imageReturnScreen, setImageReturnScreen] = useState<ContentScreen>('home')
   const mediaDraft = useMediaWorkspaceDraft()
+  const mediaOrigin = useRef<IllustrationPassage | undefined>(undefined)
   const [leftOpen, setLeftOpen] = useState(false)
   const settingsPanelRef = useRef<SettingsPanelHandle | null>(null)
   const workspaceRef = useRef<HTMLElement | null>(null)
@@ -430,7 +434,7 @@ export default function Workspace() {
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const editorRef = useRef<MarkdownEditorHandle | null>(null)
-  const pendingPassage = useRef<(EditorPassage & { bookId: string; sceneId: string }) | DiscussionPassage | undefined>(undefined)
+  const pendingPassage = useRef<(EditorPassage & { bookId: string; sceneId: string }) | DiscussionPassage | IllustrationPassage | undefined>(undefined)
   const resumeFocusScene = useRef<string | undefined>(undefined)
   useEffect(() => {
     const passage = pendingPassage.current
@@ -442,8 +446,10 @@ export default function Workspace() {
       resumeFocusScene.current = undefined
       if (reveal) {
         if ('text' in passage) {
-          if (!editorRef.current?.revealDiscussion(passage)) {
-            showToast('This passage was modified. The original quotation is still in Chat.', 'warning', 'Passage changed')
+          const illustration = 'backward' in passage ? passage : undefined
+          if (!editorRef.current?.revealDiscussion(passage, illustration)) {
+            showToast(illustration ? 'The selected words changed. Opened the original scene draft without selecting a passage.'
+              : 'This passage was modified. The original quotation is still in Chat.', 'warning', 'Passage changed')
           }
         } else if (!editorRef.current?.revealPassage(passage.from, passage.to, passage.quote)) {
           showToast('The scene changed before the quotation could be selected.', 'warning', 'Passage changed')
@@ -806,6 +812,9 @@ export default function Workspace() {
         }
 
         if (!isCurrent()) return
+        // While illustrating, leave the editor inert. Back rechecks the exact
+        // scene and draft, even if a different draft has since become main.
+        if (documentId && mediaOrigin.current?.sceneId === documentId) return
         if (documentId && detail.deletedIds?.includes(documentId) && hasUnsavedDocument(documentId)) {
           reportArticleIssue(documentId, 'access')
           return
@@ -814,17 +823,7 @@ export default function Workspace() {
           const fallback = orderedBookOutline(expectedBookId, structural).find(entity => entity.type === 'scene')
           if (fallback) {
             await loadDocument(fallback.id, false)
-          } else if (bookScopeMatches(expectedBookId, currentBookIdRef.current)) {
-            activeDocumentIdRef.current = null
-            activeSceneIdRef.current = null
-            setActiveSceneId(null)
-            setActiveDocument(null)
-            storyRef.current = ''
-            changedSinceSnapshotRef.current = false
-            setStoryMarkdown('')
-            setEditorRevision((revision) => revision + 1)
-            setSaveState('saved')
-          }
+          } else if (bookScopeMatches(expectedBookId, currentBookIdRef.current)) clearDeletedDocument()
           return
         }
         if (activeDocumentIdRef.current !== detail.entityId || articleIssueRef.current?.documentId === documentId || dirtyAtStart || changedSinceSnapshotRef.current || generationAbortRef.current) return
@@ -861,6 +860,19 @@ export default function Workspace() {
     storageReadyRef.current = libraryState === 'ready'
     if (libraryState === 'ready') setSaveState('saved')
   }, [libraryState])
+
+  function clearDeletedDocument() {
+    activeDocumentIdRef.current = null
+    activeSceneIdRef.current = null
+    documentBaselineRef.current = null
+    setActiveSceneId(null)
+    setActiveDocument(null)
+    storyRef.current = ''
+    changedSinceSnapshotRef.current = false
+    setStoryMarkdown('')
+    setEditorRevision((revision) => revision + 1)
+    setSaveState('saved')
+  }
 
   function hasUnsavedDocument(documentId: string) {
     // Snapshot bookkeeping stays dirty after autosave. Compare against the
@@ -1251,7 +1263,8 @@ export default function Workspace() {
   }
 
   async function loadDocument(target: string | StructuralEntity, closePanel = true, citation?: PassageCitation | DiscussionPassage,
-    placeholder?: { scene: StructuralEntity; item: PlaceholderOccurrence }, draftId?: string): Promise<boolean> {
+    placeholder?: { scene: StructuralEntity; item: PlaceholderOccurrence }, draftId?: string,
+    media?: 'storyboard' | IllustrationPassage): Promise<boolean> {
     const documentId = typeof target === 'string' ? target : target.id
     const planScene = typeof target === 'string' ? undefined : target
     const expectedBookId = currentBookIdRef.current
@@ -1267,14 +1280,18 @@ export default function Workspace() {
       return false
     }
     if (placeholder && (placeholder.scene.bookId !== expectedBookId || placeholder.scene.id !== documentId)) return false
+    const illustration = media === 'storyboard' ? undefined : media
+    if (media && (currentBookRef.current?.type !== 'book' || !draftId ||
+      (illustration && (illustration.bookId !== expectedBookId || illustration.sceneId !== documentId || illustration.draftId !== draftId)))) return false
     const intent = documentLoadIntentRef.current.begin()
     const isCurrent = () => documentLoadIntentRef.current.isCurrent(intent) && bookScopeMatches(expectedBookId, currentBookIdRef.current)
       && (!planScene || (screenRef.current === screen && planScene.bookId === expectedBookId))
       && (!citation || (screenRef.current === 'chat' && activeChatIdRef.current === activeChatId))
+      && (!media || screenRef.current === 'images')
     if (!await saveSidebarContext() || !isCurrent()) return false
     // Even the active scene may have changed or disappeared while Plan was open.
     const sameDraft = !draftId || draftId === drafts.active(documentBaselineRef.current)?.id
-    if (drafts.active(documentBaselineRef.current)?.format !== 'visualNovel' && !planScene && !citation && sameDraft && !(placeholder && drafts.alternate)
+    if (drafts.active(documentBaselineRef.current)?.format !== 'visualNovel' && !planScene && !citation && !media && sameDraft && !(placeholder && drafts.alternate)
       && documentId === activeDocumentIdRef.current && entityAvailableInWorkspace(activeDocument ?? undefined, currentBookRef.current ?? undefined)) {
       if (!await saveBookSettings() || !isCurrent()) return false
       if (placeholder) {
@@ -1310,6 +1327,18 @@ export default function Workspace() {
 
     const document = await getEntity<ArcEntity>(documentId)
     if (!isCurrent()) return false
+    if (media && (document?.type !== 'scene' || document.bookId !== expectedBookId || document.worldId || document.hiddenInBook ||
+      (illustration && document.createdAt !== illustration.createdAt) ||
+      !readDrafts(document as StructuralEntity)?.some(row => row.id === draftId && draftFormat(row) === 'manuscript'))) {
+      // Do not let a deleted source fall through to the first scene, main
+      // draft or an identically worded passage elsewhere in the manuscript.
+      if (illustration && activeDocumentIdRef.current === documentId && !hasUnsavedDocument(documentId) && canLeaveEditor()) {
+        clearDeletedDocument()
+        setScreen('editor')
+      }
+      showToast('This scene or manuscript draft is no longer available. Choose a scene in Outline.', 'warning', 'Passage unavailable')
+      return false
+    }
     if (planScene && !matchesScene(document)) return false
     if ((citation || placeholder) && (document?.type !== 'scene' || document.bookId !== expectedBookId || document.hiddenInBook)) {
       showToast('The cited scene is no longer available in this book.', 'warning', 'Passage unavailable', activeChatId)
@@ -1351,9 +1380,9 @@ export default function Workspace() {
     }
     const content = requested?.content ?? String(editableDocument.content ?? '')
     // User quotations always return to their scene, including edited passages.
-    const passage = citation
+    const passage = illustration ?? (citation
       ? 'quote' in citation ? locateCitedPassage(content, citation) : citation
-      : placeholder ? placeholderPassage(content, placeholder.item) : undefined
+      : placeholder ? placeholderPassage(content, placeholder.item) : undefined)
     if (placeholder && (!passage || placeholder.scene.content !== content)) {
       showToast('This placeholder moved. Refresh the Outline and choose it again.')
       return false
@@ -2271,31 +2300,45 @@ export default function Workspace() {
     }
   }
 
-  async function openImages(from: ContentScreen, settingsChecked = false) {
-    if (leftOpen && !settingsChecked) { leaveSidebar(() => { void openImages(from, true) }); return }
+  async function openImages(from: ContentScreen, settingsChecked = false, passage?: IllustrationPassage) {
+    if (leftOpen && !settingsChecked) { leaveSidebar(() => { void openImages(from, true, passage) }); return }
     if (from === 'editor' && !canUnmountEditor(Boolean(generationAbortRef.current || generationPreflightRef.current))) {
       showToast('Stop generation before opening Media.')
       return
     }
     const expectedBookId = from === 'home' ? undefined : currentBookIdRef.current ?? undefined
-    const stillHere = () => screenRef.current === from && (from === 'home' || currentBookIdRef.current === expectedBookId)
+    const canLeave = from === 'editor' && captureEditorTransition()
+    const stillHere = () => {
+      if (screenRef.current !== from || (from !== 'home' && currentBookIdRef.current !== expectedBookId) || (canLeave && !canLeave())) return false
+      if (passage && (passage.bookId !== expectedBookId || passage.sceneId !== activeDocumentIdRef.current ||
+        passage.createdAt !== documentBaselineRef.current?.createdAt || passage.draftId !== drafts.active(documentBaselineRef.current)?.id ||
+        !locateDiscussionPassage(storyRef.current, passage).length)) {
+        showToast('Select the passage again before illustrating it.', 'warning')
+        return false
+      }
+      return true
+    }
+    // Save first. A failed navigation must not replace the active Media draft.
+    if (!await saveRequiredBeforeNavigation(from === 'editor' || Boolean(bookSettingsSave.current), saveBeforeNavigation)) {
+      showToast('Could not save the current document. Media was not opened because its book context could be stale.')
+      return
+    }
+    if (!stillHere()) return
     try {
-      if (!await mediaDraft.open(expectedBookId, stillHere)) return
+      if (!await mediaDraft.open(expectedBookId, stillHere, passage)) return
     } catch {
       showToast('Could not restore the media draft. Try opening Media again.')
       return
     }
-    const opened = await navigateAfterRequiredSave(
-      from === 'editor' || Boolean(bookSettingsSave.current),
-      saveBeforeNavigation,
-      () => {
-        if (!stillHere()) return
-        setImageReturnScreen(from)
-        setScreen('images')
-        setRightOpen(false)
-      },
-    )
-    if (!opened) showToast('Could not save the current document. Media was not opened because its book context could be stale.')
+    mediaOrigin.current = passage
+    setImageReturnScreen(from)
+    setScreen('images')
+    setRightOpen(false)
+  }
+
+  async function openMediaScene(target: SceneTarget, passage?: IllustrationPassage) {
+    try { await loadDocument(target.sceneId, true, undefined, undefined, target.draftId, passage ?? 'storyboard') }
+    catch { showToast('Could not open this scene. Try again from Media.', 'error', 'Scene unavailable') }
   }
 
   async function openSettings(from: Screen, tab?: 'ai' | 'profiles' | 'images' | 'sync', mediaKind?: 'image' | 'video') {
@@ -2370,12 +2413,12 @@ export default function Workspace() {
     else open()
   }
 
-  function askChat() {
+  function selectedPassage() {
     if (currentBook?.type !== 'book' || activeDocument?.type !== 'scene' || selectedProse?.documentId !== activeDocument.id) return
     const snapshot = selectedProse.selection.snapshot
     const current = editorRef.current?.captureSelection()
     if (!current || current.editorId !== snapshot.editorId || current.revision !== snapshot.revision) {
-      showToast('Select the passage again before asking Chat.', 'warning')
+      showToast('Select the passage again before continuing.', 'warning')
       return
     }
     const page = pinned ? manuscript.current : document.scrollingElement ?? document.documentElement
@@ -2388,7 +2431,19 @@ export default function Workspace() {
       showToast('Select manuscript prose outside private comments, beats and images.', 'warning')
       return
     }
-    setDiscussion(passage)
+    return passage
+  }
+
+  function askChat() {
+    const passage = selectedPassage()
+    if (passage) setDiscussion(passage)
+  }
+
+  function captureIllustration() {
+    const passage = selectedPassage()
+    if (!passage?.draftId || !selectedProse || activeDocument?.type !== 'scene') return
+    const source = { ...passage, draftId: passage.draftId, createdAt: activeDocument.createdAt, backward: selectedProse.selection.backward }
+    return () => { void openImages('editor', false, source) }
   }
 
   async function openChat(chatId: string, contextSourceTitle?: string, settingsChecked = false, target?: ChatSearchTarget | ReplySource | DiscussionPassage) {
@@ -3323,15 +3378,26 @@ export default function Workspace() {
 
   const inMedia = screen === 'images' || (screen === 'settings' && returnScreen === 'images')
   const visit = mediaDraft.visit
-  const exitMedia = () => setScreen(imageReturnScreen)
+  useLayoutEffect(() => {
+    if (!inMedia) mediaOrigin.current = undefined
+  }, [inMedia])
+  const exitMedia = () => {
+    const passage = mediaOrigin.current
+    if (passage) void openMediaScene(passage, passage)
+    else setScreen(imageReturnScreen)
+  }
   useMediaNavigation(inMedia, () => {
     if (screen === 'settings') {
       settingsPanelRef.current?.requestLeave(() => setScreen('images'))
       return true
     }
-    if (!visit?.state.fromGallery) return false
-    mediaDraft.update({ ...visit.state, fromGallery: false, tab: 'gallery' })
-    return true
+    if (visit?.state.fromGallery) {
+      mediaDraft.update({ ...visit.state, fromGallery: false, tab: 'gallery' })
+      return true
+    }
+    // Keep the browser entry until the async scene read has succeeded.
+    if (mediaOrigin.current) { exitMedia(); return true }
+    return false
   }, exitMedia)
 
   const settingsScreen = screen === 'settings' && <AiSettingsScreen panelRef={settingsPanelRef} initialTab={settingsInitialTab}
@@ -3356,6 +3422,8 @@ export default function Workspace() {
     ? <div className="media-profile-screen">{settingsScreen}</div>
     : <ImageWorkspace queue={mediaQueue} key={visit.bookId ?? 'library'} bookId={visit.bookId}
         bookTitle={visit.bookId ? currentBook?.title : undefined}
+        onOpenScene={sessionBookId && visit.bookId === sessionBookId ? target => { void openMediaScene(target) } : undefined}
+        onCreateScene={sessionBookId && visit.bookId === sessionBookId ? target => mediaDraft.update(prepareSceneDraft(visit.state, target)) : undefined}
         storageError={visit.error} state={visit.state} onStateChange={mediaDraft.update}
         onBack={exitMedia} onSettings={(kind = 'image') => { void openSettings('images', 'images', kind) }} />)
 
@@ -3464,6 +3532,7 @@ export default function Workspace() {
       {autotitleOverlay}
       {origin === 'editor' && !playable && currentBook && activeDocument && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && !generationActive && !quickTool && !beatRewrite && !placeholders.busy && !discussion && selectedProse?.documentId === activeDocument.id && <SelectionTools
         allowVoice={Boolean(manuscriptId && !editorBusy)}
+        captureIllustration={manuscriptId && sessionBookId && !editorBusy && !drafts.busy && !articleIssue && selectedProse.selection.snapshot.text.trim() ? captureIllustration : undefined}
         onAsk={manuscriptId && !editorBusy ? askChat : undefined} onConvertPlaceholder={manuscriptId && !editorBusy ? placeholders.convert : undefined} selection={selectedProse.selection} open={(tool) => setQuickTool({ tool, capture: { alternateDraft: drafts.alternate, bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), document: { ...activeDocument }, snapshot: selectedProse.selection.snapshot } })} />}
       {placeholders.sheet}
       {discussion && manuscriptId === discussion.sceneId && currentBook?.id === discussion.bookId && <DiscussionPicker bookId={discussion.bookId}
@@ -3492,6 +3561,8 @@ export default function Workspace() {
         {reference && <ReferencePanel reference={reference} pinned={pinned} onPinnedChange={pinReference} onClose={closeReference}
           onOpen={() => { closeReference(); void loadDocument(reference.entryId) }} />}
         <article ref={manuscript} data-typewriter={typewriterSpace} className={`story-editor ${isReferenceDocument ? 'story-editor--reference' : ''}`}>
+        {activeDocument?.type === 'scene' && visit?.bookId === sessionBookId && visit?.state.gallery.storyboard?.anchor === activeDocument.id &&
+          <Button className="storyboard-return" variant="ghost" size="large" leadingIcon={<CornerUpLeft />} onClick={() => { void openImages('editor') }}>Return to storyboard</Button>}
         {pageLabel && <small className="page-number">{pageLabel}</small>}<p className="document-path">{documentPath || 'No document selected'}</p>{drafts.selector}
         {activeDocument?.type === 'scene' && currentBook && <><CodexEntryTitle key={`title-${activeDocument.id}`} kind="scene" headingClassName="scene-title" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /><SceneWritingSettings key={activeDocument.id} scene={activeDocument} book={toBookPromptValues(currentBook, seriesList)} disabled={generationActive} onSave={async (patch, before) => {
           const id = activeDocument.id

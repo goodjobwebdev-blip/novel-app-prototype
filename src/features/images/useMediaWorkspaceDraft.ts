@@ -3,6 +3,9 @@ import { createImageWorkspaceState, type ImageWorkspaceState } from './ImageWork
 import { loadBookImageSettings } from './book-image-settings'
 import { emptyImageSettings } from './book-image-settings'
 import { loadMediaWorkspaceDraft, saveMediaWorkspaceDraft } from './media-draft-storage'
+import type { DiscussionPassage } from '../chat/discussion-passage'
+import { prepareSceneDraft } from './scene-composer'
+import { textFingerprint } from '../../shared/text-fingerprint'
 
 type Visit = { bookId?: string; state: ImageWorkspaceState; saved?: ImageWorkspaceState; error?: string }
 
@@ -13,27 +16,35 @@ export function useMediaWorkspaceDraft() {
   // are read from IndexedDB on the next visit, so other tabs' edits are visible.
   const pending = useRef(new Map<string | undefined, Visit>())
 
-  async function open(bookId: string | undefined, stillHere: () => boolean) {
+  async function open(bookId: string | undefined, stillHere: () => boolean, passage?: DiscussionPassage & { draftId: string }) {
     const id = ++opening.current
-    const saved = await loadMediaWorkspaceDraft(bookId)
+    const [saved, fingerprint] = await Promise.all([
+      loadMediaWorkspaceDraft(bookId), passage && textFingerprint(passage.text),
+    ])
     const previous = pending.current.get(bookId)
     const state = previous?.state ?? saved ?? createImageWorkspaceState(await loadBookImageSettings(bookId).catch(emptyImageSettings))
     if (opening.current !== id || !stillHere()) return false
-    setVisit({ bookId, saved, error: previous?.error, state: {
-      draft: state.draft, tab: 'gallery', gallery: { ...state.gallery, scope: bookId ? 'book' : 'all' },
-    } })
+    const next: Visit = { bookId, saved, error: previous?.error, state: {
+      ...state, tab: 'gallery', fromGallery: false, gallery: { ...state.gallery, scope: bookId ? 'book' : 'all' },
+    } }
+    if (passage) {
+      if (!bookId || passage.bookId !== bookId) return false
+      const { sceneId, draftId } = passage
+      // Persist the handoff even if the writer leaves before editing the prompt.
+      update(prepareSceneDraft(next.state, { sceneId, draftId }, passage, fingerprint), next)
+    } else setVisit(next)
     return true
   }
 
-  function update(state: ImageWorkspaceState) {
-    if (!visit) return
-    const { bookId } = visit
-    const next = { ...visit, state }
+  function update(state: ImageWorkspaceState, current = visit) {
+    if (!current) return
+    const { bookId } = current
+    const next = { ...current, state }
     setVisit(next)
     pending.current.set(bookId, next)
     // Diff against the last committed version. A failed source write must be
     // retried even if the next change only edits the prompt.
-    void saveMediaWorkspaceDraft(state, bookId, visit.saved).then(() => {
+    void saveMediaWorkspaceDraft(state, bookId, current.saved).then(() => {
       if (pending.current.get(bookId) !== next) return
       pending.current.delete(bookId)
       setVisit(current => current === next ? { bookId, state, saved: state } : current)

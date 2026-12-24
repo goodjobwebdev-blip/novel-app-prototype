@@ -34,11 +34,12 @@ buildSync({
     export * as ai from './src/shared/ai/ai-settings'
     export * as profiles from './src/features/settings/settings-profiles'
     export * as drafts from './src/features/chat/chat-drafts'
+    export * as media from './src/features/images/media-draft-storage'
   `, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', packages: 'external', format: 'esm', jsx: 'automatic',
   outfile: `${directory}/workspace.mjs`, loader: { '.css': 'empty' }, logLevel: 'silent',
 })
-const { Workspace, p, chat, ai, profiles, drafts, commitRegeneration, beginReply, forgetConversation, createChatGenerationOwner } = await import(pathToFileURL(`${directory}/workspace.mjs`))
+const { Workspace, p, chat, ai, profiles, drafts, media, commitRegeneration, beginReply, forgetConversation, createChatGenerationOwner } = await import(pathToFileURL(`${directory}/workspace.mjs`))
 const { initialAiSettings } = ai
 after(async () => (await p.database()).close())
 const React = await import('react')
@@ -252,6 +253,69 @@ async function askChat(t, host, button, from, to, scrollTop = 0) {
   page.scrollTop = scrollTop
   await click(ask)
   return waitFor(() => document.querySelector('.discussion-picker'), 'Discussion picker opens')
+}
+
+for (const change of ['promotion', 'edit', 'deletion']) {
+  test('Illustrate selection keeps the original manuscript draft and handles a concurrent ' + change, async t => {
+    await p.ensurePrototypeSeed('demo')
+    const { book, scene } = await p.createBook(initialAiSettings, 'Illustrated voyage ' + change)
+    const prefix = 'Beyond the harbor.\n\n'
+    const prose = prefix + 'A green light.<!-- Private beat -->\n\nMira turns.'
+    await p.saveDocumentContent(scene.id, prose)
+    await media.saveMediaWorkspaceDraft({
+      tab: 'gallery', gallery: { query: '', scope: 'book', limit: 40 },
+      draft: { prompt: 'Other unfinished work', alias: '', size: '1024x1024', sources: [] },
+    }, book.id)
+    const { host, button } = await openWorkspaceBook(t, book)
+    const editor = await waitFor(() => host.querySelector('.story-editor .cm-editor'), 'Manuscript opens')
+    const view = EditorView.findFromDOM(editor)
+    t.mock.method(view, 'coordsAtPos', () => new DOMRect(30, 180, 10, 18))
+    await act(async () => { view.focus(); view.dispatch({ selection: { anchor: prose.length, head: prefix.length } }) })
+    const action = await waitFor(() => button('Illustrate selection', '.selection-tools button'), 'Selection offers Illustrate')
+    const page = document.scrollingElement ?? document.documentElement
+    page.scrollTop = 73
+    await act(async () => action.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true })))
+    page.scrollTop = 0 // Simulate the keyboard closing before click.
+    await click(action)
+    const input = await waitFor(() => host.querySelector('textarea[aria-label="Media prompt"]'), 'Create opens with an editable prompt')
+    assert.match(input.value, /A green light\.\n\nMira turns\./)
+    const state = await media.loadMediaWorkspaceDraft(book.id)
+    assert.equal(state.draft.sceneTarget.sceneId, scene.id)
+    assert.equal(state.draft.sceneTarget.draftId, 'original')
+    assert.equal(state.parked[0].prompt, 'Other unfinished work')
+    assert.doesNotMatch(JSON.stringify(state), /Private beat|Beyond the harbor/)
+    const db = await p.database()
+    assert.equal(await db.table('imageJobs').where('bookId').equals(book.id).count(), 0)
+    await click(host.querySelector('#image-tab-review'))
+    // Simulate another tab writing without a local editor event.
+    const table = db.table('entities')
+    if (change === 'promotion') {
+      await table.update(scene.id, { content: 'New main.', sceneDrafts: {
+        main: { id: 'alternate', name: 'New ending' },
+        alternatives: [{ id: 'original', name: 'Earlier', content: prose }],
+      } })
+    } else if (change === 'edit') await table.update(scene.id, { content: 'A new beginning.\n\n' + prose })
+    else await table.delete(scene.id)
+    await click(host.querySelector('.image-workspace-header [aria-label="Back"]'))
+    await waitFor(() => !host.querySelector('.image-workspace'), 'Back exits Media')
+    if (change === 'promotion') {
+      await waitFor(() => host.querySelector('.cm-discussion-passage'), 'Original draft selected')
+      const current = EditorView.findFromDOM(host.querySelector('.story-editor .cm-editor'))
+      assert.equal(current.state.selection.main.anchor, prose.length)
+      assert.equal(current.state.selection.main.head, prefix.length)
+      assert.equal(page.scrollTop, 73)
+      assert.match(host.querySelector('[aria-label="Scene drafts"]').textContent, /Earlier/)
+      assert.equal((await p.getEntity(scene.id)).content, 'New main.')
+    } else if (change === 'edit') {
+      await waitFor(() => document.body.textContent.includes('Passage changed'), 'Changed quotation is explained')
+      const current = EditorView.findFromDOM(host.querySelector('.story-editor .cm-editor'))
+      assert.equal(current.state.selection.main.empty, true)
+      assert.match(current.state.doc.toString(), /^A new beginning/)
+    } else {
+      await waitFor(() => document.body.textContent.includes('Passage unavailable'), 'Missing scene is explained')
+      assert.ok(!host.querySelector('.story-editor .cm-editor'), 'No unrelated scene opens')
+    }
+  })
 }
 
 test('Ask Chat filters recent conversations by book, preserves an existing draft and quotes only prose', async t => {
