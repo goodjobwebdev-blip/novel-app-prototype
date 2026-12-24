@@ -79,7 +79,7 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
     // The writer may have moved to Review while the queue transaction ran.
     const { state, onStateChange } = latest.current
     if (submitted === state.draft) {
-      onStateChange({ ...state, draft: { ...submitted, direction: undefined, explicitFraming: undefined } })
+      onStateChange({ ...state, draft: { ...submitted, count: undefined, direction: undefined, explicitFraming: undefined } })
     }
   }
   const shell = useRef<HTMLElement>(null)

@@ -255,6 +255,13 @@ export function mediaLossWarning(local: BookArchiveData, incoming: BookArchiveDa
     }
   }
   if (before?.presets && (incoming.mediaFormat ?? 0) < 2 && JSON.stringify(before.presets) !== JSON.stringify(after?.presets)) loss.add('Book presets')
+  if ((incoming.mediaFormat ?? 0) < 2 && local.galleryImages?.some(item => item.batch || item.preset)) {
+    const next = new Map(incoming.galleryImages?.map(item => [item.id, item]))
+    for (const item of local.galleryImages) {
+      if (item.batch && next.get(item.id)?.batch?.id !== item.batch.id) loss.add('batch relationships')
+      if (item.preset && !next.get(item.id)?.preset) loss.add('generation settings')
+    }
+  }
   if (loss.size) return 'This cloud copy may come from an older app. Replacing this Book could remove ' +
     [...loss].join(', ') + '. Nothing was overwritten. Import a separate cloud recovery copy to compare safely.'
 }

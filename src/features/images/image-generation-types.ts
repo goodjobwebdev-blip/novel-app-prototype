@@ -54,6 +54,9 @@ export type ImageSettings = {
   defaultAliases?: Partial<Record<GenerationTask, string>>
 }
 export type ImageGenerationSpec = OpenAIImageOptions & {
+  imageSeed?: number
+  seedOverride?: number | null
+  batch?: import('./media-batch').Batch
   preset?: import('./generation-presets').PresetInput
   basePromptLength?: number
   baseSourceCount?: number
@@ -113,6 +116,7 @@ export type ImageJob = ImageGenerationSpec & {
   providerJobId?: string; owner?: string; heartbeat?: number
 }
 export type GalleryImage = {
+  batch?: import('./media-batch').Batch
   preset?: import('./generation-presets').PresetInput
   basePromptLength?: number
   baseSourceCount?: number

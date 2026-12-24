@@ -1,3 +1,4 @@
+import { seedFor, seedLimit, setSeed } from './media-batch'
 import { presetText } from './generation-presets'
 import { eligibleCovers } from './codex-media'
 import type { GalleryImage, GenerationSource, ImageGenerationSpec, ImageSettings } from './image-generation-types'
@@ -66,6 +67,11 @@ export function composeSpec(resolved: StandaloneDraft, settings: ImageSettings, 
   if (!preset && !base.trim()) throw new Error('Enter a prompt to generate.')
   const prompt = composePrompt(base, preset ? [preset, ...context] : context, style)
   const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings)
+  if (resolved.seedOverride !== undefined && seedLimit(spec.provider, spec.model, !!spec.video) !== undefined) {
+    spec.seedOverride = resolved.seedOverride
+    setSeed(spec, resolved.seedOverride ?? undefined)
+    seedFor(spec)
+  }
   if (resolved.preset) spec.preset = structuredClone(resolved.preset)
   if (base !== prompt) spec.basePromptLength = base.length
   if (explicitCount < (spec.sources?.length ?? 0)) spec.baseSourceCount = explicitCount

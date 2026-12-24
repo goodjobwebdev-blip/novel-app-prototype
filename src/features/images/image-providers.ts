@@ -232,7 +232,7 @@ async function nano(job: ImageJob, key: string, signal: AbortSignal, onSubmitted
   }
 }
 function prunaInput(job: ImageJob, uploaded: string[]) {
-  const task = generationTask(job), ratio = job.video?.aspectRatio ?? imageRatio(job.size, { provider: job.provider, id: job.model }), seed = job.video?.seed
+  const task = generationTask(job), ratio = job.video?.aspectRatio ?? imageRatio(job.size, { provider: job.provider, id: job.model }), seed = job.video?.seed ?? job.imageSeed
   if (job.model === 'p-image-edit') return { prompt: job.prompt, images: uploaded, aspect_ratio: ratio, turbo: true, disable_safety_checker: true, ...(seed !== undefined ? { seed } : {}) }
   if (job.model === 'qwen-image-edit-plus') return { prompt: job.prompt, image: uploaded, aspect_ratio: ratio, go_fast: true, output_format: 'webp', output_quality: 95, disable_safety_checker: true, ...(seed !== undefined ? { seed } : {}) }
   if (job.model === 'wan-i2v') return { prompt: job.prompt, image: uploaded[0], resolution: job.video?.resolution ?? '480p', num_frames: job.video?.numFrames ?? 81, frames_per_second: job.video?.fps ?? 16, go_fast: true, ...(seed !== undefined ? { seed } : {}) }

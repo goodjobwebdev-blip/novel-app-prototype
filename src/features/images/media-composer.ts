@@ -5,6 +5,8 @@ import { selectedMediaPrompt } from './media-prompt'
 type Choices = Pick<MediaGenerationDraft, 'alias' | 'size' | 'resolution' | 'duration' | 'aspectRatio' | 'fps' | 'numFrames' | 'seed' | 'draftVideo'>
 export type StandaloneDraft = MediaGenerationDraft & {
   choices?: Partial<Record<GenerationTask, Choices>>
+  count?: 1 | import('./media-batch').BatchSize
+  seedOverride?: number | null
   preset?: import('./generation-presets').PresetInput
   reuseNotice?: string
   sceneTarget?: import('./media-catalog').SceneTarget
@@ -40,7 +42,8 @@ export function videoChoices(model: FavoriteImageModel, size: string) {
 
 export function withModel(draft: StandaloneDraft, model: FavoriteImageModel): StandaloneDraft {
   const size = model.enabledSizes.includes(draft.size) ? draft.size : model.defaultSize
-  const next = { ...draft, alias: model.alias, size }
+  const next = { ...draft, alias: model.alias, size,
+    ...(model.alias !== draft.alias && { seedOverride: undefined }) }
   if (outputKind(draft) !== 'video') return next
   const { durations, resolutions, formats } = videoChoices(model, size)
   return {

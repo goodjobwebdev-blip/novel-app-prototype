@@ -1,3 +1,4 @@
+import { releaseBatch } from './media-batch'
 import { database } from '../../data/persistence'
 import type { GalleryImage, ImageJob } from './image-generation-types'
 import { linkKeptMedia } from './scene-media'
@@ -26,6 +27,7 @@ export async function finishMediaReview(decisions: ReviewDecision[]) {
       if (job?.status !== 'completed' || job.vnShot || job.hiddenInQueue || job.decision || job.assetId !== assetId) continue
       const asset: GalleryImage | undefined = await assets.get(assetId)
       if (!asset || asset.kept) continue
+      await releaseBatch(db, job)
       if (action === 'keep') {
         await assets.update(assetId, { kept: true })
         await linkKeptMedia(db, job, asset)

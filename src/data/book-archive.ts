@@ -1,3 +1,4 @@
+import { builtins, cleanPreset } from '../features/images/generation-presets.ts'
 import { portableCatalog, portableVersions, publicMediaIds } from '../features/images/media-catalog.ts'
 import { hasVisualReferences, validateVisualReferences, type VisualReference } from '../features/codex/visual-references.ts'
 import { validateVisualNovelArchive } from './vn-archive-validation.ts'
@@ -370,7 +371,23 @@ export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'le
 function valid(condition: unknown): asserts condition {
   if (!condition) throw new Error('This book backup is incomplete or invalid. Nothing was imported.')
 }
-function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'baseSourceCount' | 'prompt'>) {
+function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'baseSourceCount' | 'prompt' | 'batch' | 'preset'>) {
+  if (row.batch !== undefined) {
+    valid(row.batch && typeof row.batch.id === 'string' && /^batch-[a-zA-Z0-9-]{1,100}$/.test(row.batch.id))
+    const { id, position, count } = row.batch
+    valid([2,4,8].includes(count) && Number.isInteger(position) && position >= 1 && position <= count)
+    row.batch = { id, position, count }
+  }
+  if (row.preset !== undefined) {
+    valid(row.preset?.definition && typeof row.preset.definition.id === 'string')
+    const { definition, subject, lighting, composition } = row.preset
+    valid(typeof subject === 'string' && !!subject.trim() && subject.length <= 500)
+    for (const field of [lighting, composition]) valid(field === undefined || (typeof field === 'string' && field.length <= 500))
+    const id = definition.id
+    const builtin = builtins.some(item => item.id === id)
+    const clean = cleanPreset({ ...definition, id: builtin ? 'custom-snapshot' : id })
+    row.preset = { definition: { ...clean, id }, subject, lighting, composition }
+  }
   if (row.basePromptLength !== undefined) valid(Number.isSafeInteger(row.basePromptLength) && row.basePromptLength >= 0 && row.basePromptLength <= row.prompt.length)
   if (row.baseSourceCount !== undefined) valid(Number.isSafeInteger(row.baseSourceCount) && row.baseSourceCount >= 0 && row.baseSourceCount <= 10)
 }
@@ -522,6 +539,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     valid(typeof job.prompt === 'string' && typeof job.modelAlias === 'string' && typeof job.model === 'string' && ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(job.provider) && typeof job.size?.value === 'string' && Number.isFinite(job.createdAt))
     validateComposition(job)
     delete job.sceneTarget
+    delete job.localConnectionFingerprint
     if (job.size.kind) {
       valid(job.provider === 'nanogpt' && !job.task?.endsWith('video') && imageSize(job.size.value, 'nanogpt')?.kind === job.size.kind)
     } else valid(Number.isFinite(job.size.width) && Number.isFinite(job.size.height))
@@ -653,11 +671,16 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
   for (const { block } of archiveBlocks(data.entities, data.snapshots)) {
     if (!ids.has(block.id)) ids.set(block.id, `block-${newId()}`)
   }
+  const batchIds = new Map<string, string>()
+  for (const row of [...(data.galleryImages ?? []), ...(data.imageJobs ?? [])]) {
+    if (row.batch && !batchIds.has(row.batch.id)) batchIds.set(row.batch.id, 'batch-' + newId())
+  }
   const visualNovel = data.visualNovel && remapVisualNovelArchive(data.visualNovel, ids, newId)
   const copyPassages = archiveChatPassages(data.entities, sourceBook.id, ids)
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This backup contains excessively nested data.')
     // Preserve the same local IDs as the copied scene links.
+    if (key === 'batch' && value?.id && batchIds.has(value.id)) return { ...value, id: batchIds.get(value.id) }
     if (key === 'plotThreads') return structuredClone(value)
     if (key === 'sceneDrafts' && Array.isArray(value?.alternatives)) return remapDrafts(value, ids)
     if (key === 'characterEventNotes' && isEventNotes(value)) return value.flatMap(note => {

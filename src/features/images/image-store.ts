@@ -1,3 +1,5 @@
+import { hydrateBatch, insertBatch, releaseBatch, seedFor, seedLimit, setSeed, type Approval } from './media-batch'
+import { checkStorageHeadroom } from './illustration-image'
 import { hasManuscriptTarget, linkKeptMedia } from './scene-media'
 import { readCatalog, writeCatalog } from './media-catalog'
 import { checkSelectedSources } from './codex-media'
@@ -21,7 +23,11 @@ export function imageId(prefix: string) { return `${prefix}-${crypto.randomUUID(
 export async function listImageJobs(): Promise<ImageJob[]> {
   return (await (await database()).table('imageJobs').toArray()).sort((a: ImageJob, b: ImageJob) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
 }
-export async function getImageJob(id: string): Promise<ImageJob | undefined> { return (await database()).table('imageJobs').get(id) }
+export async function getImageJob(id: string): Promise<ImageJob | undefined> {
+  const db = await database()
+  const job: ImageJob | undefined = await db.table('imageJobs').get(id)
+  return job?.batch ? hydrateBatch(db, job) : job
+}
 export async function getGalleryImage(id: string): Promise<GalleryImage | undefined> { return (await database()).table('galleryImages').get(id) }
 export async function listGalleryImages(bookId?: string): Promise<GalleryImage[]> {
   const db = await database()
@@ -58,10 +64,24 @@ function compositionBoundaries(spec: ImageGenerationSpec) {
   }
   return { ...(spec.preset && { preset: structuredClone(spec.preset) }), ...(basePromptLength !== undefined && { basePromptLength }), ...(baseSourceCount !== undefined && { baseSourceCount }) }
 }
-export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin = {}, derive?: MediaGenerationDraft['derive']): Promise<ImageJob> {
+export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin = {}, derive?: MediaGenerationDraft['derive'], approval?: Approval): Promise<ImageJob> {
+  spec = structuredClone(spec)
+  origin = structuredClone(origin)
+  approval = approval && { ...approval }
+  if (approval && (origin.chatId || origin.messageId || origin.proposalId || origin.vnShot || origin.submissionId || spec.editMask ||
+    ![2, 4, 8].includes(approval.count) || !/^batch-[a-zA-Z0-9-]{1,100}$/.test(approval.id))) throw new Error('Invalid standalone batch approval.')
   const settings = await loadBookImageSettings(origin.bookId)
   const clean = resolveImageSpec(spec.prompt, spec.modelAlias, spec.size.value, undefined, settings, generationTask(spec), spec.sources ?? [], spec.video ?? {})
+  if (!origin.vnShot && !origin.chatId && spec.seedOverride !== undefined) {
+    if (seedLimit(clean.provider, clean.model, !!clean.video) === undefined) throw new Error('This model no longer supports a seed.')
+    setSeed(clean, spec.seedOverride ?? undefined)
+    seedFor(clean)
+  }
   assertUnchangedMediaModel(spec, clean)
+  if (approval) {
+    if (settings.favorites.find(model => model.alias === spec.modelAlias)?.cost !== approval.cost) throw new Error('The estimated price changed. Review the total again.')
+    await checkStorageHeadroom((spec.sources ?? []).reduce((bytes, source) => bytes + source.data.size, 0) + approval.count * spec.prompt.length * 2)
+  }
   if (!origin.vnShot && !origin.chatId) Object.assign(clean, compositionBoundaries(spec))
   if (spec.editMask !== undefined) clean.editMask = spec.editMask
   const first = clean.sources?.[0]
@@ -72,7 +92,7 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
       clean.lineage = { action, parent: parent.id, root: parent.lineage?.root ?? parent.id }
     }
   }
-  return queueImageJob(clean, origin, undefined, undefined, !origin.vnShot)
+  return queueImageJob(clean, origin, undefined, undefined, !origin.vnShot, approval)
 }
 /** Called by the writer's Generate action: approve the shown draft and queue it atomically. */
 export async function enqueueImageProposal(draft: MediaGenerationDraft, origin: Required<Pick<ImageJobOrigin, 'bookId' | 'chatId' | 'messageId' | 'proposalId'>> & Pick<ImageJobOrigin, 'submissionId'>, displayedSettings?: ImageSettings): Promise<ImageJob> {
@@ -98,13 +118,13 @@ function assertGenerationSources(spec: ImageGenerationSpec) {
 function immutableRequestSignature(spec: ImageGenerationSpec) {
   return JSON.stringify({ prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), quality: spec.quality, moderation: spec.moderation, video: spec.video, leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion })
 }
-async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob, verifySources = false): Promise<ImageJob> {
+async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob, verifySources = false, batch?: Approval): Promise<ImageJob> {
   // Validate frozen bytes without resolving the old alias against mutable favorites.
   assertGenerationSources(spec)
   if (spec.editMask !== undefined) await assertAreaEdit(spec)
   // Copy only request fields: retries must not inherit old job lifecycle metadata or rebind aliases.
   const clean: ImageGenerationSpec = structuredClone({
-    ...compositionBoundaries(spec), ...(spec.lineage && { lineage: spec.lineage }),
+    ...compositionBoundaries(spec), ...(spec.imageSeed !== undefined && { imageSeed: spec.imageSeed }), ...(spec.lineage && { lineage: spec.lineage }),
     prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model,
     size: spec.size, task: generationTask(spec), sources: spec.sources ?? [],
     ...(spec.editMask && { editMask: spec.editMask }), ...(spec.video && { video: spec.video }),
@@ -118,6 +138,13 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
   const verify = verifySources && clean.sources?.some(item => item.codex || item.gallery)
   const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), ...(shot ? shotTables(db) : []), ...(replaceShot || verify ? [db.table('galleryImages')] : []),
     ...(verify ? [db.table('illustrations'), db.table('visualReferences')] : []), async () => {
+    if (batch) {
+      const first: ImageJob | undefined = await db.table('imageJobs').get(batch.id + '-1')
+      if (first) {
+        if (first.batch?.id !== batch.id || first.batch.count !== batch.count || first.bookId !== origin.bookId) throw new Error('This approval was already used.')
+        return first
+      }
+    }
     if (verify) await checkSelectedSources(db, origin.bookId, clean.sources!)
     const book = origin.bookId ? await db.table('entities').get(origin.bookId) : undefined
     if (origin.bookId && book?.type !== 'book') throw new Error('This book no longer exists.')
@@ -183,6 +210,11 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
       if (replaceShot) await reserveReplacement(db, shot, record.id)
       else await db.table('vnShots').add({ ...shot, jobId: record.id })
     }
+    if (batch) {
+      const members = await insertBatch(db, record, batch)
+      await assignImageRequestNumbers(members.map(item => item.id))
+      return members[0]
+    }
     await db.table('imageJobs').add(record)
     await assignImageRequestNumbers([record.id])
     return record
@@ -192,14 +224,19 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
 }
 export async function claimImageJob(provider: ImageProvider, owner: string): Promise<ImageJob | undefined> {
   const db = await database()
-  return db.transaction('rw', db.table('imageJobs'), async () => {
+  return db.transaction('rw', db.table('imageJobs'), db.table('meta'), async () => {
     const jobs: ImageJob[] = await db.table('imageJobs').where('provider').equals(provider).toArray()
     if (jobs.filter((j) => j.status === 'running').length >= IMAGE_QUEUE_CONCURRENCY) return
     const next = jobs.filter((j) => j.status === 'queued').sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0]
     if (!next) return
     const job = { ...next, status: 'running' as const, owner, startedAt: next.providerJobId ? next.startedAt ?? Date.now() : Date.now(), heartbeat: Date.now(), error: undefined }
+    const hydrated = await hydrateBatch(db, job)
+    if (job.batch && job.task?.startsWith('image-') && !hydrated.sources?.length) {
+      await db.table('imageJobs').update(job.id, { status: 'failed', error: 'Batch references missing. No request sent.' })
+      return
+    }
     await db.table('imageJobs').put(job)
-    return job
+    return hydrated
   })
 }
 export async function patchOwnedImageJob(id: string, owner: string, patch: Partial<ImageJob>) {
@@ -228,7 +265,7 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
       return
     }
     const asset: GalleryImage = {
-      ...output, ...(!job.vnShot && compositionBoundaries(job)), ...(job.lineage && !job.vnShot && { lineage: job.lineage }),
+      ...output, ...(job.batch && { batch: job.batch }), ...(!job.vnShot && compositionBoundaries(job)), ...(job.lineage && !job.vnShot && { lineage: job.lineage }),
       kind: output.kind ?? outputKind(job), task: generationTask(job), sourceIds: job.sources?.map(source => source.id),
       id: imageId('generated'), kept: false, bookId: job.bookId, bookTitle: job.bookTitle, prompt: job.prompt,
       provider: job.provider, model: job.model, modelAlias: job.modelAlias, requestedSize: job.size.value,
@@ -239,7 +276,7 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
     await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id,
       // A masked edit compares against its saved original. Release the edit
       // payload as before. Other requests may have a local-only first frame.
-      sources: !job.vnShot && !job.editMask && job.sources?.length ? job.sources.slice(0, 1) : undefined, editMask: undefined })
+      sources: !job.batch && !job.vnShot && !job.editMask && job.sources?.length ? job.sources.slice(0, 1) : undefined, editMask: undefined })
   })
   notifyImageStore()
 }
@@ -254,6 +291,7 @@ export async function decideImageJob(id: string, keep: boolean) {
       await db.table('galleryImages').update(asset.id, { kept: true })
       await linkKeptMedia(db, job, asset)
     } else await db.table('galleryImages').delete(asset.id)
+    await releaseBatch(db, job)
     await db.table('imageJobs').update(id, { decision: keep ? 'kept' : 'discarded', sceneTarget: undefined, sources: undefined })
   })
   notifyImageStore()
@@ -279,7 +317,7 @@ export async function clearSavedImageJobs(ids: string[]) {
 }
 export async function clearImageQueue(ids: string[]) {
   const db = await database()
-  await db.transaction('rw', db.table('imageJobs'), db.table('galleryImages'), async () => {
+  await db.transaction('rw', db.table('imageJobs'), db.table('galleryImages'), db.table('meta'), async () => {
     // Clear only the selected snapshot, so newly queued jobs are left alone.
     const jobs: (ImageJob | undefined)[] = await db.table('imageJobs').bulkGet([...new Set(ids)])
     for (const job of jobs) {
@@ -298,6 +336,7 @@ export async function clearImageQueue(ids: string[]) {
         }
       }
       // Retain job metadata for chat references and kept-image backups.
+      await releaseBatch(db, job)
       await db.table('imageJobs').update(job.id, patch)
     }
   })
@@ -348,12 +387,25 @@ export async function retryImageJob(id: string) {
   const db = await database()
   const job: ImageJob | undefined = await db.table('imageJobs').get(id)
   if (!job || job.vnShot || !['failed', 'interrupted', 'cancelled'].includes(job.status)) throw new Error('This job cannot be retried.')
-  if (job.providerJobId) {
+  if (job.batch && job.hiddenInQueue) throw new Error('This batch item was cleared.')
+  if (job.batch && !job.providerJobId) {
+    // Paid retry of one slot. Compare the observed failure to prevent two tabs
+    // from starting two attempts, and keep the original immutable specification.
+    const fingerprint = await imageConnectionFingerprint(job.provider, captureImageCredentials(job.provider))
+    await db.transaction('rw', db.table('imageJobs'), async () => {
+      const current: ImageJob | undefined = await db.table('imageJobs').get(id)
+      if (!current || current.status !== job.status || current.completedAt !== job.completedAt || current.providerJobId ||
+          current.hiddenInQueue || current.batch?.id !== job.batch?.id) throw new Error('This request has changed. Check Activity.')
+      await db.table('imageJobs').update(id, { status: 'queued', error: undefined, owner: undefined, startedAt: undefined,
+        completedAt: undefined, heartbeat: undefined, localConnectionFingerprint: fingerprint })
+    })
+    notifyImageStore()
+  } else if (job.providerJobId) {
     const fingerprint = await imageConnectionFingerprint(job.provider, captureImageCredentials(job.provider))
     assertImageJobConnection(job, fingerprint)
     await db.transaction('rw', db.table('imageJobs'), async () => {
       const current: ImageJob | undefined = await db.table('imageJobs').get(id)
-      if (current && ['failed', 'interrupted', 'cancelled'].includes(current.status)) {
+      if (current && current.providerJobId === job.providerJobId && (!current.batch || !current.hiddenInQueue) && ['failed', 'interrupted', 'cancelled'].includes(current.status)) {
         assertImageJobConnection(current, fingerprint)
         await db.table('imageJobs').update(id, { status: 'queued', error: undefined, hiddenInQueue: false })
       }
@@ -415,4 +467,19 @@ export async function savedStill(id: string): Promise<GalleryImage | undefined> 
 export async function savedRequest(assetId: string): Promise<ImageJob | undefined> {
   return (await database()).table('imageJobs').filter((job: ImageJob) =>
     job.assetId === assetId && !job.vnShot && job.decision === 'kept').first()
+}
+
+export async function stopBatchJobs(snapshot: ImageJob[], status: 'queued' | 'running') {
+  const db = await database()
+  await db.transaction('rw', db.table('imageJobs'), async () => {
+    const jobs = db.table('imageJobs')
+    const rows = await jobs.bulkGet(snapshot.map(item => item.id))
+    for (const [index, row] of rows.entries()) {
+      const expected = snapshot[index]
+      if (!row?.batch || row.batch.id !== expected.batch?.id || row.bookId !== expected.bookId ||
+          row.status !== status || expected.status !== status || row.owner !== expected.owner || row.vnShot || row.chatId) continue
+      await jobs.update(row.id, { status: 'cancelled', completedAt: Date.now() })
+    }
+  })
+  notifyImageStore()
 }
