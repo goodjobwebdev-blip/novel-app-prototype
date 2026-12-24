@@ -15,6 +15,8 @@ export type CodexStill = {
   updatedAt: number
   image: Blob
   thumbnail: Blob
+  width: number
+  height: number
 }
 
 export async function visibleEntries(bookId: string, withArt = true) {
@@ -33,13 +35,13 @@ export async function entryArtwork(bookId: string, entry: CodexEntryEntity) {
   const choices: CodexStill[] = []
   if (cover && cover.id === entry.primaryImageId && cover.bookId === entry.bookId) {
     choices.push({ ...base, id: 'codex:' + cover.id, name: entry.title + ' · Cover',
-      updatedAt: cover.updatedAt, image: cover.image, thumbnail: cover.thumbnail })
+      updatedAt: cover.updatedAt, image: cover.image, thumbnail: cover.thumbnail, width: cover.width, height: cover.height })
   }
   for (const slot of state.slots) {
     const rows = state.images.filter(item => item.slotId === slot.slotId && item.bookId === entry.bookId)
     for (const row of rows.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.createdAt - b.createdAt)) {
       choices.push({ ...base, id: row.id, name: entry.title + ' · ' + slot.name + ' · ' + row.name,
-        slot: slot.slotId, preferred: row.isDefault, updatedAt: row.updatedAt, image: row.image, thumbnail: row.thumbnail })
+        slot: slot.slotId, preferred: row.isDefault, updatedAt: row.updatedAt, image: row.image, thumbnail: row.thumbnail, width: row.width, height: row.height })
     }
   }
   return choices

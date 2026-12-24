@@ -60,6 +60,7 @@ import { applyChatManagementChange } from '../data/persistence'
 import Composer from '../features/chat/Composer'
 import ArcDrawer from '../features/writing/ArcDrawer'
 import { startImageQueue } from '../features/images/image-queue'
+import { studioCharacter } from '../features/studio/character'
 import ImageWorkspace from '../features/images/ImageWorkspace'
 import ActionMenu, { type ActionMenuItem } from '../shared/ui/ActionMenu'
 import Button, { IconButton } from '../shared/ui/Button'
@@ -341,6 +342,7 @@ export default function Workspace() {
   const [returnScreen, setReturnScreen] = useState<Screen>('home')
   const [imageReturnScreen, setImageReturnScreen] = useState<ContentScreen>('home')
   const mediaDraft = useMediaWorkspaceDraft()
+  const studioEntry = useRef<string | undefined>(undefined)
   const mediaOrigin = useRef<IllustrationPassage | undefined>(undefined)
   const [leftOpen, setLeftOpen] = useState(false)
   const settingsPanelRef = useRef<SettingsPanelHandle | null>(null)
@@ -2318,8 +2320,8 @@ export default function Workspace() {
     }
   }
 
-  async function openImages(from: ContentScreen, settingsChecked = false, passage?: IllustrationPassage) {
-    if (leftOpen && !settingsChecked) { leaveSidebar(() => { void openImages(from, true, passage) }); return }
+  async function openImages(from: ContentScreen, settingsChecked = false, passage?: IllustrationPassage, character?: string) {
+    if (leftOpen && !settingsChecked) { leaveSidebar(() => { void openImages(from, true, passage, character) }); return }
     if (from === 'editor' && !canUnmountEditor(Boolean(generationAbortRef.current || generationPreflightRef.current))) {
       showToast('Stop generation before opening Media.')
       return
@@ -2348,6 +2350,7 @@ export default function Workspace() {
       showToast('Could not restore the media draft. Try opening Media again.')
       return
     }
+    studioEntry.current = character
     mediaOrigin.current = passage
     setImageReturnScreen(from)
     setScreen('images')
@@ -3439,6 +3442,7 @@ export default function Workspace() {
   const mediaSurface = inMedia && visit && (settingsScreen
     ? <div className="media-profile-screen">{settingsScreen}</div>
     : <ImageWorkspace queue={mediaQueue} key={visit.bookId ?? 'library'} bookId={visit.bookId}
+        initialCharacter={studioEntry.current} onStudioOpened={() => { studioEntry.current = undefined }}
         bookTitle={visit.bookId ? currentBook?.title : undefined}
         onOpenScene={sessionBookId && visit.bookId === sessionBookId ? target => { void openMediaScene(target) } : undefined}
         onCreateScene={sessionBookId && visit.bookId === sessionBookId ? target => mediaDraft.update(prepareSceneDraft(visit.state, target)) : undefined}
@@ -3595,6 +3599,8 @@ export default function Workspace() {
             <SummaryIcon state={summaryStates[activeDocument.id] ?? 'missing'} kind="codex" onOpen={() => { void openSummary(activeDocument) }} />
           </>}><small>{activeCodexArchived ? `Archived · ${activeDocument.category}` : activeDocument.category}</small><CodexEntryTitle key={activeDocument.id} title={activeDocument.title} readOnly={activeCodexArchived} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></CodexIllustration> : <><div><small>Note</small><CodexEntryTitle key={activeDocument.id} kind="note" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></div><div className="document-title-actions"><IconButton className="document-icon-action autotitle-trigger" variant="secondary" onClick={() => { void startAutotitle(activeDocument) }} aria-label={`Autotitle ${activeDocument.title}`} title="Autotitle"><WandSparkles /></IconButton></div></>}
         </div>}
+        {activeDocument?.type === 'codexEntry' && currentBook?.type === 'book' && studioCharacter(activeDocument) &&
+          <Button size="large" leadingIcon={<ImageIcon />} onClick={() => void openImages('editor', false, undefined, activeDocument.id)}>Character Studio</Button>}
         {activeDocument?.type === 'codexEntry' && !isWorldWorkspace && <RoleplayParticipant entry={activeDocument} bookId={currentBook?.id} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onStart={() => { void beforeWorldCodexChange().then(() => setCharacterSetupEntry(activeDocument.id)).catch(error => showToast(error.message)) }} />}
         {activeDocument?.type === 'codexEntry' && currentBook?.type === 'book' && <CodexTimeline onShowTimeline={characterTimeline.open} timelineDisabled={characterTimeline.disabled} key={`timeline-${activeDocument.id}`} bookId={currentBook.id} entry={activeDocument} currentSceneId={activeSceneId || undefined} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onViewChange={nonBaseline => setTimelineView({ entryId: activeDocument.id, nonBaseline })} />}
         {activeDocument?.type === 'codexEntry' && <p className="codex-owner-notice">{activeDocument.worldId ? 'World entry · Changes are saved directly to World and shared with all linked Books.' : 'Book-only entry · Changes affect only this Book.'}{activeDocument.codexStatus === 'draft' ? ' Draft · Not automatically included in AI context.' : ''}</p>}

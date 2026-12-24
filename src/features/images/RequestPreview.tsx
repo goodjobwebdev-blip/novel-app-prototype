@@ -1,3 +1,4 @@
+import { role } from '../studio/character'
 import { seedFor } from './media-batch'
 import { useState } from 'react'
 import { Eye } from 'lucide-react'
@@ -9,7 +10,7 @@ import type { GenerationSource, ImageGenerationSpec } from './image-generation-t
 
 function InputPreview({ item, number }: { item: GenerationSource; number: number }) {
   const url = useImageUrl(item.data)
-  return <li>{url && <img alt="" src={url} />}<span>{number} · {item.name?.slice(0, 80) || 'Reference'}</span></li>
+  return <li>{url && <img alt="" src={url} />}<span>{number} · {item.codex && role(item.codex.slot) + ' · '}{item.name?.slice(0, 80) || 'Reference'}</span></li>
 }
 
 export default function RequestPreview({ count = 1, spec, cost, problem, disabled, destination }: { count?: number; destination: string; disabled: boolean; spec?: ImageGenerationSpec; cost: string; problem: string }) {
@@ -29,6 +30,7 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
             video?.fps && video.fps + ' fps', video?.numFrames && video.numFrames + ' frames',
             seedFor(spec) != null && 'Seeds ' + Array.from({ length: count }, (_, i) => seedFor(spec, i)).join(', '), video?.draft && 'Draft'].filter(Boolean).join(' · ')}</small>
           {spec.leonardoOptions && <small>{Object.entries(spec.leonardoOptions).map(([key, value]) => key + ' ' + value).join(' · ')}</small>}
+          {video && !!spec.sources?.length && <strong>Starting frame</strong>}
           {spec.sources?.length ? <ol className="media-final-sources">{spec.sources.map((item, index) =>
             <InputPreview key={item.id} item={item} number={index + 1} />)}</ol> : <small>No pictures selected</small>}
           <blockquote>{spec.prompt}</blockquote>

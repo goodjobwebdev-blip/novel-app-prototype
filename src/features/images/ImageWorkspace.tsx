@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, Settings, Images, Sparkles, CheckCheck } from 'lucide-react'
+import CharacterStudio from '../studio/CharacterStudio'
+import { parkDraft } from './scene-composer'
+import { UsersRound, ArrowLeft, Settings, Images, Sparkles, CheckCheck } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import Tabs from '../../shared/ui/Tabs'
 import { DraftSwitcher } from './SceneContext'
@@ -45,6 +47,8 @@ export function createImageWorkspaceState(settings?: ImageSettings): ImageWorksp
 }
 
 export type ImageWorkspaceProps = {
+  initialCharacter?: string
+  onStudioOpened?: () => void
   onOpenScene?: (target: SceneTarget) => void
   onCreateScene?: (target: SceneTarget) => void
   storageError?: string
@@ -73,7 +77,10 @@ export default function ImageWorkspace({ queue, ...props }: ImageWorkspaceProps 
   return queue ? <MediaSurface {...props} queue={queue} /> : <StandaloneWorkspace {...props} />
 }
 
-function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError, onKeepBoth, queue }: ImageWorkspaceProps & { queue: Queue }) {
+function MediaSurface({ initialCharacter, onStudioOpened, onOpenScene, onCreateScene, bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError, onKeepBoth, queue }: ImageWorkspaceProps & { queue: Queue }) {
+  const [studio, setStudio] = useState(initialCharacter)
+  const [fromEntry] = useState(!!initialCharacter)
+  useLayoutEffect(() => { if (initialCharacter) onStudioOpened?.() }, [])
   const latest = useRef({ state, onStateChange })
   latest.current = { state, onStateChange }
   function consumeOverride(submitted: StandaloneDraft) {
@@ -132,9 +139,16 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
     <header className="image-workspace-header">
       <IconButton onClick={() => state.fromGallery ? selectTab('gallery') : onBack()} aria-label="Back"><ArrowLeft /></IconButton>
       <div><h1 id="page-title">Media</h1><p>{bookTitle || 'This device'}</p></div>
+      {bookId && <IconButton className="studio-launch" aria-label="Character Studio" title="Character Studio" onClick={() => setStudio('')}><UsersRound /></IconButton>}
       <MediaActivity jobs={visibleJobs} ready={ready.length} error={error} onReview={items => items ? reviewGroup(items) : selectTab('review')} />
       <IconButton disabled={!onSettings} onClick={() => onSettings?.(generationTask(state.draft).endsWith('video') ? 'video' : 'image')} aria-label="Media settings"><Settings /></IconButton>
     </header>
+    {bookId && studio !== undefined && <CharacterStudio bookId={bookId} initial={studio || undefined} draft={state.draft}
+      close={() => { setStudio(undefined); if (fromEntry && studio) onBack() }}
+      apply={draft => {
+        setStudio(undefined)
+        switchDraft({ ...state, draft, tab: 'generate', fromGallery: !fromEntry && state.tab === 'gallery', parked: parkDraft(state.draft, state.parked) })
+      }} />}
     {storageError && <div role="alert">{storageError} {onKeepBoth && <Button size="large" onClick={onKeepBoth}>Keep both</Button>}</div>}
     <div className="image-tabs-wrap"><Tabs label="Media workspace" value={state.tab} onChange={selectTab} items={[
       { value: 'gallery', icon: <Images />, label: 'Gallery', id: 'image-tab-gallery', panelId: 'image-panel-gallery' },

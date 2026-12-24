@@ -111,6 +111,8 @@ export default function CodexIllustration({ entry, readOnly, actions, children }
     finally { working.current = false; if (alive.current) setPhase(null) }
   }
   async function setIllustration(source: Blob, caption = '') {
+    if (image && !window.confirm('Replace this primary illustration? You can undo it from the entry.')) return
+    if (entry.worldId && !window.confirm('Update the shared World illustration for every linked Book?')) return
     await run(async () => {
       const pixels = await prepareIllustration(source)
       await checkStorageHeadroom(pixels.image.size + pixels.thumbnail.size)

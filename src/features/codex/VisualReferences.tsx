@@ -44,6 +44,7 @@ function ReferenceEditor({ editor, onSave, onClose }: {
     } catch (reason) { setError(imageStorageError(reason)) } finally { setBusy(false) }
   }
   async function commit(remove = false) {
+    if (!remove && image && pixels && !window.confirm('Replace this reference for all Looks that use it?')) return
     if (remove && !window.confirm(`Remove “${image?.name}” from this entry? This cannot be undone.`)) return
     setBusy(true)
     setError('')
@@ -113,7 +114,7 @@ function ReferenceCard({ image, onEdit, onPrefer, readOnly }: {
   </div>
 }
 
-function ReferenceList({ workspaceId, entryId, readOnly, onBeforeChange }: Props) {
+export function ReferenceList({ workspaceId, entryId, readOnly, onBeforeChange }: Props) {
   const { data: state, error } = useImageQuery<ReferenceState | undefined>(
     // Dexie tracks native awaits inside an async querier (including the database open).
     async () => readReferences(workspaceId, entryId), [workspaceId, entryId], undefined,

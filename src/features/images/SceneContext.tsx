@@ -76,7 +76,7 @@ export function SceneContext({ title, info, error, draft, change, pick, capacity
             return <article className="scene-suggestion" key={id}>
               <small>{label}</small>
               <strong>{name}</strong>
-              {description && <><p>{description}</p><Checkbox label="Include description" checked={checked}
+              {draft.cast?.some(member => member.entryId === id) ? <small>Visual identity included through Characters.</small> : description && <><p>{description}</p><Checkbox label="Include description" checked={checked}
                 onChange={() => include([...selected.filter(row => row.id !== id), ...(!checked ? [{ id, fingerprint }] : [])])} /></>}
               {artwork && <Button disabled={!capacity} onClick={() => { setOpen(false); pick(artwork) }}>
                 {count ? count + ' selected · ' : ''}Choose {name} artwork

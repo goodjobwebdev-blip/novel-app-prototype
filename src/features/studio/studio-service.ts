@@ -40,7 +40,7 @@ export async function positions(db: Dexie, bookId: string, target?: SceneTarget)
 }
 
 export async function studioData(bookId: string, entryId: string, target?: SceneTarget) {
-  const db = await database()
+  const db: Dexie = await database()
   return db.transaction('r', ['entities', 'meta'], async () => {
     const { records: [record] } = await readRecords(db, bookId, [entryId])
     if (!record) throw new Error(missing)
@@ -54,7 +54,7 @@ export async function studioData(bookId: string, entryId: string, target?: Scene
 
 export async function updateStudio(before: StudioRecord, update: { identity: Identity } | { wardrobe: Wardrobe }) {
   const { bookId, entry } = before
-  const db = await database()
+  const db: Dexie = await database()
   await db.transaction('rw', ['entities', 'meta', 'visualReferences', 'illustrations', 'galleryImages'], async () => {
     const { records: [current], catalog } = await readRecords(db, bookId, [entry.id])
     if (!current || current.entry.bookId !== entry.bookId || current.entry.createdAt !== entry.createdAt) throw new Error(missing)

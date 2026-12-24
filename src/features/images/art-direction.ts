@@ -72,6 +72,7 @@ export function composeSpec(resolved: StandaloneDraft, settings: ImageSettings, 
     setSeed(spec, resolved.seedOverride ?? undefined)
     seedFor(spec)
   }
+  if (resolved.cast?.length) spec.fromStudio = true
   if (resolved.preset) spec.preset = structuredClone(resolved.preset)
   if (base !== prompt) spec.basePromptLength = base.length
   if (explicitCount < (spec.sources?.length ?? 0)) spec.baseSourceCount = explicitCount
