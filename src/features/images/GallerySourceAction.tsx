@@ -33,10 +33,13 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
     const append = intent === 'add'
     const existing = draft.sources ?? []
     const replacing = !append && existing.length && (reuse || existing.length > 1 || existing[0].id !== asset.id)
-    const park = reuse && Boolean(draft.preset || existing.length || selectedMediaPrompt(draft) || draft.promptHistory?.length ||
+    const incompatible = !!draft.preset && (intent === 'animate' || intent === 'variation') &&
+      draft.preset.definition.kind !== (intent === 'animate' ? 'video' : 'image')
+    const park = incompatible || reuse && Boolean(draft.preset || existing.length || selectedMediaPrompt(draft) || draft.promptHistory?.length ||
       draft.enhancementGuidance || draft.direction || draft.sceneTarget || draft.explicitFraming)
     if (replacing || park) {
-      if (!window.confirm(reuse ? 'Move your current work to Other drafts and start a draft from the saved prompt and settings?'
+      if (!window.confirm(incompatible ? 'Move the current preset and references to Other drafts? Your prompt will stay with the new still.'
+        : reuse ? 'Move your current work to Other drafts and start a draft from the saved prompt and settings?'
         : 'Replace your draft references with this still? Your prompt will stay.')) return
     }
     setBusy(true)
@@ -62,7 +65,7 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
       // Reuse is a fresh draft. The grid has no scene destination. Only an
       // explicit Storyboard action may attach its own scene and draft.
       const base = reuse ? { preset: asset.preset, prompt: asset.prompt.slice(0, asset.basePromptLength), alias: '', size: '1024x1024' } : draft
-      let next = changeInputs(base, current.settings, kind, sources)
+      let next = changeInputs(incompatible ? { ...base, preset: undefined, count: undefined, sceneTarget: undefined, sceneContext: undefined } : base, current.settings, kind, sources)
       const models = compatibleModels(current.settings, next.task!)
       if (append && models.length && !models.some(model => (model.maxSourceImages ?? 0) >= sources.length)) {
         throw new Error(`Available models accept up to ${Math.max(...models.map(model => model.maxSourceImages ?? 0))} references. Remove one first.`)

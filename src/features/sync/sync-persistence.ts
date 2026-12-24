@@ -33,6 +33,7 @@ export type BookSyncState = {
   lastSyncedAt?: number
   message?: string
   /** Retries and metadata checks cannot authorize resolving divergent copies. */
+  localMediaFormat?: number
   mediaWarning?: string
   unresolvedConflict?: boolean
   updatedAt: number
@@ -169,7 +170,7 @@ async function acceptedArchiveState(db: any, book: BookEntity, state: BookSyncSt
   const { definitions: _portable, ...local } = selection
   await db.table('entities').put({ ...local, value: installed.selections })
   const localContentHash = await Dexie.waitFor(archiveContentHash(encodeBookArchive(await currentArchive(db, book, installed.definitions))))
-  return { ...state, localContentHash }
+  return { ...state, localContentHash, localMediaFormat: 2 }
 }
 
 export async function writeConnectedBookArchive(data: BookArchiveData, link: SyncLink, state: BookSyncState): Promise<string> {

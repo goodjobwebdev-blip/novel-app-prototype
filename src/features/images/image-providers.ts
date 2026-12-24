@@ -67,11 +67,12 @@ export function normalizeNanoVideoModels(payload: any): ImageModel[] {
     if (!tasks.length) return
     const parameters = model?.supported_parameters?.parameters ?? {}
     const options = (name: string) => Array.isArray(parameters[name]?.options) ? parameters[name].options.map((option: any) => String(option?.value ?? option)).filter(Boolean) : []
+    const supportsSeed = parameters.seed != null && parameters.seed !== false
     const resolutions = options('resolution')
     const aspectRatios = options('aspect_ratio')
     const durations = options('duration').map(Number).filter(Number.isFinite)
     const sizes = resolutions.map((resolution: string) => resolution === '1080p' ? imageSize('1920x1080') : resolution === '720p' ? imageSize('1280x720') : imageSize('854x480')).filter(Boolean) as ImageSize[]
-    return { id: String(model.id), name: String(model.name || model.id), description: typeof model.description === 'string' ? model.description : undefined, provider: 'nanogpt', source: 'https://docs.nano-gpt.com/api-reference/endpoint/video-models', sizes: sizes.length ? sizes : [imageSize('1280x720')!], tasks, maxSourceImages: tasks.includes('image-to-video') ? 1 : undefined, videoResolutions: resolutions.length ? resolutions : ['720p'], videoDurations: durations.length ? durations : undefined, aspectRatios: aspectRatios.length ? aspectRatios : ['16:9'] }
+    return { id: String(model.id), name: String(model.name || model.id), description: typeof model.description === 'string' ? model.description : undefined, provider: 'nanogpt', source: 'https://docs.nano-gpt.com/api-reference/endpoint/video-models', sizes: sizes.length ? sizes : [imageSize('1280x720')!], tasks, ...(supportsSeed && { supportsSeed: true }), maxSourceImages: tasks.includes('image-to-video') ? 1 : undefined, videoResolutions: resolutions.length ? resolutions : ['720p'], videoDurations: durations.length ? durations : undefined, aspectRatios: aspectRatios.length ? aspectRatios : ['16:9'] }
   }).filter((model: ImageModel | undefined): model is ImageModel => Boolean(model))
 }
 export async function fetchImageModels(provider: ImageProvider, key: string, fetcher = fetch): Promise<ImageModel[]> {

@@ -67,7 +67,7 @@ function Outputs({ model, draft, change }: {
   const { durations, formats, resolutions } = videoChoices(model, draft.size)
   const video = outputKind(draft) === 'video'
   const defaults = withModel(draft, model)
-  const maxSeed = seedLimit(model.provider, model.id, video)
+  const maxSeed = model.provider === 'nanogpt' && !model.supportsSeed ? undefined : seedLimit(model.provider, model.id, video)
   const seed = draft.seedOverride === undefined ? model.leonardoOptions?.seed ?? draft.seed : draft.seedOverride
   const invalid = defaults.size !== draft.size || (video && (
     draft.duration != null && draft.duration !== defaults.duration ||
@@ -210,7 +210,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const count = draft.count ?? 1
   const [approval, setApproval] = useState<{ value: Approval; signature: string }>()
   const [acceptVideo, setAcceptVideo] = useState(false)
-  const signature = JSON.stringify([bookId, target, spec, count, model?.cost])
+  const signature = count === 1 ? '' : JSON.stringify([bookId, target, spec, count, model?.cost])
   function request() {
     if (count === 1) return void generate()
     if (!spec || lock.current || justQueued) return
@@ -219,7 +219,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   }
   async function generate() {
     if (!mounted.current || !spec || justQueued || lock.current || latest.current.draft !== draft) return
-    if (count > 1 && (!approval || signature !== approval.signature || (kind === 'video' && !acceptVideo))) return
+    if (approval ? signature !== approval.signature || (kind === 'video' && !acceptVideo) : count !== 1) return
     lock.current = true
     setBusy(true)
     setStatus('')
@@ -258,18 +258,20 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
         <MediaPromptEditor confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
           onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={hints[task]}
-          capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'} />
+          capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'}>
         <div className="media-setup">
           <MediaPresets draft={draft} bookId={bookId} ratio={effective?.aspectRatio ?? (model && imageRatio(model.sizes.find(s => s.value === resolved.size) ?? model.sizes[0], model))}
             apply={preset => {
               const next = preset && preset.definition.kind !== kind ? changeInputs(draft, settings, preset.definition.kind, sources) : draft
-              change({ ...next, preset })
+              const recent = preset ? [preset.definition.id, ...(draft.recent ?? []).filter(id => id !== preset.definition.id)].slice(0, 6) : draft.recent
+              change({ ...next, preset, recent })
             }} />
           <Select aria-label="Output count" value={count} onChange={event => change({ ...draft, count: Number(event.target.value) as StandaloneDraft['count'] })}>
             {[1, 2, 4, 8].map(n => <option value={n} key={n}>{n} {n === 1 ? 'output' : 'outputs'}</option>)}
           </Select>
         </div>
-        <Button className="media-model-button"  size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings"
+        </MediaPromptEditor>
+        <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings"
           aria-description={model ? [imageProviderNames[model.provider], model.alias, summary].join(' · ') : 'Choose model'} onClick={() => setSheet('options')}>
           <strong>{model?.alias || 'Choose model'}</strong>
           {model && <small>{imageProviderNames[model.provider]} · {summary}</small>}

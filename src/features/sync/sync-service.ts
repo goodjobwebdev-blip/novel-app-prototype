@@ -35,7 +35,7 @@ function configuredSettings() {
 
 function connectionState(bookId: string, etag: string, contentHash: string, status: BookSyncState['status'] = 'synced'): BookSyncState {
   const now = Date.now()
-  return { bookId, status, remoteETag: etag, localContentHash: contentHash, mediaWarning: undefined, unresolvedConflict: false, lastCheckedAt: now, lastSyncedAt: now, updatedAt: now }
+  return { bookId, status, remoteETag: etag, localContentHash: contentHash, localMediaFormat: 2, mediaWarning: undefined, unresolvedConflict: false, lastCheckedAt: now, lastSyncedAt: now, updatedAt: now }
 }
 
 function assertEndpoint(link: SyncLink, endpoint: string) {
@@ -136,9 +136,9 @@ export async function syncBookNow(bookId: string, beforeSync: () => Promise<void
     const archive = encodeBookArchive(snapshot)
     const hash = await archiveContentHash(archive)
     // An upgrade alone must not trigger an upload or a false divergence.
-    const unchanged = hash === state.localContentHash ||
+    const unchanged = hash === state.localContentHash || (state.localMediaFormat !== 2 && (
       await archiveContentHash(encodeBookArchive(snapshot, 'legacy')) === state.localContentHash ||
-      await archiveContentHash(encodeBookArchive(snapshot, 'catalog')) === state.localContentHash
+      await archiveContentHash(encodeBookArchive(snapshot, 'catalog')) === state.localContentHash))
     if (remote.etag !== state.remoteETag) {
       if (!unchanged) {
         await update({ status: 'conflict', unresolvedConflict: true, message: 'This device and the cloud both changed. Choose a recovery action.', lastCheckedAt: Date.now() })
@@ -153,7 +153,7 @@ export async function syncBookNow(bookId: string, beforeSync: () => Promise<void
       return { kind: 'pulled', message: 'Downloaded the newer cloud version.' }
     }
     if (unchanged) {
-      await update({ status: 'synced', message: undefined, lastCheckedAt: Date.now() })
+      await update({ status: 'synced', localContentHash: hash, localMediaFormat: 2, message: undefined, lastCheckedAt: Date.now() })
       return { kind: 'unchanged', message: 'Already up to date.' }
     }
     await getBookSyncConnection(bookId, connection)

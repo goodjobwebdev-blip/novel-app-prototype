@@ -73,7 +73,8 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
   const settings = await loadBookImageSettings(origin.bookId)
   const clean = resolveImageSpec(spec.prompt, spec.modelAlias, spec.size.value, undefined, settings, generationTask(spec), spec.sources ?? [], spec.video ?? {})
   if (!origin.vnShot && !origin.chatId && spec.seedOverride !== undefined) {
-    if (seedLimit(clean.provider, clean.model, !!clean.video) === undefined) throw new Error('This model no longer supports a seed.')
+    if ((clean.provider === 'nanogpt' && !settings.favorites.find(model => model.alias === clean.modelAlias)?.supportsSeed) ||
+        seedLimit(clean.provider, clean.model, !!clean.video) === undefined) throw new Error('This model no longer supports a seed.')
     setSeed(clean, spec.seedOverride ?? undefined)
     seedFor(clean)
   }

@@ -41,6 +41,7 @@ export type ImageModel = {
   cost?: number
   description?: string
   tasks?: GenerationTask[]
+  supportsSeed?: boolean
   maxSourceImages?: number
   videoResolutions?: string[]
   videoDurations?: number[]

@@ -63,9 +63,10 @@ export async function releaseBatch(db: Dexie, job: ImageJob) {
   if (!job.batch || !job.task?.startsWith('image-')) return
   const shared: Shared | undefined = await db.table('meta').get(sourceKey(job))
   if (!shared?.value.members.includes(job.id)) return
-  shared.value.members = shared.value.members.filter(id => id !== job.id)
-  if (shared.value.members.length) await db.table('meta').put(shared)
-  else await db.table('meta').delete(shared.key)
+  // Inspect at most seven other slots instead of rewriting their blobs on
+  // every decision. The caller holds the queue and meta locks together.
+  const others = await db.table<ImageJob>('imageJobs').bulkGet(shared.value.members.filter(id => id !== job.id))
+  if (!others.some(row => row && !row.decision && !row.hiddenInQueue)) await db.table('meta').delete(shared.key)
 }
 
 export function groupBatches<T extends ImageJob>(jobs: T[]) {

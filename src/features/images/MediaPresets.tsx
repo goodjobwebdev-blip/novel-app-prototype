@@ -98,7 +98,7 @@ function Browser({ draft, bookId, ratio, apply, close }: Props & { close: () => 
   const [limit, setLimit] = useState(30)
   const [error, setError] = useState('')
   const [edit, setEdit] = useState<{ initial: Preset; previous?: Preset; owner?: string }>()
-  const [input, setInput] = useState(draft.preset)
+  const [input, setInput] = useState<PresetInput>()
   const shelf = useImageQuery(async () => {
     const device = await presetShelf()
     const book = bookId && await presetShelf(bookId)
@@ -109,9 +109,10 @@ function Browser({ draft, bookId, ratio, apply, close }: Props & { close: () => 
     return rows
   }, [bookId], [] as Row[], true)
   const rows = shelf.data.filter(({ item, favorite, builtin }) =>
-    (filter === 'All' || (filter === 'Favorites' && favorite) || (filter === 'Custom' && !builtin) || item.category === filter) &&
+    (filter === 'All' || (filter === 'Recent' && draft.recent?.includes(item.id)) || (filter === 'Favorites' && favorite) || (filter === 'Custom' && !builtin) || item.category === filter) &&
     [item.name, item.instructions, item.kind].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a, b) => Number(b.favorite) - Number(a.favorite))
+    .sort((a, b) => filter === 'Recent' && draft.recent
+      ? draft.recent.indexOf(a.item.id) - draft.recent.indexOf(b.item.id) : Number(b.favorite) - Number(a.favorite))
   function copy(item: Preset) {
     setEdit({ initial: { ...item, id: fresh(), name: (item.name + ' copy').slice(0, 80) }, owner: bookId })
   }
@@ -126,7 +127,7 @@ function Browser({ draft, bookId, ratio, apply, close }: Props & { close: () => 
       <div className="preset-search">
         <input type="search" aria-label="Search presets" placeholder="Search presets" value={query} onChange={e => search(e.target.value)} />
         <Select aria-label="Preset category" value={filter} onChange={e => setFilter(e.target.value)}>
-          {['All', 'Favorites', 'Custom', ...categories].map(name => <option key={name}>{name}</option>)}
+          {['All', 'Favorites', 'Recent', 'Custom', ...categories].map(name => <option key={name}>{name}</option>)}
         </Select>
       </div>
       {(error || shelf.error) && <p role="alert">{error || shelf.error}</p>}
