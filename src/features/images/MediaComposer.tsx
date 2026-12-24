@@ -35,6 +35,7 @@ type Props = {
   draft: StandaloneDraft
   onChange: (draft: StandaloneDraft) => void
   onSettings?: (kind: MediaKind) => void
+  draftSwitcher?: ReactNode
   children?: ReactNode
   onQueued?: (draft: StandaloneDraft) => void
 }
@@ -92,7 +93,7 @@ function Outputs({ model, draft, change }: {
   </>
 }
 
-export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSettings, onQueued, children }: Props) {
+export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSettings, onQueued, draftSwitcher, children }: Props) {
   const settings = useImageSettings(bookId)
   const sources = draft.sources ?? []
   const kind = outputKind(draft)
@@ -238,7 +239,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <Button variant="ghost" onClick={() => change({ ...draft, derive: undefined })}>Make independent</Button>
         </div>}
         {draft.reuseNotice && <small role="status">{draft.reuseNotice}</small>}
-        <MediaPromptEditor key={bookId ?? 'library'} value={draft} bookId={bookId} onChange={change} placeholder={hints[task]}
+        {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
+        <MediaPromptEditor key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
+          onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'} />
         <div className="media-review-options">
           <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings" onClick={() => setSheet('options')}>
@@ -247,6 +250,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <RequestPreview spec={spec} cost={cost} problem={reason} />
         </div>
         {(!models.length || settings.error || (!capacity && !resolved.sources.length)) && !settings.loading && setup}
+        {draftSwitcher}
       </fieldset>
       {children}
     </div>

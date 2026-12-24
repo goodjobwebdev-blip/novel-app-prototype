@@ -13,7 +13,7 @@
   padding: 12px 2px;
   scroll-padding: 12px;
 }
-.media-create .media-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.media-create .media-fields { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; gap: 10px; }
 .media-reference-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .media-reference-tools strong { font-size: 13px; font-weight: 600; margin-right: auto; }
 .media-reference-tools .arc-button { font-size: 13px; padding-inline: 5px; gap: 4px; }

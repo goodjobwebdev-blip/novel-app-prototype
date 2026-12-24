@@ -65,7 +65,8 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
       if (reuse) {
         const original = models.find(model => model.alias === asset.modelAlias && model.id === asset.model && model.provider === asset.provider)
         const notices = ['Review settings before generating. Current profile defaults apply.']
-        if (ids.length > sources.length || (asset.task?.startsWith('image-') && !sources.length)) notices.push('Some original references are unavailable.')
+        const expected = asset.baseSourceCount ?? (asset.task?.startsWith('image-') ? 1 : 0)
+        if (Math.max(expected, ids.length) > sources.length) notices.push('Some original references are unavailable.')
         if (!original) notices.push('The original model is unavailable.')
         const recorded = job?.video
         const size = asset.requestedSize ?? job?.size.value

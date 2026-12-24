@@ -87,6 +87,12 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
   const ready = reviewBatch(visibleJobs).reverse()
   const [kept, setKept] = useState<string[]>()
   const [batch, setBatch] = useState<ReviewItem[]>()
+  const [composerSession, setComposerSession] = useState(0)
+  function switchDraft(next: ImageWorkspaceState) {
+    // Prompt undo, dictation and outstanding enhancement belong to the old draft.
+    if (next.draft !== state.draft) setComposerSession(session => session + 1)
+    onStateChange(next)
+  }
   const selectTab = (tab: ImageWorkspaceTab) => onStateChange({ ...state, tab, fromGallery: false })
   useLayoutEffect(() => {
     const element = shell.current!
@@ -127,9 +133,9 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
       { value: 'review', icon: <CheckCheck />, label: ready.length ? `Review (${ready.length})` : 'Review', id: 'image-tab-review', panelId: 'image-panel-review' },
     ]} /></div>
     <div key={state.tab} className="image-workspace-content" id={`image-panel-${state.tab}`} role="tabpanel" aria-labelledby={`image-tab-${state.tab}`}>
-      {state.tab === 'generate' && <MediaComposer onQueued={consumeOverride} bookId={bookId} bookTitle={bookTitle} draft={state.draft}
+      {state.tab === 'generate' && <MediaComposer key={composerSession} onQueued={consumeOverride} bookId={bookId} bookTitle={bookTitle} draft={state.draft}
+        draftSwitcher={<DraftSwitcher state={state} onStateChange={switchDraft} />}
         onChange={draft => onStateChange({ ...state, draft })} onSettings={onSettings}>
-        <DraftSwitcher state={state} onStateChange={onStateChange} />
         <RecentMedia jobs={visibleJobs} />
       </MediaComposer>}
       {state.tab === 'gallery' && <ImageGalleryView onOpenScene={onOpenScene} onCreateScene={onCreateScene} bookId={bookId} state={state} onStateChange={onStateChange} />}
