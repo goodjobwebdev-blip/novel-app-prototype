@@ -3,6 +3,8 @@ import { ArrowLeft, ArrowRight, BookOpen, Image, Images, SlidersHorizontal, Uplo
 import Button, { IconButton } from '../../shared/ui/Button'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import Select from '../../shared/ui/Select'
+import { CastControls, useCast } from '../studio/CastControls'
+import { castText } from '../studio/studio-service'
 import CodexPicker from './CodexPicker'
 import { codexSource, type CodexStill } from './codex-media'
 import GalleryPicker from './GalleryPicker'
@@ -42,11 +44,12 @@ type Props = {
   onQueued?: (draft: StandaloneDraft) => void
 }
 
-function Reference({ source, index, count, move, remove, replace }: {
+function Reference({ source, index, count, move, remove, replace, hidden }: {
+  hidden?: boolean
   source: GenerationSource; index: number; count: number; move: (by: number) => void; remove: () => void; replace: () => void
 }) {
-  const url = useImageUrl(source.data)
-  const name = source.name || 'Reference ' + (index + 1)
+  const url = useImageUrl(hidden ? undefined : source.data)
+  const name = hidden ? 'Review reference ' + (index + 1) : source.name || 'Reference ' + (index + 1)
   return <li>
     {url && <img alt={name} src={url} />}
     <b>{index + 1}</b>
@@ -104,11 +107,14 @@ function Outputs({ model, draft, change }: {
 
 export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSettings, onQueued, draftSwitcher, children }: Props) {
   const settings = useImageSettings(bookId)
+  const characters = useCast(bookId, draft)
   const sources = draft.sources ?? []
   const kind = outputKind(draft)
+  const video = kind === 'video'
   const catalog = useImageQuery(async () => bookId ? loadBookCatalog(bookId) : undefined, [bookId], undefined, true)
   const direction = draft.direction === 'skip' ? undefined : draft.direction ?? catalog.data?.artDirection
-  const styleIds = direction?.stills ?? []
+  const skipStyleImages = video && !!draft.cast?.length
+  const styleIds = skipStyleImages ? [] : direction?.stills ?? []
   const styleKey = JSON.stringify([bookId, styleIds])
   const stills = useImageQuery(async () => ({ key: styleKey,
     rows: bookId && styleIds.length ? await styleStills(bookId, styleIds) : [] }), [styleKey], undefined, true)
@@ -201,10 +207,15 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   if (bookId && draft.direction === undefined) reason ||= catalog.error || (!catalog.data ? 'Loading art direction…' : '')
   if (target) reason ||= scene.error || (!info ? 'Loading scene…' : '')
   if (styleIds.length) reason ||= stills.error || (!styleRows.length ? 'Loading style stills…' : '')
-  if (direction?.missing || styleRows.some(row => !row)) reason ||= 'A style still is missing. Edit art direction or skip this time.'
-  reason ||= problem
+  if ((!skipStyleImages && direction?.missing) || styleRows.some(row => !row)) reason ||= 'A style still is missing. Edit art direction or skip this time.'
+  reason ||= characters.error || problem
   if (!reason) {
-    try { spec = composeSpec(resolved, settings, selectedContext(draft.sceneContext, info), direction?.style, sources.length) }
+    try {
+      const chosen = draft.sceneContext && { ...draft.sceneContext,
+        included: draft.sceneContext.included?.filter(item => !draft.cast?.some(member => member.entryId === item.id)) }
+      const context = [...castText(characters.cast, resolved.sources), ...selectedContext(chosen, info)]
+      spec = composeSpec(resolved, settings, context, direction?.style, sources.length)
+    }
     catch (e) { reason = e instanceof Error ? e.message : 'Check generation settings.' }
   }
   const count = draft.count ?? 1
@@ -226,7 +237,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     setStatus('')
     setError('')
     try {
-      await enqueueImageJob(spec, { bookId, sceneTarget: target }, draft.derive, approval?.value)
+      await enqueueImageJob(spec, { bookId, sceneTarget: target }, draft.derive, approval?.value,
+        draft.cast?.length ? { members: draft.cast, text: castText(characters.cast, resolved.sources) } : undefined)
       if (count > 1 || draft.direction !== undefined || draft.explicitFraming) onQueued?.(draft)
       if (mounted.current) {
         setJustQueued(true)
@@ -244,7 +256,6 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     }
   }
   const destination = bookTitle || (bookId ? 'This book' : 'Library')
-  const video = kind === 'video'
   const cost = model?.cost != null && Number.isFinite(model.cost) && model.cost >= 0
     ? (count > 1 ? 'Est. total $' : 'Est. $') + (model.cost * count).toFixed(4) : 'Cost unavailable'
   const generateLabel = count === 1 ? 'Generate ' + kind : 'Generate ' + count + ' ' + kind + 's'
@@ -280,8 +291,10 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         {bookId && <div className="media-context-rows">
           {target && <SceneContext title={bookTitle ?? 'This Book'} info={info} error={scene.error} draft={draft} change={change}
             capacity={capacity} pick={row => { setError(''); setEntry(row); setSheet('codex') }} />}
+          <CastControls bookId={bookId} settings={settings} draft={draft} change={change} cast={characters.cast} suggested={info?.items.map(item => item.id) ?? []} />
           <BookArtDirection title={bookTitle ?? 'This Book'} bookId={bookId} defaults={catalog.data?.artDirection} draft={draft} onChange={change} />
         </div>}
+        {skipStyleImages && !!direction?.stills.length && <small>Only a starting frame can be sent. Style images are excluded.</small>}
         <div className="media-reference-tools">
           <strong>{video && sources.length === 1 ? 'First frame' : 'References'}
             {model && !!resolved.sources.length && <small> · {resolved.sources.length} / {model.maxSourceImages}</small>}
@@ -293,7 +306,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
             onChange={event => { void add(Array.from(event.target.files ?? [])); event.target.value = '' }} />
         </div>
         {!!sources.length && <ol className="media-references" aria-label="Ordered references">
-          {sources.map((source, index) => <Reference replace={() => { setError(''); setReplacement(index); setSheet('replace') }} key={source.id} source={source} index={index} count={sources.length}
+          {sources.map((source, index) => <Reference hidden={characters.unavailable.has(source.id)} replace={() => { setError(''); setReplacement(index); setSheet('replace') }} key={source.id} source={source} index={index} count={sources.length}
             move={by => move(index, by)} remove={() => replace(sources.filter(item => item !== source))} />)}
         </ol>}
         {!!resolved.sources.length && <small className="media-source-notice">
@@ -346,7 +359,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         {error && <p role="alert">{error}</p>}
       </div>
     </IllustrationModal>}
-    {sheet === 'codex' && bookId && <CodexPicker initialEntry={entry} bookId={bookId} capacity={capacity} attached={attached} busy={reading}
+    {sheet === 'codex' && bookId && <CodexPicker studio={replacement === undefined ? { draft, apply: next => { change(next); closePicker() } } : undefined} initialEntry={entry} bookId={bookId} capacity={capacity} attached={attached} busy={reading}
       error={error} confirm={items => void add(items)} close={closePicker} />}
     {sheet === 'gallery' && <GalleryPicker generation={{ bookId }} capacity={capacity} attachedIds={attached} busy={reading} error={error}
       confirmLabel="Add to sources" onConfirm={items => void add(items)} onClose={closePicker} />}

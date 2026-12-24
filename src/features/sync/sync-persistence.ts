@@ -255,6 +255,10 @@ export function mediaLossWarning(local: BookArchiveData, incoming: BookArchiveDa
       if (row.primary && !links.get(key(row))?.primary) loss.add('primary storyboard artwork')
     }
   }
+  if ((incoming.mediaFormat ?? 0) < 3) {
+    if (before?.wardrobes?.length && JSON.stringify(before.wardrobes) !== JSON.stringify(after?.wardrobes)) loss.add('Character Looks')
+    if (local.entities?.some(row => row.visualIdentity && !incoming.entities?.find(other => other.id === row.id)?.visualIdentity)) loss.add('visual identities')
+  }
   if (before?.presets && (incoming.mediaFormat ?? 0) < 2 && JSON.stringify(before.presets) !== JSON.stringify(after?.presets)) loss.add('Book presets')
   if ((incoming.mediaFormat ?? 0) < 2 && local.galleryImages?.some(item => item.batch || item.preset)) {
     const next = new Map(incoming.galleryImages?.map(item => [item.id, item]))

@@ -1,3 +1,4 @@
+import { verifyCast, type CastCheck } from '../studio/studio-service'
 import { hydrateBatch, insertBatch, releaseBatch, seedFor, seedLimit, setSeed, type Approval } from './media-batch'
 import { checkStorageHeadroom } from './illustration-image'
 import { hasManuscriptTarget, linkKeptMedia } from './scene-media'
@@ -62,9 +63,10 @@ function compositionBoundaries(spec: ImageGenerationSpec) {
       || baseSourceCount !== undefined && (!Number.isSafeInteger(baseSourceCount) || baseSourceCount < 0 || baseSourceCount > (spec.sources?.length ?? 0))) {
     throw new Error('Review the final prompt and references again.')
   }
-  return { ...(spec.preset && { preset: structuredClone(spec.preset) }), ...(basePromptLength !== undefined && { basePromptLength }), ...(baseSourceCount !== undefined && { baseSourceCount }) }
+  return { ...(spec.fromStudio && { fromStudio: true }), ...(spec.preset && { preset: structuredClone(spec.preset) }), ...(basePromptLength !== undefined && { basePromptLength }), ...(baseSourceCount !== undefined && { baseSourceCount }) }
 }
-export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin = {}, derive?: MediaGenerationDraft['derive'], approval?: Approval): Promise<ImageJob> {
+export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin = {}, derive?: MediaGenerationDraft['derive'], approval?: Approval, cast?: CastCheck): Promise<ImageJob> {
+  cast = cast && structuredClone(cast)
   spec = structuredClone(spec)
   origin = structuredClone(origin)
   approval = approval && { ...approval }
@@ -93,7 +95,7 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
       clean.lineage = { action, parent: parent.id, root: parent.lineage?.root ?? parent.id }
     }
   }
-  return queueImageJob(clean, origin, undefined, undefined, !origin.vnShot, approval)
+  return queueImageJob(clean, origin, undefined, undefined, !origin.vnShot, approval, cast)
 }
 /** Called by the writer's Generate action: approve the shown draft and queue it atomically. */
 export async function enqueueImageProposal(draft: MediaGenerationDraft, origin: Required<Pick<ImageJobOrigin, 'bookId' | 'chatId' | 'messageId' | 'proposalId'>> & Pick<ImageJobOrigin, 'submissionId'>, displayedSettings?: ImageSettings): Promise<ImageJob> {
@@ -119,7 +121,7 @@ function assertGenerationSources(spec: ImageGenerationSpec) {
 function immutableRequestSignature(spec: ImageGenerationSpec) {
   return JSON.stringify({ prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), quality: spec.quality, moderation: spec.moderation, video: spec.video, leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion })
 }
-async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob, verifySources = false, batch?: Approval): Promise<ImageJob> {
+async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob, verifySources = false, batch?: Approval, cast?: CastCheck): Promise<ImageJob> {
   // Validate frozen bytes without resolving the old alias against mutable favorites.
   assertGenerationSources(spec)
   if (spec.editMask !== undefined) await assertAreaEdit(spec)
@@ -146,6 +148,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
         return first
       }
     }
+    if (cast) await verifyCast(db, origin.bookId!, cast, origin.sceneTarget, clean.sources!)
     if (verify) await checkSelectedSources(db, origin.bookId, clean.sources!)
     const book = origin.bookId ? await db.table('entities').get(origin.bookId) : undefined
     if (origin.bookId && book?.type !== 'book') throw new Error('This book no longer exists.')

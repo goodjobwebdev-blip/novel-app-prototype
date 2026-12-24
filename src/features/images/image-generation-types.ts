@@ -59,6 +59,7 @@ export type ImageGenerationSpec = OpenAIImageOptions & {
   seedOverride?: number | null
   batch?: import('./media-batch').Batch
   preset?: import('./generation-presets').PresetInput
+  fromStudio?: boolean
   basePromptLength?: number
   baseSourceCount?: number
   lineage?: import('./media-catalog').Derivation
@@ -119,6 +120,7 @@ export type ImageJob = ImageGenerationSpec & {
 export type GalleryImage = {
   batch?: import('./media-batch').Batch
   preset?: import('./generation-presets').PresetInput
+  fromStudio?: boolean
   basePromptLength?: number
   baseSourceCount?: number
   lineage?: import('./media-catalog').Derivation

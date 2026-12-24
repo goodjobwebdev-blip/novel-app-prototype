@@ -3,6 +3,7 @@ import { useGestureInterruption } from './useGestureInterruption'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
+import SaveToLook from '../studio/SaveToLook'
 import SaveToCodex from './SaveToCodex'
 import { removeIllustration } from '../../data/persistence'
 import AreaEditButton from './AreaEditor'
@@ -143,6 +144,7 @@ function GalleryActions({ group, assets, showBatch, catalog, asset, url, bookId,
       {url && <MediaDownload asset={asset} url={url} />}
       {kind === 'image' && <>
         <AreaEditButton bookId={bookId} disabled={busy} source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height }} />
+        {bookId && asset.bookId === bookId && !asset.entryId && asset.kept && <SaveToLook bookId={bookId} asset={asset} done={onDone} />}
         {bookId && <Button disabled={busy} onClick={() => setCodex(true)}>Use in Codex</Button>}
         {bookId && codex && <SaveToCodex bookId={bookId} asset={asset} name={catalog.labels.get(asset.id)?.name}
           onClose={() => setCodex(false)} onDone={onDone} />}

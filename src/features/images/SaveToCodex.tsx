@@ -31,6 +31,7 @@ export default function SaveToCodex({ bookId, asset, name, onClose, onDone }: {
 
   async function save() {
     if (!enabled || busy || asset.kind === 'video') return
+    if (entry?.worldId && !window.confirm('Save this artwork to the shared World entry for all linked Books?')) return
     setBusy(true)
     setError('')
     try {

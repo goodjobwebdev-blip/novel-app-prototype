@@ -1,3 +1,4 @@
+import { identityLoss, validateIdentities } from '../features/studio/portable.ts'
 import { hasVisualReferences, validateVisualReferences, type VisualReference } from '../features/codex/visual-references.ts'
 import Dexie from 'dexie'
 import { guardChatReplacement } from './chat-replacement'
@@ -87,6 +88,7 @@ export function validateWorldArchive(data: WorldArchiveData): void {
   valid(data?.format === 'arc-world' && (data.version === 1 || data.version === 2) && typeof data.worldId === 'string' && data.worldId.length > 0)
   for (const name of ['entities', 'snapshots', 'dependencies', 'illustrations', 'galleryImages', 'imageJobs', 'bookReferences'] as const) valid(Array.isArray(data[name]) && data[name].length <= 100_000)
   for (const rows of [data.entities, data.snapshots, data.dependencies, data.illustrations, data.galleryImages, data.imageJobs]) unique(rows)
+  validateIdentities(data.entities)
   validateVisualReferences(data.entities, data.visualReferences)
   valid(data.version === 2 ? Array.isArray(data.visualReferences) : !hasVisualReferences(data.entities, data.visualReferences))
   valid(data.bookReferences.every(id => typeof id === 'string' && id.length > 0 && id !== data.worldId) && new Set(data.bookReferences).size === data.bookReferences.length)
@@ -233,6 +235,7 @@ async function apply(db: any, data: WorldArchiveData) {
   const existing = await db.table('entities').get(worldId)
   if (existing && existing.type !== 'world') throw new Error('The World identity collides with another owner.')
   const oldEntities = await db.table('entities').where('bookId').equals(worldId).toArray() as ArcEntity[]
+  if (identityLoss(oldEntities, data.entities)) throw new Error('This World copy is missing character identities. Update the other device before replacing this World.')
   const ids = new Set([worldId, ...oldEntities.map(row => row.id)])
   const rows = [['entities', data.entities], ['snapshots', data.snapshots], ['codexDependencies', data.dependencies], ['illustrations', data.illustrations], ['visualReferences', data.visualReferences ?? []], ['galleryImages', data.galleryImages], ['imageJobs', data.imageJobs]] as const
   for (const [table, incoming] of rows) {

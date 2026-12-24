@@ -1,5 +1,9 @@
 # Codex illustrations and book backups
 
+## Character Studio
+
+Open [Character Studio](media-phase-6/README.md) in a Book's Character entry to edit an optional visual description and named Looks. Shared World identities and reference slots follow the entry. Looks, defaults and story assignments belong to the current Book. Selecting a Look preview or reusing a reference in several Looks adds links only. **Use in Codex** still creates an independent copy.
+
 ## Scope
 
 Each Codex entry can have one primary illustration. Images appear beside the entry title, in Codex list thumbnails, and in manuscript mention previews. Tapping the title thumbnail opens a full-screen viewer with pinch-to-zoom, panning, zoom buttons, and keyboard controls. Archived entries keep their illustrations but cannot change them until restored.
