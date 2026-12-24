@@ -84,7 +84,7 @@ export function FullImage({ image, title, onClose }: { image: Pick<Illustration,
 }
 
 type Panel = 'actions' | 'gallery' | 'crop' | 'description' | 'view' | null
-export default function CodexIllustration({ entry, readOnly, actions, children }: { entry: CodexEntryEntity; readOnly: boolean; actions?: ReactNode; children: ReactNode }) {
+export default function CodexIllustration({ entry, readOnly, actions, children, workspaceId }: { workspaceId?: string; entry: CodexEntryEntity; readOnly: boolean; actions?: ReactNode; children: ReactNode }) {
   const { image, undo, error: loadError, loading } = useIllustration(entry.id, true)
   const input = useRef<HTMLInputElement>(null)
   const working = useRef(false)
@@ -111,24 +111,25 @@ export default function CodexIllustration({ entry, readOnly, actions, children }
     finally { working.current = false; if (alive.current) setPhase(null) }
   }
   async function setIllustration(source: Blob, caption = '') {
-    if (image && !window.confirm('Replace this primary illustration? You can undo it from the entry.')) return
-    if (entry.worldId && !window.confirm('Update the shared World illustration for every linked Book?')) return
+    if (workspaceId && image && !window.confirm('Replace this primary illustration? You can undo it from the entry.')) return
+    if (!sharedChange()) return
     await run(async () => {
       const pixels = await prepareIllustration(source)
       await checkStorageHeadroom(pixels.image.size + pixels.thumbnail.size)
       if (alive.current) setPhase('saving')
-      await saveIllustration(entry.id, pixels, { caption: caption.slice(0, 2000), alt: '', cropX: 50, cropY: 50, cropZoom: 1 }, image?.id)
+      await saveIllustration(entry.id, pixels, { caption: caption.slice(0, 2000), alt: '', cropX: 50, cropY: 50, cropZoom: 1 }, image?.id, workspaceId)
       if (image) clearDescriptionDraft(entry.id, image.id)
     }, true)
   }
+  const sharedChange = () => !workspaceId || !entry.worldId || window.confirm('Update the shared World illustration for every linked Book?')
   async function saveDetails(details: ImageDetails, crop: boolean) {
-    if (!image) return
+    if (!image || !sharedChange()) return
     await run(async () => {
       const thumbnail = crop ? await makeThumbnail(image.image, details.cropX, details.cropY, details.cropZoom ?? 1) : image.thumbnail
       // Do not pass a stale whole image record as metadata.
       const saved = await saveIllustration(entry.id, { image: image.image, thumbnail, width: image.width, height: image.height }, {
         caption: details.caption, alt: details.alt, cropX: details.cropX, cropY: details.cropY, cropZoom: details.cropZoom ?? 1,
-      }, image.id)
+      }, image.id, workspaceId)
       const draft = crop ? readDescriptionDraft(entry.id, image.id) : undefined
       if (draft) saveDescriptionDraft(entry.id, saved.id, draft)
       clearDescriptionDraft(entry.id, image.id)
@@ -148,7 +149,7 @@ export default function CodexIllustration({ entry, readOnly, actions, children }
     </div>
     {!readOnly && <input ref={input} hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Upload Codex illustration" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void setIllustration(file) }} />}
     <div className="image-inline-feedback" aria-busy={busy}>
-      {(busy || message || (undo && !readOnly)) && <div className="image-change-status"><span role="status">{phase === 'preparing' ? 'Preparing image…' : phase === 'saving' ? 'Saving…' : message || 'Image change saved on this device'}</span>{undo && !readOnly && !busy && <><Button size="small" variant="ghost" onClick={() => { void run(() => undoIllustration(entry.id, undo.id), false, 'Image change undone') }} aria-label="Undo image change">Undo</Button><Button size="small" variant="ghost" aria-label="Dismiss image undo" onClick={() => { void run(() => dismissIllustrationUndo(entry.id, undo.id), false, 'Undo dismissed') }}>Dismiss</Button></>}</div>}
+      {(busy || message || (undo && !readOnly)) && <div className="image-change-status"><span role="status">{phase === 'preparing' ? 'Preparing image…' : phase === 'saving' ? 'Saving…' : message || 'Image change saved on this device'}</span>{undo && !readOnly && !busy && <><Button size="small" variant="ghost" onClick={() => { if (sharedChange()) void run(() => undoIllustration(entry.id, undo.id, workspaceId), false, 'Image change undone') }} aria-label="Undo image change">Undo</Button><Button size="small" variant="ghost" aria-label="Dismiss image undo" onClick={() => { void run(() => dismissIllustrationUndo(entry.id, undo.id), false, 'Undo dismissed') }}>Dismiss</Button></>}</div>}
       {(error || loadError) && <p className="illustration-error" role="alert">{error || loadError}<Button size="small" variant="ghost" onClick={() => { setError(''); notify(entry.id) }}>Reload</Button></p>}
     </div>
     {panel === 'actions' && !readOnly && <IllustrationModal title={image ? 'Illustration' : 'Add image'} onClose={close}>
@@ -159,7 +160,7 @@ export default function CodexIllustration({ entry, readOnly, actions, children }
         {image && <>
           <Button disabled={busy} onClick={() => open('crop')} leadingIcon={<Crop aria-hidden="true" />}>Adjust thumbnail</Button>
           <Button disabled={busy} onClick={() => open('description')} leadingIcon={<Pencil aria-hidden="true" />}>Edit description</Button>
-          <Button disabled={busy} className="image-remove" variant="danger" onClick={() => { void run(() => removeIllustration(entry.id, image.id)) }} leadingIcon={<Trash2 aria-hidden="true" />}>Remove image</Button>
+          <Button disabled={busy} className="image-remove" variant="danger" onClick={() => { if (sharedChange()) void run(() => removeIllustration(entry.id, image.id, workspaceId)) }} leadingIcon={<Trash2 aria-hidden="true" />}>Remove image</Button>
         </>}
       </div>
       {busy && <p role="status">{phase === 'preparing' ? 'Preparing image…' : 'Saving…'}</p>}

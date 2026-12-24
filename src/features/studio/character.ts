@@ -76,11 +76,12 @@ export function cleanWardrobe(row: Wardrobe): Wardrobe {
   return { entryId: row.entryId, looks, ...(row.preferred && ids.has(row.preferred) && { preferred: row.preferred }) }
 }
 
-export function resolveLook(row: Wardrobe, scenes: Position[], target?: SceneTarget, manual?: string) {
+export function resolveLook(row: Wardrobe, scenes: Position[], target?: SceneTarget, manual?: string, limited = false) {
   const ranks = new Map(scenes.map((scene, i) => [scene.id, i]))
   const at = target && ranks.get(target.sceneId)
   const eligible = row.looks.filter(({ anchor }) => {
-    if (!target || !anchor) return true
+    if (!anchor) return true
+    if (!target) return !limited || ranks.has(anchor.sceneId)
     const start = ranks.get(anchor.sceneId)
     if (at === undefined || start === undefined || start > at) return false
     return anchor.scope === 'from' || (start === at && (anchor.scope === 'scene' || anchor.draftId === target.draftId))
@@ -126,19 +127,20 @@ export function visualText(identity?: Identity, look?: Look, omit: Trait[] = [])
   return fields.filter(key => values[key] && !omit.includes(key)).map(key => traits[key] + ' — ' + values[key])
 }
 export function role(slot?: string) {
+  if (slot?.startsWith('lore-place:')) return 'Location'
   switch (slot?.split(':').at(-1)) {
     case 'outfits': case 'accessories': return 'Clothing'
     case 'full-body': return 'Proportions and pose'
     case 'expressions': return 'Expression'
-    case 'exterior': case 'interior': case 'environment': return 'Location'
-    default: return 'Identity'
+    case 'face': case 'character-sheet': case 'cover': case undefined: return 'Identity'
+    default: return 'Reference'
   }
 }
 
 export function characterPrompt(entry: CodexEntryEntity, member: CastMember, look: Look | undefined, inputs: string[]) {
   const { omit, guidance } = member
-  const lines = visualText(entry.visualIdentity, look, omit)
   const change = fields.filter(key => guidance[key] === 'change')
+  const lines = visualText(entry.visualIdentity, look, [...(omit ?? []), ...change])
   const preserve = fields.filter(key => guidance[key] === 'preserve')
   return ['Character — ' + entry.title + (look ? ' · ' + look.name : ''), look?.description,
     ...lines, preserve.length && 'Keep consistent — ' + preserve.map(key => traits[key]).join(', '),

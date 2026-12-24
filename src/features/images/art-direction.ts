@@ -63,7 +63,8 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
 
 export function composeSpec(resolved: StandaloneDraft, settings: ImageSettings, context: string[], style: string | undefined, explicitCount: number): ImageGenerationSpec {
   const base = selectedMediaPrompt(resolved)
-  const preset = resolved.preset && presetText(resolved.preset, outputKind(resolved), explicitCount)
+  const preset = resolved.preset && presetText(resolved.preset, outputKind(resolved), explicitCount,
+    !resolved.cast?.length || resolved.studioSubject !== resolved.preset.subject)
   if (!preset && !base.trim()) throw new Error('Enter a prompt to generate.')
   const prompt = composePrompt(base, preset ? [preset, ...context] : context, style)
   const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings)

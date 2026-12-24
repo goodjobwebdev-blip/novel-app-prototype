@@ -41,6 +41,7 @@ test('timeline resolution follows reading order, local draft, manual base and mi
   const resolve = manual => resolveLook(row, scenes, target, manual)
   assert.equal(resolve().look.id, 'Daily')
   assert.ok(resolve('Battle').issue)
+  assert.ok(resolveLook(row, scenes.slice(0, 2), undefined, 'Battle', true).issue)
   scenes.reverse()
   assert.equal(resolve().look.id, 'Battle')
   row.looks.push(outfit('Flashback', { ...target, scope: 'draft' }))
@@ -139,6 +140,8 @@ test('two characters, preset and style compose once, queue checks current facts 
   const check = { members, text: castText(cast, []) }
   const draft = { cast: members, prompt: 'At the pier', alias: favorite.alias, size: favorite.defaultSize,
     task: 'text-to-image', preset: { definition: builtins.find(row => row.id === 'scene'), subject: 'At dusk' } }
+  const portrait = composeSpec({ ...draft, studioSubject: 'Mara', preset: { ...draft.preset, subject: 'Mara' } }, settings, check.text, undefined, 0)
+  assert.equal(portrait.prompt.split('Mara').length, 2)
   const spec = composeSpec(draft, settings, check.text, 'Copper', 0)
   for (const term of ['Amber','Dark coat','Art direction','At dusk']) assert.equal(spec.prompt.split(term).length, 2)
   assert.equal(spec.prompt.slice(0, spec.basePromptLength), draft.prompt)
@@ -152,11 +155,49 @@ test('two characters, preset and style compose once, queue checks current facts 
   await assert.rejects(submit(), /changed/)
   const jobs = await db.table('imageJobs').where('bookId').equals(id).toArray()
   assert.equal(jobs.length, 4)
-  assert.ok(jobs.every(row => row.prompt === spec.prompt))
+  assert.ok(jobs.every(row => row.prompt === spec.prompt && row.fromStudio))
+  const started = await store.claimImageJob('nanogpt', 'interrupted-tab')
+  await store.recoverImageJobs('nanogpt')
+  const interrupted = await db.table('imageJobs').get(started.id)
+  assert.equal(interrupted.status, 'interrupted')
+  assert.equal(interrupted.prompt, spec.prompt)
   await updateStudio(await load(), { wardrobe: { entryId: first.id, looks: [] } })
   await assert.rejects(verifyCast(db, id, check, target, []), /Look unavailable/)
   await p.archiveCodexEntry(first.id)
   await assert.rejects(load(), /unavailable/)
   await p.deleteEntityTree(first.id)
   await assert.rejects(load(), /unavailable/)
+})
+
+test('failed storage rolls back the wardrobe, deletion preserves artwork and stale images block approval', async t => {
+  const { book: { id } } = await book(t)
+  const entry = await p.createCodexEntry(id, 'Finn')
+  const { readCatalog } = await import('../src/features/images/media-catalog.ts')
+  const { checkSelectedSources } = await import('../src/features/images/codex-media.ts')
+  const { changeInputs } = await import('../src/features/images/media-composer.ts')
+  const cover = await p.saveIllustration(entry.id, pixels, { caption: '', alt: '', cropX: 50, cropY: 50 })
+  const image = { id: 'codex:' + cover.id, codex: { entryId: entry.id, owner: id, updatedAt: cover.updatedAt } }
+  const load = () => studioData(id, entry.id)
+  const initial = await load()
+  const winter = { ...outfit('Winter'), references: [image.id] }
+  const wardrobe = { entryId: entry.id, looks: [winter] }
+  await assert.rejects(db.transaction('rw', ['entities', 'meta', 'visualReferences', 'illustrations', 'galleryImages'], async () => {
+    await updateStudio(initial, { wardrobe })
+    throw new Error('simulated storage failure')
+  }), /simulated storage failure/)
+  assert.equal((await load()).wardrobe.looks.length, 0)
+  await updateStudio(initial, { wardrobe })
+  await updateStudio(await load(), { wardrobe: { ...wardrobe, looks: [] } })
+  assert.equal((await p.getIllustration(entry.id)).id, cover.id)
+  await checkSelectedSources(db, id, [image])
+  const draft = { prompt: 'At sea', cast: [{ ...member(entry), linked: [image.id] }], sources: [image] }
+  const removed = changeInputs(draft, { favorites: [] }, 'image', [])
+  const manual = changeInputs(removed, { favorites: [] }, 'image', [image])
+  assert.equal(manual.cast[0].linked.length, 0)
+  assert.equal(manual.prompt, draft.prompt)
+  await updateStudio(await load(), { wardrobe })
+  await p.removeIllustration(entry.id, cover.id, id)
+  await assert.rejects(checkSelectedSources(db, id, [image]), /changed or is unavailable/)
+  await p.deleteEntityTree(entry.id)
+  assert.equal((await readCatalog(db, id)).wardrobes?.length ?? 0, 0)
 })

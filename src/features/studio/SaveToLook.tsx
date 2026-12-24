@@ -7,7 +7,7 @@ import IllustrationModal from '../images/IllustrationModal'
 import { useImageQuery, useImageUrl } from '../images/image-hooks'
 import type { GalleryImage } from '../images/image-generation-types'
 import { visibleEntries } from '../images/codex-media'
-import { studioCharacter } from './character'
+import { resolveLook, studioCharacter } from './character'
 import { studioData, updateStudio } from './studio-service'
 import { newLook } from './Editors'
 
@@ -25,7 +25,8 @@ export default function SaveToLook({ bookId, asset, done }: {
   const entries = useImageQuery(async () => open ? (await visibleEntries(bookId, false)).filter(studioCharacter) : [], [open, bookId], [], true)
   const { data, error: issue } = useImageQuery(async () => open && entryId ? studioData(bookId, entryId) : undefined, [open, entryId, bookId], undefined, true)
   const record = data?.entry.id === entryId ? data : undefined
-  const existing = record?.wardrobe.looks.find(item => item.id === id)
+  const eligible = record ? resolveLook(record.wardrobe, record.scenes, undefined, undefined, record.limited).eligible : []
+  const existing = eligible.find(item => item.id === id)
   async function save() {
     if (!record || busy || (!existing && !name.trim())) return
     if (preview && existing?.preview && existing.preview !== asset.id && !window.confirm('Replace this Look preview? The previous artwork stays saved.')) return
@@ -53,7 +54,7 @@ export default function SaveToLook({ bookId, asset, done }: {
         {record && <>
           <Select label="Look" value={id} onChange={e => choose(e.target.value)}>
             <option value="">New Look</option>
-            {record.wardrobe.looks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            {eligible.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </Select>
           {!id && <Input label="Look name" maxLength={80} value={name} onChange={e => rename(e.target.value)} />}
           <Checkbox label="Use as Look preview" checked={preview} onChange={() => cover(!preview)} />

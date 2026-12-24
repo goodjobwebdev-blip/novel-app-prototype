@@ -49,7 +49,7 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
   const [inspect, view] = useState<CodexStill | GalleryImage>()
   const { data: record, error } = useImageQuery(async () => studioData(bookId, id, destination),
     [bookId, id, destination], undefined, true)
-  const visible = record && resolveLook(record.wardrobe, record.scenes, destination, selection)
+  const visible = record && resolveLook(record.wardrobe, record.scenes, destination, selection, record.limited)
   const entry = record?.entry
   const { data: art, error: artError } = useImageQuery(async () => entry && entryArtwork(bookId, entry),
     [bookId, entry?.id, entry?.bookId, entry?.primaryImageId], undefined, true)
@@ -65,7 +65,9 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
   const { wardrobe, scenes } = record
   const { look, reason, eligible, issue } = visible
   const reserved = new Set(wardrobe.looks.flatMap(item => [item.preview, ...item.references]))
-  const base = art.find(item => !item.slot && !reserved.has(item.id)) ?? art.find(item => !reserved.has(item.id))
+  const allowed = new Set(eligible.flatMap(item => [item.preview, ...item.references]))
+  const available = art.filter(item => !reserved.has(item.id) || allowed.has(item.id))
+  const base = available.find(item => !item.slot) ?? available.find(item => !reserved.has(item.id))
   const preview = (item?: Look) => art.find(row => row.id === item?.preview) ?? stills.find(row => row.id === item?.preview)
     ?? art.find(row => item?.references.includes(row.id)) ?? base
   const hero = preview(look)
@@ -81,6 +83,7 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
     {destination && <small>{scene?.title} · {scene?.drafts.find(row => row.id === destination.draftId)?.name}</small>}
     <div className="studio-heading"><strong>{look?.name ?? 'Base identity'}</strong>
       <small>{reason === 'Base identity' ? 'Looks' : reason}</small>
+      <IconButton aria-label="New Look" onClick={() => edit(newLook())}><Plus /></IconButton>
     </div>
     <div className="studio-strip" aria-label="Looks">
       {[undefined, ...eligible].map(item => <Button className="studio-tile" key={item?.id ?? 'base'}
@@ -88,7 +91,7 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
         <span className="studio-art"><Portrait blob={preview(item)?.thumbnail} title="" /></span>
         {item?.name ?? 'Base'}{item?.id && wardrobe.preferred === item.id && <small>Default</small>}
       </Button>)}
-      <Button className="studio-tile" onClick={() => edit(newLook())}><span className="studio-art"><Plus /></span>New Look</Button>
+
     </div>
     {issue && <small role="alert">{issue}</small>}
     {look?.anchor && <small>{scenes.find(item => item.id === look.anchor?.sceneId)?.title ?? 'Missing scene · Edit this Look'}</small>}
@@ -101,9 +104,9 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
     <Button className="studio-row" trailingIcon={<ChevronRight />} onClick={() => editIdentity(true)}>
       <strong>Visual identity</strong><small>{lines.join(' · ') || 'Describe their appearance'}</small>
     </Button>
-    <Button className="studio-row" trailingIcon={<ChevronRight />} onClick={() => manage(true)}>
-      <strong>References · {art.length}</strong><small>Primary illustration, sheets and variations</small>
-    </Button>
+    {available.length === art.length ? <Button className="studio-row" trailingIcon={<ChevronRight />} onClick={() => manage(true)}>
+      <strong>References · {available.length}</strong><small>Primary illustration, sheets and variations</small>
+    </Button> : <small>Only references for this story position are shown in controls. Manage all images in Codex.</small>}
     {look?.artwork?.length ? <><strong>Saved artwork</strong><div className="studio-strip">
       {look.artwork.map(assetId => {
         const saved = stills.find(item => item.id === assetId)
@@ -114,12 +117,12 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
     </div></> : null}
     {inspect && <Inspector item={inspect} close={() => view(undefined)} />}
     {identity && <IdentityEditor record={record} sceneId={destination?.sceneId} close={() => editIdentity(false)} />}
-    {editor && <LookEditor record={record} scenes={scenes} art={art} initial={editor}
+    {editor && <LookEditor record={record} scenes={scenes} art={available} initial={editor}
       close={() => edit(undefined)} done={next => { select(next); edit(undefined) }} />}
-    {references && <IllustrationModal title="References" onClose={() => manage(false)}>
+    {references && available.length === art.length && <IllustrationModal title="References" onClose={() => manage(false)}>
       <div className="studio media-sheet-body visual-references">
         {entry.worldId && <small>These images are shared with all Books in this World.</small>}
-        <CodexIllustration entry={entry} readOnly={false}><strong>Primary illustration</strong></CodexIllustration>
+        <CodexIllustration entry={entry} workspaceId={bookId} readOnly={false}><strong>Primary illustration</strong></CodexIllustration>
         <ReferenceList entryId={entry.id} workspaceId={bookId} readOnly={false} onBeforeChange={async () => {
           if (entry.worldId && !window.confirm('Update shared references for every Book in this World?')) throw new Error('No changes saved.')
         }} />
@@ -144,7 +147,7 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
           onClick={() => prepare({ preset, target: destination })}>{preset.id === 'scene' ? 'Place in a scene' : preset.id === 'animate' ? 'Animate portrait' : preset.name}</Button>)}
       </div>
     </IllustrationModal>}
-    {action && <Prepare record={record} look={look} art={art} action={action} draft={draft}
+    {action && !issue && <Prepare record={record} look={look} art={available} action={action} draft={draft}
       styleIds={styles === 'skip' ? [] : (styles ?? catalog.data?.artDirection)?.stills ?? []}
       close={() => prepare(undefined)} apply={apply} />}
   </div>

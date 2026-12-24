@@ -4,7 +4,7 @@
 }
 .studio-launch { width: 44px; height: 44px; }
 .studio { color: var(--ink); }
-.studio h3 { font: 650 1.4rem/1.18 var(--font-ui, inherit); margin: 0; }
+.studio h3 { font-size: 1.4rem; font-weight: 650; line-height: 1.18; overflow-wrap: anywhere; margin: 0; }
 .studio-heading, .studio-actions, .studio-choice {
   display: flex;
   gap: 8px;
@@ -13,6 +13,16 @@
   min-width: 0;
 }
 .studio-heading small { flex: none; }
+.studio-heading strong { overflow-wrap: anywhere; }
+.studio-row small, .studio-tile > span, .studio-ref small { line-height: 1.35; }
+.studio .codex-title-image img { width: 60px; height: 60px; object-fit: cover; }
+.image-modal .studio .codex-title-main .codex-title-image { flex: none; padding: 0 !important; overflow: hidden; }
+.image-modal .studio .reference-card .reference-view {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 6px !important;
+  white-space: normal !important; }
+.studio .reference-card { min-width: 0; }
 .studio-actions { flex-wrap: wrap; }
 .studio-actions > * { flex: 1 1 115px; }
 .studio-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(126px, 100%), 1fr)); gap: 14px 10px; }
@@ -69,7 +79,7 @@
 .studio .studio-trait > button { justify-self: start; }
 .studio .studio-trait:has(>button) { gap: 0; }
 .studio .codex-image-identity { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.studio .codex-title-main { flex: 1; }
+.studio .codex-title-main { flex: 1 1 70%; min-width: 0; }
 .studio .reference-actions { flex-wrap: wrap; }
 .studio .image-danger-action { color: var(--danger); }
 .studio-summary strong { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }

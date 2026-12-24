@@ -44,11 +44,12 @@ type Props = {
   onQueued?: (draft: StandaloneDraft) => void
 }
 
-function Reference({ source, index, count, move, remove, replace }: {
+function Reference({ source, index, count, move, remove, replace, hidden }: {
+  hidden?: boolean
   source: GenerationSource; index: number; count: number; move: (by: number) => void; remove: () => void; replace: () => void
 }) {
-  const url = useImageUrl(source.data)
-  const name = source.name || 'Reference ' + (index + 1)
+  const url = useImageUrl(hidden ? undefined : source.data)
+  const name = hidden ? 'Review reference ' + (index + 1) : source.name || 'Reference ' + (index + 1)
   return <li>
     {url && <img alt={name} src={url} />}
     <b>{index + 1}</b>
@@ -109,9 +110,11 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const characters = useCast(bookId, draft)
   const sources = draft.sources ?? []
   const kind = outputKind(draft)
+  const video = kind === 'video'
   const catalog = useImageQuery(async () => bookId ? loadBookCatalog(bookId) : undefined, [bookId], undefined, true)
   const direction = draft.direction === 'skip' ? undefined : draft.direction ?? catalog.data?.artDirection
-  const styleIds = direction?.stills ?? []
+  const skipStyleImages = video && !!draft.cast?.length
+  const styleIds = skipStyleImages ? [] : direction?.stills ?? []
   const styleKey = JSON.stringify([bookId, styleIds])
   const stills = useImageQuery(async () => ({ key: styleKey,
     rows: bookId && styleIds.length ? await styleStills(bookId, styleIds) : [] }), [styleKey], undefined, true)
@@ -204,7 +207,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   if (bookId && draft.direction === undefined) reason ||= catalog.error || (!catalog.data ? 'Loading art direction…' : '')
   if (target) reason ||= scene.error || (!info ? 'Loading scene…' : '')
   if (styleIds.length) reason ||= stills.error || (!styleRows.length ? 'Loading style stills…' : '')
-  if (direction?.missing || styleRows.some(row => !row)) reason ||= 'A style still is missing. Edit art direction or skip this time.'
+  if ((!skipStyleImages && direction?.missing) || styleRows.some(row => !row)) reason ||= 'A style still is missing. Edit art direction or skip this time.'
   reason ||= characters.error || problem
   if (!reason) {
     try {
@@ -253,7 +256,6 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     }
   }
   const destination = bookTitle || (bookId ? 'This book' : 'Library')
-  const video = kind === 'video'
   const cost = model?.cost != null && Number.isFinite(model.cost) && model.cost >= 0
     ? (count > 1 ? 'Est. total $' : 'Est. $') + (model.cost * count).toFixed(4) : 'Cost unavailable'
   const generateLabel = count === 1 ? 'Generate ' + kind : 'Generate ' + count + ' ' + kind + 's'
@@ -292,6 +294,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <CastControls bookId={bookId} settings={settings} draft={draft} change={change} cast={characters.cast} suggested={info?.items.map(item => item.id) ?? []} />
           <BookArtDirection title={bookTitle ?? 'This Book'} bookId={bookId} defaults={catalog.data?.artDirection} draft={draft} onChange={change} />
         </div>}
+        {skipStyleImages && !!direction?.stills.length && <small>Only a starting frame can be sent. Style images are excluded.</small>}
         <div className="media-reference-tools">
           <strong>{video && sources.length === 1 ? 'First frame' : 'References'}
             {model && !!resolved.sources.length && <small> · {resolved.sources.length} / {model.maxSourceImages}</small>}
@@ -303,7 +306,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
             onChange={event => { void add(Array.from(event.target.files ?? [])); event.target.value = '' }} />
         </div>
         {!!sources.length && <ol className="media-references" aria-label="Ordered references">
-          {sources.map((source, index) => <Reference replace={() => { setError(''); setReplacement(index); setSheet('replace') }} key={source.id} source={source} index={index} count={sources.length}
+          {sources.map((source, index) => <Reference hidden={characters.unavailable.has(source.id)} replace={() => { setError(''); setReplacement(index); setSheet('replace') }} key={source.id} source={source} index={index} count={sources.length}
             move={by => move(index, by)} remove={() => replace(sources.filter(item => item !== source))} />)}
         </ol>}
         {!!resolved.sources.length && <small className="media-source-notice">

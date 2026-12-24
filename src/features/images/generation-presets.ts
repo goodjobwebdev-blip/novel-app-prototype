@@ -72,12 +72,12 @@ export function reusableSetup({ definition, lighting, composition }: PresetInput
   return { ...definition, defaultLighting: lighting, defaultComposition: composition }
 }
 
-export function presetText(input: PresetInput, kind: MediaKind, references: number) {
+export function presetText(input: PresetInput, kind: MediaKind, references: number, includeSubject = true) {
   const { definition, subject, lighting, composition } = input
   if (definition.kind !== kind) throw new Error('Switch to ' + definition.kind + ' or remove the preset.')
   if (!subject.trim()) throw new Error('Add a subject in the preset.')
   if (!definition.instructions.trim()) throw new Error('Add instructions in the preset.')
   if (definition.reference === 'required' && !references) throw new Error('This preset needs a reference. Choose a picture first.')
-  return [definition.instructions.trim(), 'Subject — ' + subject.trim(), lighting?.trim() && 'Lighting — ' + lighting.trim(),
+  return [definition.instructions.trim(), includeSubject && 'Subject — ' + subject.trim(), lighting?.trim() && 'Lighting — ' + lighting.trim(),
     composition?.trim() && (kind === 'image' ? 'Composition — ' : 'Camera movement — ') + composition.trim()].filter(Boolean).join('\n')
 }

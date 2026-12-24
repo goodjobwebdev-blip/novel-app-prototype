@@ -4,7 +4,7 @@ import Input from '../../shared/ui/Input'
 import Checkbox from '../../shared/ui/Checkbox'
 import Select from '../../shared/ui/Select'
 import IllustrationModal from '../images/IllustrationModal'
-import { enhanceMediaPrompt } from '../images/media-prompt'
+import { suggestIdentity } from '../images/media-prompt'
 import { codexProfileText, resolveCodexState } from '../codex/codex-timeline'
 import { readTimelineWorld } from '../codex/codex-timeline-service'
 import type { CodexStill } from '../images/codex-media'
@@ -14,7 +14,7 @@ import { Portrait } from './Artwork'
 
 export function newLook(source?: Look): Look {
   return { changes: {}, references: [], ...source, id: 'look-' + crypto.randomUUID(),
-    name: source ? (source.name + ' copy').slice(0, 80) : '', anchor: undefined, artwork: undefined }
+    name: source ? (source.name + ' copy').slice(0, 80) : '', anchor: undefined, artwork: source?.preview && source.artwork?.includes(source.preview) ? [source.preview] : undefined }
 }
 
 function TraitFields({ values, change, base }: { values: Identity; change: (next: Identity) => void; base?: Identity }) {
@@ -79,8 +79,7 @@ export function IdentityEditor({ record, close, sceneId }: Props & { sceneId?: s
   async function request() {
     if (!source?.trim()) return
     controller.current = new AbortController()
-    const text = await enhanceMediaPrompt({ prompt: source, alias: '', size: '' }, '', bookId,
-      controller.current.signal, undefined, undefined, source)
+    const text = await suggestIdentity(source, bookId, controller.current.signal)
     if (text.length > 2000) throw new Error('Try a shorter excerpt.')
     suggest(text)
   }
@@ -145,7 +144,7 @@ export function LookEditor({ record, scenes, art, initial, close, done }: Props 
     <Button variant="primary" loading={busy} disabled={!look.name.trim()} onClick={() => void save()}>Save Look</Button>
   </>}>
     <fieldset className="studio media-sheet-body" disabled={busy}>
-      <small>{entry.title} · Only this Book. Empty fields inherit from the base identity.</small>
+      <small>{entry.title} · Only this Book. Untouched fields inherit. Clear a value to omit it.</small>
       <Input label="Look name" value={look.name} maxLength={80} onChange={e => patch({ name: e.target.value })} />
       <label>Visual description<textarea rows={2} placeholder="What changes for this Look?" value={look.description ?? ''}
         maxLength={1000} onChange={e => patch({ description: e.target.value })} /></label>
@@ -186,7 +185,7 @@ export function LookEditor({ record, scenes, art, initial, close, done }: Props 
           <span className="studio-art"><Portrait blob={item.thumbnail} title="" /></span>{item.name.split(' · ').slice(1).join(' · ')}
         </Button>
       })}</div>}
-      <small>{look.references.length} references selected · Preview is independent.</small>
+      <small>{look.references.length} {look.references.length === 1 ? 'reference' : 'references'} selected · Preview is independent.</small>
       {!!missing.length && <Button onClick={() => patch({ references: look.references.filter(id => ids.has(id)) })}>Remove {missing.length} missing links</Button>}
       {!!look.artwork?.length && <Button onClick={() => patch({ artwork: [], preview: look.artwork?.includes(look.preview ?? '') ? undefined : look.preview })}>Unlink saved Gallery stills</Button>}
       <TraitFields values={look.changes} change={changes => patch({ changes })} base={entry.visualIdentity ?? {}} />

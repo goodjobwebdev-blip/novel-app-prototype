@@ -67,6 +67,8 @@ export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, ki
     seed: undefined, numFrames: undefined, draftVideo: undefined,
   }),
     task, sources, choices,
+    cast: draft.cast?.map(member => ({ ...member, linked: sources.filter(source =>
+      source.codex?.entryId === member.entryId && member.linked?.includes(source.id)).map(source => source.id) })),
     seedOverride: draft.task === task ? draft.seedOverride : undefined,
     derive: draft.derive && draft.task === task && sources[0]?.id === draft.derive.parent ? draft.derive : undefined }
   const models = compatibleModels(settings, task)

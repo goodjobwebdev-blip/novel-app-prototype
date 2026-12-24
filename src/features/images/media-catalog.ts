@@ -23,7 +23,7 @@ export async function readCatalog(db: Dexie, owner?: string): Promise<MediaCatal
 }
 
 export function hasCatalog(value: MediaCatalog) {
-  return Boolean(value.wardrobes || value.presets || value.labels.length || value.collections.length || value.artDirection || value.sceneLinks?.length)
+  return Boolean(value.wardrobes?.length || value.presets || value.labels.length || value.collections.length || value.artDirection || value.sceneLinks?.length)
 }
 
 export async function writeCatalog(db: Dexie, owner?: string, value?: MediaCatalog) {

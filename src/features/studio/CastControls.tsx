@@ -3,6 +3,7 @@ import { ChevronRight, Plus, UsersRound, X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import { database } from '../../data/persistence'
 import IllustrationModal from '../images/IllustrationModal'
+import { checkSelectedSources } from '../images/codex-media'
 import { useImageQuery } from '../images/image-hooks'
 import type { StandaloneDraft } from '../images/media-composer'
 import { changeInputs } from '../images/media-composer'
@@ -21,7 +22,25 @@ export function useCast(bookId: string | undefined, draft: StandaloneDraft) {
       ({ key, cast: await readCast(db, bookId, members, draft.sceneTarget) }))
   }, [key], undefined, true)
   const cast = result.data?.key === key ? result.data.cast : undefined
-  return { cast: cast ?? [], error: members?.length ? result.error || (!cast ? 'Reviewing characters…' : '') : '' }
+  const sources = draft.sources ?? []
+  const sourceKey = JSON.stringify([bookId, !!members?.length, sources.map(({ id, codex, gallery }) => [id, codex, gallery])])
+  const review = useImageQuery(async () => {
+    if (!members?.length || !bookId || !sources.length) return
+    const db: import('dexie').default = await database()
+    return db.transaction('r', ['entities', 'visualReferences', 'illustrations', 'galleryImages'], async () => {
+      const unavailable = new Set<string>()
+      for (const source of sources) {
+        try { await checkSelectedSources(db, bookId, [source]) }
+        catch { unavailable.add(source.id) }
+      }
+      return { key: sourceKey, unavailable }
+    })
+  }, [sourceKey], undefined, true)
+  const pending = !!members?.length && sources.length && review.data?.key !== sourceKey
+  const unavailable = pending || review.error ? new Set(sources.map(item => item.id)) : review.data?.unavailable ?? new Set<string>()
+  const error = result.error || review.error || (pending || !cast ? 'Reviewing characters…'
+    : unavailable.size ? 'Some references changed or are unavailable. Replace or remove the marked images.' : '')
+  return { cast: cast ?? [], unavailable, error: members?.length ? error : '' }
 }
 
 export function CastControls({ bookId, draft, change, cast, suggested, settings }: {

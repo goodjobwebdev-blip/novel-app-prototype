@@ -1898,7 +1898,7 @@ export async function deleteEntityTree(
     deletedIds = ids
     const removedDraft = await needsDraftSummaryGuard(db, root)
     if (root?.type === 'book') await pruneSceneLinks(db, root.id, ids)
-    else if (root?.bookId && ['act', 'chapter', 'scene'].includes(root.type)) await pruneSceneLinks(db, root.bookId, ids)
+    else if (root?.bookId && ['act', 'chapter', 'scene', 'codexEntry'].includes(root.type)) await pruneSceneLinks(db, root.bookId, ids)
     await clearPlayOwners(db, root, ids)
     await deleteImageJobsWithDb(db, ids)
     await db.table('visualReferences').where('entryId').anyOf(ids).delete()
@@ -2200,11 +2200,12 @@ export async function saveIllustration(entryId: string, pixels: ImagePixels, det
   })
 }
 
-export async function removeIllustration(entryId: string, expectedImageId: string): Promise<void> {
+export async function removeIllustration(entryId: string, expectedImageId: string, workspaceId?: string): Promise<void> {
   const db = await database()
   await db.transaction('rw', db.table('entities'), db.table('illustrations'), db.table('illustrationUndo'), async () => {
     const entry = await db.table('entities').get(entryId) as CodexEntryEntity | undefined
     if (entry?.type !== 'codexEntry') throw new Error('This Codex entry no longer exists.')
+    if (workspaceId && !entityAvailableInOwner(entry, await db.table('entities').get(workspaceId))) throw new Error('This entry is unavailable in this book.')
     if (isCodexEntryArchived(entry)) throw new Error('Restore this archived entry before changing its illustration.')
     const existing = await db.table('illustrations').where('entryId').equals(entryId).first() as Illustration | undefined
     if (existing?.id !== expectedImageId) throw new Error('The illustration changed. Reopen the entry and try again.')
@@ -2334,11 +2335,12 @@ export async function getIllustrationUndo(entryId: string): Promise<Illustration
   return db.table('illustrationUndo').get(entryId)
 }
 
-export async function undoIllustration(entryId: string, expectedUndoId: string): Promise<void> {
+export async function undoIllustration(entryId: string, expectedUndoId: string, workspaceId?: string): Promise<void> {
   const db = await database()
   await db.transaction('rw', db.table('entities'), db.table('illustrations'), db.table('illustrationUndo'), async () => {
     const entry = await db.table('entities').get(entryId) as CodexEntryEntity | undefined
     if (entry?.type !== 'codexEntry') throw new Error('This Codex entry no longer exists.')
+    if (workspaceId && !entityAvailableInOwner(entry, await db.table('entities').get(workspaceId))) throw new Error('This entry is unavailable in this book.')
     if (isCodexEntryArchived(entry)) throw new Error('Restore this archived entry before undoing its illustration change.')
     const undo = await db.table('illustrationUndo').get(entryId) as IllustrationUndo | undefined
     const current = await db.table('illustrations').where('entryId').equals(entryId).first() as Illustration | undefined

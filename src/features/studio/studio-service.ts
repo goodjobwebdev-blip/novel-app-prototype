@@ -25,18 +25,19 @@ async function readRecords(db: Dexie, bookId: string, ids: string[]) {
   return { records, catalog }
 }
 
-export async function positions(db: Dexie, bookId: string, target?: SceneTarget): Promise<Position[]> {
+async function positions(db: Dexie, bookId: string, target?: SceneTarget) {
   const rows: ArcEntity[] = await db.table('entities').where('bookId').equals(bookId)
     .filter(row => ['act','chapter','scene'].includes(row.type) || row.settingsType === 'context-book').toArray()
-  const { outline } = visibleTimelineOutline(bookId, rows, { currentSceneId: target?.sceneId })
+  const { outline, limited } = visibleTimelineOutline(bookId, rows, { currentSceneId: target?.sceneId })
   const titles = new Map(outline.map(row => [row.id, row.title]))
-  return outline.flatMap(row => {
+  const scenes: Position[] = outline.flatMap(row => {
     if (row.type !== 'scene' || row.worldId) return []
     const drafts = readDrafts(row)?.filter(draft => draft.format !== 'visualNovel')
     if (!drafts?.length) return []
     return [{ id: row.id, title: [titles.get(row.parentId), row.title].filter(Boolean).join(' · '),
       drafts: drafts.map(({ id, name }) => ({ id, name })) }]
   })
+  return { scenes, limited }
 }
 
 export async function studioData(bookId: string, entryId: string, target?: SceneTarget) {
@@ -44,11 +45,11 @@ export async function studioData(bookId: string, entryId: string, target?: Scene
   return db.transaction('r', ['entities', 'meta'], async () => {
     const { records: [record] } = await readRecords(db, bookId, [entryId])
     if (!record) throw new Error(missing)
-    const scenes = await positions(db, bookId, target)
+    const { scenes, limited } = await positions(db, bookId, target)
     if (target && !scenes.some(row => row.id === target.sceneId && row.drafts.some(d => d.id === target.draftId))) {
       throw new Error('Review the manuscript position before choosing an appearance.')
     }
-    return { ...record, scenes }
+    return { ...record, scenes, limited }
   })
 }
 
@@ -70,7 +71,7 @@ export async function updateStudio(before: StudioRecord, update: { identity: Ide
       const changed = next.looks.filter(item => !current.wardrobe.looks.some(old => old.id === item.id && JSON.stringify(old) === JSON.stringify(item)))
       const refs = new Set<string>(await db.table('visualReferences').where('entryId').equals(entry.id).primaryKeys() as string[])
       if (current.entry.primaryImageId) refs.add('codex:' + current.entry.primaryImageId)
-      const scenes = changed.some(item => item.anchor) ? await positions(db, bookId) : []
+      const scenes = changed.some(item => item.anchor) ? (await positions(db, bookId)).scenes : []
       for (const item of changed) {
         const point = item.anchor
         if (point && !scenes.some(scene => scene.id === point.sceneId && (!point.draftId || scene.drafts.some(d => d.id === point.draftId)))) {
@@ -96,11 +97,12 @@ export async function readCast(db: Dexie, bookId: string, members: CastMember[],
   const ids = members.map(row => row.entryId)
   if (new Set(ids).size !== ids.length) throw new Error('Choose each character once.')
   const { records } = await readRecords(db, bookId, ids)
-  const scenes = target ? await positions(db, bookId, target) : []
+  const anchored = records.some((record, i) => record?.wardrobe.looks.some(item => item.id === members[i].lookId && item.anchor))
+  const { scenes, limited } = target || anchored ? await positions(db, bookId, target) : { scenes: [], limited: false }
   const placed = !target || scenes.some(row => row.id === target.sceneId && row.drafts.some(d => d.id === target.draftId))
   return members.map((member, index) => {
     const record = records[index]
-    const resolved = record && placed && resolveLook(record.wardrobe, scenes, target, member.lookId)
+    const resolved = record && placed && resolveLook(record.wardrobe, scenes, target, member.lookId, limited)
     const issue = !record ? missing : !resolved ? 'Review the selected scene.' : resolved.issue
     return { member, issue, entry: record?.entry, look: resolved && !issue ? resolved.look : undefined }
   })

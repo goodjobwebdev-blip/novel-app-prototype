@@ -7,7 +7,7 @@ import IllustrationModal from '../images/IllustrationModal'
 import { useImageSettings } from '../images/image-hooks'
 import { codexSource, type CodexStill } from '../images/codex-media'
 import { changeInputs, compatibleModels, type StandaloneDraft } from '../images/media-composer'
-import { outputKind } from '../images/image-generation-types'
+import { outputKind, type GenerationSource } from '../images/image-generation-types'
 import type { Preset } from '../images/generation-presets'
 import type { SceneTarget } from '../images/media-catalog'
 import { configurations, configurationName, fields, proposeReferences, role, traits,
@@ -30,8 +30,9 @@ export function Prepare({ record, look, art, action, draft, styleIds, close, app
   const video = kind === 'video'
   const task = video ? 'animate' : preset?.id ?? draft.preset?.definition.id ?? 'scene'
   const old = !preset && draft.cast?.find(item => item.entryId === entry.id)
-  const [guidance, guide] = useState<Guidance>(old ? old.guidance : configurations[task === 'outfit' ? 'Change outfit'
-    : task === 'expression' ? 'Change pose or expression' : task === 'turnaround' ? 'Identity and outfit' : 'Preserve identity'])
+  const [guidance, guide] = useState<Guidance>(old ? old.guidance
+    : task === 'expression' ? { ...configurations['Preserve identity'], expression: 'change', style: 'preserve' }
+    : configurations[task === 'outfit' ? 'Change outfit' : task === 'turnaround' ? 'Identity and outfit' : 'Preserve identity'])
   const [omit, exclude] = useState<Trait[]>(old && old.omit || [])
   const [picked, pick] = useState<string[]>()
   const [inspect, view] = useState<CodexStill>()
@@ -41,26 +42,34 @@ export function Prepare({ record, look, art, action, draft, styleIds, close, app
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
   const kept = preset ? [] : (draft.sources ?? []).filter(source => !old || !old.linked?.includes(source.id))
   const attached = new Set(kept.map(source => source.id))
-  const available = art.filter(item => !attached.has(item.id) && !styleIds.includes(item.id))
+  const available = art.filter(item => !attached.has(item.id) && (video || !styleIds.includes(item.id)))
   const proposed = proposeReferences(available, wardrobe, look, task, guidance)
   const models = compatibleModels(settings, video ? 'image-to-video' : 'image-to-image')
   const max = (!preset && models.find(item => item.alias === draft.alias)?.maxSourceImages) || Math.max(0, ...models.map(item => item.maxSourceImages ?? 0))
-  const room = Math.max(0, max - new Set([...attached, ...styleIds]).size)
-  const previous = old && old.lookId === (look?.id ?? '') && old.linked?.filter(id => available.some(item => item.id === id))
+  const room = Math.max(0, max - new Set([...attached, ...(video ? [] : styleIds)]).size)
+  const previous = old && old.lookId === (look?.id ?? '') && draft.sources?.flatMap(source =>
+    old.linked?.includes(source.id) && available.some(item => item.id === source.id) ? [source.id] : [])
   const chosen = picked ?? (previous || proposed.slice(0, room).map(item => item.id))
   const values = { ...entry.visualIdentity, ...look?.changes }
   const problem = chosen.length > room ? 'Remove a picture or choose a model with more capacity in Create.' : ''
   async function prepare() {
     if (busy || problem) return
+    if (old && old.linked?.some(id => !chosen.includes(id)) &&
+      !window.confirm('Replace this character’s previous references with the selected set? Other inputs will stay.')) return
     setBusy(true); fail('')
     try {
-      const sources = [...kept]
+      const prepared: GenerationSource[] = []
       for (const id of chosen) {
         const item = available.find(row => row.id === id)
         if (!item) throw new Error('Review the selected references again.')
-        sources.push(await codexSource(item))
+        const current = old && draft.sources?.find(source => source.id === id && source.codex?.updatedAt === item.updatedAt)
+        prepared.push(current || await codexSource(item))
       }
       if (!active.current) return
+      // Refill only this character’s positions. Manual inputs retain their relative order.
+      const sources = old ? (draft.sources ?? []).flatMap(source =>
+        old.linked?.includes(source.id) ? prepared.splice(0, 1) : [source]) : [...kept]
+      sources.push(...prepared)
       const member = { entryId: entry.id, lookId: look?.id ?? '', guidance, omit, linked: chosen }
       const base: StandaloneDraft = preset ? {
         prompt: '', alias: '', size: '1024x1024', studioSubject: entry.title.slice(0,500), preset: { definition: preset, subject: entry.title.slice(0,500) },
@@ -90,11 +99,13 @@ export function Prepare({ record, look, art, action, draft, styleIds, close, app
       </details>
       <details><summary>Included visual details</summary>
         {look?.description && <p>{look.description}</p>}
-        {fields.filter(key => values[key]).map(key => <Checkbox key={key} label={traits[key] + ' · ' + values[key]} checked={!omit.includes(key)}
+        {fields.some(key => values[key] && guidance[key] === 'change') && <small>Details marked Change are left out of the description.</small>}
+        {fields.filter(key => values[key] && guidance[key] !== 'change').map(key => <Checkbox key={key} label={traits[key] + ' · ' + values[key]} checked={!omit.includes(key)}
           onChange={() => exclude(omit.includes(key) ? omit.filter(value => key !== value) : [...omit, key])} />)}
         {!Object.values(values).some(Boolean) && <small>No physical traits defined.</small>}
       </details>
       <strong>{video ? 'Starting frame' : 'Character references'} · {chosen.length} / {room}</strong>
+      {video && !!styleIds.length && <small>Only the starting frame is sent. Book style text still applies.</small>}
       {!room && <small>There’s no room for more pictures. Change the model, remove other inputs or skip style stills in Create.</small>}
       {room > 0 && proposed.length > room && <small>{proposed.length} suggestions for {room} free slots. Choose which to use or change models in Create.</small>}
       {previous && <Button onClick={() => pick(proposed.slice(0,room).map(item => item.id))}>Refresh suggestions</Button>}
