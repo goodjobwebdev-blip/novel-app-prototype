@@ -10,6 +10,30 @@ The editor and Chat open Gallery in **This book**. **All on device** lets you br
 
 Each book remembers its prompt, enhancement guidance, ordered references and output choices in this browser. Profile settings return to the same draft. If a favorite disappears, choose another compatible model before submitting. If saving fails, keep the page open and edit again to retry. Deleting a book also deletes its local draft. An older draft with no book identity is recovered once in an empty Library draft.
 
+## Illustrate a passage
+
+Select manuscript prose and tap **Illustrate selection**. Create opens with the visible words in an editable prompt. The previous unsent prompt, guidance and references are available under **Other drafts** in this Book. Opening the draft makes no model request.
+
+Open **Scene context** to check the Book, chapter, scene, draft and original excerpt. Edit or remove the excerpt in **Prompt**. Descriptions start unchecked. Choose a character or location's artwork independently with the Codex picker. **Unlink draft** removes the destination and suggested descriptions. Review the editable prompt and individual references separately.
+
+**Enhance** sends the editable prompt, guidance and model information to the Support text model. The selected words will be sent if you leave them in the prompt. Descriptions, style instructions and image files are separate. **Final prompt** shows the combined text, provider, output settings, ordered pictures and available estimate. Only **Generate** submits the media job. The resulting saved prompt can contain the selected words.
+
+Use the existing Review controls. **Keep** links the result to the original draft if it still exists. Back from Media returns to the passage. If the words moved or changed, the app explains why it opened the scene without selecting text. Missing drafts never redirect to another version.
+
+## Set a Book style
+
+In the Book's Create tab, tap **Art direction**. **Edit for this Book** saves optional instructions, preferred framing and up to four saved stills from this Book. **Adjust this request** and **Skip this time** apply to one successful queue submission. To cancel either choice before generating, select **Use Book defaults**. Shared profiles, existing jobs, Chat proposals and private Visual Novel generation keep their own settings.
+
+The final prompt uses your wording, then approved descriptions, then the active style. Explicit references come first. A style still already chosen by ID appears only once. Style images count toward the model limit and can change the generation task. A video model with one image input uses that picture as its first frame. Remove extra stills, change model or skip the style as needed. For unsupported ratios, choose a size under **Model and output** or use model framing this time. A missing style image needs removal or replacement before using that style.
+
+**Reuse prompt and settings** restores the base wording and available explicit pictures. Choose descriptions for the current scene and check its current Book style before generating. This keeps previous styles out of the editable text.
+
+## Browse the storyboard
+
+Open a Book's **Gallery → Storyboard**. Expand chapters in Outline order, or tap **Missing art** for gaps on main manuscript drafts. Open a row to choose a draft, link a saved image or video, change the primary, or create artwork. Tap the picture to use the viewer and version tools. **Unlink** removes only this association. Deleting a scene leaves kept files in Gallery. Each draft has its own primary. A playable scene with manuscript alternatives shows only those alternatives and does not count toward main manuscript coverage.
+
+**Open manuscript** takes you to the chosen draft without promoting it. **Return to storyboard** restores the chapter view and row. See the [illustrated walkthrough and verification notes](media-phase-3/README.md).
+
 ## Set up and generate
 
 1. Open the gear to edit the active Image or Video profile under **Settings → AI → Models**. Check **Provider API keys**. An explicit visual-generation key takes priority. NanoGPT and OpenAI otherwise use the matching provider key in the originating book’s saved AI settings, then global AI defaults. Pruna uses the LiteLLM connection from AI settings; its optional image-specific LiteLLM key overrides the AI-settings LiteLLM key.
