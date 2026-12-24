@@ -11,7 +11,7 @@ function InputPreview({ item, number }: { item: GenerationSource; number: number
   return <li>{url && <img alt="" src={url} />}<span>{number} · {item.name?.slice(0, 80) || 'Reference'}</span></li>
 }
 
-export default function RequestPreview({ spec, cost, problem, disabled }: { disabled: boolean; spec?: ImageGenerationSpec; cost: string; problem: string }) {
+export default function RequestPreview({ spec, cost, problem, disabled, destination }: { destination: string; disabled: boolean; spec?: ImageGenerationSpec; cost: string; problem: string }) {
   const [open, setOpen] = useState(false)
   const video = spec?.video
   return <>
@@ -19,6 +19,7 @@ export default function RequestPreview({ spec, cost, problem, disabled }: { disa
     {open && <IllustrationModal title="Final prompt" onClose={() => setOpen(false)}
       footer={<><span>{cost}</span><Button variant="primary" onClick={() => setOpen(false)}>Back to Create</Button></>}>
       <div className="media-sheet-body">
+        <span>Destination · {destination}</span>
         {problem && <p role="alert">{problem}</p>}
         {spec && <>
           <strong>{imageProviderNames[spec.provider]} · {spec.modelAlias}</strong>

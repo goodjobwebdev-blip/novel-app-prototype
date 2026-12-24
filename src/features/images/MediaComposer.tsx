@@ -217,6 +217,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         : e instanceof Error ? e.message : 'Could not queue this request.')
     } finally { lock.current = false; if (mounted.current) setBusy(false) }
   }
+  const destination = bookTitle || (bookId ? 'This book' : 'Library')
   const video = kind === 'video'
   const cost = model?.cost != null ? 'Est. $' + model.cost.toFixed(4) : 'Cost unavailable'
   const effective = model && withModel(resolved, model)
@@ -272,12 +273,12 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       {error && !sheet && <p role="alert">{error}</p>}
       <span className="image-queue-status" role="status">{reading ? 'Reading references…' : reason || status}</span>
       <div className="media-destination">
-        <span title={bookTitle}>{bookTitle || 'Library'}</span>
+        <span title={bookTitle}>{destination}</span>
         {!!resolved.sources.length && <span>{resolved.sources.length} {resolved.sources.length === 1 ? 'picture' : 'pictures'}</span>}
         <span>{cost}</span>
       </div>
       <div className="media-review-options">
-        <RequestPreview spec={spec} cost={cost} problem={reason} disabled={reading || busy} />
+        <RequestPreview destination={destination} spec={spec} cost={cost} problem={reason} disabled={reading || busy} />
         <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || reading || justQueued} loading={busy} onClick={() => void generate()}>Generate {kind}</Button>
       </div>
     </div>

@@ -155,7 +155,7 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
     <div className="media-gallery-controls">
       {views && <div className="media-gallery-modes">{views}{actions}</div>}
       <div className="media-gallery-tools">
-        <Input type="search" aria-label="Search gallery" placeholder="Search media" leadingIcon={<Search />} value={query} onChange={event => changeFilters({ query: event.target.value })} />
+        <Input type="search" aria-label="Search gallery" placeholder="Search" leadingIcon={<Search />} value={query} onChange={event => changeFilters({ query: event.target.value })} />
         {bookId && <select aria-label="Gallery scope" value={scope} onChange={event => {
           setSelection(undefined)
           changeFilters({ scope: event.target.value === 'all' ? 'all' : 'book', collection: undefined })
