@@ -1,5 +1,6 @@
 import { database } from '../../data/persistence'
 import type { GalleryImage, ImageJob } from './image-generation-types'
+import { linkKeptMedia } from './scene-media'
 import { notifyImageStore } from './image-store'
 
 export type ReviewItem = { jobId: string; assetId: string }
@@ -17,7 +18,7 @@ export async function finishMediaReview(decisions: ReviewDecision[]) {
   const jobs = db.table('imageJobs')
   const assets = db.table('galleryImages')
   const kept: string[] = []
-  await db.transaction('rw', jobs, assets, async () => {
+  await db.transaction('rw', jobs, assets, db.table('meta'), db.table('entities'), async () => {
     for (const { jobId, assetId, action } of decisions) {
       if (action === 'later') continue
       // Another tab can clear, replace or save a result during the review.
@@ -27,12 +28,13 @@ export async function finishMediaReview(decisions: ReviewDecision[]) {
       if (!asset || asset.kept) continue
       if (action === 'keep') {
         await assets.update(assetId, { kept: true })
-        await jobs.update(jobId, { decision: 'kept', sources: undefined })
+        await linkKeptMedia(db, job, asset)
+        await jobs.update(jobId, { decision: 'kept', sceneTarget: undefined, sources: undefined })
         kept.push(assetId)
       } else {
         await assets.delete(assetId)
         // Keep the job metadata so chat can still show the discarded result.
-        await jobs.update(jobId, { decision: 'discarded', hiddenInQueue: true, assetId: undefined, sources: undefined })
+        await jobs.update(jobId, { decision: 'discarded', sceneTarget: undefined, hiddenInQueue: true, assetId: undefined, sources: undefined })
       }
     }
   })

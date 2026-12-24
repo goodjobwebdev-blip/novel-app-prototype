@@ -1,3 +1,4 @@
+import { hasManuscriptTarget, linkKeptMedia } from './scene-media'
 import { readCatalog, writeCatalog } from './media-catalog'
 import { checkSelectedSources } from './codex-media'
 import { activeShot, deliverShot, ownsShot, reserveReplacement, shotKey, shotTables } from '../visual-novel/media/bindings'
@@ -38,15 +39,26 @@ export async function listGalleryImages(bookId?: string): Promise<GalleryImage[]
     .map(asset => ({ ...asset, bookTitle: titles.get(asset.bookId ?? '') ?? asset.bookTitle }))
     .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
 }
-export type ImageJobOrigin = { vnShot?: ImageJob['vnShot']; replaceShot?: boolean; bookId?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string }
+export type ImageJobOrigin = { sceneTarget?: ImageJob['sceneTarget']; vnShot?: ImageJob['vnShot']; replaceShot?: boolean; bookId?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string }
 function assertUnchangedMediaModel(displayed: ImageGenerationSpec, current: ImageGenerationSpec) {
   if (displayed.provider !== current.provider || displayed.model !== current.model) throw new Error('The selected media model changed. Review the model in global Settings before generating.')
   if (displayed.quality !== current.quality || displayed.moderation !== current.moderation || JSON.stringify(displayed.video) !== JSON.stringify(current.video) || JSON.stringify(displayed.leonardoOptions) !== JSON.stringify(current.leonardoOptions) || displayed.leonardoContractVersion !== current.leonardoContractVersion) throw new Error('The selected media model options changed. Review the options before generating.')
+}
+// Record only boundaries into the immutable request. Reuse can strip Book
+// styling without retaining another copy of the passage or selected images.
+function compositionBoundaries(spec: ImageGenerationSpec) {
+  const { basePromptLength, baseSourceCount } = spec
+  if (basePromptLength !== undefined && (!Number.isSafeInteger(basePromptLength) || basePromptLength < 0 || basePromptLength > spec.prompt.length)
+      || baseSourceCount !== undefined && (!Number.isSafeInteger(baseSourceCount) || baseSourceCount < 0 || baseSourceCount > (spec.sources?.length ?? 0))) {
+    throw new Error('Review the final prompt and references again.')
+  }
+  return { ...(basePromptLength !== undefined && { basePromptLength }), ...(baseSourceCount !== undefined && { baseSourceCount }) }
 }
 export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin = {}, derive?: MediaGenerationDraft['derive']): Promise<ImageJob> {
   const settings = await loadBookImageSettings(origin.bookId)
   const clean = resolveImageSpec(spec.prompt, spec.modelAlias, spec.size.value, undefined, settings, generationTask(spec), spec.sources ?? [], spec.video ?? {})
   assertUnchangedMediaModel(spec, clean)
+  if (!origin.vnShot && !origin.chatId) Object.assign(clean, compositionBoundaries(spec))
   if (spec.editMask !== undefined) clean.editMask = spec.editMask
   const first = clean.sources?.[0]
   const action = clean.editMask ? 'area' : derive?.parent === first?.id ? derive?.action : undefined
@@ -87,7 +99,14 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
   assertGenerationSources(spec)
   if (spec.editMask !== undefined) await assertAreaEdit(spec)
   // Copy only request fields: retries must not inherit old job lifecycle metadata or rebind aliases.
-  const clean: ImageGenerationSpec = structuredClone({ ...(spec.lineage && { lineage: spec.lineage }), prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), sources: spec.sources ?? [], ...(spec.editMask ? { editMask: spec.editMask } : {}), ...(spec.video ? { video: spec.video } : {}), ...(spec.leonardoOptions ? { leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion } : {}), ...(spec.quality ? { quality: spec.quality } : {}), ...(spec.moderation ? { moderation: spec.moderation } : {}) })
+  const clean: ImageGenerationSpec = structuredClone({
+    ...compositionBoundaries(spec), ...(spec.lineage && { lineage: spec.lineage }),
+    prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model,
+    size: spec.size, task: generationTask(spec), sources: spec.sources ?? [],
+    ...(spec.editMask && { editMask: spec.editMask }), ...(spec.video && { video: spec.video }),
+    ...(spec.leonardoOptions && { leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion }),
+    ...(spec.quality && { quality: spec.quality }), ...(spec.moderation && { moderation: spec.moderation }),
+  })
   // Digest before opening IndexedDB: Web Crypto must not suspend its transaction.
   const localConnectionFingerprint = await imageConnectionFingerprint(clean.provider, captureImageCredentials(clean.provider))
   const db = await database()
@@ -98,6 +117,13 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
     if (verify) await checkSelectedSources(db, origin.bookId, clean.sources!)
     const book = origin.bookId ? await db.table('entities').get(origin.bookId) : undefined
     if (origin.bookId && book?.type !== 'book') throw new Error('This book no longer exists.')
+    if (origin.sceneTarget) {
+      const { sceneId, draftId } = origin.sceneTarget
+      if (!origin.bookId || shot || origin.chatId || !await hasManuscriptTarget(db, origin.bookId, { sceneId, draftId })) {
+        throw new Error('This manuscript scene or draft is no longer available. Review the scene link before generating.')
+      }
+      origin.sceneTarget = { sceneId, draftId }
+    }
     let approval: { id: string; imageGenerations: ChatImageProposal[] } | undefined
     if (directRetry) {
       // An explicit retry is authorized by the durable user-turn claim, not by a proposal
@@ -197,7 +223,13 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
       await db.table('imageJobs').update(job.id, { status: 'cancelled', completedAt: Date.now(), sources: undefined })
       return
     }
-    const asset: GalleryImage = { ...output, ...(job.lineage && !job.vnShot && { lineage: job.lineage }), kind: output.kind ?? outputKind(job), task: generationTask(job), sourceIds: job.sources?.map((source) => source.id), id: imageId('generated'), kept: false, bookId: job.bookId, bookTitle: job.bookTitle, prompt: job.prompt, provider: job.provider, model: job.model, modelAlias: job.modelAlias, requestedSize: job.size.value, createdAt: Date.now(), durationMs: Date.now() - (job.startedAt ?? job.createdAt) }
+    const asset: GalleryImage = {
+      ...output, ...(!job.vnShot && compositionBoundaries(job)), ...(job.lineage && !job.vnShot && { lineage: job.lineage }),
+      kind: output.kind ?? outputKind(job), task: generationTask(job), sourceIds: job.sources?.map(source => source.id),
+      id: imageId('generated'), kept: false, bookId: job.bookId, bookTitle: job.bookTitle, prompt: job.prompt,
+      provider: job.provider, model: job.model, modelAlias: job.modelAlias, requestedSize: job.size.value,
+      createdAt: Date.now(), durationMs: Date.now() - (job.startedAt ?? job.createdAt),
+    }
     if (current.vnShot) await deliverShot(db, current, asset)
     else await db.table('galleryImages').add(asset)
     await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id,
@@ -209,14 +241,16 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
 }
 export async function decideImageJob(id: string, keep: boolean) {
   const db = await database()
-  await db.transaction('rw', db.table('imageJobs'), db.table('galleryImages'), async () => {
+  await db.transaction('rw', db.table('imageJobs'), db.table('galleryImages'), db.table('entities'), db.table('meta'), async () => {
     const job: ImageJob | undefined = await db.table('imageJobs').get(id)
     if (job?.vnShot || !job?.assetId || job.status !== 'completed' || job.decision) return
     const asset = await db.table('galleryImages').get(job.assetId)
     if (!asset) throw new Error('This image is no longer available.')
-    if (keep) await db.table('galleryImages').update(asset.id, { kept: true })
-    else await db.table('galleryImages').delete(asset.id)
-    await db.table('imageJobs').update(id, { decision: keep ? 'kept' : 'discarded', sources: undefined })
+    if (keep) {
+      await db.table('galleryImages').update(asset.id, { kept: true })
+      await linkKeptMedia(db, job, asset)
+    } else await db.table('galleryImages').delete(asset.id)
+    await db.table('imageJobs').update(id, { decision: keep ? 'kept' : 'discarded', sceneTarget: undefined, sources: undefined })
   })
   notifyImageStore()
 }
@@ -283,6 +317,12 @@ export async function deleteGalleryImage(id: string) {
         const catalog = await readCatalog(db, owner)
         catalog.labels = catalog.labels.filter(row => row.assetId !== id)
         for (const list of catalog.collections) list.members = list.members.filter(member => member !== id)
+        if (catalog.sceneLinks) catalog.sceneLinks = catalog.sceneLinks.filter(link => link.assetId !== id)
+        const direction = catalog.artDirection
+        if (direction?.stills.includes(id)) {
+          direction.stills = direction.stills.filter(still => still !== id)
+          direction.missing = (direction.missing ?? 0) + 1
+        }
         await writeCatalog(db, owner, catalog)
       }
     }
@@ -315,7 +355,7 @@ export async function retryImageJob(id: string) {
       }
     })
     notifyImageStore()
-  } else await queueImageJob(job, { bookId: job.bookId, chatId: job.chatId, messageId: job.messageId, proposalId: job.proposalId }, undefined, job.directUserMessageId ? job : undefined)
+  } else await queueImageJob(job, { bookId: job.bookId, ...(job.sceneTarget && { sceneTarget: job.sceneTarget }), chatId: job.chatId, messageId: job.messageId, proposalId: job.proposalId }, undefined, job.directUserMessageId ? job : undefined)
 }
 const imageDraftQueue = new KeyedAsyncQueue()
 export async function saveImageProposalDraft(origin: Required<Pick<ImageJobOrigin, 'bookId' | 'chatId' | 'messageId' | 'proposalId'>>, draft: MediaGenerationDraft) {

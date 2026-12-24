@@ -1,3 +1,4 @@
+import { pruneSceneLinks } from '../images/media-catalog.ts'
 import { clearPlayDraft, playCleanupTables } from '../../data/visual-novel-tables.ts'
 import { database, saveDocumentContent, touchAncestors, type BookEntity, type StructuralEntity, type SummaryEntity } from '../../data/persistence.ts'
 
@@ -155,7 +156,7 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
   if (scene.type !== 'scene' || !baseline) conflict()
   const db = await database()
   const entities = db.table('entities')
-  const cleanup = action.type === 'delete' ? playCleanupTables(db) : []
+  const cleanup = action.type === 'delete' ? [...playCleanupTables(db), db.table('meta')] : []
   return db.transaction('rw', entities, ...cleanup, async () => {
     const owner = await entities.get(bookId) as BookEntity | undefined
     const current = await entities.get(id) as StructuralEntity | undefined
@@ -204,7 +205,7 @@ async function writeDrafts(scene: StructuralEntity, action: DraftMutation): Prom
           if (version?.revision !== action.expectedPlay?.revision || version?.headTurnId !== action.expectedPlay?.headTurnId
             || Boolean(version) !== Boolean(action.expectedPlay)) conflict()
           await clearPlayDraft(db, sceneDraftKey(current, target.id))
-        }
+        } else await pruneSceneLinks(db, bookId, [id], target.id)
         drafts.splice(drafts.indexOf(target), 1)
       } else {
         if (target.main) return current

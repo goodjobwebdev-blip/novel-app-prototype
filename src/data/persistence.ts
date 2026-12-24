@@ -1,4 +1,4 @@
-import { readCatalog, writeCatalog, type MediaCatalog } from '../features/images/media-catalog.ts'
+import { hasCatalog, pruneSceneLinks, readCatalog, writeCatalog, type MediaCatalog } from '../features/images/media-catalog.ts'
 import { mediaDraftKeys } from '../features/images/media-draft-keys'
 import type { ReferenceSlot, VisualReference } from '../features/codex/visual-references.ts'
 import type { IllustrationTiming } from '../features/settings/visual-novel-profile-schema.ts'
@@ -1895,6 +1895,8 @@ export async function deleteEntityTree(
     await db.table('illustrationUndo').bulkDelete(ids)
     deletedIds = ids
     const removedDraft = await needsDraftSummaryGuard(db, root)
+    if (root?.type === 'book') await pruneSceneLinks(db, root.id, ids)
+    else if (root?.bookId && ['act', 'chapter', 'scene'].includes(root.type)) await pruneSceneLinks(db, root.bookId, ids)
     await clearPlayOwners(db, root, ids)
     await deleteImageJobsWithDb(db, ids)
     await db.table('visualReferences').where('entryId').anyOf(ids).delete()
@@ -1922,6 +1924,8 @@ export async function deleteEntity(id: string) {
   await db.transaction('rw', db.table('entities'), db.table('codexDependencies'), db.table('illustrations'), db.table('visualReferences'), db.table('illustrationUndo'), db.table('imageJobs'), db.table('galleryImages'), db.table('syncLinks'), db.table('syncState'), db.table('meta'), ...playTables(db), async () => {
     const current = await db.table('entities').get(id) as ArcEntity | undefined
     if (await needsDraftSummaryGuard(db, current)) await touchAncestors(db, current?.parentId, Date.now(), true, true)
+    if (current?.type === 'book') await pruneSceneLinks(db, id, [id])
+    else if (current?.type === 'scene' && current.bookId) await pruneSceneLinks(db, current.bookId, [id])
     await clearPlayOwners(db, current, [id])
     await deleteImageJobsWithDb(db, [id])
     await db.table('illustrations').where('entryId').equals(id).delete()
@@ -2239,9 +2243,9 @@ export async function readBookArchiveMedia(db: Dexie, book: BookEntity, entries:
   if ([...referenced].some(id => !keptIds.has(id))) throw new Error('This book snapshot references unavailable media. Restore it before backing up.')
   const jobs = await db.table<ImageJob>('imageJobs').where('bookId').equals(book.id).toArray()
   const imageJobs = jobs.filter(j => !j.vnShot && j.status === 'completed' && j.decision === 'kept' && j.assetId && keptIds.has(j.assetId))
-    .map(({ providerJobId: _p, owner: _o, heartbeat: _h, sources: _sources, localConnectionFingerprint: _identity, ...job }) => job)
+    .map(({ sceneTarget: _target, providerJobId: _p, owner: _o, heartbeat: _h, sources: _sources, localConnectionFingerprint: _identity, ...job }) => job)
   const mediaCatalog = await readCatalog(db, book.id)
-  return { ...(mediaCatalog.labels.length || mediaCatalog.collections.length ? { mediaCatalog } : {}), galleryImages, imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
+  return { ...(hasCatalog(mediaCatalog) ? { mediaCatalog } : {}), galleryImages, imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
 }
 
 export async function finishBookSnapshot(data: BookArchiveData, bookId: string): Promise<BookArchiveData> {
