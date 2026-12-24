@@ -1,10 +1,10 @@
 import type Dexie from 'dexie'
 import { database } from '../../data/persistence.ts'
 import type { GalleryImage } from './image-generation-types'
-import { catalogKey, readCatalog, writeCatalog, type MediaCatalog, type MediaLabel, type MediaCollection } from './media-catalog.ts'
+import { catalogKey, readCatalog, writeCatalog, type MediaCatalog, type MediaLabel, type MediaCollection, type SceneLink } from './media-catalog.ts'
 
 export type Collection = MediaCollection & { owner?: string; title?: string }
-export type Organization = { labels: Map<string, MediaLabel>; collections: Collection[]; assigned: Set<string> }
+export type Organization = { sceneLinks?: SceneLink[]; labels: Map<string, MediaLabel>; collections: Collection[]; assigned: Set<string> }
 export const emptyOrganization: Organization = { labels: new Map(), collections: [], assigned: new Set() }
 
 export async function organization(bookId?: string): Promise<Organization> {
@@ -23,7 +23,7 @@ export async function organization(bookId?: string): Promise<Organization> {
       for (const id of list.members) assigned.add(id)
     }
   })
-  return { labels, collections, assigned }
+  return { labels, collections, assigned, ...(bookId && { sceneLinks: rows[0].value.sceneLinks }) }
 }
 
 export type Change =
