@@ -259,8 +259,10 @@ export function mediaLossWarning(local: BookArchiveData, incoming: BookArchiveDa
   if ((incoming.mediaFormat ?? 0) < 2 && local.galleryImages?.some(item => item.batch || item.preset)) {
     const next = new Map(incoming.galleryImages?.map(item => [item.id, item]))
     for (const item of local.galleryImages) {
-      if (item.batch && next.get(item.id)?.batch?.id !== item.batch.id) loss.add('batch relationships')
-      if (item.preset && !next.get(item.id)?.preset) loss.add('generation settings')
+      const replacement = next.get(item.id)
+      if (item.batch && (replacement?.batch?.id !== item.batch.id || replacement.batch.position !== item.batch.position ||
+          replacement.batch.count !== item.batch.count)) loss.add('batch relationships')
+      if (item.preset && JSON.stringify(replacement?.preset) !== JSON.stringify(item.preset)) loss.add('generation settings')
     }
   }
   if (loss.size) return 'This cloud copy may come from an older app. Replacing this Book could remove ' +

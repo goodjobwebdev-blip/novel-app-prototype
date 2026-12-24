@@ -493,6 +493,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     illustrations.push({ ...details, image, thumbnail })
   }
   const galleryImages: GalleryImage[] = []
+  const batchSlots = new Map<string, { count: number; kind: string; positions: Set<number> }>()
   const storedGallery = manifest.galleryImages ?? []
   valid(Array.isArray(storedGallery) && storedGallery.length <= 20000 && unique(storedGallery))
   for (const stored of storedGallery as StoredGalleryImage[]) {
@@ -506,6 +507,13 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     valid(Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0 && record.width * record.height <= 40_000_000)
     const kind = record.kind ?? 'image'
     valid(kind === 'image' || (manifest.version >= 3 && kind === 'video'))
+    if (record.batch) {
+      const { id, position, count } = record.batch
+      const group = batchSlots.get(id) ?? { count, kind, positions: new Set<number>() }
+      valid(record.kept && group.kind === kind && group.count === count && !group.positions.has(position))
+      group.positions.add(position)
+      batchSlots.set(id, group)
+    }
     valid(Number.isSafeInteger(record.imageSize) && record.imageSize > 0 && record.imageSize <= (kind === 'video' ? 200 : 20) * 1024 * 1024)
     valid(Number.isSafeInteger(record.thumbnailSize) && record.thumbnailSize > 0 && record.thumbnailSize <= 20 * 1024 * 1024)
     valid(offset + record.imageSize + record.thumbnailSize <= file.size)
@@ -532,12 +540,20 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   for (const id of referencedBookAssets(entities, manifest.snapshots)) {
     if (!assetIds.has(id)) throw new Error('This book backup references unavailable media. Nothing was imported.')
   }
+  const savedBatches = new Map(galleryImages.filter(row => row.batch).map(row => [row.id, row.batch]))
+  const batchResults = new Set<string>()
   const imageJobs: ImageJob[] = manifest.imageJobs ?? []
   valid(Array.isArray(imageJobs) && imageJobs.length <= 100000 && unique(imageJobs))
   for (const job of imageJobs) {
     valid(job.bookId === book.id && job.status === 'completed' && job.decision === 'kept' && typeof job.assetId === 'string' && assetIds.has(job.assetId))
     valid(typeof job.prompt === 'string' && typeof job.modelAlias === 'string' && typeof job.model === 'string' && ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(job.provider) && typeof job.size?.value === 'string' && Number.isFinite(job.createdAt))
     validateComposition(job)
+    if (job.batch) {
+      const saved = savedBatches.get(job.assetId)
+      valid(!job.vnShot && !job.chatId && !batchResults.has(job.assetId) && saved?.id === job.batch.id &&
+        saved.count === job.batch.count && saved.position === job.batch.position)
+      batchResults.add(job.assetId)
+    }
     delete job.sceneTarget
     delete job.localConnectionFingerprint
     if (job.size.kind) {

@@ -10,7 +10,7 @@ import MediaReview from './MediaReview'
 import { reviewBatch, type ReviewItem } from './media-review'
 import { centeredImageView } from './image-gestures'
 import { useImageQuery, useImageUrl } from './image-hooks'
-import { groupBatches, batchKey } from './media-batch'
+import { batchTitle, groupBatches, batchKey } from './media-batch'
 import { stopBatchJobs, cancelImageJob, clearImageQueue, clearSavedImageJobs, decideImageJob, getGalleryImage, hideImageFromChat, retryImageJob } from './image-store'
 import { assignImageRequestNumbers, listQueueRequests, type QueueRequest } from './image-request-numbers'
 import { imageProviderNames } from './image-settings'
@@ -178,7 +178,7 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
     const kind = job.task?.endsWith('video') ? 'videos' : 'images'
     return <details className="activity-batch" key={key}>
       <summary>
-        <strong>{job.preset?.definition.name ?? job.modelAlias} · {job.bookTitle || 'Library'}</strong>
+        <strong>{batchTitle(job)}</strong>
         <small>{total} {kind} · {[...counts].map(([status, count]) => count + ' ' + status).join(' · ')}{missing > 0 && ' · ' + missing + ' outside history'}</small>
       </summary>
       <div className="preset-actions">

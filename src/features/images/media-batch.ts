@@ -69,6 +69,12 @@ export async function releaseBatch(db: Dexie, job: ImageJob) {
   if (!others.some(row => row && !row.decision && !row.hiddenInQueue)) await db.table('meta').delete(shared.key)
 }
 
+export function batchTitle(job: ImageJob) {
+  const subject = (job.preset?.subject || job.prompt.slice(0, job.basePromptLength)).trim().replace(/\s+/g, ' ')
+  const excerpt = subject.length > 36 ? subject.slice(0, 35) + '…' : subject
+  return [job.preset?.definition.name ?? job.modelAlias, excerpt, job.bookTitle || 'Library'].filter(Boolean).join(' · ')
+}
+
 export function groupBatches<T extends ImageJob>(jobs: T[]) {
   const groups = new Map<string, T[]>()
   for (const job of jobs) {

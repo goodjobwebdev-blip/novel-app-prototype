@@ -14,7 +14,7 @@ import { generationTask, modelTasks, type ImageJob, type ImageSettings, type Med
 import { ImageGalleryView, MediaThumbnail } from './MediaGallery'
 export { ImageGalleryView } from './MediaGallery'
 import MediaReview from './MediaReview'
-import { groupBatches } from './media-batch'
+import { batchTitle, groupBatches } from './media-batch'
 import { reviewBatch, type ReviewItem } from './media-review'
 import { getGalleryImage, listImageJobs } from './image-store'
 import './image-generation.css'
@@ -158,7 +158,7 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
           <Button size="large" variant="primary" onClick={() => { setScoped(false); setKept(undefined); setBatch(ready) }}>Review across all books</Button>
           {[...groupBatches(visibleJobs.filter(job => job.status === 'completed' && !job.decision && job.assetId)).entries()].reverse().map(([id, group]) =>
             <Button className="review-batch-link" key={id} onClick={() => reviewGroup(reviewBatch(group))}>
-              {group[0].preset?.definition.name ?? group[0].modelAlias} · {group[0].bookTitle || 'Library'} · {group.length} of {group[0].batch!.count} ready
+              {batchTitle(group[0])} · {group.length} of {group[0].batch!.count} ready
             </Button>)}
         </> : <><strong>Nothing to review yet</strong><Button size="large" onClick={() => selectTab('generate')}>Create media</Button></>}
         {batch && <MediaReview scoped={scoped} batch={batch} onFinished={setKept} onClose={() => setBatch(undefined)} />}

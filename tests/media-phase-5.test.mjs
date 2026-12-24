@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { p, db, book } = await persistenceTestEnvironment()
-const { builtins, presetText } = await import('../src/features/images/generation-presets.ts')
+const { builtins, presetText, reusableSetup } = await import('../src/features/images/generation-presets.ts')
 const { changePresets, presetShelf } = await import('../src/features/images/preset-storage.ts')
 const { composeSpec, presentation } = await import('../src/features/images/art-direction.ts')
 const { seedFor, groupBatches } = await import('../src/features/images/media-batch.ts')
@@ -48,10 +48,15 @@ test('preset composition, reuse boundaries, unsupported inputs and author priori
 test('custom library is scoped, projected, remapped and independent of the active draft', async t => {
   const { book: { id } } = await book(t)
   const other = await book(t)
-  const save = { ...builtins[0], id: 'custom-one', prompt: 'private prose', sources: [png], apiKey: 'secret' }
+  const definition = reusableSetup({ ...preset, composition: 'At eye level', prompt: 'private prose', sources: [png] })
+  assert.equal(definition.subject, undefined)
+  assert.equal(definition.prompt, undefined)
+  const save = { ...definition, id: 'custom-one', prompt: 'private prose', sources: [png], apiKey: 'secret' }
   await changePresets(id, { save })
   await changePresets(id, { favorite: save.id })
   const item = (await presetShelf(id)).custom[0]
+  assert.equal(item.defaultLighting, 'Moonlight')
+  assert.equal(item.defaultComposition, 'At eye level')
   assert.equal(item.prompt, undefined)
   assert.equal(item.sources, undefined)
   assert.equal(item.apiKey, undefined)
@@ -101,6 +106,13 @@ test('one approval survives repeat callbacks, out-of-order results, partial fail
   await finishMediaReview(reviewBatch(group).map(item => ({ ...item, action: 'keep' })))
   const data = await decodeBookArchive(encodeBookArchive(await p.readBookArchive(id)))
   assert.equal(data.imageJobs.length, 2)
+  const duplicate = structuredClone(data)
+  duplicate.galleryImages[1].batch.position = duplicate.galleryImages[0].batch.position
+  await assert.rejects(decodeBookArchive(encodeBookArchive(duplicate)), /invalid/)
+  const mismatched = structuredClone(data)
+  mismatched.imageJobs[0].batch.count = 4
+  await assert.rejects(decodeBookArchive(encodeBookArchive(mismatched)), /invalid/)
+  assert.match(mediaLossWarning(data, { mediaFormat: 1, galleryImages: [] }), /batch relationships/)
   assert.equal(data.mediaCatalog.sceneLinks.filter(link => link.primary).length, 1)
   assert.equal(data.galleryImages.some(asset => asset.lineage), false)
   const copy = copyBookArchive(data).data
@@ -118,4 +130,30 @@ test('an insert collision rolls back all slots and leaves unrelated jobs alone',
   await assert.rejects(store.enqueueImageJob(spec, { bookId: id }, undefined, token))
   assert.equal((await records(id)).length, 1)
   await assert.rejects(store.enqueueImageJob(spec, { bookId: id, chatId: 'chat' }, undefined, token), /standalone/)
+})
+
+test('a ticket survives stopping and resuming one slot while other results stay final', async t => {
+  const { book: { id } } = await book(t)
+  const profile = library.profiles.find(row => row.id === library.defaults.video)
+  const video = imageFavorite({ provider: 'nanogpt', id: 'moving', name: 'Moving', source: 'local',
+    sizes: favorite.sizes, tasks: ['text-to-video'], videoDurations: [5], supportsSeed: true }, [])
+  profiles.saveSettingsProfile({ ...profile, media: { favorites: [video], defaultAlias: video.alias } })
+  const snapshot = { prompt: 'A slow pan', size: video.defaultSize, alias: video.alias, task: 'text-to-video', seedOverride: 37 }
+  const spec = composeSpec(snapshot, profiles.resolveProfileMediaSettings(), [], undefined, 0)
+  await store.enqueueImageJob(spec, { bookId: id }, undefined, approval(2))
+  const first = await store.claimImageJob('nanogpt', 'worker')
+  const second = await store.claimImageJob('nanogpt', 'worker')
+  assert.deepEqual([first.video.seed, second.video.seed], [37, 38])
+  await store.patchOwnedImageJob(first.id, 'worker', { providerJobId: 'ticket-1' })
+  await store.completeImageJob(second, { ...pixels, kind: 'video' })
+  await store.stopBatchJobs([first, second], 'running')
+  await store.completeImageJob(first, pixels)
+  assert.equal((await store.getImageJob(first.id)).status, 'cancelled')
+  await store.retryImageJob(first.id)
+  const resumed = await store.claimImageJob('nanogpt', 'new-worker')
+  assert.equal(resumed.providerJobId, 'ticket-1')
+  await store.recoverImageJobs('nanogpt')
+  assert.equal((await store.claimImageJob('nanogpt', 'third-worker')).id, first.id)
+  assert.equal((await store.getImageJob(second.id)).status, 'completed')
+  assert.equal((await records(id)).length, 2)
 })

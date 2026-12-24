@@ -247,8 +247,7 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
       <Button variant="primary" size="large" disabled={!picked.length} onClick={() => setSheet('organize')}>Organize ({picked.length})</Button>
     </div>}
     {index >= 0 && active && <GalleryViewer group={related} catalog={catalog} asset={active} position={index} count={visible.length} bookId={bookId}
-      alternativesFor={asset => (assets ?? []).filter(row => row.batch && batchKey(row) === batchKey(asset))
-        .sort((a, b) => a.batch!.position - b.batch!.position)}
+      assets={assets ?? []}
       showBatch={row => {
         setSelected(undefined)
         setBatch(batchKey(row))

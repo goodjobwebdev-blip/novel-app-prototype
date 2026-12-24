@@ -219,7 +219,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   }
   async function generate() {
     if (!mounted.current || !spec || justQueued || lock.current || latest.current.draft !== draft) return
-    if (approval ? signature !== approval.signature || (kind === 'video' && !acceptVideo) : count !== 1) return
+    if (count !== (approval?.value.count ?? 1)) return
+    if (approval && (signature !== approval.signature || (kind === 'video' && !acceptVideo))) return
     lock.current = true
     setBusy(true)
     setStatus('')

@@ -226,7 +226,9 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
 export async function claimImageJob(provider: ImageProvider, owner: string): Promise<ImageJob | undefined> {
   const db = await database()
   return db.transaction('rw', db.table('imageJobs'), db.table('meta'), async () => {
-    const jobs: ImageJob[] = await db.table('imageJobs').where('provider').equals(provider).toArray()
+    // Keep historical results and their comparison frames out of the claim lock.
+    const active: ImageJob[] = await db.table('imageJobs').where('status').anyOf('running', 'queued').toArray()
+    const jobs = active.filter(job => job.provider === provider)
     if (jobs.filter((j) => j.status === 'running').length >= IMAGE_QUEUE_CONCURRENCY) return
     const next = jobs.filter((j) => j.status === 'queued').sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0]
     if (!next) return
@@ -379,8 +381,8 @@ export async function deleteGalleryImage(id: string) {
 export async function recoverImageJobs(provider: ImageProvider, staleBefore?: number) {
   const db = await database()
   await db.transaction('rw', db.table('imageJobs'), async () => {
-    const jobs: ImageJob[] = await db.table('imageJobs').where('provider').equals(provider).toArray()
-    for (const job of jobs.filter((j) => j.status === 'running' && (staleBefore === undefined || (j.heartbeat ?? j.startedAt ?? 0) < staleBefore))) await db.table('imageJobs').update(job.id, { status: job.providerJobId ? 'queued' : 'interrupted', error: job.providerJobId ? undefined : 'The app closed before the response was saved. Check the provider before starting another paid generation.' })
+    const jobs: ImageJob[] = await db.table('imageJobs').where('status').equals('running').toArray()
+    for (const job of jobs.filter((j) => j.provider === provider && (staleBefore === undefined || (j.heartbeat ?? j.startedAt ?? 0) < staleBefore))) await db.table('imageJobs').update(job.id, { status: job.providerJobId ? 'queued' : 'interrupted', error: job.providerJobId ? undefined : 'The app closed before the response was saved. Check the provider before starting another paid generation.' })
   })
   notifyImageStore()
 }

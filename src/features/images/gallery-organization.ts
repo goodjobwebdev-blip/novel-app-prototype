@@ -91,7 +91,7 @@ export function matchMedia(assets: GalleryImage[], catalog: Organization, query:
     if (favorites && !label?.favorite) return false
     if (members && !members.has(asset.id)) return false
     if (collection === 'unassigned' && catalog.assigned.has(asset.id)) return false
-    return !needle || [label?.name, asset.prompt, asset.modelAlias, asset.model, asset.bookTitle].some(value => value?.toLowerCase().includes(needle))
+    return !needle || [label?.name, asset.preset?.definition.name, asset.prompt, asset.modelAlias, asset.model, asset.bookTitle].some(value => value?.toLowerCase().includes(needle))
   })
 }
 

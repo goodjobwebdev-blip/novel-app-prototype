@@ -283,3 +283,44 @@ test('a failed Finish rolls back earlier choices and lets the same batch retry',
   assert.equal(await assets.get('media-Waves'), undefined)
   assert.equal((await jobs.get('Pier')).decision, undefined)
 })
+
+test('scoped multi-select keeps only chosen slots after Undo and explicit Finish', async t => {
+  const { default: MediaReview } = await moduleAt('features/images/MediaReview')
+  const { reviewBatch } = await moduleAt('features/images/media-review')
+  await jobs.clear()
+  await assets.clear()
+  const rows = ['North', 'South', 'West', 'East'].map((name, index) => {
+    const row = result(name, index)
+    const batch = { id: 'batch-points', count: 4, position: index + 1 }
+    row.job.batch = row.asset.batch = batch
+    return row
+  })
+  await assets.bulkAdd(rows.slice(0, 3).map(row => row.asset))
+  await jobs.bulkAdd(rows.slice(0, 3).map(row => row.job))
+  const batch = reviewBatch(rows.slice(0, 3).map(row => row.job))
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  let kept
+  await act(async () => root.render(createElement(MediaReview, {
+    batch, scoped: true, onClose() {}, onFinished(ids) { kept = ids },
+  })))
+  await waitFor(() => button('Select 1'), 'Batch overview loads completed slots')
+  await click('Select 1')
+  await click('Select 3')
+  await act(async () => {
+    await assets.add(rows[3].asset)
+    await jobs.add(rows[3].job)
+  })
+  assert.ok(!button('Select 4'))
+  await click('Keep selected (2)')
+  assert.match(dialog().textContent, /2 kept · 0 discarded · 1 postponed/)
+  assert.equal((await assets.get('media-North')).kept, false)
+  await click('Undo')
+  await waitFor(() => button('Select 2'), 'Undo returns to selection')
+  await click('Select 2')
+  await click('Keep selected (1)')
+  await click('Finish review')
+  await waitFor(() => !!kept, 'Explicit finish commits decisions')
+  assert.deepEqual(kept, ['media-South'])
+  for (const row of rows) assert.equal((await assets.get(row.asset.id)).kept, row.job.id === 'South')
+})

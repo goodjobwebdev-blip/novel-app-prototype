@@ -7,6 +7,8 @@ export type Preset = {
   category: typeof categories[number]
   kind: MediaKind
   instructions: string
+  defaultLighting?: string
+  defaultComposition?: string
   ratio?: string
   reference?: 'required' | 'suggested'
 }
@@ -38,12 +40,15 @@ export function cleanPreset(value: Preset): Preset {
   if (!value || typeof value.id !== 'string' || !/^custom-[a-zA-Z0-9-]{1,100}$/.test(value.id) ||
       typeof value.name !== 'string' || !value.name.trim() || value.name.length > 80 ||
       typeof value.instructions !== 'string' || !value.instructions.trim() || value.instructions.length > 2400 ||
+      [value.defaultLighting, value.defaultComposition].some(field => field !== undefined && (typeof field !== 'string' || field.length > 500)) ||
       !categories.includes(value.category) || !['image', 'video'].includes(value.kind) ||
       (value.ratio !== undefined && (typeof value.ratio !== 'string' || !isImageRatio(value.ratio))) ||
       (value.reference !== undefined && !['required', 'suggested'].includes(value.reference))) {
     throw new Error('Check the preset name, instructions, output and optional aspect ratio.')
   }
   return { id: value.id, name: value.name.trim(), kind: value.kind, category: value.category,
+    ...(value.defaultLighting?.trim() && { defaultLighting: value.defaultLighting.trim() }),
+    ...(value.defaultComposition?.trim() && { defaultComposition: value.defaultComposition.trim() }),
     instructions: value.instructions.trim(), ...(value.ratio && { ratio: value.ratio }), ...(value.reference && { reference: value.reference }) }
 }
 
@@ -59,6 +64,12 @@ export function portablePresets(value: PresetLibrary, newId?: () => string): Pre
     return { ...clean, id }
   })
   return { custom, favorites: [...new Set(value.favorites.flatMap(id => ids.get(id) ?? []))] }
+}
+
+// Explicitly project reusable controls. Subject, draft wording, enhancement
+// history, reference identities and the number of outputs never travel here.
+export function reusableSetup({ definition, lighting, composition }: PresetInput): Preset {
+  return { ...definition, defaultLighting: lighting, defaultComposition: composition }
 }
 
 export function presetText(input: PresetInput, kind: MediaKind, references: number) {

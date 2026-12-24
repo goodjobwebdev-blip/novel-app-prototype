@@ -5,7 +5,7 @@ import Select from '../../shared/ui/Select'
 import IllustrationModal from './IllustrationModal'
 import { useImageQuery } from './image-hooks'
 import { visibleEntries } from './codex-media'
-import { builtins, categories, type Preset, type PresetInput } from './generation-presets'
+import { builtins, categories, reusableSetup, type Preset, type PresetInput } from './generation-presets'
 import { changePresets, presetShelf } from './preset-storage'
 import type { StandaloneDraft } from './media-composer'
 import { outputKind } from './image-generation-types'
@@ -48,6 +48,8 @@ function PresetForm({ initial, previous, bookId, owner, close }: {
       </Select>
       <small>Only these fields are saved. Leave passages, private details and keys out of reusable instructions.</small>
       <label>Instructions<textarea rows={5} maxLength={2400} value={item.instructions} onChange={e => set({ ...item, instructions: e.target.value })} /></label>
+      <label>Default lighting (optional)<input maxLength={500} value={item.defaultLighting ?? ''} onChange={e => set({ ...item, defaultLighting: e.target.value })} /></label>
+      <label>{item.kind === 'video' ? 'Default camera movement' : 'Default composition'} (optional)<input maxLength={500} value={item.defaultComposition ?? ''} onChange={e => set({ ...item, defaultComposition: e.target.value })} /></label>
       <Select label="Category" value={item.category} onChange={e => set({ ...item, category: e.target.value as Preset['category'] })}>
         {categories.map(group => <option key={group}>{group}</option>)}
       </Select>
@@ -77,7 +79,7 @@ function Customize({ input, bookId, close, apply, save }: {
     <div className="media-sheet-body preset-fields">
       <strong>{item.kind === 'image' ? 'Image' : 'Video'}{item.ratio && ' · ' + item.ratio + ' if available'} · Reference {item.reference ?? 'optional'}</strong>
       <small>Keeps your prompt and pictures. Your framing and Book style take priority. Review the model before generating.</small>
-      {!!entries.data.length && <Select label="Use a Codex name" value="" onChange={e => set({ ...value, subject: e.target.value })}>
+      {!!entries.data.length && <Select label="Use a Codex name" value="" onChange={e => set({ ...value, subject: e.target.value.slice(0, 500) })}>
         <option value="" disabled>Choose an entry…</option>
         {entries.data.map(row => <option key={row.id} value={row.title}>{row.title} · {row.category}</option>)}
       </Select>}
@@ -87,7 +89,7 @@ function Customize({ input, bookId, close, apply, save }: {
       <label>{item.kind === 'video' ? 'Camera movement' : 'Composition'}<input placeholder="Optional" maxLength={500} value={value.composition ?? ''} onChange={e => set({ ...value, composition: e.target.value })} /></label>
       <label>Instructions (required)<textarea required rows={5} maxLength={2400} value={item.instructions} onChange={e => set({ ...value, definition: { ...item, instructions: e.target.value } })} /></label>
       <small>Choose artwork separately in References. Only Generate sends the pictures.</small>
-      <Button onClick={() => save(item)}>Save as custom preset</Button>
+      <Button onClick={() => save(reusableSetup(value))}>Save as custom preset</Button>
     </div>
   </IllustrationModal>
 }
@@ -118,7 +120,7 @@ function Browser({ draft, bookId, ratio, apply, close }: Props & { close: () => 
   }
   return <IllustrationModal title="Generation presets" onClose={close}
     footer={<><Button leadingIcon={<Plus />} onClick={() => setEdit({ initial: { id: fresh(), name: '', instructions: '', category: 'Characters', kind: outputKind(draft) }, owner: bookId })}>New preset</Button>
-      <Button onClick={() => setEdit({ initial: { ...(draft.preset?.definition ?? { category: 'Design', instructions: '' }), name: '', id: fresh(), kind: outputKind(draft), ratio }, owner: bookId })}>Save current setup</Button></>}>
+      <Button onClick={() => setEdit({ initial: { ...(draft.preset ? reusableSetup(draft.preset) : { category: 'Design', instructions: '' }), name: '', id: fresh(), kind: outputKind(draft), ratio }, owner: bookId })}>Save current setup</Button></>}>
     <div className="media-sheet-body preset-fields">
       {draft.preset && <div className="preset-actions">
         <Button onClick={() => setInput(draft.preset)}>Adjust preset</Button>
@@ -134,7 +136,9 @@ function Browser({ draft, bookId, ratio, apply, close }: Props & { close: () => 
       {!rows.length && <small>No matching presets</small>}
       {rows.slice(0, limit).map(({ item, favorite, owner, builtin }) =>
         <div className="preset-row" key={(owner ?? '') + item.id}>
-          <button className="arc-button" type="button" onClick={() => setInput({ definition: item, subject: draft.preset?.subject ?? '' })}>
+          <button className="arc-button" type="button" onClick={() => setInput({ definition: item, subject: draft.preset?.subject ?? '',
+            lighting: draft.preset?.lighting ?? item.defaultLighting,
+            composition: draft.preset?.definition.kind === item.kind ? draft.preset.composition ?? item.defaultComposition : item.defaultComposition })}>
             <strong>{item.name}</strong>
             <small>{item.kind === 'image' ? 'Image' : 'Video'} · {builtin ? item.category : owner ? 'This Book' : 'Device'}</small>
             <span>{item.instructions}</span>

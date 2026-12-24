@@ -145,7 +145,7 @@
 .batch-overview .image-result-preview { display: block; position: relative; width: 100%; aspect-ratio: 1; background: var(--deep); border: none; padding: 0; border-radius: var(--radius); overflow: hidden; }
 .batch-overview img { width: 100%; height: 100%; object-fit: contain; }
 .batch-overview [aria-pressed=true] { border-color: var(--accent); color: var(--accent-bright); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
-.image-workspace .review-batch-link { white-space: normal; min-height: 48px; }
+.image-workspace .review-batch-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; min-height: 48px; }
 .activity-batch { border-top: 1px solid var(--line); padding-block: 8px; overflow-wrap: anywhere; min-width: 0; }
 .activity-batch summary { cursor: pointer; min-height: 48px; padding-block: 8px; }
 .activity-batch small { display: block; color: var(--soft); margin-top: 4px; }

@@ -1,3 +1,4 @@
+import { batchKey } from './media-batch'
 import { useGestureInterruption } from './useGestureInterruption'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react'
@@ -19,7 +20,7 @@ import { deleteGalleryImage } from './image-store'
 import type { GalleryImage, MediaGenerationDraft } from './image-generation-types'
 
 type Props = {
-  alternativesFor: (asset: GalleryImage) => GalleryImage[]
+  assets: GalleryImage[]
   showBatch?: (asset: GalleryImage) => void
   group: GalleryImage[]
   catalog: Organization
@@ -45,7 +46,7 @@ function GroupViewer(props: Props) {
   return <ViewerItem key={asset.id} {...props} asset={asset} select={select} />
 }
 
-function ViewerItem({ group, alternativesFor, showBatch, select, catalog, asset: initial, bookId, draft, position, count, onMove, onClose, onUse, onDone }: Props & { select: (id: string) => void }) {
+function ViewerItem({ group, assets, showBatch, select, catalog, asset: initial, bookId, draft, position, count, onMove, onClose, onUse, onDone }: Props & { select: (id: string) => void }) {
   const [asset] = useState(initial)
   const url = useImageUrl(asset.image)
   const video = asset.kind === 'video'
@@ -98,11 +99,13 @@ function ViewerItem({ group, alternativesFor, showBatch, select, catalog, asset:
       {video && <div className="gallery-video-swipe">Swipe to browse</div>}
     </div>
     <MediaVersions group={group} active={initial} catalog={catalog} select={select} />
-    {more && <GalleryActions alternatives={asset.batch ? alternativesFor(asset) : undefined} showBatch={showBatch} group={group} catalog={catalog} draft={draft} onUse={onUse} asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
+    {more && <GalleryActions assets={assets} showBatch={showBatch} group={group} catalog={catalog} draft={draft} onUse={onUse} asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
   </IllustrationModal>
 }
 
-function GalleryActions({ group, alternatives, showBatch, catalog, asset, url, bookId, draft, onUse, onClose, onDone }: Pick<Props, 'showBatch' | 'group' | 'catalog' | 'asset' | 'bookId' | 'draft' | 'onUse' | 'onClose' | 'onDone'> & { alternatives?: GalleryImage[]; url?: string }) {
+function GalleryActions({ group, assets, showBatch, catalog, asset, url, bookId, draft, onUse, onClose, onDone }: Pick<Props, 'assets' | 'showBatch' | 'group' | 'catalog' | 'asset' | 'bookId' | 'draft' | 'onUse' | 'onClose' | 'onDone'> & { url?: string }) {
+  const alternatives = asset.batch ? assets.filter(row => row.batch && batchKey(row) === batchKey(asset))
+    .sort((a, b) => a.batch!.position - b.batch!.position) : []
   const [compare, setCompare] = useState(false)
   const [assign, setAssign] = useState(false)
   const [codex, setCodex] = useState(false)
@@ -127,8 +130,8 @@ function GalleryActions({ group, alternatives, showBatch, catalog, asset, url, b
     <div className="image-gallery-viewer-actions">
       <OrganizeItem data={catalog} asset={asset} />
       <GallerySourceAction secondary displayName={catalog.labels.get(asset.id)?.name} asset={asset} bookId={bookId} draft={draft} onUse={onUse} />
-      {asset.batch && alternatives && showBatch && <>
-        <Button onClick={() => showBatch(asset)}>Show saved batch ({alternatives.length})</Button>
+      {asset.batch && <>
+        {showBatch && <Button onClick={() => showBatch(asset)}>Show saved batch ({alternatives.length})</Button>}
         {alternatives.length > 1 && <Button onClick={() => setCompare(true)}>Compare outputs</Button>}
         {compare && alternatives.length > 1 && <Compare alternatives group={alternatives} active={alternatives.find(row => row.id === asset.id) ?? asset} catalog={catalog} close={() => setCompare(false)} />}
       </>}
