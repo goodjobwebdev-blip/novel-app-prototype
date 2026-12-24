@@ -4,7 +4,7 @@ import Button from '../../shared/ui/Button'
 import type { GalleryImage, GenerationSource } from './image-generation-types'
 import { outputKind } from './image-generation-types'
 import { useImageSettings } from './image-hooks'
-import { sourceFromGallery } from './generation-source'
+import { selectedGallerySource } from './generation-source'
 import { savedRequest, savedStill } from './image-store'
 import { changeInputs, compatibleModels, withModel, type StandaloneDraft } from './media-composer'
 import { normalizeMediaPromptDraft, selectedMediaPrompt } from './media-prompt'
@@ -12,13 +12,14 @@ import { normalizeMediaPromptDraft, selectedMediaPrompt } from './media-prompt'
 type Intent = 'variation' | 'animate' | 'add' | 'reuse'
 type Props = {
   asset: GalleryImage
+  displayName?: string
   bookId?: string
   draft: StandaloneDraft
   onUse: (next: StandaloneDraft) => void
   secondary?: boolean
 }
 
-export default function GallerySourceAction({ asset, bookId, draft, onUse, secondary }: Props) {
+export default function GallerySourceAction({ asset, displayName, bookId, draft, onUse, secondary }: Props) {
   const settings = useImageSettings(bookId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -50,7 +51,7 @@ export default function GallerySourceAction({ asset, bookId, draft, onUse, secon
           if (reuse) continue
           throw new Error('This still is no longer available. Return to Gallery and choose another.')
         }
-        sources.push(await sourceFromGallery(original))
+        sources.push(await selectedGallerySource(original, reuse ? undefined : displayName))
       }
       if (!mounted.current) return
       const current = latest.current
@@ -80,6 +81,8 @@ export default function GallerySourceAction({ asset, bookId, draft, onUse, secon
         if (kind === 'video' && !recorded) notices.push('Video options were not recorded.')
         next.reuseNotice = notices.join(' ')
       } else next.reuseNotice = undefined
+      next.derive = (intent === 'variation' || intent === 'animate') && asset.bookId === bookId
+        ? { action: intent, parent: asset.id } : undefined
       current.onUse(next)
     } catch (reason) {
       if (mounted.current) setError(reason instanceof Error ? reason.message : 'Could not load this source. Try another still.')

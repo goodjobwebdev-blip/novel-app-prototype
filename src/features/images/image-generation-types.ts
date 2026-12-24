@@ -14,6 +14,8 @@ export type ImageSize =
   | { value: string; kind: 'ratio' | 'preset'; width?: never; height?: never }
 export const isImageRatio = (value: string) => /^[1-9]\d{0,4}(?:\.\d{1,4})?:[1-9]\d{0,4}(?:\.\d{1,4})?$/.test(value)
 export type GenerationSource = {
+  codex?: { entryId: string; owner: string; slot?: string; updatedAt: number }
+  gallery?: { owner?: string; createdAt: number }
   id: string
   name?: string
   mime: 'image/png' | 'image/jpeg' | 'image/webp'
@@ -52,6 +54,7 @@ export type ImageSettings = {
   defaultAliases?: Partial<Record<GenerationTask, string>>
 }
 export type ImageGenerationSpec = OpenAIImageOptions & {
+  lineage?: import('./media-catalog').Derivation
   // A matching PNG. Transparent pixels are editable, opaque pixels protected.
   editMask?: Blob
   leonardoOptions?: LeonardoOptions
@@ -66,6 +69,8 @@ export type ImageGenerationSpec = OpenAIImageOptions & {
   video?: VideoGenerationOptions
 }
 export type MediaGenerationDraft = {
+  derive?: { action: 'variation' | 'animate'; parent: string }
+  promptHistory?: string[]
   enhancementGuidance?: string
   // Compatibility fields for drafts persisted before the single-prompt editor.
   enhancedPrompt?: string
@@ -104,6 +109,7 @@ export type ImageJob = ImageGenerationSpec & {
   providerJobId?: string; owner?: string; heartbeat?: number
 }
 export type GalleryImage = {
+  lineage?: import('./media-catalog').Derivation
   id: string; bookId?: string; bookTitle?: string; prompt: string; provider?: ImageProvider; model?: string; modelAlias?: string
   requestedSize?: string; width: number; height: number; createdAt: number; durationMs?: number
   seed?: number; cost?: number; revisedPrompt?: string; kept: boolean

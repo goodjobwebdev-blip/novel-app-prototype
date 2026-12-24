@@ -1,3 +1,5 @@
+import { readCatalog, writeCatalog } from './media-catalog'
+import { checkSelectedSources } from './codex-media'
 import { activeShot, deliverShot, ownsShot, reserveReplacement, shotKey, shotTables } from '../visual-novel/media/bindings'
 import { assertAreaEdit } from './area-pixels'
 import { assignImageRequestNumbers } from './image-request-numbers'
@@ -41,12 +43,20 @@ function assertUnchangedMediaModel(displayed: ImageGenerationSpec, current: Imag
   if (displayed.provider !== current.provider || displayed.model !== current.model) throw new Error('The selected media model changed. Review the model in global Settings before generating.')
   if (displayed.quality !== current.quality || displayed.moderation !== current.moderation || JSON.stringify(displayed.video) !== JSON.stringify(current.video) || JSON.stringify(displayed.leonardoOptions) !== JSON.stringify(current.leonardoOptions) || displayed.leonardoContractVersion !== current.leonardoContractVersion) throw new Error('The selected media model options changed. Review the options before generating.')
 }
-export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin = {}): Promise<ImageJob> {
+export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin = {}, derive?: MediaGenerationDraft['derive']): Promise<ImageJob> {
   const settings = await loadBookImageSettings(origin.bookId)
   const clean = resolveImageSpec(spec.prompt, spec.modelAlias, spec.size.value, undefined, settings, generationTask(spec), spec.sources ?? [], spec.video ?? {})
   assertUnchangedMediaModel(spec, clean)
   if (spec.editMask !== undefined) clean.editMask = spec.editMask
-  return queueImageJob(clean, origin)
+  const first = clean.sources?.[0]
+  const action = clean.editMask ? 'area' : derive?.parent === first?.id ? derive?.action : undefined
+  if (action && first && !origin.vnShot && (action === 'animate') === (outputKind(clean) === 'video')) {
+    const parent = await savedStill(first.id)
+    if (parent && parent.bookId === origin.bookId) {
+      clean.lineage = { action, parent: parent.id, root: parent.lineage?.root ?? parent.id }
+    }
+  }
+  return queueImageJob(clean, origin, undefined, undefined, !origin.vnShot)
 }
 /** Called by the writer's Generate action: approve the shown draft and queue it atomically. */
 export async function enqueueImageProposal(draft: MediaGenerationDraft, origin: Required<Pick<ImageJobOrigin, 'bookId' | 'chatId' | 'messageId' | 'proposalId'>> & Pick<ImageJobOrigin, 'submissionId'>, displayedSettings?: ImageSettings): Promise<ImageJob> {
@@ -72,17 +82,20 @@ function assertGenerationSources(spec: ImageGenerationSpec) {
 function immutableRequestSignature(spec: ImageGenerationSpec) {
   return JSON.stringify({ prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), quality: spec.quality, moderation: spec.moderation, video: spec.video, leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion })
 }
-async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob): Promise<ImageJob> {
+async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob, verifySources = false): Promise<ImageJob> {
   // Validate frozen bytes without resolving the old alias against mutable favorites.
   assertGenerationSources(spec)
   if (spec.editMask !== undefined) await assertAreaEdit(spec)
   // Copy only request fields: retries must not inherit old job lifecycle metadata or rebind aliases.
-  const clean: ImageGenerationSpec = structuredClone({ prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), sources: spec.sources ?? [], ...(spec.editMask ? { editMask: spec.editMask } : {}), ...(spec.video ? { video: spec.video } : {}), ...(spec.leonardoOptions ? { leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion } : {}), ...(spec.quality ? { quality: spec.quality } : {}), ...(spec.moderation ? { moderation: spec.moderation } : {}) })
+  const clean: ImageGenerationSpec = structuredClone({ ...(spec.lineage && { lineage: spec.lineage }), prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), sources: spec.sources ?? [], ...(spec.editMask ? { editMask: spec.editMask } : {}), ...(spec.video ? { video: spec.video } : {}), ...(spec.leonardoOptions ? { leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion } : {}), ...(spec.quality ? { quality: spec.quality } : {}), ...(spec.moderation ? { moderation: spec.moderation } : {}) })
   // Digest before opening IndexedDB: Web Crypto must not suspend its transaction.
   const localConnectionFingerprint = await imageConnectionFingerprint(clean.provider, captureImageCredentials(clean.provider))
   const db = await database()
   const shot = origin.vnShot
-  const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), ...(shot ? shotTables(db) : []), ...(replaceShot ? [db.table('galleryImages')] : []), async () => {
+  const verify = verifySources && clean.sources?.some(item => item.codex || item.gallery)
+  const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), ...(shot ? shotTables(db) : []), ...(replaceShot || verify ? [db.table('galleryImages')] : []),
+    ...(verify ? [db.table('illustrations'), db.table('visualReferences')] : []), async () => {
+    if (verify) await checkSelectedSources(db, origin.bookId, clean.sources!)
     const book = origin.bookId ? await db.table('entities').get(origin.bookId) : undefined
     if (origin.bookId && book?.type !== 'book') throw new Error('This book no longer exists.')
     let approval: { id: string; imageGenerations: ChatImageProposal[] } | undefined
@@ -184,7 +197,7 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
       await db.table('imageJobs').update(job.id, { status: 'cancelled', completedAt: Date.now(), sources: undefined })
       return
     }
-    const asset: GalleryImage = { ...output, kind: output.kind ?? outputKind(job), task: generationTask(job), sourceIds: job.sources?.map((source) => source.id), id: imageId('generated'), kept: false, bookId: job.bookId, bookTitle: job.bookTitle, prompt: job.prompt, provider: job.provider, model: job.model, modelAlias: job.modelAlias, requestedSize: job.size.value, createdAt: Date.now(), durationMs: Date.now() - (job.startedAt ?? job.createdAt) }
+    const asset: GalleryImage = { ...output, ...(job.lineage && !job.vnShot && { lineage: job.lineage }), kind: output.kind ?? outputKind(job), task: generationTask(job), sourceIds: job.sources?.map((source) => source.id), id: imageId('generated'), kept: false, bookId: job.bookId, bookTitle: job.bookTitle, prompt: job.prompt, provider: job.provider, model: job.model, modelAlias: job.modelAlias, requestedSize: job.size.value, createdAt: Date.now(), durationMs: Date.now() - (job.startedAt ?? job.createdAt) }
     if (current.vnShot) await deliverShot(db, current, asset)
     else await db.table('galleryImages').add(asset)
     await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id,
@@ -255,7 +268,7 @@ export async function clearImageQueue(ids: string[]) {
 }
 export async function deleteGalleryImage(id: string) {
   const db = await database()
-  await db.transaction('rw', db.table('galleryImages'), db.table('imageJobs'), db.table('entities'), db.table('snapshots'), db.table('vnShots'), async () => {
+  await db.transaction('rw', db.table('galleryImages'), db.table('imageJobs'), db.table('entities'), db.table('snapshots'), db.table('vnShots'), db.table('meta'), async () => {
     if (await db.table('vnShots').filter((shot: { assetId?: string }) => shot.assetId === id).first()) throw new Error('This image belongs to a Visual Novel draft.')
     // Check durable references under the same lock as deletion, including history.
     // Use the backup inventory so alternate scene drafts also protect their images.
@@ -263,6 +276,16 @@ export async function deleteGalleryImage(id: string) {
     const snapshot = entity ? undefined : await db.table('snapshots').filter((row: { content?: string }) =>
       documentBlocks(row.content ?? '').some(item => item.block.assetId === id)).first()
     if (entity || snapshot) throw new Error('This image is used in a document, alternate scene draft, snapshot, or checkpoint. Remove those references before deleting it.')
+    const item = await db.table('galleryImages').get(id)
+    if (item?.kept) {
+      // Only a Book's own lists and device lists can contain this ID.
+      for (const owner of item.bookId ? [item.bookId, undefined] : [undefined]) {
+        const catalog = await readCatalog(db, owner)
+        catalog.labels = catalog.labels.filter(row => row.assetId !== id)
+        for (const list of catalog.collections) list.members = list.members.filter(member => member !== id)
+        await writeCatalog(db, owner, catalog)
+      }
+    }
     await db.table('galleryImages').delete(id)
     await db.table('imageJobs').filter((j: ImageJob) => j.assetId === id).modify({ decision: 'discarded', assetId: undefined })
   })

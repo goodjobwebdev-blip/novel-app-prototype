@@ -17,6 +17,15 @@ export function normalizeMediaPromptDraft(draft: MediaGenerationDraft): MediaGen
   const legacyInstructions = enhancementTemplate && enhancementTemplate !== defaultMediaEnhancementPrompt ? enhancementTemplate : ''
   return { ...current, prompt: selectedMediaPrompt(draft), enhancementGuidance: [current.enhancementGuidance, legacyInstructions].filter(Boolean).join('\n\n') }
 }
+// Only committed text belongs to this draft. Neither model responses awaiting
+// approval nor provider settings are part of its revision log.
+export function revisePrompt(value: MediaGenerationDraft, text: string): MediaGenerationDraft {
+  const draft = normalizeMediaPromptDraft(value)
+  const history = [...new Set([draft.prompt, ...(draft.promptHistory ?? [])])]
+    .filter(item => item && item !== text).slice(0, 10)
+  return { ...draft, prompt: text, promptHistory: history }
+}
+
 export function mediaEnhancementFingerprint(draft: MediaGenerationDraft, capability: string) {
   const current = normalizeMediaPromptDraft(draft)
   return JSON.stringify([current.prompt, current.enhancementGuidance, current.task ?? 'text-to-image', current.alias, capability])

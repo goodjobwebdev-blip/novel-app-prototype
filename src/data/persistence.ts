@@ -1,3 +1,4 @@
+import { readCatalog, writeCatalog, type MediaCatalog } from '../features/images/media-catalog.ts'
 import { mediaDraftKeys } from '../features/images/media-draft-keys'
 import type { ReferenceSlot, VisualReference } from '../features/codex/visual-references.ts'
 import type { IllustrationTiming } from '../features/settings/visual-novel-profile-schema.ts'
@@ -2173,11 +2174,12 @@ export async function getIllustration(entryId: string): Promise<Illustration | u
   return db.table('illustrations').where('entryId').equals(entryId).first()
 }
 
-export async function saveIllustration(entryId: string, pixels: ImagePixels, details: ImageDetails, expectedImageId?: string): Promise<Illustration> {
+export async function saveIllustration(entryId: string, pixels: ImagePixels, details: ImageDetails, expectedImageId?: string, workspaceId?: string): Promise<Illustration> {
   const db = await database()
   return db.transaction('rw', db.table('entities'), db.table('illustrations'), db.table('illustrationUndo'), async () => {
     const entry = await db.table('entities').get(entryId) as CodexEntryEntity | undefined
     if (entry?.type !== 'codexEntry') throw new Error('This Codex entry no longer exists.')
+    if (workspaceId && !entityAvailableInOwner(entry, await db.table('entities').get(workspaceId))) throw new Error('This entry is unavailable in this book.')
     if (isCodexEntryArchived(entry)) throw new Error('Restore this archived entry before changing its illustration.')
     const existing = await db.table('illustrations').where('entryId').equals(entryId).first() as Illustration | undefined
     if (expectedImageId !== existing?.id) throw new Error('The illustration changed in another window. Reopen the entry and try again.')
@@ -2208,6 +2210,7 @@ export async function removeIllustration(entryId: string, expectedImageId: strin
 }
 
 export type BookArchiveData = {
+  mediaCatalog?: MediaCatalog
   visualNovel?: VisualNovelArchive
   entities: ArcEntity[]
   snapshots: DocumentSnapshot[]
@@ -2237,7 +2240,8 @@ export async function readBookArchiveMedia(db: Dexie, book: BookEntity, entries:
   const jobs = await db.table<ImageJob>('imageJobs').where('bookId').equals(book.id).toArray()
   const imageJobs = jobs.filter(j => !j.vnShot && j.status === 'completed' && j.decision === 'kept' && j.assetId && keptIds.has(j.assetId))
     .map(({ providerJobId: _p, owner: _o, heartbeat: _h, sources: _sources, localConnectionFingerprint: _identity, ...job }) => job)
-  return { galleryImages, imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
+  const mediaCatalog = await readCatalog(db, book.id)
+  return { ...(mediaCatalog.labels.length || mediaCatalog.collections.length ? { mediaCatalog } : {}), galleryImages, imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
 }
 
 export async function finishBookSnapshot(data: BookArchiveData, bookId: string): Promise<BookArchiveData> {
@@ -2253,7 +2257,7 @@ export async function readBookArchive(bookId: string): Promise<BookArchiveData> 
   await getBookProfileSelections(bookId)
   const db = await database()
   const loreTypes: LoreType[] = await db.transaction('rw', db.table('entities'), () => ensureLoreTypesWithDb(db, bookId))
-  return db.transaction('r', [db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('visualReferences'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)], async () => {
+  return db.transaction('r', [db.table('meta'), db.table('entities'), db.table('snapshots'), db.table('codexDependencies'), db.table('illustrations'), db.table('visualReferences'), db.table('galleryImages'), db.table('imageJobs'), ...playTables(db)], async () => {
     const book = await db.table('entities').get(bookId) as BookEntity | undefined
     if (book?.type !== 'book') throw new Error('This book no longer exists.')
     const entries = await listEntitiesByBook(bookId)
@@ -2297,9 +2301,11 @@ export async function writeBookArchive(data: BookArchiveData): Promise<void> {
   await db.transaction('rw', [
     db.table('entities'), db.table('snapshots'), db.table('codexDependencies'),
     db.table('illustrations'), db.table('galleryImages'), db.table('imageJobs'), ...gameplay,
+    ...(data.mediaCatalog ? [db.table('meta')] : []),
     ...(data.visualReferences?.length ? [db.table('visualReferences')] : []),
   ], async () => {
     // Stage potentially large media and history writes before touching localStorage.
+    if (data.mediaCatalog) await writeCatalog(db, data.entities.find(row => row.type === 'book')!.id, data.mediaCatalog)
     await db.table('galleryImages').bulkAdd(data.galleryImages ?? [])
     await db.table('imageJobs').bulkAdd(data.imageJobs ?? [])
     await installVisualNovelArchive(db, data)

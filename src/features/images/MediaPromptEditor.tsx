@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import ExpandableTextInput, { type ExpandableTextInputDictationTarget } from '../../shared/ui/ExpandableTextInput'
-import { IconButton } from '../../shared/ui/Button'
+import IllustrationModal from './IllustrationModal'
+import SegmentedControl from '../../shared/ui/SegmentedControl'
+import { SETTINGS_PROFILES_EVENT } from '../settings/settings-profiles'
+import Button from '../../shared/ui/Button'
 import Disclosure from '../../shared/ui/Disclosure'
 import { Sparkles, Square } from 'lucide-react'
 import { loadAiSettings } from '../../shared/ai/ai-settings'
@@ -8,11 +11,16 @@ import { defaultBookProfileSelections, resolveProfileSettings } from '../setting
 import { getBookAiSettings } from '../../data/persistence'
 import { cancelSttSession, getSttState, normalizeTranscriptForInsertion, startSttSession, stopSttSession, subscribeSttState } from '../speech/stt-service'
 import type { MediaGenerationDraft } from './image-generation-types'
-import { enhanceMediaPrompt, mediaEnhancementFingerprint, normalizeMediaPromptDraft } from './media-prompt'
+import { enhanceMediaPrompt, mediaEnhancementFingerprint, normalizeMediaPromptDraft, revisePrompt } from './media-prompt'
 
 export default function MediaPromptEditor({ placeholder, value, onChange, capability, bookId }: { placeholder?: string; value: MediaGenerationDraft; onChange: (value: MediaGenerationDraft) => void; capability: string; bookId?: string }) {
   const draft = normalizeMediaPromptDraft(value)
   const [busy, setBusy] = useState(false), [status, setStatus] = useState('')
+  const [preview, setPreview] = useState<{ original: string; suggested: string; fingerprint: string }>()
+  const [side, setSide] = useState<'original' | 'suggested'>('suggested')
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [undo, setUndo] = useState<string>()
+  const history = draft.promptHistory ?? []
   const owner = useRef<AbortController | null>(null)
   const expandedEditorOpen = useRef(false)
   const [sttState, setSttState] = useState(getSttState)
@@ -20,9 +28,54 @@ export default function MediaPromptEditor({ placeholder, value, onChange, capabi
   const ownsDictation = useRef(false)
   const current = useRef({ value, onChange, capability }); current.current = { value, onChange, capability }
   useEffect(() => () => { owner.current?.abort(); owner.current = null }, [bookId])
+  useEffect(() => {
+    function invalidate() {
+      if (owner.current || preview) {
+        owner.current?.abort()
+        owner.current = null
+        setBusy(false)
+        setPreview(undefined)
+        setStatus('Settings changed. Review the draft and enhance again.')
+      }
+    }
+    const storage = (event: StorageEvent) => { if (!event.key || /profile|ai-settings/i.test(event.key)) invalidate() }
+    window.addEventListener(SETTINGS_PROFILES_EVENT, invalidate)
+    window.addEventListener('storage', storage)
+    return () => {
+      window.removeEventListener(SETTINGS_PROFILES_EVENT, invalidate)
+      window.removeEventListener('storage', storage)
+    }
+  }, [preview])
   useEffect(() => subscribeSttState(setSttState), [])
   useEffect(() => () => cancelPromptDictation(), [bookId])
-  const change = (patch: Partial<MediaGenerationDraft>) => onChange({ ...draft, ...patch })
+  const change = (patch: Partial<MediaGenerationDraft>) => {
+    if (owner.current) {
+      owner.current.abort()
+      owner.current = null
+      setBusy(false)
+      setStatus('The draft changed while enhancing. Your edits were kept.')
+    }
+    if (patch.prompt !== undefined) {
+      // Retain the just-accepted revision when typing resumes. Do not record
+      // intermediate keystrokes or provisional dictation.
+      if (undo !== undefined) patch.promptHistory = revisePrompt(value, patch.prompt).promptHistory
+      setUndo(undefined)
+    }
+    onChange({ ...draft, ...patch })
+  }
+
+  function accept(text: string) {
+    if (expandedEditorOpen.current || dictationTarget.current || owner.current) return
+    if (preview && preview.fingerprint !== mediaEnhancementFingerprint(value, capability)) {
+      setStatus('The draft changed. Your edits were kept.')
+    } else {
+      setUndo(draft.prompt)
+      onChange(revisePrompt(value, text))
+      setStatus('Prompt updated')
+    }
+    setPreview(undefined)
+    setHistoryOpen(false)
+  }
 
   function cancelPromptDictation() {
     if (ownsDictation.current) cancelSttSession()
@@ -80,7 +133,7 @@ export default function MediaPromptEditor({ placeholder, value, onChange, capabi
     }
   }
   async function enhance() {
-    if (owner.current || !draft.prompt.trim()) return
+    if (owner.current || expandedEditorOpen.current || dictationTarget.current || !draft.prompt.trim()) return
     const controller = new AbortController(); owner.current = controller
     const snapshot = draft
     const fingerprint = mediaEnhancementFingerprint(snapshot, capability)
@@ -97,20 +150,60 @@ export default function MediaPromptEditor({ placeholder, value, onChange, capabi
         setStatus('The draft changed while enhancing. Your edits were kept; enhance again when ready.')
         return
       }
-      current.current.onChange({ ...normalizeMediaPromptDraft(current.current.value), prompt: output })
-      setStatus('Prompt enhanced')
+      setSide('suggested')
+      setPreview({ original: snapshot.prompt, suggested: output, fingerprint })
+      setStatus('')
     } catch (reason) {
       if (owner.current === controller) setStatus(controller.signal.aborted ? 'Stopped. Previous text kept.' : reason instanceof Error ? reason.message : 'Enhancement failed. Previous text kept.')
     } finally { if (owner.current === controller) { owner.current = null; setBusy(false) } }
   }
   return <section className="media-prompt-editor">
     <label className="media-prompt-field"><span>Prompt</span><ExpandableTextInput maxLength={32000} value={draft.prompt} onChange={prompt => change({ prompt })} aria-label="Media prompt" dialogTitle="Media prompt" onOpenChange={open => { expandedEditorOpen.current = open }} placeholder={placeholder ?? "Describe your image or video…"} onDictate={dictatePrompt} dictationStatus={sttState.target === 'media-prompt' ? sttState.status : 'idle'} dictationError={sttState.target === 'media-prompt' ? sttState.error : undefined} dictationDisabled={busy} onStopDictation={() => { if (ownsDictation.current) stopSttSession() }} onCancelDictation={cancelPromptDictation} /></label>
-    <Disclosure title="Enhancement">
-      <div className="media-enhancement-controls">
+    <div className="media-prompt-tools">
+      <Button variant="ghost" className="media-enhance-action" leadingIcon={busy ? <Square /> : <Sparkles />}
+        disabled={!busy && !draft.prompt.trim()} onClick={() => busy ? owner.current?.abort() : void enhance()}>
+        {busy ? 'Stop enhancement' : 'Enhance'}
+      </Button>
+      {!!history.length && <Button variant="ghost" disabled={busy} onClick={() => setHistoryOpen(true)}>History</Button>}
+      {undo !== undefined && <Button variant="ghost" disabled={busy} onClick={() => {
+        onChange(revisePrompt(value, undo))
+        setUndo(undefined)
+        setStatus('Previous prompt restored')
+      }}>Undo</Button>}
+    </div>
+    <Disclosure title="Guidance" description="Enhance sends text to your Support model.">
+      <div className="media-prompt-tools">
+        {['Preserve character', 'Improve motion', 'Refine lighting'].map(label =>
+          <Button key={label} onClick={() => change({ enhancementGuidance: [draft.enhancementGuidance, label].filter(Boolean).join('\n').slice(0, 32000) })}>{label}</Button>)}
+      </div>
+      <div className="media-guidance">
         <label className="media-prompt-field"><span>Guidance (optional)</span><ExpandableTextInput maxLength={32000} aria-label="Enhancement guidance" dialogTitle="Enhancement guidance" onOpenChange={open => { expandedEditorOpen.current = open }} value={draft.enhancementGuidance ?? ''} onChange={enhancementGuidance => change({ enhancementGuidance })} placeholder="How should the prompt be improved?" /></label>
-        <IconButton variant="secondary" className="media-enhance-action" aria-label={busy ? 'Stop enhancement' : 'Enhance'} title={busy ? 'Stop enhancement' : 'Enhance prompt'} disabled={!busy && !draft.prompt.trim()} onClick={() => { if (busy) owner.current?.abort(); else void enhance() }}>{busy ? <Square size={18} aria-hidden="true" /> : <Sparkles size={20} aria-hidden="true" />}</IconButton>
       </div>
     </Disclosure>
     {status && <p role="status">{status}</p>}
+    {preview && <IllustrationModal title="Review prompt" onClose={() => setPreview(undefined)} footer={<>
+      <Button onClick={() => setPreview(undefined)}>Cancel</Button>
+      <Button variant="primary" disabled={!preview.suggested.trim()} onClick={() => accept(preview.suggested)}>Apply</Button>
+    </>}>
+      <div className="prompt-comparison">
+        <SegmentedControl fullWidth label="Compare prompts" value={side} onChange={setSide}
+          options={[{ value: 'original', label: 'Original' }, { value: 'suggested', label: 'Suggested' }]} />
+        <textarea readOnly aria-label="Original prompt" hidden={side !== 'original'} value={preview.original} />
+        <textarea aria-label="Suggested prompt" hidden={side !== 'suggested'} maxLength={32000} value={preview.suggested}
+          onChange={event => setPreview({ ...preview, suggested: event.target.value })} />
+      </div>
+    </IllustrationModal>}
+    {historyOpen && <IllustrationModal title="Prompt history" onClose={() => setHistoryOpen(false)}
+      footer={<><Button variant="danger" onClick={() => {
+        if (!window.confirm('Clear this draft’s prompt history? The current prompt will stay.')) return
+        change({ promptHistory: [] })
+        setUndo(undefined)
+        setHistoryOpen(false)
+      }}>Clear history</Button><Button onClick={() => setHistoryOpen(false)}>Done</Button></>}>
+      <p className="illustration-help">Up to 10 earlier versions of this draft. Restoring keeps the current wording in history.</p>
+      {history.map((text, index) => <article key={index} className="prompt-revision">
+        <p>{text}</p><Button onClick={() => accept(text)}>Restore</Button>
+      </article>)}
+    </IllustrationModal>}
   </section>
 }
