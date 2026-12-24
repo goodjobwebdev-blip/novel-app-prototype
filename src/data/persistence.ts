@@ -119,6 +119,7 @@ export type NoteEntity = ArcEntity & {
   sourceChat?: { chatId: string; messageId: string }
 }
 export type CodexEntryEntity = ArcEntity & {
+  visualIdentity?: import('../features/studio/character').Identity
   referenceSlots?: ReferenceSlot[]
   // Read-only projections of a selected playable ending. Never saved to entities.
   vnDiscovery?: { sceneId: string; draftId: string; sourceTurnId: string; localId: string; assetId?: string }

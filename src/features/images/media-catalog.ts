@@ -8,6 +8,7 @@ export type ArtDirection = { style: string; ratio?: string; stills: string[]; mi
 export type SceneTarget = { sceneId: string; draftId: string }
 export type SceneLink = SceneTarget & { assetId: string; primary?: boolean }
 export type MediaCatalog = {
+  wardrobes?: import('../studio/character').Wardrobe[]
   presets?: PresetLibrary
   labels: MediaLabel[]
   collections: MediaCollection[]
@@ -22,7 +23,7 @@ export async function readCatalog(db: Dexie, owner?: string): Promise<MediaCatal
 }
 
 export function hasCatalog(value: MediaCatalog) {
-  return Boolean(value.presets || value.labels.length || value.collections.length || value.artDirection || value.sceneLinks?.length)
+  return Boolean(value.wardrobes || value.presets || value.labels.length || value.collections.length || value.artDirection || value.sceneLinks?.length)
 }
 
 export async function writeCatalog(db: Dexie, owner?: string, value?: MediaCatalog) {
@@ -37,12 +38,16 @@ export async function pruneSceneLinks(db: Dexie, bookId: string, ids: string[], 
   const removed = new Set(ids)
   const catalog = await readCatalog(db, bookId)
   if (removed.has(bookId)) {
+    delete catalog.wardrobes
     delete catalog.presets
     delete catalog.artDirection
     delete catalog.sceneLinks
   } else {
+    const kept = catalog.wardrobes?.filter(row => !removed.has(row.entryId))
+    const changed = kept?.length !== catalog.wardrobes?.length
+    if (changed) catalog.wardrobes = kept
     const links = catalog.sceneLinks?.filter(link => !removed.has(link.sceneId) || (draftId !== undefined && link.draftId !== draftId))
-    if (links?.length === catalog.sceneLinks?.length) return
+    if (!changed && links?.length === catalog.sceneLinks?.length) return
     catalog.sceneLinks = links
   }
   await writeCatalog(db, bookId, catalog)

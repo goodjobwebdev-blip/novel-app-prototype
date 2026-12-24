@@ -4,6 +4,7 @@ import { selectedMediaPrompt } from './media-prompt'
 
 type Choices = Pick<MediaGenerationDraft, 'alias' | 'size' | 'resolution' | 'duration' | 'aspectRatio' | 'fps' | 'numFrames' | 'seed' | 'draftVideo'>
 export type StandaloneDraft = MediaGenerationDraft & {
+  cast?: import('../studio/character').CastMember[]
   choices?: Partial<Record<GenerationTask, Choices>>
   recent?: string[]
   count?: 1 | import('./media-batch').BatchSize
