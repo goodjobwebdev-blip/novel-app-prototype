@@ -1,3 +1,4 @@
+import { builtins, cleanPreset } from '../features/images/generation-presets.ts'
 import { portableCatalog, portableVersions, publicMediaIds } from '../features/images/media-catalog.ts'
 import { hasVisualReferences, validateVisualReferences, type VisualReference } from '../features/codex/visual-references.ts'
 import { validateVisualNovelArchive } from './vn-archive-validation.ts'
@@ -339,7 +340,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
 }
 
 /** A versioned binary archive: JSON metadata followed by image blobs (no base64 overhead). */
-export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'legacy' = 'current'): Blob {
+export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'legacy' | 'catalog' = 'current'): Blob {
   data = portableBookData(data)
   valid(data.entities.every(entity => entity.type !== 'world' && !entity.worldId))
   const images: StoredImage[] = data.illustrations.map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
@@ -355,7 +356,7 @@ export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'le
   // A validated alias map may have a story alias such as "secret". Its
   // typed values must survive the general settings credential filter.
   const metadata = withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs,
-    ...(format === 'legacy' ? { mediaCatalog } : { mediaFormat: 1, mediaCatalog: mediaCatalog ?? { labels: [], collections: [] } }),
+    ...(format === 'legacy' ? { mediaCatalog } : { mediaFormat: format === 'catalog' ? 1 : 2, mediaCatalog: mediaCatalog ?? { labels: [], collections: [] } }),
     visualReferences: references })
   const manifest = new TextEncoder().encode(JSON.stringify({ ...metadata, visualNovel: data.visualNovel }))
   if (manifest.length > MAX_MANIFEST) throw new Error('Book metadata is too large for this archive version.')
@@ -370,7 +371,23 @@ export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'le
 function valid(condition: unknown): asserts condition {
   if (!condition) throw new Error('This book backup is incomplete or invalid. Nothing was imported.')
 }
-function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'baseSourceCount' | 'prompt'>) {
+function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'baseSourceCount' | 'prompt' | 'batch' | 'preset'>) {
+  if (row.batch !== undefined) {
+    valid(row.batch && typeof row.batch.id === 'string' && /^batch-[a-zA-Z0-9-]{1,100}$/.test(row.batch.id))
+    const { id, position, count } = row.batch
+    valid([2,4,8].includes(count) && Number.isInteger(position) && position >= 1 && position <= count)
+    row.batch = { id, position, count }
+  }
+  if (row.preset !== undefined) {
+    valid(row.preset?.definition && typeof row.preset.definition.id === 'string')
+    const { definition, subject, lighting, composition } = row.preset
+    valid(typeof subject === 'string' && !!subject.trim() && subject.length <= 500)
+    for (const field of [lighting, composition]) valid(field === undefined || (typeof field === 'string' && field.length <= 500))
+    const id = definition.id
+    const builtin = builtins.some(item => item.id === id)
+    const clean = cleanPreset({ ...definition, id: builtin ? 'custom-snapshot' : id })
+    row.preset = { definition: { ...clean, id }, subject, lighting, composition }
+  }
   if (row.basePromptLength !== undefined) valid(Number.isSafeInteger(row.basePromptLength) && row.basePromptLength >= 0 && row.basePromptLength <= row.prompt.length)
   if (row.baseSourceCount !== undefined) valid(Number.isSafeInteger(row.baseSourceCount) && row.baseSourceCount >= 0 && row.baseSourceCount <= 10)
 }
@@ -476,6 +493,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     illustrations.push({ ...details, image, thumbnail })
   }
   const galleryImages: GalleryImage[] = []
+  const batchSlots = new Map<string, { count: number; kind: string; positions: Set<number> }>()
   const storedGallery = manifest.galleryImages ?? []
   valid(Array.isArray(storedGallery) && storedGallery.length <= 20000 && unique(storedGallery))
   for (const stored of storedGallery as StoredGalleryImage[]) {
@@ -489,6 +507,13 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     valid(Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0 && record.width * record.height <= 40_000_000)
     const kind = record.kind ?? 'image'
     valid(kind === 'image' || (manifest.version >= 3 && kind === 'video'))
+    if (record.batch) {
+      const { id, position, count } = record.batch
+      const group = batchSlots.get(id) ?? { count, kind, positions: new Set<number>() }
+      valid(record.kept && group.kind === kind && group.count === count && !group.positions.has(position))
+      group.positions.add(position)
+      batchSlots.set(id, group)
+    }
     valid(Number.isSafeInteger(record.imageSize) && record.imageSize > 0 && record.imageSize <= (kind === 'video' ? 200 : 20) * 1024 * 1024)
     valid(Number.isSafeInteger(record.thumbnailSize) && record.thumbnailSize > 0 && record.thumbnailSize <= 20 * 1024 * 1024)
     valid(offset + record.imageSize + record.thumbnailSize <= file.size)
@@ -515,13 +540,22 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   for (const id of referencedBookAssets(entities, manifest.snapshots)) {
     if (!assetIds.has(id)) throw new Error('This book backup references unavailable media. Nothing was imported.')
   }
+  const savedBatches = new Map(galleryImages.filter(row => row.batch).map(row => [row.id, row.batch]))
+  const batchResults = new Set<string>()
   const imageJobs: ImageJob[] = manifest.imageJobs ?? []
   valid(Array.isArray(imageJobs) && imageJobs.length <= 100000 && unique(imageJobs))
   for (const job of imageJobs) {
     valid(job.bookId === book.id && job.status === 'completed' && job.decision === 'kept' && typeof job.assetId === 'string' && assetIds.has(job.assetId))
     valid(typeof job.prompt === 'string' && typeof job.modelAlias === 'string' && typeof job.model === 'string' && ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(job.provider) && typeof job.size?.value === 'string' && Number.isFinite(job.createdAt))
     validateComposition(job)
+    if (job.batch) {
+      const saved = savedBatches.get(job.assetId)
+      valid(!job.vnShot && !job.chatId && !batchResults.has(job.assetId) && saved?.id === job.batch.id &&
+        saved.count === job.batch.count && saved.position === job.batch.position)
+      batchResults.add(job.assetId)
+    }
     delete job.sceneTarget
+    delete job.localConnectionFingerprint
     if (job.size.kind) {
       valid(job.provider === 'nanogpt' && !job.task?.endsWith('video') && imageSize(job.size.value, 'nanogpt')?.kind === job.size.kind)
     } else valid(Number.isFinite(job.size.width) && Number.isFinite(job.size.height))
@@ -536,7 +570,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   for (const entity of entities) if (entity.type === 'book' && entity.authorPlanning) validateAuthorPlanning(entity.authorPlanning as AuthorPlanning, entity.id, entities, entity.authorPlanning as AuthorPlanning)
   const mediaCatalog = archiveCatalog({ mediaCatalog: manifest.mediaCatalog, entities, galleryImages, illustrations })
   const data = { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations,
-    ...(manifest.mediaFormat === 1 && manifest.mediaCatalog && { mediaFormat: 1 }),
+    ...([1, 2].includes(manifest.mediaFormat) && manifest.mediaCatalog && { mediaFormat: manifest.mediaFormat as number }),
     ...(mediaCatalog && { mediaCatalog }), galleryImages: portableVersions(galleryImages, illustrations), imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
   validateBookGameplay(data)
   return data
@@ -653,11 +687,16 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
   for (const { block } of archiveBlocks(data.entities, data.snapshots)) {
     if (!ids.has(block.id)) ids.set(block.id, `block-${newId()}`)
   }
+  const batchIds = new Map<string, string>()
+  for (const row of [...(data.galleryImages ?? []), ...(data.imageJobs ?? [])]) {
+    if (row.batch && !batchIds.has(row.batch.id)) batchIds.set(row.batch.id, 'batch-' + newId())
+  }
   const visualNovel = data.visualNovel && remapVisualNovelArchive(data.visualNovel, ids, newId)
   const copyPassages = archiveChatPassages(data.entities, sourceBook.id, ids)
   const remap = (value: any, key = '', depth = 0): any => {
     if (depth > 80) throw new Error('This backup contains excessively nested data.')
     // Preserve the same local IDs as the copied scene links.
+    if (key === 'batch' && value?.id && batchIds.has(value.id)) return { ...value, id: batchIds.get(value.id) }
     if (key === 'plotThreads') return structuredClone(value)
     if (key === 'sceneDrafts' && Array.isArray(value?.alternatives)) return remapDrafts(value, ids)
     if (key === 'characterEventNotes' && isEventNotes(value)) return value.flatMap(note => {

@@ -1,3 +1,4 @@
+import { batchKey } from './media-batch'
 import { useGestureInterruption } from './useGestureInterruption'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ChevronLeft, ChevronRight, Ellipsis } from 'lucide-react'
@@ -5,7 +6,8 @@ import Button, { IconButton } from '../../shared/ui/Button'
 import SaveToCodex from './SaveToCodex'
 import { removeIllustration } from '../../data/persistence'
 import AreaEditButton from './AreaEditor'
-import MediaVersions from './MediaVersions'
+import AssignScene from './BatchActions'
+import MediaVersions, { Compare } from './MediaVersions'
 import { OrganizeItem } from './MediaOrganization'
 import type { Organization } from './gallery-organization'
 import GallerySourceAction from './GallerySourceAction'
@@ -18,6 +20,8 @@ import { deleteGalleryImage } from './image-store'
 import type { GalleryImage, MediaGenerationDraft } from './image-generation-types'
 
 type Props = {
+  assets: GalleryImage[]
+  showBatch?: (asset: GalleryImage) => void
   group: GalleryImage[]
   catalog: Organization
   asset: GalleryImage
@@ -42,7 +46,7 @@ function GroupViewer(props: Props) {
   return <ViewerItem key={asset.id} {...props} asset={asset} select={select} />
 }
 
-function ViewerItem({ group, select, catalog, asset: initial, bookId, draft, position, count, onMove, onClose, onUse, onDone }: Props & { select: (id: string) => void }) {
+function ViewerItem({ group, assets, showBatch, select, catalog, asset: initial, bookId, draft, position, count, onMove, onClose, onUse, onDone }: Props & { select: (id: string) => void }) {
   const [asset] = useState(initial)
   const url = useImageUrl(asset.image)
   const video = asset.kind === 'video'
@@ -95,11 +99,15 @@ function ViewerItem({ group, select, catalog, asset: initial, bookId, draft, pos
       {video && <div className="gallery-video-swipe">Swipe to browse</div>}
     </div>
     <MediaVersions group={group} active={initial} catalog={catalog} select={select} />
-    {more && <GalleryActions group={group} catalog={catalog} draft={draft} onUse={onUse} asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
+    {more && <GalleryActions assets={assets} showBatch={showBatch} group={group} catalog={catalog} draft={draft} onUse={onUse} asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
   </IllustrationModal>
 }
 
-function GalleryActions({ group, catalog, asset, url, bookId, draft, onUse, onClose, onDone }: Pick<Props, 'group' | 'catalog' | 'asset' | 'bookId' | 'draft' | 'onUse' | 'onClose' | 'onDone'> & { url?: string }) {
+function GalleryActions({ group, assets, showBatch, catalog, asset, url, bookId, draft, onUse, onClose, onDone }: Pick<Props, 'assets' | 'showBatch' | 'group' | 'catalog' | 'asset' | 'bookId' | 'draft' | 'onUse' | 'onClose' | 'onDone'> & { url?: string }) {
+  const alternatives = asset.batch ? assets.filter(row => row.batch && batchKey(row) === batchKey(asset))
+    .sort((a, b) => a.batch!.position - b.batch!.position) : []
+  const [compare, setCompare] = useState(false)
+  const [assign, setAssign] = useState(false)
   const [codex, setCodex] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -122,6 +130,15 @@ function GalleryActions({ group, catalog, asset, url, bookId, draft, onUse, onCl
     <div className="image-gallery-viewer-actions">
       <OrganizeItem data={catalog} asset={asset} />
       <GallerySourceAction secondary displayName={catalog.labels.get(asset.id)?.name} asset={asset} bookId={bookId} draft={draft} onUse={onUse} />
+      {asset.batch && <>
+        {showBatch && <Button onClick={() => showBatch(asset)}>Show saved batch ({alternatives.length})</Button>}
+        {alternatives.length > 1 && <Button onClick={() => setCompare(true)}>Compare outputs</Button>}
+        {compare && alternatives.length > 1 && <Compare alternatives group={alternatives} active={alternatives.find(row => row.id === asset.id) ?? asset} catalog={catalog} close={() => setCompare(false)} />}
+      </>}
+      {bookId && asset.bookId === bookId && asset.batch && <>
+        <Button onClick={() => setAssign(true)}>Assign to scene</Button>
+        {assign && <AssignScene asset={asset} bookId={bookId} close={() => setAssign(false)} />}
+      </>}
       <MediaDetails asset={asset} />
       {url && <MediaDownload asset={asset} url={url} />}
       {kind === 'image' && <>

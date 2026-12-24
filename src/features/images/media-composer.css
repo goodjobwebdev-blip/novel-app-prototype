@@ -101,6 +101,22 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
 }
-.media-create .media-prompt-editor > :is(label, p) { grid-column: 1 / -1; }
+.media-create .media-prompt-editor > :is(label, p, .media-setup) { grid-column: 1 / -1; }
 .media-create .media-prompt-editor .arc-disclosure__description { color: var(--soft); font-size: 12px; }
 .media-create .media-prompt-editor .arc-disclosure > summary { padding: 6px 8px; min-height: 44px; }
+
+.media-setup, .preset-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.media-setup .arc-select { min-height: 44px; }
+.batch-consent { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.batch-consent input { flex: none; width: 22px; height: 22px; }
+.media-setup .preset-trigger { justify-content: flex-start; min-height: 44px; min-width: 0; }
+.preset-trigger > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.preset-fields label { display: grid; gap: 5px; font-size: 14px; }
+.preset-fields :is(input,textarea) { font: inherit; font-size: 16px; width: 100%; min-width: 0; min-height: 44px; background: var(--deep); border: 1px solid var(--line); border-radius: var(--radius); padding: 9px; color: var(--ink); }
+.preset-search { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+.preset-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.preset-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.preset-row button:first-child { grid-row: span 2; display: grid; justify-content: stretch; white-space: normal; min-width: 0; gap: 4px; background: transparent; padding: 3px; border: 0; text-align: left; font: inherit; color: var(--ink); overflow-wrap: anywhere; cursor: pointer; }
+.preset-row button:first-child span { color: var(--soft); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.preset-row .arc-icon-button { justify-self: center; width: 44px; }
+.preset-row [aria-pressed=true] { color: var(--accent-bright); }

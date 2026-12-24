@@ -31,7 +31,7 @@ export default function IllustrationModal({ title, onClose, children, headerActi
       element.style.setProperty('--image-viewport-height', `${viewport?.height ?? window.innerHeight}px`)
       element.style.setProperty('--image-viewport-top', `${viewport?.offsetTop ?? 0}px`)
       const input = document.activeElement
-      if (viewport && viewport.height < window.innerHeight - 100 && input?.matches('.media-sheet-body textarea') && element.contains(input)) {
+      if (viewport && viewport.height < window.innerHeight - 100 && input?.matches('.media-sheet-body textarea, .media-sheet-body input, .media-sheet-body select') && element.contains(input)) {
         input.scrollIntoView?.({ block: 'nearest' })
       }
     }

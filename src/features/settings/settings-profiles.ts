@@ -56,9 +56,10 @@ function sanitizeMedia(value: Omit<ImageSettings, 'keys'>): Omit<ImageSettings, 
     if (typeof favorite.name !== 'string' || typeof favorite.source !== 'string' || (favorite.description !== undefined && typeof favorite.description !== 'string')) throw new Error('Invalid media model metadata.')
     for (const key of ['videoResolutions', 'aspectRatios'] as const) if (favorite[key] !== undefined && (!Array.isArray(favorite[key]) || !favorite[key]!.every(item => typeof item === 'string'))) throw new Error('Invalid media model options.')
     if (favorite.videoDurations !== undefined && (!Array.isArray(favorite.videoDurations) || !favorite.videoDurations.every(Number.isFinite))) throw new Error('Invalid video durations.')
+    if (favorite.supportsSeed !== undefined && typeof favorite.supportsSeed !== 'boolean') throw new Error('Invalid seed capability.')
     if (favorite.cost !== undefined && !Number.isFinite(favorite.cost)) throw new Error('Invalid media model cost.')
   }
-  const favoriteKeys = ['id', 'name', 'provider', 'sizes', 'source', 'cost', 'description', 'tasks', 'maxSourceImages', 'videoResolutions', 'videoDurations', 'aspectRatios', 'quality', 'moderation', 'leonardoOptions', 'alias', 'enabledSizes', 'defaultSize']
+  const favoriteKeys = ['id', 'name', 'provider', 'sizes', 'source', 'cost', 'description', 'tasks', 'supportsSeed', 'maxSourceImages', 'videoResolutions', 'videoDurations', 'aspectRatios', 'quality', 'moderation', 'leonardoOptions', 'alias', 'enabledSizes', 'defaultSize']
   const favorites = value.favorites.map(favorite => Object.fromEntries(favoriteKeys.filter(key => key in favorite).map(key => [key, favorite[key as keyof typeof favorite]]))) as ImageSettings['favorites']
   const { keys: _keys, ...media } = validateImageSettings({ keys: emptyKeys, favorites, defaultAlias: value.defaultAlias, defaultAliases: value.defaultAliases })
   return media

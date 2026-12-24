@@ -1,4 +1,5 @@
 import { hasCatalog, pruneSceneLinks, readCatalog, writeCatalog, type MediaCatalog } from '../features/images/media-catalog.ts'
+import { releaseBatch } from '../features/images/media-batch.ts'
 import { mediaDraftKeys } from '../features/images/media-draft-keys'
 import type { ReferenceSlot, VisualReference } from '../features/codex/visual-references.ts'
 import type { IllustrationTiming } from '../features/settings/visual-novel-profile-schema.ts'
@@ -2404,6 +2405,7 @@ async function deleteImageJobsWithDb(db: any, ids: string[], messagesOnly = fals
       const asset = await db.table('galleryImages').get(job.assetId)
       if (asset && !asset.kept) await db.table('galleryImages').delete(asset.id)
     }
+    await releaseBatch(db, job)
     await db.table('imageJobs').delete(job.id)
   }
 }

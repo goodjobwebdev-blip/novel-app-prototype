@@ -5,6 +5,10 @@ import { selectedMediaPrompt } from './media-prompt'
 type Choices = Pick<MediaGenerationDraft, 'alias' | 'size' | 'resolution' | 'duration' | 'aspectRatio' | 'fps' | 'numFrames' | 'seed' | 'draftVideo'>
 export type StandaloneDraft = MediaGenerationDraft & {
   choices?: Partial<Record<GenerationTask, Choices>>
+  recent?: string[]
+  count?: 1 | import('./media-batch').BatchSize
+  seedOverride?: number | null
+  preset?: import('./generation-presets').PresetInput
   reuseNotice?: string
   sceneTarget?: import('./media-catalog').SceneTarget
   sceneContext?: import('./scene-composer').SceneChoices
@@ -39,7 +43,8 @@ export function videoChoices(model: FavoriteImageModel, size: string) {
 
 export function withModel(draft: StandaloneDraft, model: FavoriteImageModel): StandaloneDraft {
   const size = model.enabledSizes.includes(draft.size) ? draft.size : model.defaultSize
-  const next = { ...draft, alias: model.alias, size }
+  const next = { ...draft, alias: model.alias, size,
+    ...(model.alias !== draft.alias && { seedOverride: undefined }) }
   if (outputKind(draft) !== 'video') return next
   const { durations, resolutions, formats } = videoChoices(model, size)
   return {
@@ -60,6 +65,7 @@ export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, ki
     seed: undefined, numFrames: undefined, draftVideo: undefined,
   }),
     task, sources, choices,
+    seedOverride: draft.task === task ? draft.seedOverride : undefined,
     derive: draft.derive && draft.task === task && sources[0]?.id === draft.derive.parent ? draft.derive : undefined }
   const models = compatibleModels(settings, task)
   const preferred = models.filter(item => sources.length <= (item.maxSourceImages ?? 0))

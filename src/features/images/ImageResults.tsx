@@ -10,7 +10,8 @@ import MediaReview from './MediaReview'
 import { reviewBatch, type ReviewItem } from './media-review'
 import { centeredImageView } from './image-gestures'
 import { useImageQuery, useImageUrl } from './image-hooks'
-import { cancelImageJob, clearImageQueue, clearSavedImageJobs, decideImageJob, getGalleryImage, hideImageFromChat, retryImageJob } from './image-store'
+import { batchTitle, groupBatches, batchKey } from './media-batch'
+import { stopBatchJobs, cancelImageJob, clearImageQueue, clearSavedImageJobs, decideImageJob, getGalleryImage, hideImageFromChat, retryImageJob } from './image-store'
 import { assignImageRequestNumbers, listQueueRequests, type QueueRequest } from './image-request-numbers'
 import { imageProviderNames } from './image-settings'
 import type { GalleryImage, ImageJob } from './image-generation-types'
@@ -55,7 +56,7 @@ function JobResult({ job, chat, onAttach }: { job: ImageJob; chat: boolean; onAt
     chat && onAttach && <ChatImageActions asset={asset} jobId={job.id} onAttach={onAttach} onClose={close} />} />
   return <div className="image-job-result">{preview ?? <p className="image-job-placeholder">{loadError || `Loading ${kind}…`}</p>}<div className="image-actions">{!job.decision && asset && <><button disabled={busy} type="button" onClick={() => { void action(() => decideImageJob(job.id, true)) }}>Keep {kind}</button><button disabled={busy} type="button" onClick={() => { void action(async () => { await decideImageJob(job.id, false); if (!chat) await clearImageQueue([job.id]) }) }}>Discard</button></>}{job.decision === 'kept' && <span>Saved to gallery</span>}{chat && <button disabled={busy} type="button" onClick={() => { void action(() => hideImageFromChat(job.id)) }}><Trash2 size={16} /> Remove from chat</button>}</div>{error && <p role="alert">{error}</p>}</div>
 }
-export default function ImageJobs({ proposalId, messageId, direct = false, showPrompt = false, onAttach, onReview }: { onReview?: () => void; proposalId?: string; messageId?: string; direct?: boolean; showPrompt?: boolean; onAttach?: ChatImageAttach }) {
+export default function ImageJobs({ proposalId, messageId, direct = false, showPrompt = false, onAttach, onReview }: { onReview?: (items?: ReviewItem[]) => void; proposalId?: string; messageId?: string; direct?: boolean; showPrompt?: boolean; onAttach?: ChatImageAttach }) {
   const { data: jobs, error } = useImageQuery(listQueueRequests, [], [])
   const [limit, setLimit] = useState(30), [clearing, setClearing] = useState(false)
   const [expandedJobs, setExpandedJobs] = useState<Set<string>>(() => new Set())
@@ -133,7 +134,7 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
     return <article className="image-job" data-attention={['failed', 'interrupted'].includes(job.status)} key={job.id}>
       <header><button type="button" className="image-job-toggle" aria-expanded={expanded} aria-controls={bodyId} onClick={() => toggleJob(job.id)}>
         {expanded ? <ChevronDown aria-hidden="true" size={18} /> : <ChevronRight aria-hidden="true" size={18} />}
-        <span className="image-job-heading"><strong>#{job.requestNumber ?? '…'} {excerpt}</strong><small>{job.modelAlias} · {job.task?.endsWith('video') ? `${job.video?.resolution ?? size}${job.video?.duration ? ` · ${job.video.duration} s` : ''}` : size}{!chat ? ` · ${job.bookTitle || 'Library'}` : ''}</small></span>
+        <span className="image-job-heading"><strong>{job.batch && 'Output ' + job.batch.position + ' · '}#{job.requestNumber ?? '…'} {excerpt}</strong><small>{job.modelAlias} · {job.task?.endsWith('video') ? `${job.video?.resolution ?? size}${job.video?.duration ? ` · ${job.video.duration} s` : ''}` : size}{!chat ? ` · ${job.bookTitle || 'Library'}` : ''}</small></span>
         <span className="image-job-status">{job.status === 'running' ? `Generating · ${Math.max(0, Math.floor((now - (job.startedAt ?? now)) / 1000))} s` : job.status === 'queued' ? `Queued · position ${jobs.filter((item) => item.provider === job.provider && item.status === 'queued').findIndex((item) => item.id === job.id) + 1}` : job.decision === 'kept' ? 'Saved' : job.status}</span>
       </button></header>
       {expanded && <div id={bodyId} className="image-job-body">
@@ -158,6 +159,38 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
       </div>}
     </article>
   }
+  const batches = useMemo(() => groupBatches(jobs), [jobs])
+  const rendered = new Set<string>()
+  function activityRow(job: QueueRequest) {
+    if (!job.batch || !onReview || chat || job.chatId || job.vnShot) return jobCard(job)
+    const key = batchKey(job)
+    if (rendered.has(key)) return null
+    rendered.add(key)
+    const group = batches.get(key)!
+    const items = reviewBatch(group)
+    const counts = new Map<string, number>()
+    for (const member of group) {
+      const status = member.status === 'running' ? 'generating' : member.status
+      counts.set(status, 1 + (counts.get(status) ?? 0))
+    }
+    const total = job.batch.count
+    const missing = total - group.length
+    const kind = job.task?.endsWith('video') ? 'videos' : 'images'
+    return <details className="activity-batch" key={key}>
+      <summary>
+        <strong>{batchTitle(job)}</strong>
+        <small>{total} {kind} · {[...counts].map(([status, count]) => count + ' ' + status).join(' · ')}{missing > 0 && ' · ' + missing + ' outside history'}</small>
+      </summary>
+      <div className="preset-actions">
+        {!!items.length && <Button variant="primary" onClick={() => onReview?.(items)}>Review batch ({items.length})</Button>}
+        {counts.has('queued') && <Button onClick={() => action(() => stopBatchJobs(group, 'queued'))}>Cancel queued</Button>}
+        {counts.has('generating') && <Button onClick={() => {
+          if (window.confirm('Stop waiting for active results? The provider may still finish and charge for them.')) action(() => stopBatchJobs(group, 'running'))
+        }}>Stop waiting</Button>}
+      </div>
+      {group.filter(row => !row.hiddenInQueue).map(jobCard)}
+    </details>
+  }
   const cleanup = <>
     <Button disabled={clearing || !saved.length} onClick={() => action(() => clearSavedImageJobs(saved.map(job => job.id)))}>Clear saved from queue</Button>
     <Button variant="ghost" disabled={clearing} onClick={() => { void clear() }}>Clear queue</Button>
@@ -180,7 +213,7 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
       <ChatImageActions asset={viewer.asset} jobId={viewer.jobId} onAttach={onAttach} onClose={closeViewer} />} />}
     {(error || actionError) && <p role="alert">{error || actionError}</p>}
     {!visible.length && !chat && <p className="image-help">Your generation queue is empty.</p>}
-    <div className="image-job-list">{visible.map(jobCard)}</div>
+    <div className="image-job-list">{visible.map(activityRow)}</div>
     {visible.length < matching.length && <button type="button" onClick={() => setLimit(limit + 30)}>Show earlier generations</button>}
   </div>
 }

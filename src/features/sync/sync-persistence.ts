@@ -33,6 +33,7 @@ export type BookSyncState = {
   lastSyncedAt?: number
   message?: string
   /** Retries and metadata checks cannot authorize resolving divergent copies. */
+  localMediaFormat?: number
   mediaWarning?: string
   unresolvedConflict?: boolean
   updatedAt: number
@@ -169,7 +170,7 @@ async function acceptedArchiveState(db: any, book: BookEntity, state: BookSyncSt
   const { definitions: _portable, ...local } = selection
   await db.table('entities').put({ ...local, value: installed.selections })
   const localContentHash = await Dexie.waitFor(archiveContentHash(encodeBookArchive(await currentArchive(db, book, installed.definitions))))
-  return { ...state, localContentHash }
+  return { ...state, localContentHash, localMediaFormat: 2 }
 }
 
 export async function writeConnectedBookArchive(data: BookArchiveData, link: SyncLink, state: BookSyncState): Promise<string> {
@@ -252,6 +253,16 @@ export function mediaLossWarning(local: BookArchiveData, incoming: BookArchiveDa
     for (const row of before.sceneLinks ?? []) {
       if (!links.has(key(row))) loss.add('scene artwork links')
       if (row.primary && !links.get(key(row))?.primary) loss.add('primary storyboard artwork')
+    }
+  }
+  if (before?.presets && (incoming.mediaFormat ?? 0) < 2 && JSON.stringify(before.presets) !== JSON.stringify(after?.presets)) loss.add('Book presets')
+  if ((incoming.mediaFormat ?? 0) < 2 && local.galleryImages?.some(item => item.batch || item.preset)) {
+    const next = new Map(incoming.galleryImages?.map(item => [item.id, item]))
+    for (const item of local.galleryImages) {
+      const replacement = next.get(item.id)
+      if (item.batch && (replacement?.batch?.id !== item.batch.id || replacement.batch.position !== item.batch.position ||
+          replacement.batch.count !== item.batch.count)) loss.add('batch relationships')
+      if (item.preset && JSON.stringify(replacement?.preset) !== JSON.stringify(item.preset)) loss.add('generation settings')
     }
   }
   if (loss.size) return 'This cloud copy may come from an older app. Replacing this Book could remove ' +

@@ -67,11 +67,12 @@ export function normalizeNanoVideoModels(payload: any): ImageModel[] {
     if (!tasks.length) return
     const parameters = model?.supported_parameters?.parameters ?? {}
     const options = (name: string) => Array.isArray(parameters[name]?.options) ? parameters[name].options.map((option: any) => String(option?.value ?? option)).filter(Boolean) : []
+    const supportsSeed = parameters.seed != null && parameters.seed !== false
     const resolutions = options('resolution')
     const aspectRatios = options('aspect_ratio')
     const durations = options('duration').map(Number).filter(Number.isFinite)
     const sizes = resolutions.map((resolution: string) => resolution === '1080p' ? imageSize('1920x1080') : resolution === '720p' ? imageSize('1280x720') : imageSize('854x480')).filter(Boolean) as ImageSize[]
-    return { id: String(model.id), name: String(model.name || model.id), description: typeof model.description === 'string' ? model.description : undefined, provider: 'nanogpt', source: 'https://docs.nano-gpt.com/api-reference/endpoint/video-models', sizes: sizes.length ? sizes : [imageSize('1280x720')!], tasks, maxSourceImages: tasks.includes('image-to-video') ? 1 : undefined, videoResolutions: resolutions.length ? resolutions : ['720p'], videoDurations: durations.length ? durations : undefined, aspectRatios: aspectRatios.length ? aspectRatios : ['16:9'] }
+    return { id: String(model.id), name: String(model.name || model.id), description: typeof model.description === 'string' ? model.description : undefined, provider: 'nanogpt', source: 'https://docs.nano-gpt.com/api-reference/endpoint/video-models', sizes: sizes.length ? sizes : [imageSize('1280x720')!], tasks, ...(supportsSeed && { supportsSeed: true }), maxSourceImages: tasks.includes('image-to-video') ? 1 : undefined, videoResolutions: resolutions.length ? resolutions : ['720p'], videoDurations: durations.length ? durations : undefined, aspectRatios: aspectRatios.length ? aspectRatios : ['16:9'] }
   }).filter((model: ImageModel | undefined): model is ImageModel => Boolean(model))
 }
 export async function fetchImageModels(provider: ImageProvider, key: string, fetcher = fetch): Promise<ImageModel[]> {
@@ -232,7 +233,7 @@ async function nano(job: ImageJob, key: string, signal: AbortSignal, onSubmitted
   }
 }
 function prunaInput(job: ImageJob, uploaded: string[]) {
-  const task = generationTask(job), ratio = job.video?.aspectRatio ?? imageRatio(job.size, { provider: job.provider, id: job.model }), seed = job.video?.seed
+  const task = generationTask(job), ratio = job.video?.aspectRatio ?? imageRatio(job.size, { provider: job.provider, id: job.model }), seed = job.video?.seed ?? job.imageSeed
   if (job.model === 'p-image-edit') return { prompt: job.prompt, images: uploaded, aspect_ratio: ratio, turbo: true, disable_safety_checker: true, ...(seed !== undefined ? { seed } : {}) }
   if (job.model === 'qwen-image-edit-plus') return { prompt: job.prompt, image: uploaded, aspect_ratio: ratio, go_fast: true, output_format: 'webp', output_quality: 95, disable_safety_checker: true, ...(seed !== undefined ? { seed } : {}) }
   if (job.model === 'wan-i2v') return { prompt: job.prompt, image: uploaded[0], resolution: job.video?.resolution ?? '480p', num_frames: job.video?.numFrames ?? 81, frames_per_second: job.video?.fps ?? 16, go_fast: true, ...(seed !== undefined ? { seed } : {}) }
