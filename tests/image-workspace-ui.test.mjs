@@ -637,3 +637,45 @@ test('cancelling the mobile model picker keeps its output sheet and draft open',
   assert.equal(document.querySelectorAll('dialog[open]').length, 0)
   assert.equal(document.querySelector('textarea').value, 'Through the mist')
 })
+
+test('scene prompts, selected descriptions and Book style are composed once without editing the saved draft', async () => {
+  const { composeSpec, presentation, directionSources } = await moduleAt('features/images/art-direction')
+  const { selectedContext, prepareSceneDraft, suggestedEntries } = await moduleAt('features/images/scene-composer')
+  const { assembleMediaEnhancementRequest } = await moduleAt('features/images/media-prompt')
+  const model = settings.imageFavorite(settings.documentedImageModels.find(row => row.id === 'gpt-image-1'), [])
+  const profile = { favorites: [model], defaultAlias: model.alias }
+  const state = createImageWorkspaceState(profile)
+  state.draft.prompt = 'Another unfinished illustration'
+  const passage = { from: 6, to: 45, text: 'Mira walked.\n\nThe wind rose.' }
+  const prepared = prepareSceneDraft(state, { sceneId: 's', draftId: 'original' }, passage, 'revision')
+  assert.equal(prepared.parked[0].prompt, state.draft.prompt)
+  assert.equal(JSON.stringify(prepared).split('Mira walked.').length, 2)
+  const entry = { id: 'm', type: 'codexEntry', category: 'Character', title: 'Mira' }
+  const candidates = [entry, { ...entry, id: 'archived', archivedAt: 12 }, { ...entry, id: 'hidden', hiddenInBook: true },
+    { ...entry, id: 'vn', vnDiscovery: {} }, { ...entry, id: 'other', title: 'Pavel' }]
+  assert.deepEqual(suggestedEntries(candidates, passage.text, []).map(row => row.id), ['m'])
+  const choices = { included: [{ id: 'm', fingerprint: 'ok' }] }
+  const info = { items: [{ id: 'm', fingerprint: 'ok', name: 'Mira', description: 'Copper cloak' }] }
+  const context = selectedContext(choices, info)
+  assert.throws(() => selectedContext(choices, { items: [] }), /changed/)
+  const draft = { ...prepared.draft, alias: model.alias }
+  const request = style => composeSpec(draft, profile, context, style, 0)
+  const first = request('Sea green')
+  assert.equal(first.prompt, draft.prompt + '\n\nMira — Copper cloak\n\nArt direction — Sea green')
+  assert.equal(first.prompt.slice(0, first.basePromptLength), draft.prompt)
+  assert.doesNotMatch(JSON.stringify(assembleMediaEnhancementRequest(draft, 'image')), /Sea green|Copper cloak/)
+  assert.match(request('Amber').prompt, /Amber$/)
+  assert.doesNotMatch(request(undefined).prompt, /Sea green|Amber/)
+  assert.equal(request('Sea green').prompt, first.prompt)
+  const asset = { image: png, id: 'still', bookId: 'a', createdAt: 1, width: 1, height: 1 }
+  const extra = directionSources([asset], [])
+  assert.equal(directionSources([asset], extra).length, 0)
+  const styled = presentation(draft, profile, extra, '3:2')
+  assert.equal(styled.resolved.size, '1536x1024')
+  assert.equal(styled.resolved.task, 'image-to-image')
+  assert.equal(composeSpec(styled.resolved, profile, [], '', 0).baseSourceCount, 0)
+  assert.match(presentation(draft, profile, [], '17:9').problem, /unavailable/)
+  assert.equal(presentation({ ...draft, explicitFraming: true }, profile, [], '17:9').problem, '')
+  assert.equal(draft.sources.length, 0)
+  assert.equal(draft.size, '1024x1024')
+})

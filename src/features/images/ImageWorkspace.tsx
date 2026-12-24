@@ -2,7 +2,9 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, Settings, Images, Sparkles, CheckCheck } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import Tabs from '../../shared/ui/Tabs'
+import { DraftSwitcher } from './SceneContext'
 import MediaComposer from './MediaComposer'
+import type { SceneTarget } from './media-catalog'
 import type { StandaloneDraft } from './media-composer'
 import { MediaActivity, RecentMedia } from './MediaActivity'
 import { useImageQuery } from './image-hooks'
@@ -23,7 +25,8 @@ export type ImageWorkspaceState = {
   tab: ImageWorkspaceTab
   fromGallery?: boolean
   draft: StandaloneDraft
-  gallery: { favorites?: boolean; collection?: string; grouped?: boolean; query: string; scope: ImageGalleryScope; limit: number; filter?: 'all' | 'images' | 'videos' | 'codex'; scroll?: number; anchor?: string }
+  parked?: StandaloneDraft[]
+  gallery: { storyboard?: { gaps?: boolean; scroll?: number; anchor?: string; collapsed?: string[] }; favorites?: boolean; collection?: string; grouped?: boolean; query: string; scope: ImageGalleryScope; limit: number; filter?: 'all' | 'images' | 'videos' | 'codex'; scroll?: number; anchor?: string }
 }
 
 export function createImageWorkspaceState(settings?: ImageSettings): ImageWorkspaceState {
@@ -41,6 +44,8 @@ export function createImageWorkspaceState(settings?: ImageSettings): ImageWorksp
 }
 
 export type ImageWorkspaceProps = {
+  onOpenScene?: (target: SceneTarget) => void
+  onCreateScene?: (target: SceneTarget) => void
   storageError?: string
   bookId?: string
   bookTitle?: string
@@ -66,13 +71,28 @@ export default function ImageWorkspace({ queue, ...props }: ImageWorkspaceProps 
   return queue ? <MediaSurface {...props} queue={queue} /> : <StandaloneWorkspace {...props} />
 }
 
-function MediaSurface({ bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError, queue }: ImageWorkspaceProps & { queue: Queue }) {
+function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError, queue }: ImageWorkspaceProps & { queue: Queue }) {
+  const latest = useRef({ state, onStateChange })
+  latest.current = { state, onStateChange }
+  function consumeOverride(submitted: StandaloneDraft) {
+    // The writer may have moved to Review while the queue transaction ran.
+    const { state, onStateChange } = latest.current
+    if (submitted === state.draft) {
+      onStateChange({ ...state, draft: { ...submitted, direction: undefined, explicitFraming: undefined } })
+    }
+  }
   const shell = useRef<HTMLElement>(null)
   const { data: jobs, error } = queue
   const visibleJobs = jobs.filter(job => !job.hiddenInQueue && !job.vnShot)
   const ready = reviewBatch(visibleJobs).reverse()
   const [kept, setKept] = useState<string[]>()
   const [batch, setBatch] = useState<ReviewItem[]>()
+  const [composerSession, setComposerSession] = useState(0)
+  function switchDraft(next: ImageWorkspaceState) {
+    // Prompt undo, dictation and outstanding enhancement belong to the old draft.
+    if (next.draft !== state.draft) setComposerSession(session => session + 1)
+    onStateChange(next)
+  }
   const selectTab = (tab: ImageWorkspaceTab) => onStateChange({ ...state, tab, fromGallery: false })
   useLayoutEffect(() => {
     const element = shell.current!
@@ -113,11 +133,12 @@ function MediaSurface({ bookId, bookTitle, state, onStateChange, onBack, onSetti
       { value: 'review', icon: <CheckCheck />, label: ready.length ? `Review (${ready.length})` : 'Review', id: 'image-tab-review', panelId: 'image-panel-review' },
     ]} /></div>
     <div key={state.tab} className="image-workspace-content" id={`image-panel-${state.tab}`} role="tabpanel" aria-labelledby={`image-tab-${state.tab}`}>
-      {state.tab === 'generate' && <MediaComposer bookId={bookId} bookTitle={bookTitle} draft={state.draft}
+      {state.tab === 'generate' && <MediaComposer key={composerSession} onQueued={consumeOverride} bookId={bookId} bookTitle={bookTitle} draft={state.draft}
+        draftSwitcher={<DraftSwitcher state={state} onStateChange={switchDraft} />}
         onChange={draft => onStateChange({ ...state, draft })} onSettings={onSettings}>
         <RecentMedia jobs={visibleJobs} />
       </MediaComposer>}
-      {state.tab === 'gallery' && <ImageGalleryView bookId={bookId} state={state} onStateChange={onStateChange} />}
+      {state.tab === 'gallery' && <ImageGalleryView onOpenScene={onOpenScene} onCreateScene={onCreateScene} bookId={bookId} state={state} onStateChange={onStateChange} />}
       {state.tab === 'review' && <section className="media-empty">
         {ready.length ? <ReviewCover key={ready[0].assetId} assetId={ready[0].assetId} /> : <CheckCheck size={32} />}
         {kept?.length ? <Button size="large" variant="primary" onClick={() => {

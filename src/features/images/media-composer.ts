@@ -6,6 +6,10 @@ type Choices = Pick<MediaGenerationDraft, 'alias' | 'size' | 'resolution' | 'dur
 export type StandaloneDraft = MediaGenerationDraft & {
   choices?: Partial<Record<GenerationTask, Choices>>
   reuseNotice?: string
+  sceneTarget?: import('./media-catalog').SceneTarget
+  sceneContext?: import('./scene-composer').SceneChoices
+  direction?: import('./media-catalog').ArtDirection | 'skip'
+  explicitFraming?: boolean
 }
 
 export function taskFor(kind: MediaKind, sources: GenerationSource[]): GenerationTask {

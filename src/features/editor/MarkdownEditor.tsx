@@ -43,7 +43,7 @@ export type CodexMentionClick = {
 
 export type EditorSelectionSnapshot = { editorId: string; revision: number; document: string; from: number; to: number; text: string; autocompleteEpoch?: number }
 
-export type EditorSelectionInfo = { snapshot: EditorSelectionSnapshot; rect: { left: number; top: number; bottom: number }; protected: boolean }
+export type EditorSelectionInfo = { snapshot: EditorSelectionSnapshot; rect: { left: number; top: number; bottom: number }; protected: boolean; backward: boolean }
 
 type MarkdownEditorProps = {
   typewriterPosition?: TypewriterSettings['position']
@@ -83,7 +83,7 @@ export type MarkdownEditorHandle = {
   acceptAutocompleteSuggestion: (snapshot: EditorSelectionSnapshot, text: string) => boolean
   placeCursor: (position: number) => boolean
   revealPassage: (from: number, to: number, quote: string) => boolean
-  revealDiscussion: (passage: DiscussionPassage) => boolean
+  revealDiscussion: (passage: DiscussionPassage, restore?: { backward: boolean }) => boolean
   markVoiceDialogue: (snapshot: EditorSelectionSnapshot, ranges: VoiceHighlight[]) => void
   captureSelection: (from?: number, to?: number) => EditorSelectionSnapshot | null
   replaceRange: (snapshot: EditorSelectionSnapshot, insert: string, allowProtected?: boolean, origin?: 'writer' | 'ai') => boolean
@@ -706,10 +706,17 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
     view.requestMeasure({ key: onSelectionChangeRef, read: () => {
       const range = view.state.selection.main
       if (range.empty || view.state.readOnly || activeGenerationRef.current || activeDictationRef.current) return null
-      const from = view.coordsAtPos(range.from), to = view.coordsAtPos(range.to)
+      // CodeMirror can virtualize one end of a long phone selection.
+      const start = view.coordsAtPos(range.from), end = view.coordsAtPos(range.to)
+      const from = start ?? end, to = end ?? start
       if (!from || !to) return null
       const document = view.state.doc.toString()
-      return { snapshot: { editorId: editorIdRef.current, revision: documentRevisionRef.current, document, from: range.from, to: range.to, text: view.state.sliceDoc(range.from, range.to) }, rect: { left: Math.min(from.left, to.left), top: Math.min(from.top, to.top), bottom: Math.max(from.bottom, to.bottom) }, protected: rangeTouchesProtected(document, range.from, range.to) }
+      return {
+        snapshot: { editorId: editorIdRef.current, revision: documentRevisionRef.current,
+          document, from: range.from, to: range.to, text: view.state.sliceDoc(range.from, range.to) },
+        rect: { left: Math.min(from.left, to.left), top: Math.min(from.top, to.top), bottom: Math.max(from.bottom, to.bottom) },
+        protected: rangeTouchesProtected(document, range.from, range.to), backward: range.head < range.anchor,
+      }
     }, write: (selection) => onSelectionChangeRef.current?.(selection) })
   }
 
@@ -771,22 +778,26 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       view.focus()
       return true
     },
-    revealDiscussion: passage => {
+    revealDiscussion: (passage, restore) => {
       const view = viewRef.current
       if (!view || activeGenerationRef.current || activeDictationRef.current) return false
       const ranges = locateDiscussionPassage(view.state.doc.toString(), passage)
       const anchor = ranges[0]?.from ?? Math.min(view.state.doc.length, Math.max(0, Number.isSafeInteger(passage.from) ? passage.from : 0))
+      // Returning from Media can restore the original selection, including
+      // which end held the cursor. Never select a different occurrence.
+      const selection = !restore ? { anchor, head: ranges.length === 1 ? ranges[0].to : anchor }
+        : !ranges.length ? { anchor: 0 }
+        : { anchor: restore.backward ? passage.to : passage.from, head: restore.backward ? passage.from : passage.to }
       const mark = Decoration.mark({ class: 'cm-discussion-passage' })
       view.dispatch({
-        // Override any remembered selection, including stale offsets in a changed scene.
-        selection: { anchor, head: ranges.length === 1 ? ranges[0].to : anchor },
+        selection,
         effects: showDiscussion.of(Decoration.set(ranges.map(({ from, to }) => mark.range(from, to)))),
         annotations: Transaction.addToHistory.of(false),
       })
       if (ranges.length > 0) view.focus()
       const doc = view.dom.ownerDocument
       const page = doc.scrollingElement ?? doc.documentElement
-      if (Number.isFinite(passage.scrollTop)) page.scrollTop = Math.max(0, passage.scrollTop)
+      if (Number.isFinite(passage.scrollTop)) page.scrollTop = restore && !ranges.length ? 0 : Math.max(0, passage.scrollTop)
       return ranges.length > 0
     },
     markVoiceDialogue: (snapshot, ranges) => {

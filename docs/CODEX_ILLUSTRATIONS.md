@@ -33,6 +33,14 @@ In [Media → Create](IMAGE_GENERATION.md#choose-artwork-in-order), open **Codex
 
 In a [Visual Novel](VISUAL_NOVEL_ILLUSTRATION_REFERENCES.md), enable **Prefer character sheets when available** or **Prefer location environment references when available** to send a copy of the starred image to the selected image provider. Both preferences start off. Changing the star affects future requests, including manual regeneration.
 
+## Manuscript illustration and Book style
+
+**Illustrate selection** opens a local draft in Create. Scene context suggests visible entries using Codex mentions and the scene plan. Read each proposed description before including it. Opening the existing artwork picker lets you choose individual pictures without including entry text or replacing the cover. The [walkthrough](media-phase-3/README.md) shows the difference between selecting a character sheet for a request and choosing a Book style still.
+
+The Book's optional Media catalog stores style text, preferred ratio and still IDs. It also stores links from a scene and its local draft ID to saved Gallery assets, with one primary per draft. A live Book-owned Codex cover can be linked by its Gallery ID. Replacing the cover does not retarget an existing link to the new picture. Missing style stills are reported for repair. Private player shots, draft source bytes and pending generations stay outside this catalog.
+
+Backup and sync use the same catalog projection. Only available manuscript targets and eligible assets in the Book survive export. Independent copies remap scene, asset and cover IDs and keep the draft ID within its new scene. Connected imports keep their identities. Earlier archives work without either field. Update syncing clients before editing these fields because older clients can discard them.
+
 ## Storage and image processing
 
 - Database schema v4 adds an `illustrations` table with a unique entry ID index; v5 adds a per-entry `illustrationUndo` table. Existing books, text, chats, snapshots, and dependencies are preserved.

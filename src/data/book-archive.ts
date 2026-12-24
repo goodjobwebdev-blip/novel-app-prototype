@@ -18,7 +18,7 @@ import { locateCitedSourceRange, type CitedSourcePassage } from '../features/cha
 import { locateDiscussionPassage, type DiscussionPassage } from '../features/chat/discussion-passage.ts'
 import type { StoryCutoff } from '../features/codex/codex-timeline'
 import type { CodexEntryEntity, StructuralEntity } from './persistence'
-import { sceneDrafts, type DraftMetadata } from '../features/scene-drafts/drafts.ts'
+import { readDrafts, sceneDrafts, type DraftMetadata } from '../features/scene-drafts/drafts.ts'
 import { documentBlocks, protectedRanges, remapDocumentBlocks } from '../features/editor/document-projection.ts'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
 import { imageSize } from '../features/images/image-settings'
@@ -72,6 +72,33 @@ export function referencedBookAssets(entities: ArcEntity[], snapshots: BookArchi
   const ids = new Set<string>()
   for (const { block } of archiveBlocks(entities, snapshots)) if (block.assetId) ids.add(block.assetId)
   return ids
+}
+
+// Do not treat every binary record as public. A Book snapshot can also
+// contain private player art, shared World media and archived Codex entries.
+function archiveCatalog(data: Pick<BookArchiveData, 'entities' | 'galleryImages' | 'illustrations' | 'mediaCatalog'>, ids?: Map<string, string>, newId?: () => string) {
+  const { mediaCatalog, entities, galleryImages = [], illustrations } = data
+  if (!mediaCatalog) return
+  const assets = publicMediaIds(galleryImages, illustrations)
+  if (mediaCatalog.artDirection === undefined && mediaCatalog.sceneLinks === undefined) return portableCatalog(mediaCatalog, assets, ids, newId)
+  const bookId = entities.find(row => row.type === 'book')?.id
+  const drafts = new Map<string, Set<string>>()
+  const covers = new Map<string, string>()
+  for (const entity of entities) {
+    if (!bookId || entity.bookId !== bookId || entity.hiddenInBook) continue
+    if (entity.type === 'scene') {
+      const rows = readDrafts(entity as StructuralEntity)
+      if (rows) drafts.set(entity.id, new Set(rows.filter(row => row.format !== 'visualNovel').map(row => row.id)))
+    }
+    if (entity.type === 'codexEntry' && !entity.archivedAt && typeof entity.primaryImageId === 'string') {
+      covers.set(entity.id, entity.primaryImageId)
+    }
+  }
+  const eligible = illustrations.filter(row => row.bookId === bookId && covers.get(row.entryId) === row.id)
+  const saved = galleryImages.filter(row => row.bookId === bookId && !row.id.startsWith('codex:'))
+  return portableCatalog(mediaCatalog, assets, ids, newId, {
+    drafts, assets: publicMediaIds(saved, eligible), stills: publicMediaIds(saved.filter(row => row.kind !== 'video'), eligible),
+  })
 }
 
 // Draft IDs are local to each scene. A draft named "original" (or even one
@@ -268,7 +295,7 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     id: sharedIds.has(row.entryId) ? snapshotId(row.id) : row.id,
   }))
   const visualNovel = data.visualNovel && remapVisualNovelArchive(data.visualNovel, ids)
-  const mediaCatalog = portableCatalog(data.mediaCatalog, publicMediaIds(data.galleryImages ?? [], data.illustrations), ids)
+  const mediaCatalog = archiveCatalog(data, ids)
   const { mediaCatalog: _rawCatalog, ...snapshot } = data
   const copyPassages = archiveChatPassages(data.entities, bookId, ids)
   const localTriggers = new Set(data.entities.filter(entity => entity.type === 'codexEntry' && !entity.worldId).flatMap(entity => (entity.autoIncludeTriggers as string[] ?? []).map(trigger => trigger.trim().replace(/\s+/g, ' ').toLocaleLowerCase())))
@@ -316,7 +343,7 @@ export function encodeBookArchive(data: BookArchiveData): Blob {
   data = portableBookData(data)
   valid(data.entities.every(entity => entity.type !== 'world' && !entity.worldId))
   const images: StoredImage[] = data.illustrations.map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
-  const mediaCatalog = portableCatalog(data.mediaCatalog, publicMediaIds(data.galleryImages ?? [], data.illustrations))
+  const mediaCatalog = archiveCatalog(data)
   const gallery: StoredGalleryImage[] = portableVersions(data.galleryImages ?? [], data.illustrations).map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
   const entities = data.entities.map((entity) => entity.type === 'settings' ? withoutKeys(entity.settingsType === 'ai' ? { ...entity, value: sanitizeProfileSettings(entity.value as Parameters<typeof sanitizeProfileSettings>[0]) } : entity) : entity.type === 'chatMessage' && Array.isArray(entity.imageGenerations) ? { ...entity, imageGenerations: entity.imageGenerations.map((proposal: any) => ({ ...proposal, ...(proposal.draft ? { draft: { ...proposal.draft, sources: [], promptHistory: undefined } } : {}) })) } : entity)
   const settingsProfiles = portableProfiles(entities, data.settingsProfiles)
@@ -324,7 +351,7 @@ export function encodeBookArchive(data: BookArchiveData): Blob {
     ({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }),
   ) : undefined
   const version = references ? 6 : data.visualNovel ? 5 : settingsProfiles ? 4 : (data.galleryImages ?? []).some((asset) => asset.kind === 'video') ? 3 : 2
-  const jobs = (data.imageJobs ?? []).map(({ lineage: _lineage, sources: _sources, providerJobId: _providerJobId, owner: _owner, heartbeat: _heartbeat, ...job }) => job)
+  const jobs = (data.imageJobs ?? []).map(({ sceneTarget: _target, lineage: _lineage, sources: _sources, providerJobId: _providerJobId, owner: _owner, heartbeat: _heartbeat, ...job }) => job)
   // A validated alias map may have a story alias such as "secret". Its
   // typed values must survive the general settings credential filter.
   const metadata = withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs, mediaCatalog, visualReferences: references })
@@ -341,6 +368,11 @@ export function encodeBookArchive(data: BookArchiveData): Blob {
 function valid(condition: unknown): asserts condition {
   if (!condition) throw new Error('This book backup is incomplete or invalid. Nothing was imported.')
 }
+function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'baseSourceCount' | 'prompt'>) {
+  if (row.basePromptLength !== undefined) valid(Number.isSafeInteger(row.basePromptLength) && row.basePromptLength >= 0 && row.basePromptLength <= row.prompt.length)
+  if (row.baseSourceCount !== undefined) valid(Number.isSafeInteger(row.baseSourceCount) && row.baseSourceCount >= 0 && row.baseSourceCount <= 10)
+}
+
 async function assertArchivedVideo(video: Blob) {
   const bytes = new Uint8Array(await video.slice(0, 12).arrayBuffer())
   const mp4 = bytes.length >= 8 && new TextDecoder().decode(bytes.slice(4, 8)) === 'ftyp'
@@ -451,6 +483,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     valid([record.model, record.modelAlias, record.bookTitle, record.requestedSize, record.revisedPrompt].every((value) => value === undefined || typeof value === 'string'))
     valid([record.seed, record.cost, record.durationMs].every((value) => value === undefined || Number.isFinite(value)))
     valid(record.bookId === book.id && (record.kept === true || (visualNovel && record.kept === false)) && typeof record.prompt === 'string' && record.prompt.length <= 32000 && Number.isFinite(record.createdAt))
+    validateComposition(record)
     valid(Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0 && record.width * record.height <= 40_000_000)
     const kind = record.kind ?? 'image'
     valid(kind === 'image' || (manifest.version >= 3 && kind === 'video'))
@@ -485,6 +518,8 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   for (const job of imageJobs) {
     valid(job.bookId === book.id && job.status === 'completed' && job.decision === 'kept' && typeof job.assetId === 'string' && assetIds.has(job.assetId))
     valid(typeof job.prompt === 'string' && typeof job.modelAlias === 'string' && typeof job.model === 'string' && ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(job.provider) && typeof job.size?.value === 'string' && Number.isFinite(job.createdAt))
+    validateComposition(job)
+    delete job.sceneTarget
     if (job.size.kind) {
       valid(job.provider === 'nanogpt' && !job.task?.endsWith('video') && imageSize(job.size.value, 'nanogpt')?.kind === job.size.kind)
     } else valid(Number.isFinite(job.size.width) && Number.isFinite(job.size.height))
@@ -497,7 +532,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   valid(offset === file.size)
   for (const entity of entities) if (entity.primaryImageId) valid(illustrations.some((image) => image.id === entity.primaryImageId && image.entryId === entity.id))
   for (const entity of entities) if (entity.type === 'book' && entity.authorPlanning) validateAuthorPlanning(entity.authorPlanning as AuthorPlanning, entity.id, entities, entity.authorPlanning as AuthorPlanning)
-  const mediaCatalog = portableCatalog(manifest.mediaCatalog, publicMediaIds(galleryImages, illustrations))
+  const mediaCatalog = archiveCatalog({ mediaCatalog: manifest.mediaCatalog, entities, galleryImages, illustrations })
   const data = { entities, settingsProfiles, snapshots: manifest.snapshots, dependencies: manifest.dependencies, illustrations,
     ...(mediaCatalog && { mediaCatalog }), galleryImages: portableVersions(galleryImages, illustrations), imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
   validateBookGameplay(data)
@@ -672,7 +707,7 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
     ...(data.visualReferences && { visualReferences: data.visualReferences.map(row => ({
       ...row, id: `reference-${newId()}`, entryId: ids.get(row.entryId)!, bookId: book.id,
     })) }),
-    ...(data.mediaCatalog && { mediaCatalog: portableCatalog(data.mediaCatalog, publicMediaIds(data.galleryImages ?? [], data.illustrations), ids, newId) }),
+    ...(data.mediaCatalog && { mediaCatalog: archiveCatalog(data, ids, newId) }),
     galleryImages: data.galleryImages && portableVersions(data.galleryImages, data.illustrations, ids).map(row => remap(row)),
     imageJobs: data.imageJobs?.map((row) => remap(row)),
   } }

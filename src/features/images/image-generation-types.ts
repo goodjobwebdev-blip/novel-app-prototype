@@ -54,6 +54,8 @@ export type ImageSettings = {
   defaultAliases?: Partial<Record<GenerationTask, string>>
 }
 export type ImageGenerationSpec = OpenAIImageOptions & {
+  basePromptLength?: number
+  baseSourceCount?: number
   lineage?: import('./media-catalog').Derivation
   // A matching PNG. Transparent pixels are editable, opaque pixels protected.
   editMask?: Blob
@@ -98,6 +100,7 @@ export type ChatImageProposal = {
   status: 'proposed' | 'accepted' | 'rejected' | 'stale'; createdAt: number
 }
 export type ImageJob = ImageGenerationSpec & {
+  sceneTarget?: import('./media-catalog').SceneTarget
   vnShot?: ShotBinding
   directUserMessageId?: string
   id: string; bookId?: string; bookTitle?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string
@@ -109,6 +112,8 @@ export type ImageJob = ImageGenerationSpec & {
   providerJobId?: string; owner?: string; heartbeat?: number
 }
 export type GalleryImage = {
+  basePromptLength?: number
+  baseSourceCount?: number
   lineage?: import('./media-catalog').Derivation
   id: string; bookId?: string; bookTitle?: string; prompt: string; provider?: ImageProvider; model?: string; modelAlias?: string
   requestedSize?: string; width: number; height: number; createdAt: number; durationMs?: number

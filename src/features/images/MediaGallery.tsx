@@ -1,46 +1,54 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Check, FolderCog, Heart, Images, Layers, Play, Search } from 'lucide-react'
+import { Check, FolderCog, Heart, Images, Layers, LayoutGrid, PanelsTopLeft, Search } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import { collapseVersions, emptyOrganization, matchMedia, organization, versionGroups, versionKey } from './gallery-organization'
 import { Collections, OrganizationFilters } from './MediaOrganization'
 import Input from '../../shared/ui/Input'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
-import { useImageQuery, useImageUrl } from './image-hooks'
+import { useImageQuery } from './image-hooks'
 import { listGalleryImages } from './image-store'
 import type { GalleryImage } from './image-generation-types'
 import type { ImageWorkspaceProps, ImageWorkspaceState } from './ImageWorkspace'
 import GalleryViewer from './GalleryViewer'
+import Storyboard from './StoryboardGallery'
+import { mediaCaption, MediaThumbnail } from './MediaThumbnail'
+export { mediaCaption, MediaThumbnail } from './MediaThumbnail'
 import './media-gallery.css'
 
 type Browser = ImageWorkspaceState['gallery']
 
-export function mediaCaption(asset: GalleryImage) {
-  return asset.prompt.trim().replace(/\s+/g, ' ').slice(0, 80) ||
-    (asset.entryId ? 'Codex illustration' : asset.kind === 'video' ? 'Saved video' : 'Saved image')
-}
+type GalleryProps = Pick<ImageWorkspaceProps, 'bookId' | 'state' | 'onStateChange' | 'onOpenScene' | 'onCreateScene'>
 
-export function MediaThumbnail({ asset }: { asset: GalleryImage }) {
-  const video = asset.kind === 'video'
-  const [failed, setFailed] = useState(false)
-  const blob = !failed && asset.thumbnail?.size ? asset.thumbnail : video ? undefined : asset.image
-  const url = useImageUrl(blob)
-  const seconds = Math.round((asset.mediaDurationMs ?? 0) / 1000)
+export function ImageGalleryView(props: GalleryProps) {
+  const { bookId, state, onStateChange, onOpenScene, onCreateScene } = props
+  const { gallery } = state
+  const [selection, setSelection] = useState<string[]>()
+  const previous = useRef<Browser['storyboard']>(undefined)
+  if (!bookId || !onOpenScene || !onCreateScene) return <GalleryGrid {...props} selection={selection} setSelection={setSelection} />
   return <>
-    {url && <img loading="lazy" decoding="async" src={url} alt="" onError={() => setFailed(true)} />}
-    {video && <span className="media-video-duration"><Play size={12} fill="currentColor" />
-      {seconds ? Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') : 'Video'}
-    </span>}
+    <SegmentedControl fullWidth label="Gallery view" className="media-gallery-view" disabled={!!selection}
+      value={gallery.storyboard ? 'storyboard' : 'grid'}
+      options={[{ value: 'grid', label: 'Grid', icon: <LayoutGrid /> }, { value: 'storyboard', label: 'Storyboard', icon: <PanelsTopLeft /> }]}
+      onChange={view => {
+        if (gallery.storyboard) previous.current = gallery.storyboard
+        onStateChange({ ...state, gallery: { ...gallery, storyboard: view === 'storyboard' ? previous.current ?? {} : undefined } })
+      }} />
+    {gallery.storyboard ? <Storyboard bookId={bookId} state={state} board={gallery.storyboard}
+      onStateChange={onStateChange} onCreateScene={onCreateScene} onOpenScene={onOpenScene} />
+      : <GalleryGrid {...props} selection={selection} setSelection={setSelection} />}
   </>
 }
 
-export function ImageGalleryView({ bookId, state, onStateChange }: Pick<ImageWorkspaceProps, 'bookId' | 'state' | 'onStateChange'>) {
+function GalleryGrid({ bookId, state, onStateChange, selection, setSelection }: GalleryProps & {
+  selection?: string[]
+  setSelection: (ids?: string[]) => void
+}) {
   const { gallery } = state
   const { filter = 'all', query, limit } = gallery
   const scope = bookId && gallery.scope === 'book' ? 'book' : 'all'
   const [revision, retry] = useState(0)
   const { data: assets, error } = useImageQuery<GalleryImage[] | undefined>(() => listGalleryImages(scope === 'book' ? bookId : undefined), [scope, bookId, revision], undefined, true)
   const [selected, setSelected] = useState<string>()
-  const [selection, setSelection] = useState<string[]>()
   const [sheet, setSheet] = useState<'collections' | 'organize'>()
   const owner = scope === 'book' ? bookId : undefined
   const { data: catalog, error: catalogError } = useImageQuery(() => organization(owner), [owner], emptyOrganization, true)

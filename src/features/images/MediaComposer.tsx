@@ -11,10 +11,18 @@ import { ImageModelPicker } from './ImageGenerationControls'
 import MediaPromptEditor from './MediaPromptEditor'
 import { sourceFromBlob, selectedGallerySource } from './generation-source'
 import { outputKind, type FavoriteImageModel, type GalleryImage, type GenerationSource, type MediaKind } from './image-generation-types'
-import { useImageSettings, useImageUrl } from './image-hooks'
+import { useImageQuery, useImageSettings, useImageUrl } from './image-hooks'
 import { imageProviderNames, imageRatio } from './image-settings'
 import { enqueueImageJob } from './image-store'
-import { changeInputs, compatibleModels, resolveDraft, taskFor, videoChoices, withModel, type StandaloneDraft } from './media-composer'
+import { changeInputs, compatibleModels, videoChoices, withModel, type StandaloneDraft } from './media-composer'
+import type { CodexEntryEntity } from '../../data/persistence'
+import { loadBookCatalog } from './scene-media'
+import { composeSpec, directionSources, presentation, styleStills } from './art-direction'
+import { sceneSuggestions, selectedContext } from './scene-composer'
+import BookArtDirection from './BookArtDirection'
+import { SceneContext } from './SceneContext'
+import RequestPreview from './RequestPreview'
+import './media-context.css'
 import './media-composer.css'
 
 const hints = {
@@ -27,7 +35,9 @@ type Props = {
   draft: StandaloneDraft
   onChange: (draft: StandaloneDraft) => void
   onSettings?: (kind: MediaKind) => void
+  draftSwitcher?: ReactNode
   children?: ReactNode
+  onQueued?: (draft: StandaloneDraft) => void
 }
 
 function Reference({ source, index, count, move, remove, replace }: {
@@ -83,18 +93,33 @@ function Outputs({ model, draft, change }: {
   </>
 }
 
-export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSettings, children }: Props) {
+export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSettings, onQueued, draftSwitcher, children }: Props) {
   const settings = useImageSettings(bookId)
   const sources = draft.sources ?? []
   const kind = outputKind(draft)
-  const task = taskFor(kind, sources)
-  const models = compatibleModels(settings, task)
-  const model = models.find(item => item.alias === draft.alias)
+  const catalog = useImageQuery(async () => bookId ? loadBookCatalog(bookId) : undefined, [bookId], undefined, true)
+  const direction = draft.direction === 'skip' ? undefined : draft.direction ?? catalog.data?.artDirection
+  const styleIds = direction?.stills ?? []
+  const styleKey = JSON.stringify([bookId, styleIds])
+  const stills = useImageQuery(async () => ({ key: styleKey,
+    rows: bookId && styleIds.length ? await styleStills(bookId, styleIds) : [] }), [styleKey], undefined, true)
+  const styleRows = styleIds.length && stills.data?.key === styleKey ? stills.data.rows : []
+  const extra = directionSources(styleRows, sources)
+  const { model, models, resolved, problem } = presentation(draft, settings, extra, direction?.ratio)
+  const task = resolved.task!
+  const target = draft.sceneTarget
+  const selection = draft.sceneContext?.selection
+  const sceneKey = JSON.stringify([bookId, target, selection])
+  const scene = useImageQuery(async () => bookId && target
+    ? { key: sceneKey, info: await sceneSuggestions(bookId, target, selection) } : undefined,
+    [sceneKey], undefined, true)
+  const info = scene.data?.key === sceneKey ? scene.data.info : undefined
+  const [entry, setEntry] = useState<CodexEntryEntity>()
   const [replacement, setReplacement] = useState<number>()
   const referenceModels = compatibleModels(settings, kind === 'image' ? 'image-to-image' : 'image-to-video')
-  const limit = referenceModels.find(item => item.alias === draft.alias)?.maxSourceImages
+  const limit = referenceModels.find(item => item.alias === resolved.alias)?.maxSourceImages
     ?? Math.max(0, ...referenceModels.map(item => item.maxSourceImages ?? 0))
-  const capacity = replacement !== undefined ? 1 : Math.max(0, limit - sources.length)
+  const capacity = replacement !== undefined ? 1 : Math.max(0, limit - resolved.sources.length)
   const [sheet, setSheet] = useState<'options' | 'gallery' | 'codex' | 'replace'>()
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
@@ -121,7 +146,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     ordered.splice(index + by, 0, ...ordered.splice(index, 1))
     change({ ...draft, sources: ordered, derive: ordered[0]?.id === draft.derive?.parent ? draft.derive : undefined })
   }
-  const attached = sources.filter((_, i) => i !== replacement).map(source => source.id)
+  const attached = [...sources.filter((_, i) => i !== replacement).map(source => source.id), ...styleIds]
   const closePicker = () => { if (!reading) { setReplacement(undefined); setSheet(undefined); setError('') } }
   async function add(items: (File | (GalleryImage & { displayName?: string }) | CodexStill)[]) {
     if (lock.current || !items.length) return
@@ -154,10 +179,15 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     } finally { lock.current = false; if (mounted.current) setReading(false) }
   }
 
-  let spec: ReturnType<typeof resolveDraft> | undefined
+  let spec: ReturnType<typeof composeSpec> | undefined
   let reason = settings.error || (settings.loading ? 'Loading profiles…' : '')
+  if (bookId && draft.direction === undefined) reason ||= catalog.error || (!catalog.data ? 'Loading art direction…' : '')
+  if (target) reason ||= scene.error || (!info ? 'Loading scene…' : '')
+  if (styleIds.length) reason ||= stills.error || (!styleRows.length ? 'Loading style stills…' : '')
+  if (direction?.missing || styleRows.some(row => !row)) reason ||= 'A style still is missing. Edit art direction or skip this time.'
+  reason ||= problem
   if (!reason) {
-    try { spec = resolveDraft(draft, settings) }
+    try { spec = composeSpec(resolved, settings, selectedContext(draft.sceneContext, info), direction?.style, sources.length) }
     catch (e) { reason = e instanceof Error ? e.message : 'Check generation settings.' }
   }
   async function generate() {
@@ -167,24 +197,31 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     setStatus('')
     setError('')
     try {
-      await enqueueImageJob(spec, { bookId }, draft.derive)
+      await enqueueImageJob(spec, { bookId, sceneTarget: target }, draft.derive)
+      if (draft.direction !== undefined || draft.explicitFraming) onQueued?.(draft)
       if (mounted.current) setStatus('Queued')
     } catch (e) {
       if (mounted.current) setError(e instanceof Error ? e.message : 'Could not queue this request.')
     } finally { lock.current = false; if (mounted.current) setBusy(false) }
   }
   const video = kind === 'video'
-  const effective = model && withModel(draft, model)
-  const summary = video && effective ? [effective.duration + ' s', effective.aspectRatio, effective.resolution].filter(Boolean).join(' · ') : draft.size.replace('x', ' × ')
+  const cost = model?.cost != null ? 'Est. $' + model.cost.toFixed(4) : 'Cost unavailable'
+  const effective = model && withModel(resolved, model)
+  const summary = video && effective ? [effective.duration + ' s', effective.aspectRatio, effective.resolution].filter(Boolean).join(' · ') : resolved.size.replace('x', ' × ')
   const setup = <Button size="large" disabled={!onSettings} onClick={() => { setSheet(undefined); onSettings?.(kind) }}>Set up {kind} models</Button>
   return <section className="media-create" aria-label="Create media">
     <div className="media-create-scroll">
       <fieldset disabled={busy || reading} className="media-fields">
         <SegmentedControl label="Output" fullWidth value={kind} onChange={next => replace(sources, next)}
           options={[{ value: 'image', label: 'Image', icon: <Image /> }, { value: 'video', label: 'Video', icon: <Video /> }]} />
+        {bookId && <div className="media-context-rows">
+          {target && <SceneContext title={bookTitle ?? 'This Book'} info={info} error={scene.error} draft={draft} change={change}
+            capacity={capacity} pick={row => { setError(''); setEntry(row); setSheet('codex') }} />}
+          <BookArtDirection title={bookTitle ?? 'This Book'} bookId={bookId} defaults={catalog.data?.artDirection} draft={draft} onChange={change} />
+        </div>}
         <div className="media-reference-tools">
           <strong>{video && sources.length === 1 ? 'First frame' : 'References'}</strong>
-          {bookId && <Button size="large" variant="ghost" leadingIcon={<BookOpen />} disabled={!capacity} onClick={() => { setError(''); setSheet('codex') }}>Codex</Button>}
+          {bookId && <Button size="large" variant="ghost" leadingIcon={<BookOpen />} disabled={!capacity} onClick={() => { setError(''); setEntry(undefined); setSheet('codex') }}>Codex</Button>}
           <Button size="large" variant="ghost" leadingIcon={<Images />} aria-label="Choose from gallery" disabled={!capacity} onClick={() => { setError(''); setSheet('gallery') }}>Gallery</Button>
           <Button size="large" variant="ghost" leadingIcon={<Upload />} disabled={!capacity} onClick={() => { setReplacement(undefined); upload.current?.click() }}>Upload</Button>
           <input ref={upload} hidden aria-label="Upload references" type="file" accept="image/png,image/jpeg,image/webp" multiple={capacity > 1}
@@ -194,51 +231,59 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           {sources.map((source, index) => <Reference replace={() => { setError(''); setReplacement(index); setSheet('replace') }} key={source.id} source={source} index={index} count={sources.length}
             move={by => move(index, by)} remove={() => replace(sources.filter(item => item !== source))} />)}
         </ol>}
-        {!!sources.length && <small className="media-source-notice">
-          {model ? imageProviderNames[model.provider] + ' · ' + sources.length + ' / ' + model.maxSourceImages : 'Choose a compatible model'} · Sent in order only on Generate
+        {!!resolved.sources.length && <small className="media-source-notice">
+          {model ? imageProviderNames[model.provider] + ' · ' + resolved.sources.length + ' / ' + model.maxSourceImages : 'Choose a compatible model'}{extra.length ? ` · ${extra.length} style ${extra.length === 1 ? 'still' : 'stills'}${sources.length ? ' last' : ''}` : ''} · Sent in order only on Generate
         </small>}
-        {!capacity && !sources.length && !settings.loading && <small>Add a {kind} model that accepts references to add images.</small>}
+        {!capacity && !resolved.sources.length && !settings.loading && <small>Add a {kind} model that accepts references to add images.</small>}
         {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'animate' ? 'Animation of' : 'Variation of'} reference 1</small>
           <Button variant="ghost" onClick={() => change({ ...draft, derive: undefined })}>Make independent</Button>
         </div>}
         {draft.reuseNotice && <small role="status">{draft.reuseNotice}</small>}
-        <MediaPromptEditor key={bookId ?? 'library'} value={draft} bookId={bookId} onChange={change} placeholder={hints[task]}
+        {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
+        <MediaPromptEditor key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
+          onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'} />
-        <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings" onClick={() => setSheet('options')}>
-          <strong>{model?.alias || 'Choose model'}</strong>{model && <small>{summary}</small>}
-        </Button>
-        {(!models.length || settings.error || (!capacity && !sources.length)) && !settings.loading && setup}
+        <div className="media-review-options">
+          <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings" onClick={() => setSheet('options')}>
+            <strong>{model?.alias || 'Choose model'}</strong>{model && <small>{summary}</small>}
+          </Button>
+          <RequestPreview spec={spec} cost={cost} problem={reason} />
+        </div>
+        {(!models.length || settings.error || (!capacity && !resolved.sources.length)) && !settings.loading && setup}
+        {draftSwitcher}
       </fieldset>
       {children}
     </div>
     <div className="media-submit">
       {error && !sheet && <p role="alert">{error}</p>}
       <span className="image-queue-status" role="status">{reading ? 'Reading references…' : reason || status}</span>
-      <div><span>{bookTitle || 'Library'}</span><span>{model?.cost != null ? 'Est. $' + model.cost.toFixed(4) : 'Cost unavailable'}</span></div>
+      <div><span>{bookTitle || 'Library'}</span><span>{cost}</span></div>
       <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || reading} loading={busy} onClick={() => void generate()}>Generate {kind}</Button>
     </div>
     {sheet === 'replace' && <IllustrationModal title={'Replace reference ' + ((replacement ?? 0) + 1)} onClose={closePicker}>
       <div className="image-sheet-actions">
-        {bookId && <Button disabled={reading} onClick={() => setSheet('codex')}>Codex</Button>}
+        {bookId && <Button disabled={reading} onClick={() => { setEntry(undefined); setSheet('codex') }}>Codex</Button>}
         <Button disabled={reading} onClick={() => setSheet('gallery')}>Gallery</Button>
         <Button disabled={reading} onClick={() => upload.current?.click()}>Upload</Button>
         {error && <p role="alert">{error}</p>}
       </div>
     </IllustrationModal>}
-    {sheet === 'codex' && bookId && <CodexPicker bookId={bookId} capacity={capacity} attached={attached} busy={reading}
+    {sheet === 'codex' && bookId && <CodexPicker initialEntry={entry} bookId={bookId} capacity={capacity} attached={attached} busy={reading}
       error={error} confirm={items => void add(items)} close={closePicker} />}
     {sheet === 'gallery' && <GalleryPicker generation={{ bookId }} capacity={capacity} attachedIds={attached} busy={reading} error={error}
       confirmLabel="Add to sources" onConfirm={items => void add(items)} onClose={closePicker} />}
     {sheet === 'options' && <IllustrationModal title="Model and output" onClose={() => setSheet(undefined)}
       footer={<>{setup}<Button variant="primary" onClick={() => setSheet(undefined)}>Done</Button></>}>
       <div className="media-options">
-        <ImageModelPicker models={models} value={draft.alias} onChange={item => {
-          const next = withModel(draft, item)
+        <ImageModelPicker models={models} value={resolved.alias} onChange={item => {
+          const next = withModel({ ...draft, task }, item)
           if (model && (next.size !== draft.size || next.duration !== draft.duration || next.resolution !== draft.resolution || next.aspectRatio !== draft.aspectRatio)
             && !window.confirm('Some output options will change to match this model. Keep the references and use compatible settings?')) return
           change(next)
         }} />
-        {model && <Outputs model={model} draft={draft} change={change} />}
+        {model && <Outputs model={model} draft={resolved} change={next => change({ ...next, sources: draft.sources,
+          explicitFraming: draft.explicitFraming || next.size !== resolved.size || next.aspectRatio !== resolved.aspectRatio })} />}
+        {direction?.ratio && !draft.explicitFraming && <Button onClick={() => change({ ...draft, explicitFraming: true })}>Use model framing this time</Button>}
         {reason && <small>{reason}</small>}
       </div>
     </IllustrationModal>}

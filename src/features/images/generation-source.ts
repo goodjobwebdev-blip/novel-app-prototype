@@ -16,5 +16,5 @@ export async function selectedGallerySource(asset: GalleryImage, name?: string) 
 }
 
 export function sourceFromGallery(asset: GalleryImage) {
-  return sourceFromBlob(asset.image, asset.id, asset.prompt || asset.modelAlias || 'Gallery image')
+  return sourceFromBlob(asset.image, asset.id, asset.prompt?.slice(0, asset.basePromptLength).trim().replace(/\s+/g, ' ').slice(0, 80) || asset.modelAlias || 'Gallery image')
 }
