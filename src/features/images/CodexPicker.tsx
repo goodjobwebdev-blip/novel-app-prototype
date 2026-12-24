@@ -8,6 +8,7 @@ import { useImageQuery, useImageUrl } from './image-hooks'
 import type { CodexEntryEntity } from '../../data/persistence'
 
 type Props = {
+  initialEntry?: CodexEntryEntity
   bookId: string; capacity: number; attached: string[]; busy: boolean; error: string
   confirm: (items: CodexStill[]) => void; close: () => void
 }
@@ -36,10 +37,10 @@ function Artwork({ bookId, entry, selected, attached, capacity, pick }: Pick<Pro
   })}</div>
 }
 
-export default function CodexPicker({ bookId, capacity, attached, confirm, busy, error, close }: Props) {
+export default function CodexPicker({ initialEntry, bookId, capacity, attached, confirm, busy, error, close }: Props) {
   const { data: entries, error: loadError } = useImageQuery(() => visibleEntries(bookId), [bookId], undefined, true)
-  const [query, setQuery] = useState('')
-  const [open, setOpen] = useState('')
+  const [query, setQuery] = useState(initialEntry?.title ?? '')
+  const [open, setOpen] = useState(initialEntry?.id ?? '')
   const [selected, setSelected] = useState<CodexStill[]>([])
   const [limit, setLimit] = useState(40)
   const matches = entries?.filter(row => (row.title + ' ' + row.category).toLowerCase().includes(query.trim().toLowerCase()))

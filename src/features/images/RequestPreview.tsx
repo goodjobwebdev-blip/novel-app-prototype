@@ -1,0 +1,38 @@
+import { useState } from 'react'
+import { Eye } from 'lucide-react'
+import Button from '../../shared/ui/Button'
+import IllustrationModal from './IllustrationModal'
+import { useImageUrl } from './image-hooks'
+import { imageProviderNames } from './image-settings'
+import type { GenerationSource, ImageGenerationSpec } from './image-generation-types'
+
+function InputPreview({ item, number }: { item: GenerationSource; number: number }) {
+  const url = useImageUrl(item.data)
+  return <li>{url && <img alt="" src={url} />}<span>{number} · {item.name || 'Reference'}</span></li>
+}
+
+export default function RequestPreview({ spec, cost, problem }: { spec?: ImageGenerationSpec; cost: string; problem: string }) {
+  const [open, setOpen] = useState(false)
+  const video = spec?.video
+  return <>
+    <Button className="media-preview-button" size="large" leadingIcon={<Eye />} onClick={() => setOpen(true)}>Final prompt</Button>
+    {open && <IllustrationModal title="Final prompt" onClose={() => setOpen(false)}
+      footer={<><span>{cost}</span><Button variant="primary" onClick={() => setOpen(false)}>Back to Create</Button></>}>
+      <div className="media-sheet-body">
+        {problem && <p role="alert">{problem}</p>}
+        {spec && <>
+          <strong>{imageProviderNames[spec.provider]} · {spec.modelAlias}</strong>
+          <small>{[spec.model, spec.task, spec.size.value, spec.quality, spec.moderation && 'Moderation ' + spec.moderation,
+            video?.duration && video.duration + ' s', video?.aspectRatio, video?.resolution,
+            video?.fps && video.fps + ' fps', video?.numFrames && video.numFrames + ' frames',
+            video?.seed != null && 'Seed ' + video.seed, video?.draft && 'Draft'].filter(Boolean).join(' · ')}</small>
+          {spec.leonardoOptions && <small>{Object.entries(spec.leonardoOptions).map(([key, value]) => key + ' ' + value).join(' · ')}</small>}
+          {spec.sources?.length ? <ol className="media-final-sources">{spec.sources.map((item, index) =>
+            <InputPreview key={item.id} item={item} number={index + 1} />)}</ol> : <small>No pictures selected</small>}
+          <blockquote>{spec.prompt}</blockquote>
+          <small>Only Generate submits this request.</small>
+        </>}
+      </div>
+    </IllustrationModal>}
+  </>
+}

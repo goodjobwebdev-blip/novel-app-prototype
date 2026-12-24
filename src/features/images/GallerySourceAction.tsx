@@ -41,7 +41,7 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
     setError('')
     try {
       const job = reuse ? await savedRequest(asset.id) : undefined
-      const ids = reuse ? asset.sourceIds ?? [] : [asset.id]
+      const ids = reuse ? (asset.sourceIds ?? []).slice(0, asset.baseSourceCount) : [asset.id]
       const sources: GenerationSource[] = append ? [...existing] : []
       for (const id of ids) {
         if (!mounted.current) return
@@ -69,7 +69,8 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
         if (!original) notices.push('The original model is unavailable.')
         const recorded = job?.video
         const size = asset.requestedSize ?? job?.size.value
-        next = { ...normalizeMediaPromptDraft(next), prompt: asset.prompt, choices: next.choices,
+        next = { ...normalizeMediaPromptDraft(next), prompt: asset.prompt.slice(0, asset.basePromptLength), choices: next.choices,
+          sceneContext: undefined, direction: undefined, explicitFraming: undefined,
           fps: undefined, seed: undefined, numFrames: undefined, draftVideo: undefined }
         if (original) {
           next = withModel({ ...next, size: size ?? original.defaultSize, resolution: recorded?.resolution,
