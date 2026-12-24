@@ -12,7 +12,7 @@ import { organization, versionGroups, versionKey, type Organization } from './ga
 import type { GalleryImage } from './image-generation-types'
 import { useImageQuery } from './image-hooks'
 import type { SceneTarget } from './media-catalog'
-import { prepareSceneDraft } from './scene-composer'
+import { parkDraft, prepareSceneDraft } from './scene-composer'
 import { changeSceneMedia } from './scene-media'
 import { missingArtwork, storyboard, type BoardDraft, type BoardScene } from './storyboard'
 import './storyboard.css'
@@ -225,7 +225,8 @@ function Artwork({ bookId, state, onStateChange, onCreateScene, onOpenScene, sce
       onClose={() => { if (!busy) { setPicker(false); setError('') } }} onConfirm={items => void change(items[0], 'link')} />}
     {active && <GalleryViewer asset={active} bookId={bookId} catalog={catalog} group={groups.get(versionKey(active)) ?? []}
       count={art.length} position={position} onMove={index => setSelected(art[index].id)} onClose={() => setSelected(undefined)}
-      draft={prepared.draft} onUse={draft => onStateChange({ ...prepared, draft: { ...draft, sceneTarget: target }, fromGallery: true, tab: 'generate' })}
+      draft={prepared.draft} onUse={(draft, park) => onStateChange({ ...prepared, draft: { ...draft, sceneTarget: target }, fromGallery: true, tab: 'generate',
+        parked: park && prepared === state ? parkDraft(state.draft, state.parked) : prepared.parked })}
       onDone={notice => { setMessage(notice); setSelected(undefined) }} />}
   </IllustrationModal>
 }

@@ -124,6 +124,14 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
+  // Fast local commits can finish between two taps of the same gesture.
+  // Leave editing available and hold only Generate after a successful save.
+  const [justQueued, setJustQueued] = useState(false)
+  useEffect(() => {
+    if (!justQueued) return
+    const timer = window.setTimeout(() => setJustQueued(false), 800)
+    return () => window.clearTimeout(timer)
+  }, [justQueued])
   const [reading, setReading] = useState(false)
   const lock = useRef(false)
   const mounted = useRef(false)
@@ -191,7 +199,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     catch (e) { reason = e instanceof Error ? e.message : 'Check generation settings.' }
   }
   async function generate() {
-    if (!spec || lock.current) return
+    if (!spec || justQueued || lock.current) return
     lock.current = true
     setBusy(true)
     setStatus('')
@@ -199,7 +207,10 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     try {
       await enqueueImageJob(spec, { bookId, sceneTarget: target }, draft.derive)
       if (draft.direction !== undefined || draft.explicitFraming) onQueued?.(draft)
-      if (mounted.current) setStatus('Queued')
+      if (mounted.current) {
+        setJustQueued(true)
+        setStatus('Queued')
+      }
     } catch (e) {
       if (mounted.current) setError(e instanceof Error ? e.message : 'Could not queue this request.')
     } finally { lock.current = false; if (mounted.current) setBusy(false) }
@@ -258,7 +269,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       {error && !sheet && <p role="alert">{error}</p>}
       <span className="image-queue-status" role="status">{reading ? 'Reading references…' : reason || status}</span>
       <div><span>{bookTitle || 'Library'}</span><span>{cost}</span></div>
-      <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || reading} loading={busy} onClick={() => void generate()}>Generate {kind}</Button>
+      <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || reading || justQueued} loading={busy} onClick={() => void generate()}>Generate {kind}</Button>
     </div>
     {sheet === 'replace' && <IllustrationModal title={'Replace reference ' + ((replacement ?? 0) + 1)} onClose={closePicker}>
       <div className="image-sheet-actions">

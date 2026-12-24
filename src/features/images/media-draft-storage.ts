@@ -6,17 +6,24 @@ import { mediaDraftKeys } from './media-draft-keys'
 const legacyKey = 'image-workspace-draft-v1'
 const writes = new KeyedAsyncQueue()
 
+// A visit shares one cursor across its serialized writes. The revision is
+// metadata on the draft row, never part of a prompt or a Book archive.
+export type DraftCursor = { revision?: string }
+export class DraftConflict extends Error {}
+const revisionOf = (row?: { revision?: string }) => row ? row.revision ?? 'legacy' : undefined
+
 function validDraft(value: ImageWorkspaceState['draft'] | undefined) {
   return value && typeof value.prompt === 'string' && typeof value.alias === 'string' && typeof value.size === 'string'
 }
 
-export function loadMediaWorkspaceDraft(bookId?: string): Promise<ImageWorkspaceState | undefined> {
+export function loadMediaWorkspaceDraft(bookId?: string, cursor?: DraftCursor): Promise<ImageWorkspaceState | undefined> {
   const [key, sourcesKey, browserKey, parkedKey] = mediaDraftKeys(bookId)
   return writes.run(key, async () => {
     const db = await database()
     const meta = db.table('meta')
     return db.transaction('rw', meta, async () => {
       const [saved, sources, browser, parked] = await meta.bulkGet([key, sourcesKey, browserKey, parkedKey])
+      if (cursor) cursor.revision = revisionOf(saved)
       // v1 had no trustworthy owner. Adopt it once, only in an empty Library.
       if (!bookId && !saved) {
         const legacy = (await meta.get(legacyKey))?.value
@@ -25,6 +32,7 @@ export function loadMediaWorkspaceDraft(bookId?: string): Promise<ImageWorkspace
           const gallery = { query: '', limit: 40, ...legacy.gallery, scope: 'all' as const }
           await meta.bulkPut([{ key, value: draft }, { key: sourcesKey, value: sources }, { key: browserKey, value: gallery }])
           await meta.delete(legacyKey)
+          if (cursor) cursor.revision = 'legacy'
           return { tab: 'gallery' as const, draft: legacy.draft, gallery }
         }
       }
@@ -44,12 +52,14 @@ export function loadMediaWorkspaceDraft(bookId?: string): Promise<ImageWorkspace
 
 // React updates are immutable. Capture the changed fields now, before waiting for
 // earlier writes. Browsing and prompt edits must not rewrite multi-MB Blobs.
-export function saveMediaWorkspaceDraft(value: ImageWorkspaceState, bookId?: string, previous?: ImageWorkspaceState) {
+export function saveMediaWorkspaceDraft(value: ImageWorkspaceState, bookId?: string, previous?: ImageWorkspaceState, cursor?: DraftCursor) {
   const [key, sourcesKey, browserKey, parkedKey] = mediaDraftKeys(bookId)
   const { sources = [], ...draft } = value.draft
   const rows = []
   if (value.parked !== previous?.parked) rows.push({ key: parkedKey, value: value.parked ?? [] })
-  if (value.draft !== previous?.draft) rows.push({ key, value: draft })
+  const changed = value.draft !== previous?.draft || value.parked !== previous?.parked
+  const revision = changed ? crypto.randomUUID() : undefined
+  if (changed) rows.push({ key, value: draft, revision })
   if (!previous || value.draft.sources !== previous.draft.sources) rows.push({ key: sourcesKey, value: sources })
   if (value.gallery !== previous?.gallery) rows.push({ key: browserKey, value: value.gallery })
   const snapshot = structuredClone(rows)
@@ -58,7 +68,12 @@ export function saveMediaWorkspaceDraft(value: ImageWorkspaceState, bookId?: str
     const db = await database()
     await db.transaction('rw', db.table('meta'), db.table('entities'), async () => {
       if (bookId && !(await db.table('entities').get(bookId))) throw new Error('The book no longer exists.')
-      await db.table('meta').bulkPut(snapshot)
+      const meta = db.table('meta')
+      if (changed && cursor && revisionOf(await meta.get(key)) !== cursor.revision) {
+        throw new DraftConflict('Another tab changed this draft.')
+      }
+      await meta.bulkPut(snapshot)
     })
+    if (cursor && revision) cursor.revision = revision
   })
 }

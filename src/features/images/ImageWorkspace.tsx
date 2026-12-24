@@ -47,6 +47,7 @@ export type ImageWorkspaceProps = {
   onOpenScene?: (target: SceneTarget) => void
   onCreateScene?: (target: SceneTarget) => void
   storageError?: string
+  onKeepBoth?: () => void
   bookId?: string
   bookTitle?: string
   state: ImageWorkspaceState
@@ -71,7 +72,7 @@ export default function ImageWorkspace({ queue, ...props }: ImageWorkspaceProps 
   return queue ? <MediaSurface {...props} queue={queue} /> : <StandaloneWorkspace {...props} />
 }
 
-function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError, queue }: ImageWorkspaceProps & { queue: Queue }) {
+function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, onStateChange, onBack, onSettings, storageError, onKeepBoth, queue }: ImageWorkspaceProps & { queue: Queue }) {
   const latest = useRef({ state, onStateChange })
   latest.current = { state, onStateChange }
   function consumeOverride(submitted: StandaloneDraft) {
@@ -126,7 +127,7 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
       <MediaActivity jobs={visibleJobs} ready={ready.length} error={error} onReview={() => selectTab('review')} />
       <IconButton disabled={!onSettings} onClick={() => onSettings?.(generationTask(state.draft).endsWith('video') ? 'video' : 'image')} aria-label="Media settings"><Settings /></IconButton>
     </header>
-    {storageError && <p role="alert">{storageError}</p>}
+    {storageError && <div role="alert">{storageError} {onKeepBoth && <Button size="large" onClick={onKeepBoth}>Keep both</Button>}</div>}
     <div className="image-tabs-wrap"><Tabs label="Media workspace" value={state.tab} onChange={selectTab} items={[
       { value: 'gallery', icon: <Images />, label: 'Gallery', id: 'image-tab-gallery', panelId: 'image-panel-gallery' },
       { value: 'generate', icon: <Sparkles />, label: 'Create', id: 'image-tab-generate', panelId: 'image-panel-generate' },
@@ -134,7 +135,7 @@ function MediaSurface({ onOpenScene, onCreateScene, bookId, bookTitle, state, on
     ]} /></div>
     <div key={state.tab} className="image-workspace-content" id={`image-panel-${state.tab}`} role="tabpanel" aria-labelledby={`image-tab-${state.tab}`}>
       {state.tab === 'generate' && <MediaComposer key={composerSession} onQueued={consumeOverride} bookId={bookId} bookTitle={bookTitle} draft={state.draft}
-        draftSwitcher={<DraftSwitcher state={state} onStateChange={switchDraft} />}
+        draftSwitcher={<DraftSwitcher bookId={bookId} state={state} onStateChange={switchDraft} />}
         onChange={draft => onStateChange({ ...state, draft })} onSettings={onSettings}>
         <RecentMedia jobs={visibleJobs} />
       </MediaComposer>}

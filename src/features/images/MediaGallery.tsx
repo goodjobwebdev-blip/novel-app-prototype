@@ -10,6 +10,7 @@ import { listGalleryImages } from './image-store'
 import type { GalleryImage } from './image-generation-types'
 import type { ImageWorkspaceProps, ImageWorkspaceState } from './ImageWorkspace'
 import GalleryViewer from './GalleryViewer'
+import { parkDraft } from './scene-composer'
 import Storyboard from './StoryboardGallery'
 import { mediaCaption, MediaThumbnail } from './MediaThumbnail'
 export { mediaCaption, MediaThumbnail } from './MediaThumbnail'
@@ -202,7 +203,8 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection }: 
     </div>}
     {index >= 0 && active && <GalleryViewer group={related} catalog={catalog} asset={active} position={index} count={visible.length} bookId={bookId}
       onMove={position => choose(visible[position], position)} onClose={close}
-      draft={state.draft} onUse={draft => onStateChange({ ...state, draft, fromGallery: true, tab: 'generate' })}
+      draft={state.draft} onUse={(draft, park) => onStateChange({ ...state, draft, fromGallery: true, tab: 'generate',
+        parked: park ? parkDraft(state.draft, state.parked) : state.parked })}
       onDone={message => { setNotice(message); setSelected(undefined) }} />}
   </section>
 }

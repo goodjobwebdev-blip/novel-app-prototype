@@ -9,7 +9,7 @@ import { selectedMediaPrompt } from './media-prompt'
 import { parkDraft, type SceneInfo } from './scene-composer'
 import type { ImageWorkspaceProps } from './ImageWorkspace'
 
-export function DraftSwitcher({ state, onStateChange }: Pick<ImageWorkspaceProps, 'state' | 'onStateChange'>) {
+export function DraftSwitcher({ state, onStateChange, bookId }: Pick<ImageWorkspaceProps, 'state' | 'onStateChange' | 'bookId'>) {
   const [open, setOpen] = useState(false)
   const others = state.parked
   if (!others?.length) return null
@@ -17,7 +17,7 @@ export function DraftSwitcher({ state, onStateChange }: Pick<ImageWorkspaceProps
     <Button variant="ghost" leadingIcon={<History />} onClick={() => setOpen(true)}>Other drafts ({others.length})</Button>
     {open && <IllustrationModal title="Other drafts" onClose={() => setOpen(false)}>
       <div className="media-sheet-body">
-        <small>Stored on this device for this Book. Switching keeps your current draft here.</small>
+        <small>Stored on this device for {bookId ? 'this Book' : 'the Library'}. Switching keeps your current draft here.</small>
         {others.map((draft, index) => {
           const rest = others.filter(item => item !== draft)
           return <div className="media-draft-choice" key={index}>

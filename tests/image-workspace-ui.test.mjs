@@ -581,6 +581,10 @@ test('failed enqueue leaves the prompt available, and a double tap saves one req
   fail = false
   await act(async () => { generate.click(); generate.click() })
   await settle(() => document.querySelector('.image-queue-status').textContent === 'Queued')
+  // A real second tap can land after IndexedDB already committed.
+  assert.equal(generate.disabled, true)
+  await act(async () => generate.click())
+  await settle(() => !generate.disabled)
   assert.equal((await store.listImageJobs()).length, 1)
 })
 
@@ -678,4 +682,66 @@ test('scene prompts, selected descriptions and Book style are composed once with
   assert.equal(presentation({ ...draft, explicitFraming: true }, profile, [], '17:9').problem, '')
   assert.equal(draft.sources.length, 0)
   assert.equal(draft.size, '1024x1024')
+})
+
+test('two tabs editing the same draft keep coherent prompt, history and reference sets', async t => {
+  const { useMediaWorkspaceDraft } = await moduleAt('features/images/useMediaWorkspaceDraft')
+  const { loadMediaWorkspaceDraft: read, saveMediaWorkspaceDraft: save } = await moduleAt('features/images/media-draft-storage')
+  const id = (await p.createBook(initialAiSettings, 'Two windows')).book.id
+  t.after(() => p.deleteEntityTree(id))
+  const initial = createImageWorkspaceState()
+  initial.draft.sources = [{ id: 'one', data: png }, { id: 'two', data: png }]
+  await save(initial, id)
+  const tabs = []
+  function Pair() {
+    tabs[0] = useMediaWorkspaceDraft()
+    tabs[1] = useMediaWorkspaceDraft()
+    return null
+  }
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(Pair)))
+  for (const tab of tabs) await act(async () => { await tab.open(id, () => true) })
+  const edit = (index, patch) => act(async () => {
+    const { state } = tabs[index].visit
+    tabs[index].update({ ...state, draft: { ...state.draft, ...patch } })
+  })
+  await edit(1, { prompt: 'Other tab', sources: initial.draft.sources.slice(1), promptHistory: ['Other'] })
+  await settle(() => tabs[1].visit.saved.draft.prompt === 'Other tab')
+  await edit(0, { prompt: 'This tab' })
+  await settle(() => tabs[0].visit.conflict)
+  assert.equal((await read(id)).draft.prompt, 'Other tab')
+  await edit(0, { prompt: 'Still editing' })
+  await act(async () => { await tabs[0].keepBoth() })
+  await settle(() => tabs[0].visit.saved.draft.prompt === 'Still editing')
+  const saved = await read(id)
+  assert.deepEqual(saved.draft.sources.map(s => s.id), ['one', 'two'])
+  assert.equal(saved.parked[0].prompt, 'Other tab')
+  assert.deepEqual(saved.parked[0].sources.map(s => s.id), ['two'])
+  assert.deepEqual(saved.parked[0].promptHistory, ['Other'])
+})
+
+test('reuse starts clean, strips appended directions and parks the entire scene draft', async t => {
+  await clearImageData()
+  const db = await p.database()
+  await db.table('galleryImages').put({ id: 'reused', kept: true, image: png, thumbnail: png, width: 1, height: 1,
+    prompt: 'Coast\n\nArt direction — Blue', basePromptLength: 5, createdAt: 1 })
+  const state = createImageWorkspaceState()
+  state.draft = { ...state.draft, prompt: 'A lighthouse', promptHistory: ['Dawn'], sceneTarget: { sceneId: 'old', draftId: 'a' },
+    direction: 'skip', enhancementGuidance: 'Sunny' }
+  let result
+  t.mock.method(window, 'confirm', () => true)
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ImageWorkspace, { state, onStateChange: next => { result = next } })))
+  await settle(() => button('View image · Coast Art direction — Blue'))
+  await click('View image · Coast Art direction — Blue')
+  await click('More')
+  await settle(() => !button('Reuse prompt and settings').disabled)
+  await click('Reuse prompt and settings')
+  await settle(() => result?.tab === 'generate')
+  assert.equal(result.draft.prompt, 'Coast')
+  for (const field of ['sceneTarget', 'direction', 'promptHistory', 'enhancementGuidance']) assert.equal(result.draft[field], undefined)
+  assert.ok(result.parked[0] === state.draft)
+  assert.equal((await store.listImageJobs()).length, 0)
 })

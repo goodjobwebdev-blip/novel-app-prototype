@@ -26,7 +26,7 @@ type Props = {
   count: number
   onMove: (position: number) => void
   onClose: () => void
-  onUse: (draft: MediaGenerationDraft) => void
+  onUse: (draft: MediaGenerationDraft, park: boolean) => void
   onDone: (message: string) => void
 }
 
