@@ -1,3 +1,4 @@
+import NovelAiBilling, { useNovelAiBilling } from './NovelAiBilling'
 import Button, { IconButton } from '../../shared/ui/Button'
 import MediaPromptEditor from './MediaPromptEditor'
 import { useEffect, useRef, useState } from 'react'
@@ -36,6 +37,7 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
   const task = generationTask(value)
   const compatible = settings.favorites.filter((model) => modelTasks(model).includes(task))
   const favorite = compatible.find((model) => model.alias === value.alias)
+  const billing = useNovelAiBilling(favorite, value.size, true)
   const needsSource = task === 'image-to-image' || task === 'image-to-video'
   const isVideo = task.endsWith('video')
   const sources = value.sources ?? []
@@ -140,7 +142,7 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
       <ol className="image-source-list">{sources.map(source => <SourcePreview key={source.id} source={source} onRemove={() => onChange({ ...value, sources: sources.filter(item => item.id !== source.id) })} />)}</ol>
       <small>{sources.length} / {favorite?.maxSourceImages ?? 0} selected</small>
     </section>}
-    {favorite && <p className="image-model-summary"><strong>{favorite.name}</strong><span>{imageProviderNames[favorite.provider]}{favorite.provider === 'novelai' ? ' · May use Anlas' : favorite.cost != null ? ` · estimated $${favorite.cost.toFixed(4)} per output` : ' · Cost unavailable'}</span></p>}
+    {billing ? <NovelAiBilling billing={billing} /> : favorite && <p className="image-model-summary"><strong>{favorite.name}</strong><span>{imageProviderNames[favorite.provider]}{favorite.cost != null ? ` · estimated $${favorite.cost.toFixed(4)} per output` : ' · Cost unavailable'}</span></p>}
     {settings.error && <p role="alert">{settings.error}</p>}
     {!settings.loading && value.alias && !favorite && <p role="alert">The selected model “{value.alias}” is unavailable for this task in the current media profiles. Choose a model explicitly or edit the profile in global Settings.</p>}
     {!settings.loading && !compatible.length && <p className="image-help">Add a favorite model supporting {generationTaskNames[task].toLowerCase()} in global Settings → {isVideo ? 'Video' : 'Image'} profiles.</p>}
