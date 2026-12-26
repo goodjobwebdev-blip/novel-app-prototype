@@ -57,6 +57,7 @@ test('a saved inactive connection serves images and speech independently of text
   assert.equal(runtime.speech.novelaiToken, token)
   assert.equal(runtime.speech.apiKey, 'NANO_TEST_ONLY')
   assert.equal(image.resolveImageKey('novelai'), token)
+  assert.equal(image.resolveImageKey('novelai', { keys: { novelai: 'stale' } }), token)
   assert.equal(profiles.resolveProfileSettings(selections).speech.provider, 'nanogpt')
   assert.doesNotMatch(JSON.stringify(profiles.loadSettingsProfiles()), /TEST_ONLY|OTHER_SPEECH_KEY|novelaiToken/)
   assert.doesNotMatch(JSON.stringify(profiles.sanitizeProfileSettings(runtime)), /TEST_ONLY|novelaiToken/)
@@ -189,4 +190,38 @@ test('invalid voice responses and rate limits fail without retries', async t => 
   await assert.rejects(tts.startTtsSession(narration, 'No audio.'), /invalid MP3/)
   await assert.rejects(tts.startTtsSession(narration, 'Rate limit.'), /429/)
   assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('long narration waits for each additional request, supports Stop and replays all cached parts', async t => {
+  const original = globalThis.Audio
+  let played = 0
+  t.after(() => { tts.stopTtsSession(); tts.dismissTtsState(); globalThis.Audio = original })
+  globalThis.Audio = class {
+    play() { played++; queueMicrotask(() => this.onended?.()); return Promise.resolve() }
+    pause() {}
+  }
+  const parts = ['A'.repeat(650), 'B'.repeat(650), 'C'.repeat(650)]
+  const passage = parts.join('\n\n')
+  const sent = []
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    sent.push(JSON.parse(init.body).text)
+    return new Response('ID3mock', { headers: { 'Content-Type': 'audio/mpeg' } })
+  })
+  const waiting = []
+  const unsubscribe = tts.subscribeTtsState(state => {
+    if (state.status !== 'awaiting') return
+    waiting.push([state.chunkIndex, sent.length, played])
+    queueMicrotask(waiting.length === 1 ? tts.stopTtsSession : tts.generateNextTtsPart)
+  })
+  t.after(unsubscribe)
+  await tts.startTtsSession(narration, passage)
+  assert.equal(tts.getTtsState().status, 'stopped')
+  assert.deepEqual(sent, [parts[0]])
+  await tts.startTtsSession(narration, passage)
+  assert.deepEqual(waiting, [[2, 1, 1], [3, 2, 3]])
+  assert.deepEqual(sent, parts)
+  await tts.startTtsSession({ ...narration, novelaiToken: '' }, passage)
+  assert.equal(played, 7)
+  assert.equal(fetch.mock.callCount(), 3)
+  assert.equal(tts.getTtsState().status, 'complete')
 })

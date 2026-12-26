@@ -1354,7 +1354,7 @@ function SpeechSettingsPanel({ kind, settings, onChange }: { kind: 'tts' | 'stt'
           <Input label="Voice seed" description="Reuse the same words to keep a consistent narrator." value={settings.speech.voice}
             onChange={event => updateSpeech({ voice: event.target.value })} placeholder="winter morning" />
         </div>
-        <p className="speech-help">Read aloud sends one passage to NovelAI using your saved connection. Replay uses cached audio when available. Choose a shorter passage if the provider rejects the length.</p>
+        <p className="speech-help">Read aloud uses your saved NovelAI connection. For long passages, choose Generate next part for each additional request. Cached audio plays automatically.</p>
       </> : <>
       {message && <p className="speech-help">{message}</p>}
       {unavailableModel && <p className="speech-model-unavailable" role="alert">Saved model “{settings.speech.model}” is unavailable. Arc will not silently switch paid models.</p>}

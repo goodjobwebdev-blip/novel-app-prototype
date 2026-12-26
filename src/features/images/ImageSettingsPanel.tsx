@@ -104,7 +104,7 @@ const ImageSettingsPanel = forwardRef<ImageSettingsPanelRef, ImageSettingsPanelP
     <h1 id="page-title">{mediaKind === 'image' ? 'Image models' : mediaKind === 'video' ? 'Video models' : 'Image & video generation'}</h1>
     <p className="image-help">{controlled ? 'Edit this shared media profile. Changes apply to linked books only after Save in global Settings. Credentials are managed separately in Connections.' : 'Configure device-global favorite models.'} Source images are sent to the selected provider only when generation starts.</p>
     {!hideCredentials && <Disclosure className="image-settings-section" title="Provider API keys" description="Credentials used only by image and video providers." open={!settings.favorites.length}>
-      <div className="image-provider-fields">{IMAGE_PROVIDERS.map((p) => <Input
+      <div className="image-provider-fields">{IMAGE_PROVIDERS.filter(p => p !== 'novelai').map((p) => <Input
         key={p}
         label={p === 'pruna' ? 'Optional LiteLLM API key for images' : `${imageProviderNames[p]} API key`}
         type="password"

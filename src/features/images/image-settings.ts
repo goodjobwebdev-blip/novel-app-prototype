@@ -134,7 +134,7 @@ function providerProfile(ai: AiSettings, provider: AiSettings['provider']) {
 }
 
 export function resolveImageKey(provider: ImageProvider, settings = loadImageSettings(), ai: AiSettings = loadAiSettings()): string {
-  if (settings.keys[provider]) return settings.keys[provider]
+  if (provider !== 'novelai' && settings.keys[provider]) return settings.keys[provider]
   if (provider === 'leonardo') return ''
   const profileProvider = provider === 'pruna' ? 'litellm' : provider
   const key = providerProfile(ai, profileProvider)?.apiKey

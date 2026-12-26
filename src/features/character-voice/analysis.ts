@@ -86,6 +86,9 @@ export async function analyzeVoice(
     signal.throwIfAborted()
     const offset = results.length
     const { size, prompt, maxTokens } = prepare(offset)
+    if (provider === 'novelai' && size < targets.length) {
+      throw new Error('Choose fewer dialogue lines so NovelAI can analyze them in one request.')
+    }
     let output = ''
     const completion = await stream({
       ...prompt, provider, task: 'character-voice', model, apiKey, baseUrl, maxTokens, thinkingEffort: mainThinkingEffort,

@@ -216,7 +216,7 @@ import {
 import { buildSummarySource, getSummaryStateMap, summaryStatesForEntities, type SummaryState } from '../features/writing/summary-service'
 import { buildCodexMentionIndex, type CodexMentionEntry, type CodexMentionTerm } from '../features/codex/codex-trigger-service'
 import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleEntity, type AutotitleRequest, type AutotitleTargetType } from '../features/writing/autotitle-service'
-import { dismissTtsState, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
+import { dismissTtsState, generateNextTtsPart, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
 import { useVoiceMemo } from '../features/voice-memos/useVoiceMemo'
 import { useSceneDrafts } from '../features/scene-drafts/useSceneDrafts'
 import { draftFormat, readDrafts, saveSceneDraft, sceneDraftKey, sceneDraftPromotion, sceneDrafts, type DraftFormat, type DraftKey } from '../features/scene-drafts/drafts'
@@ -3773,6 +3773,7 @@ function TtsStatusBar() {
   useEffect(() => subscribeTtsState(setTts), [])
   if (tts.status === 'idle') return null
   const label = tts.status === 'preparing' ? 'Preparing text'
+    : tts.status === 'awaiting' ? 'Ready to generate'
     : tts.status === 'generating' ? 'Generating audio'
       : tts.status === 'playing' ? 'Playing'
         : tts.status === 'paused' ? 'Paused'
@@ -3793,6 +3794,7 @@ function TtsStatusBar() {
         <small aria-live="polite">{label}{tts.chunkCount ? ` · Part ${Math.max(1, tts.chunkIndex || 1)} of ${tts.chunkCount}` : ''}{tts.error ? ` · ${tts.error}` : ''}</small>{tts.cachedChunks !== undefined && <small>{tts.cachedChunks} cached parts · {tts.missingChunks ?? 0} new audio requests</small>}
       </div>
       <div className="tts-status-actions">
+        {tts.status === 'awaiting' && <button className="tts-playback-toggle tts-next-part" type="button" onClick={generateNextTtsPart}>Generate next part</button>}
         {tts.status === 'playing' && <IconButton className="tts-playback-toggle" type="button" onClick={pauseTtsSession} aria-label="Pause audio" title="Pause"><Pause aria-hidden="true" /></IconButton>}
         {tts.status === 'paused' && <IconButton className="tts-playback-toggle" type="button" onClick={() => { void resumeTtsSession() }} aria-label="Resume audio" title="Resume"><Play aria-hidden="true" fill="currentColor" /></IconButton>}
         {tts.canReplay && !playbackActive && <IconButton className="tts-playback-toggle" type="button" onClick={() => { void replayTtsSession() }} aria-label="Replay generated audio" title="Replay"><RotateCcw aria-hidden="true" /></IconButton>}
