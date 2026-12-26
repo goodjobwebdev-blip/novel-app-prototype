@@ -1,5 +1,6 @@
 import type Dexie from 'dexie'
 import { outputKind, type ImageJob, type ImageGenerationSpec, type GenerationSource } from './image-generation-types.ts'
+import { novelAiMaxSeed } from './novelai-image.ts'
 import { leonardoContracts } from './leonardo-contracts.ts'
 
 export type BatchSize = 2 | 4 | 8
@@ -10,6 +11,7 @@ const sourceKey = (job: ImageJob) => 'media-batch-sources:' + batchKey(job)
 
 // Only expose seeds that the adapter actually sends.
 export function seedLimit(provider: string, model: string, video: boolean) {
+  if (provider === 'novelai' && !video) return novelAiMaxSeed
   if (provider === 'leonardo') return leonardoContracts[model]?.seedMax
   if (video && (provider === 'nanogpt' || provider === 'pruna')) return 2147483647
   if (provider === 'pruna' && ['p-image-edit', 'qwen-image-edit-plus'].includes(model)) return 2147483647

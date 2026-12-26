@@ -21,6 +21,7 @@ import {
 } from './chat-activity'
 import { recoverInterruptedChat, startRecovery } from './chat-recovery'
 import { THINKING_EFFORT_OPTIONS, normalizeThinkingEffort, type ThinkingEffort } from '../../shared/ai/thinking-effort'
+import { loadAiSettings } from '../../shared/ai/ai-settings'
 import { availableChatTools } from './chat-tool-availability'
 import { executePassageSearch, type PassageCitation } from './chat-passages'
 import { answerPassageLinks } from './chat-passage-links'
@@ -779,7 +780,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   function buildNormalizedRequest(
     activeChat: ChatEntity,
     history: ChatRequestHistoryItem[],
-    prepared: Omit<PreparedAssistantGeneration, 'settings'>,
+    prepared: Omit<PreparedAssistantGeneration, 'settings'> & { settings?: PreparedAssistantGeneration['settings'] },
   ) {
     return assembleChatGenerationRequest({
       scope: activeChat.worldId ? 'world' : 'book',
@@ -793,6 +794,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       loreTypes: prepared.loreTypes,
       history,
       restrictedInstructions: prepared.character?.instructions,
+      textOnly: (prepared.settings ?? loadAiSettings()).provider === 'novelai',
       tools: availableChatTools(Boolean(activeChat.character), history, activeChat.worldId ? 'world' : 'book')
         .filter(tool => !prepared.regenerating || tool.function.name !== 'generate_requested_image'),
     })
@@ -900,7 +902,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     if (!diagnostics.limitValid) throw new Error(diagnostics.limitError ?? 'The Chat context cap is invalid.')
     // Opt-in applies to a new send only. Never change cached continuations or
     // charge for automatic compression when regenerating a partial history.
-    if (originalMessages && activeChat.autoCompressHistory && diagnostics.usageRatio >= .85) {
+    if (settings.provider !== 'novelai' && originalMessages && activeChat.autoCompressHistory && diagnostics.usageRatio >= .85) {
       const count = memoryCutoff(originalMessages)
       if (count > (activeMemory(originalMessages, activeChat.chatMemory)?.count ?? 0)) {
         const memory = await summarizeEarlier(activeChat, originalMessages, count, owner.controller.signal, true)
@@ -1813,7 +1815,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const safeBookPromptValues = chat?.character || chat?.worldId ? emptyCharacterBook : bookPromptValues
   const compositionDiagnostics = compositionTemplates.flatMap((template) => promptTemplateDiagnostics(template, 'assistant', previewContext ? chatRequestValues(safeBookPromptValues, previewContext, previewCharacter?.instructions, previewMediaSettings) : bookTemplateValues(safeBookPromptValues)))
   const previewRequest = promptOpen && chat && previewContext
-    ? assembleChatGenerationRequest({ scope: chat.worldId ? 'world' : 'book', composition: compositionDraft, book: safeBookPromptValues, context: previewContext, mediaSettings: previewMediaSettings, skills: promptPreviewSkills, loreTypes: promptPreviewTypes, history: messages, chatMemory: chat.chatMemory, restrictedInstructions: previewCharacter?.instructions, tools: availableChatTools(Boolean(chat.character), messages, chat.worldId ? 'world' : 'book') })
+    ? assembleChatGenerationRequest({ scope: chat.worldId ? 'world' : 'book', composition: compositionDraft, book: safeBookPromptValues, context: previewContext, mediaSettings: previewMediaSettings, skills: promptPreviewSkills, loreTypes: promptPreviewTypes, history: messages, chatMemory: chat.chatMemory, restrictedInstructions: previewCharacter?.instructions, textOnly: loadAiSettings().provider === 'novelai', tools: availableChatTools(Boolean(chat.character), messages, chat.worldId ? 'world' : 'book') })
     : null
   const previewFinalizedRequest = previewRequest ? finalizeChatProviderRequest(previewRequest) : null
   const previewDiagnostics = chat && previewRequest

@@ -1,4 +1,4 @@
-import { loadAiSettings } from '../../shared/ai/ai-settings'
+import { textProviderSupportsGeneration, loadAiSettings } from '../../shared/ai/ai-settings'
 import { getBookAiSettings, getBookContextSettings } from '../../data/persistence'
 import { buildContextValues, generationContextDiagnostics } from '../../shared/context/context-service'
 import { resolveSceneWriting, sceneWritingValues } from './scene-writing'
@@ -13,7 +13,7 @@ export async function prepareQuickToolRequest(capture: QuickToolCapture, instruc
   if (capture.document.bookId !== capture.bookId || !['scene', 'note', 'codexEntry'].includes(capture.document.type) || Number(capture.document.archivedAt) > 0) throw new Error('This document is not editable in this Book.')
   const settings = await getBookAiSettings(capture.bookId, loadAiSettings().favorites)
   signal.throwIfAborted()
-  if (!['nanogpt', 'litellm', 'fake'].includes(settings.provider)) throw new Error('Choose a text provider in Book AI settings.')
+  if (!textProviderSupportsGeneration(settings.provider)) throw new Error('Choose a text provider in Book AI settings.')
   if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error('Add your API key in Book AI settings.')
   const model = settings.mainModel.trim()
   if (!model) throw new Error('Choose a Main model in Book AI settings.')

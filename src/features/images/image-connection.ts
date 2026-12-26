@@ -1,3 +1,4 @@
+import { NOVELAI_IMAGE } from '../../shared/ai/novelai.ts'
 import { loadAiSettings } from '../../shared/ai/ai-settings'
 import { generationTask, type ImageJob, type ImageProvider } from './image-generation-types'
 import type { ImageProviderCredentials } from './image-providers'
@@ -13,7 +14,7 @@ export function captureImageCredentials(provider: ImageProvider): ImageProviderC
 export async function imageConnectionFingerprint(provider: ImageProvider, credentials: ImageProviderCredentials): Promise<string> {
   const key = typeof credentials === 'string' ? credentials : credentials.key
   const gatewayUrl = typeof credentials === 'string' ? '' : credentials.gatewayUrl
-  const endpoint = provider === 'pruna' ? (gatewayUrl ? new URL(gatewayUrl).href.replace(/\/$/, '') : '') : provider === 'openai' ? 'https://api.openai.com/v1' : provider === 'leonardo' ? 'https://cloud.leonardo.ai/api/rest' : 'https://nano-gpt.com'
+  const endpoint = provider === 'novelai' ? NOVELAI_IMAGE : provider === 'pruna' ? (gatewayUrl ? new URL(gatewayUrl).href.replace(/\/$/, '') : '') : provider === 'openai' ? 'https://api.openai.com/v1' : provider === 'leonardo' ? 'https://cloud.leonardo.ai/api/rest' : 'https://nano-gpt.com'
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([provider, endpoint, key])))
   return `sha256:${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')}`
 }

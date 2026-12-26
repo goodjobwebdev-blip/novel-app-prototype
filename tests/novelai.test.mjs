@@ -1,0 +1,192 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import 'fake-indexeddb/auto'
+
+registerHooks({ resolve(name, context, next) {
+  if (name.startsWith('.') && context.parentURL?.startsWith('file:')) {
+    const url = new URL(name + '.ts', context.parentURL)
+    if (existsSync(fileURLToPath(url))) return next(url.href, context)
+  }
+  return next(name, context)
+} })
+const storage = new Map()
+globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) }
+globalThis.window = new EventTarget()
+window.localStorage = localStorage
+const ai = await import('../src/shared/ai/ai-settings.ts')
+const { switchProviderProfile } = await import('../src/features/settings/provider-profiles.ts')
+const profiles = await import('../src/features/settings/settings-profiles.ts')
+const { providerModelEndpoint } = await import('../src/shared/ai/model-catalog.ts')
+const { streamTextProviderCompletion } = await import('../src/shared/ai/text-provider.ts')
+const { assembleChatGenerationRequest, finalizeChatProviderRequest } = await import('../src/features/chat/chat-request.ts')
+const image = await import('../src/features/images/image-settings.ts')
+const { composeSpec } = await import('../src/features/images/art-direction.ts')
+const { generateProviderImage, fetchImageModels } = await import('../src/features/images/image-providers.ts')
+const { enqueueImageJob } = await import('../src/features/images/image-store.ts')
+const { database } = await import('../src/data/persistence.ts')
+const { ttsCacheDatabase } = await import('../src/features/speech/tts-cache.ts')
+const tts = await import('../src/features/speech/tts-service.ts')
+after(async () => {
+  tts.stopTtsSession()
+  tts.dismissTtsState()
+  ;(await ttsCacheDatabase())?.close()
+  ;(await database()).close()
+})
+
+const token = 'NOVELAI_TEST_ONLY'
+const text = { provider: 'novelai', task: 'story', model: 'glm-4-6', apiKey: token, baseUrl: 'https://other.invalid',
+  messages: [{ role: 'system', content: 'Write fiction.' }, { role: 'user', content: 'The lantern' }], maxTokens: 100 }
+const narration = { ...ai.initialSpeechSettings, apiKey: 'OTHER_SPEECH_KEY', novelaiToken: token, provider: 'novelai', model: 'v2', voice: 'winter morning' }
+
+test('a saved inactive connection serves images and speech independently of text and transcription', () => {
+  const account = { ...ai.initialAiSettings, provider: 'nanogpt', apiKey: 'NANO_TEST_ONLY' }
+  const novel = { ...switchProviderProfile(account, 'novelai'), apiKey: token }
+  const mixed = switchProviderProfile(novel, 'nanogpt')
+  ai.saveAiSettings(mixed)
+  const selections = profiles.defaultBookProfileSelections()
+  const profile = profiles.createSettingsProfile('tts', 'Narrator')
+  profiles.saveSettingsProfile({ ...profile, settings: { ...profile.settings, speech: narration } })
+  const runtime = profiles.resolveProfileSettings({ ...selections, tts: profile.id })
+  assert.equal(runtime.provider, 'nanogpt')
+  assert.equal(runtime.speech.provider, 'novelai')
+  assert.equal(runtime.speech.novelaiToken, token)
+  assert.equal(runtime.speech.apiKey, 'NANO_TEST_ONLY')
+  assert.equal(image.resolveImageKey('novelai'), token)
+  assert.equal(profiles.resolveProfileSettings(selections).speech.provider, 'nanogpt')
+  assert.doesNotMatch(JSON.stringify(profiles.loadSettingsProfiles()), /TEST_ONLY|OTHER_SPEECH_KEY|novelaiToken/)
+  assert.doesNotMatch(JSON.stringify(profiles.sanitizeProfileSettings(runtime)), /TEST_ONLY|novelaiToken/)
+  ai.saveAiSettings({ ...switchProviderProfile(mixed, 'novelai'), apiKey: '' })
+  assert.equal(image.resolveImageKey('novelai'), '')
+  assert.equal(profiles.resolveProfileSettings({ ...selections, tts: profile.id }).speech.novelaiToken, '')
+})
+
+test('writing streams on the fixed host and text-only chat keeps prose without tool payloads', async t => {
+  assert.equal(ai.textAiIsConfigured({ ...text, mainModel: text.model }), true)
+  assert.equal(providerModelEndpoint(text), 'https://text.novelai.net/oa/v1/models')
+  const history = [
+    { role: 'assistant', content: 'Previous answer', thoughts: 'private reasoning',
+      toolExecutions: [{ name: 'read_entity', callId: 'old', arguments: '{}', result: 'private result' }] },
+    { role: 'user', content: 'Continue.' },
+  ]
+  const chat = finalizeChatProviderRequest(assembleChatGenerationRequest({
+    textOnly: true, history, composition: { systemPrompt: '', predefinedMessages: [] }, book: { title: 'Book' },
+    context: { summaryContext: '', currentSceneText: '', previousSceneText: '' },
+  }))
+  assert.equal(chat.tools.length, 0)
+  assert.match(chat.diagnosticText, /Previous answer/)
+  assert.doesNotMatch(chat.diagnosticText, /private result|private reasoning|tool_calls/)
+  const controller = new AbortController()
+  const chunks = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://text.novelai.net/oa/v1/chat/completions')
+    assert.equal(init.redirect, 'error')
+    assert.equal(init.headers.Authorization, 'Bearer ' + token)
+    assert.ok(init.signal === controller.signal)
+    const body = JSON.parse(init.body)
+    assert.deepEqual(body.messages, text.messages)
+    assert.equal(body.model, text.model)
+    assert.equal(body.stream, true)
+    assert.equal(body.max_tokens, 100)
+    assert.equal(body.stream_options, undefined)
+    return new Response('data: {"choices":[{"delta":{"content":" flickered."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+  })
+  await streamTextProviderCompletion(text, part => chunks.push(part), controller.signal)
+  assert.deepEqual(chunks, [' flickered.'])
+  controller.abort()
+  await assert.rejects(streamTextProviderCompletion(text, () => {}, controller.signal), { name: 'AbortError' })
+  await assert.rejects(streamTextProviderCompletion({ ...text, task: 'autocomplete' }, () => {}, new AbortController().signal), /explicit/)
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('HTTP and stream failures do not expose tokens or private text and do not retry', async t => {
+  const responses = [
+    Response.json({ error: token }, { status: 401 }),
+    Response.json({ message: 'private text' }, { status: 403 }),
+    new Response('data: {"error":"private text"}\n\n'),
+    new Response('data: malformed private text\n\n'),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  for (const expected of [/401/, /403/, /streaming error/, /malformed/]) {
+    await assert.rejects(streamTextProviderCompletion(text, () => {}, new AbortController().signal), error => {
+      assert.match(error.message, expected)
+      assert.doesNotMatch(error.message, /TEST_ONLY|private text/)
+      return true
+    })
+  }
+  assert.equal(fetch.mock.callCount(), 4)
+})
+
+test('image review, queue and JSON transport keep the negative prompt, size and zero seed', async () => {
+  ai.saveAiSettings({ ...ai.initialAiSettings, provider: 'novelai', apiKey: token })
+  const models = await fetchImageModels('novelai', token, () => assert.fail('local catalog'))
+  const favorite = image.imageFavorite(models.find(item => item.id === 'nai-diffusion-4-5-full'), [])
+  const library = profiles.loadSettingsProfiles()
+  profiles.saveSettingsProfile({ ...library.profiles.find(item => item.id === library.defaults.image),
+    media: { favorites: [favorite], defaultAlias: favorite.alias } })
+  const settings = profiles.resolveProfileMediaSettings()
+  const spec = composeSpec({ alias: favorite.alias, size: '832x1216', prompt: 'A lighthouse', seedOverride: 0,
+    novelaiNegativePrompt: 'lettering' }, settings, [], undefined, 0)
+  const job = await enqueueImageJob(spec)
+  assert.doesNotMatch(JSON.stringify(job), /TEST_ONLY/)
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC'
+  let requests = 0
+  const send = async (url, init) => {
+    requests++
+    assert.equal(url, 'https://image.novelai.net/ai/generate-image')
+    assert.equal(init.headers.Accept, 'application/json')
+    assert.equal(init.headers.Authorization, 'Bearer ' + token)
+    const { parameters, model } = JSON.parse(init.body)
+    assert.equal(model, favorite.id)
+    assert.equal(parameters.v4_prompt.caption.base_caption, 'A lighthouse')
+    assert.equal(parameters.v4_negative_prompt.caption.base_caption, 'lettering')
+    assert.deepEqual([parameters.width, parameters.height, parameters.seed, parameters.n_samples], [832, 1216, 0, 1])
+    return Response.json({ images: [{ image: png, index: 0, seed: 0 }] }, { status: 201 })
+  }
+  const generate = (input, fetcher = send) => generateProviderImage(input, token, new AbortController().signal, () => assert.fail('no ticket'), fetcher)
+  const output = await generate(job)
+  assert.equal(output.image.type, 'image/png')
+  assert.equal(output.seed, 0)
+  await assert.rejects(generate({ ...job, task: 'image-to-image' }), /text only/)
+  await assert.rejects(generate({ ...job, batch: { count: 2 } }), /text only/)
+  await assert.rejects(generate({ ...job, imageSeed: -1 }), /seed/)
+  assert.equal(requests, 1)
+  await assert.rejects(generate(job, async () => Response.json({ images: [] })), /no usable image/)
+  await assert.rejects(generate(job, async () => new Response(token, { status: 402 })), /Anlas/)
+})
+
+test('read-aloud uses the voice seed, plays cached audio offline and never falls back to the dictation key', async t => {
+  const original = globalThis.Audio
+  t.after(() => { tts.stopTtsSession(); tts.dismissTtsState(); globalThis.Audio = original })
+  globalThis.Audio = class {
+    play() { queueMicrotask(() => this.onended?.()); return Promise.resolve() }
+    pause() {}
+  }
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://text.novelai.net/ai/generate-voice')
+    assert.equal(init.headers.Authorization, 'Bearer ' + token)
+    assert.deepEqual(JSON.parse(init.body), { text: 'Once upon a time.', seed: narration.voice, voice: -1, version: 'v2', opus: false })
+    return new Response('ID3mock', { headers: { 'Content-Type': 'audio/mpeg' } })
+  })
+  const offline = { ...narration, novelaiToken: '' }
+  const passage = '**Once** upon a time.'
+  await tts.startTtsSession(narration, passage)
+  assert.equal(tts.getTtsState().status, 'complete')
+  await tts.startTtsSession(offline, passage)
+  await assert.rejects(tts.prepareSpeechPlayback({ ...offline, voice: 'another' }, passage), /NovelAI persistent/)
+  await assert.rejects(tts.prepareSpeechPlayback({ ...offline, model: 'v1' }, passage), /NovelAI persistent/)
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.doesNotMatch(JSON.stringify(tts.ttsAudioIdentity(narration)), /TEST_ONLY|OTHER_SPEECH_KEY/)
+})
+
+test('invalid voice responses and rate limits fail without retries', async t => {
+  const responses = [Response.json({ error: token }), new Response(token, { status: 429 })]
+  t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  await assert.rejects(tts.startTtsSession(narration, 'No audio.'), /invalid MP3/)
+  await assert.rejects(tts.startTtsSession(narration, 'Rate limit.'), /429/)
+  assert.equal(fetch.mock.callCount(), 2)
+})

@@ -1,3 +1,4 @@
+import { NOVELAI_VOICE, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import { defaultTtsOwner, pinTtsCache, readTtsCachePlan, readTtsModelInfo, saveTtsModelInfo, writeTtsCacheChunk, type TtsOwner, type TtsCacheIdentity, type TtsCachePlan } from './tts-cache.ts'
 import { readingProse } from '../placeholders/placeholders.ts'
 import type { SpeechSettings } from '../../shared/ai/ai-settings'
@@ -210,7 +211,7 @@ function chunkSpeakableText(normalized: string, model: string, modelInfo?: Speec
 
 export function estimateSpeechRequest(settings: SpeechSettings, markdown: string, modelInfo?: SpeechModel) {
   const text = normalizeSpeakableText(markdown)
-  const chunks = chunkSpeakableText(text, settings.model, modelInfo)
+  const chunks = speechChunks(settings, text, modelInfo)
   return {
     characters: text.length,
     words: text ? text.split(/\s+/).length : 0,
@@ -219,20 +220,38 @@ export function estimateSpeechRequest(settings: SpeechSettings, markdown: string
   }
 }
 
-export function ttsAudioIdentity(settings: SpeechSettings): TtsCacheIdentity { return { provider: settings.provider, profile: 'nanogpt-speech', endpoint: `${TTS_BASE}/tts`, model: settings.model, voice: settings.voice.trim(), format: 'mp3', version: 'spoken-projection-2:paragraph-chunker-1', parameters: {} } }
+// Each NovelAI read-aloud action authorizes one request, even for long selections.
+function speechChunks(settings: SpeechSettings, text: string, modelInfo?: SpeechModel) {
+  return settings.provider === 'novelai' ? (text ? [text] : []) : chunkSpeakableText(text, settings.model, modelInfo)
+}
+function speechKey(settings: SpeechSettings) {
+  return settings.provider === 'novelai' ? settings.novelaiToken?.trim() || '' : settings.apiKey.trim()
+}
+
+export function ttsAudioIdentity(settings: SpeechSettings): TtsCacheIdentity {
+  if (settings.provider === 'novelai') return {
+    provider: settings.provider, profile: 'novelai-speech', endpoint: NOVELAI_VOICE,
+    model: settings.model, voice: settings.voice.trim(), format: 'mp3',
+    version: 'spoken-projection-2:passage-1', parameters: { voice: -1 },
+  }
+  return { provider: settings.provider, profile: 'nanogpt-speech', endpoint: `${TTS_BASE}/tts`, model: settings.model, voice: settings.voice.trim(), format: 'mp3', version: 'spoken-projection-2:paragraph-chunker-1', parameters: {} }
+}
 export type SpeechPlaybackPlan = { text: string; identity: TtsCacheIdentity; chunks: string[]; cache: TtsCachePlan; modelInfo?: SpeechModel; cachedChunks: number; missingChunks: number; missingCharacters: number }
 export async function prepareSpeechPlayback(settings: SpeechSettings, markdown: string, owner: TtsOwner = defaultTtsOwner, signal?: AbortSignal): Promise<SpeechPlaybackPlan> {
   const text = normalizeSpeakableText(markdown)
   if (!text) throw new Error('There is no readable text for this action.')
-  if (settings.provider !== 'nanogpt') throw new Error('NanoGPT is the only supported TTS provider in this version.')
+  if (settings.provider !== 'nanogpt' && settings.provider !== 'novelai') throw new Error('Unsupported TTS provider.')
+  if (settings.provider === 'novelai' && !['v1', 'v2'].includes(settings.model)) throw new Error('Choose a NovelAI voice model in Speech settings.')
   if (!settings.model.trim()) throw new Error('Choose a TTS model in Speech settings.')
   if (!settings.voice.trim()) throw new Error('Choose a TTS voice in Speech settings.')
   const identity = ttsAudioIdentity(settings)
-  let modelInfo = await readTtsModelInfo<SpeechModel>(settings.model)
+  let modelInfo = settings.provider === 'novelai' ? undefined : await readTtsModelInfo<SpeechModel>(settings.model)
   signal?.throwIfAborted()
-  let chunks = chunkSpeakableText(text, settings.model, modelInfo), cache = await readTtsCachePlan(owner, identity, chunks)
+  let chunks = speechChunks(settings, text, modelInfo), cache = await readTtsCachePlan(owner, identity, chunks)
   signal?.throwIfAborted()
-  if (cache.cached.some(blob => !blob)) {
+  const needsAudio = cache.cached.some(blob => !blob)
+  if (needsAudio && settings.provider === 'novelai' && !speechKey(settings)) throw new Error('Add your NovelAI persistent API token in AI → Connections.')
+  if (needsAudio && settings.provider === 'nanogpt') {
     if (!settings.apiKey.trim()) throw new Error('Add a NanoGPT Speech API key in Speech settings to generate missing audio.')
     const models = await fetchSpeechModels(settings.apiKey, signal).catch(error => { signal?.throwIfAborted(); return [] as SpeechModel[] })
     signal?.throwIfAborted()
@@ -288,6 +307,22 @@ async function pollAudioUrl(ticket: Record<string, unknown>, apiKey: string, sig
 }
 
 async function requestChunk(settings: SpeechSettings, text: string, signal: AbortSignal): Promise<GeneratedAudio> {
+  if (settings.provider === 'novelai') {
+    signal.throwIfAborted()
+    const response = await fetch(NOVELAI_VOICE, {
+      ...novelAiRequest(speechKey(settings), 'audio/mpeg', {
+        text, version: settings.model, voice: -1, seed: settings.voice.trim(), opus: false,
+      }), signal,
+    })
+    if (!response.ok) throw novelAiError(response.status, 'voice')
+    const audio = await response.blob()
+    signal.throwIfAborted()
+    const bytes = new Uint8Array(await audio.slice(0, 3).arrayBuffer())
+    const mp3 = (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) || String.fromCharCode(...bytes) === 'ID3'
+    if (audio.size < 4 || !mp3 || !/^audio\/(mpeg|mp3)\b/i.test(audio.type)) throw new Error('NovelAI returned invalid MP3 audio.')
+    signal.throwIfAborted()
+    return audioFromBlob(audio)
+  }
   const response = await fetch(`${TTS_BASE}/tts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': settings.apiKey.trim() },
@@ -440,7 +475,7 @@ export async function startTtsSession(settings: SpeechSettings, markdown: string
   try {
     plan = prepared && prepared.text === normalizeSpeakableText(markdown) && JSON.stringify(prepared.identity) === JSON.stringify(ttsAudioIdentity(settings)) && JSON.stringify(prepared.cache.owner) === JSON.stringify(owner) ? prepared : await prepareSpeechPlayback(settings, markdown, owner, controller.signal)
     controller.signal.throwIfAborted()
-    if (plan.missingChunks && !settings.apiKey.trim()) throw new Error('Add a Speech API key to generate missing audio.')
+    if (plan.missingChunks && !speechKey(settings)) throw new Error('Add a Speech API key to generate missing audio.')
   } catch (error) {
     if (currentSession !== sessionId || controller.signal.aborted) return
     activeController = null

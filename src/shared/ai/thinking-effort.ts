@@ -17,6 +17,7 @@ export function normalizeThinkingEffort(value: unknown): ThinkingEffort {
 
 /** Keep legacy enable/default behavior; only send effort when explicitly selected. */
 export function thinkingRequestParameters(provider: AiProvider, thinking: boolean, value?: ThinkingEffort): Record<string, unknown> {
+  if (provider === 'novelai') return { enable_thinking: thinking }
   if (!thinking || provider === 'fake') return {}
   const effort = normalizeThinkingEffort(value)
   if (provider === 'openai') return effort === 'default' ? {} : { reasoning_effort: effort }

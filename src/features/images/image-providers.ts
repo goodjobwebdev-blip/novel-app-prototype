@@ -2,6 +2,7 @@ import { assertAreaEdit } from './area-pixels'
 import { documentedImageModels, imageRatio, imageSize, prunaImageModels } from './image-settings'
 import { generationTask, modelTasks, outputKind, type GenerationSource, type ImageJob, type ImageModel, type ImageProvider, type ImageSize } from './image-generation-types'
 import { assertImageFile, makeThumbnail } from './illustration-image'
+import { generateNovelAiImage } from './novelai-image.ts'
 import { generateLeonardo } from './leonardo-adapter'
 export type ImageOutput = { image: Blob; thumbnail: Blob; width: number; height: number; kind?: 'image' | 'video'; mediaDurationMs?: number; seed?: number; cost?: number; revisedPrompt?: string }
 export type ProviderResult = { image: Blob; kind?: 'image' | 'video'; seed?: number; cost?: number; revisedPrompt?: string }
@@ -76,7 +77,7 @@ export function normalizeNanoVideoModels(payload: any): ImageModel[] {
   }).filter((model: ImageModel | undefined): model is ImageModel => Boolean(model))
 }
 export async function fetchImageModels(provider: ImageProvider, key: string, fetcher = fetch): Promise<ImageModel[]> {
-  if (provider === 'pruna') return documentedImageModels.filter((model) => model.provider === provider)
+  if (provider === 'pruna' || provider === 'novelai') return documentedImageModels.filter((model) => model.provider === provider)
   if (provider === 'leonardo') {
     const curated = documentedImageModels.filter(model => model.provider === provider)
     if (!key) return curated
@@ -279,6 +280,10 @@ export async function generateProviderImage(job: ImageJob, credentials: ImagePro
   signal.throwIfAborted()
   if (job.editMask !== undefined) await assertAreaEdit(job)
   const kind = outputKind(job)
+  if (job.provider === 'novelai') {
+    const data = await generateNovelAiImage(job, key, signal, fetcher)
+    return decodeOutput(data, 'novelai', key, signal, fetcher, 'image')
+  }
   if (job.provider === 'leonardo') {
     const url = await generateLeonardo(job, key, signal, onSubmitted, fetcher, pause)
     return decodeOutput({ data: [{ url }] }, 'leonardo', key, signal, fetcher, 'image')

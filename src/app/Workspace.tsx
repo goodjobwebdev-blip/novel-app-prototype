@@ -127,7 +127,7 @@ import { loadSyncSettings } from '../features/sync/sync-settings'
 import { getSyncLink, getBookSyncState } from '../features/sync/sync-persistence'
 import { getWorldSyncState } from '../features/sync/world-sync-service'
 import { useBookLibrary } from '../data/useBookLibrary'
-import { generationWordDelayMs, loadAiSettings, textAiIsConfigured, type AiSettings } from '../shared/ai/ai-settings'
+import { generationWordDelayMs, textProviderSupportsGeneration, loadAiSettings, textAiIsConfigured, type AiSettings } from '../shared/ai/ai-settings'
 import { createBufferedWordRenderer } from '../features/writing/buffered-word-renderer'
 import { applyIfStillCurrent } from '../shared/utils/async-state-guard'
 import { LatestAsyncIntent, bookScopeMatches } from './book-scope-guard'
@@ -271,7 +271,7 @@ type GenerationDetails = NanoGPTStreamMetadata & {
   action: 'Generate' | 'Regenerate' | 'Summarize' | 'Re-summarize'
   targetTitle: string
   requestedModel: string
-  provider: 'NanoGPT' | 'LiteLLM' | 'Fake (testing)'
+  provider: 'NanoGPT' | 'NovelAI' | 'LiteLLM' | 'Fake (testing)'
   startedAt: number
   finishedAt?: number
   status: GenerationPhase | 'complete' | 'cancelled' | 'error'
@@ -2782,12 +2782,12 @@ export default function Workspace() {
       return
     }
     if (controller.signal.aborted || activeDocumentIdRef.current !== activeDocument.id || currentBookIdRef.current !== currentBook.id) return
-    if (!['nanogpt', 'litellm', 'fake'].includes(settings.provider)) {
-      showToast('Text generation currently supports NanoGPT, LiteLLM, or Fake (testing). Choose one in workspace settings.')
+    if (!textProviderSupportsGeneration(settings.provider)) {
+      showToast('Text generation currently supports NanoGPT, LiteLLM, NovelAI, or Fake (testing). Choose one in workspace settings.')
       return
     }
     if (settings.provider !== 'fake' && !settings.apiKey.trim()) {
-      showToast(`Add your ${settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT'} API key in workspace settings before generating.`)
+      showToast(`Add your ${settings.provider === 'novelai' ? 'NovelAI' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT'} API key in workspace settings before generating.`)
       return
     }
     const selectedModel = isCodex ? settings.codexModel.trim() || settings.mainModel.trim() : settings.mainModel.trim()
@@ -2965,7 +2965,7 @@ export default function Workspace() {
       action: mode === 'regenerate' ? 'Regenerate' : 'Generate',
       targetTitle: activeDocument.title,
       requestedModel: requestSnapshot.model,
-      provider: requestSnapshot.provider === 'fake' ? 'Fake (testing)' : requestSnapshot.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
+      provider: requestSnapshot.provider === 'fake' ? 'Fake (testing)' : requestSnapshot.provider === 'novelai' ? 'NovelAI' : requestSnapshot.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
       estimatedRequestTokens: requestSnapshot.estimatedRequestTokens,
       modelContextTokens: requestSnapshot.modelContextTokens,
     })
@@ -3114,7 +3114,7 @@ export default function Workspace() {
         action: action === 'resummarize' ? 'Re-summarize' : 'Summarize',
         targetTitle: source.source.title,
         requestedModel: settings.supportModel,
-        provider: settings.provider === 'fake' ? 'Fake (testing)' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
+        provider: settings.provider === 'fake' ? 'Fake (testing)' : settings.provider === 'novelai' ? 'NovelAI' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
         estimatedRequestTokens: diagnostics.requestTokens,
         modelContextTokens: diagnostics.modelContextTokens,
         startedAt: generationStartedAtRef.current,

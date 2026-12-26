@@ -1,5 +1,5 @@
 import type { RewriteRequestPreview } from './ProseRewriteDialog'
-import { loadAiSettings } from '../../shared/ai/ai-settings'
+import { textProviderSupportsGeneration, loadAiSettings } from '../../shared/ai/ai-settings'
 import { getBookAiSettings, getBookContextSettings, type StructuralEntity } from '../../data/persistence'
 import { assertPromptTemplateValid, type BookPromptValues } from '../../shared/ai/prompt-template'
 import { assembleStoryGenerationRequest } from './story-request'
@@ -10,7 +10,7 @@ import { fetchTextProviderModelContextLength, streamTextProviderCompletion, text
 export async function prepareSceneBeatRequest(input: { bookId: string; book: BookPromptValues; scene: StructuralEntity; alternateDraft?: boolean; source: string; from: number; to: number; instruction: string }, signal: AbortSignal) {
   const settings = await getBookAiSettings(input.bookId, loadAiSettings().favorites)
   signal.throwIfAborted()
-  if (!['nanogpt', 'litellm', 'fake'].includes(settings.provider)) throw new Error('Choose a text provider in Book AI settings.')
+  if (!textProviderSupportsGeneration(settings.provider)) throw new Error('Choose a text provider in Book AI settings.')
   if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error('Add your API key in Book AI settings.')
   const model = settings.mainModel.trim()
   if (!model) throw new Error('Choose a Main model in Book AI settings.')

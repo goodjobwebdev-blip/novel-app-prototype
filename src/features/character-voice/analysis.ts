@@ -1,5 +1,5 @@
 import { getBookAiSettings } from '../../data/persistence'
-import { loadAiSettings } from '../../shared/ai/ai-settings'
+import { textProviderSupportsGeneration, loadAiSettings } from '../../shared/ai/ai-settings'
 import { assembleCompositionRequest, normalizeAppManagedPart } from '../../shared/ai/prompt-composition'
 import { fetchTextProviderModelContextLength, streamTextProviderCompletion, textProviderRequestText } from '../../shared/ai/text-provider'
 import { generationContextDiagnostics } from '../../shared/context/context-service'
@@ -50,7 +50,7 @@ export async function analyzeVoice(
   signal.throwIfAborted()
   const { provider, apiKey, baseUrl, mainThinkingEffort, mainEffectiveContextLimit } = settings
   const model = settings.mainModel.trim()
-  if (!['nanogpt', 'litellm', 'fake'].includes(provider) || !model || (provider !== 'fake' && !apiKey.trim())) {
+  if (!textProviderSupportsGeneration(provider) || !model || (provider !== 'fake' && !apiKey.trim())) {
     throw new Error('Configure a text provider and Main model in Book AI settings.')
   }
   const { context, assertCurrent } = await voiceContext(capture, targets)

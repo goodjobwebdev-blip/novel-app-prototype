@@ -68,6 +68,9 @@ export function composeSpec(resolved: StandaloneDraft, settings: ImageSettings, 
   if (!preset && !base.trim()) throw new Error('Enter a prompt to generate.')
   const prompt = composePrompt(base, preset ? [preset, ...context] : context, style)
   const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings)
+  if (spec.provider === 'novelai' && resolved.novelaiNegativePrompt?.trim()) {
+    spec.novelaiNegativePrompt = resolved.novelaiNegativePrompt.trim()
+  }
   if (resolved.seedOverride !== undefined && seedLimit(spec.provider, spec.model, !!spec.video) !== undefined) {
     spec.seedOverride = resolved.seedOverride
     setSeed(spec, resolved.seedOverride ?? undefined)

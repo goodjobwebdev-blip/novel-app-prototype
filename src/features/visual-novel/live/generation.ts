@@ -48,7 +48,7 @@ export function generationLabels(plan: ReturnType<typeof resolveGeneration>) {
   const { provider, approval, turn, summary, suggestions, fromMain } = plan
   function label(role: GenerationRole) {
     const model = provider === 'fake' ? `Fake · ${role.model} (offline)`
-      : `${provider === 'nanogpt' ? 'NanoGPT' : 'LiteLLM'} · ${role.model}`
+      : `${provider === 'novelai' ? 'NovelAI' : provider === 'nanogpt' ? 'NanoGPT' : 'LiteLLM'} · ${role.model}`
     const effort = THINKING_EFFORT_OPTIONS.find(item => item.value === role.effort)!.label
     const source = (name?: string) => name ? ` (from ${name})` : ''
     return `${model}${source(role.modelSource)} · Thinking effort: ${effort}${source(role.effortSource)}`

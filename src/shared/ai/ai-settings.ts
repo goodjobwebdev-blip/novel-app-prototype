@@ -1,3 +1,4 @@
+import { NOVELAI_TEXT } from './novelai.ts'
 import { normalizeThinkingEffort, type ThinkingEffort } from './thinking-effort'
 import { normalizeChatRoundLimit } from '../../features/chat/chat-round-limit'
 import type { ProviderProfile } from '../../features/settings/provider-profiles'
@@ -11,10 +12,12 @@ import { EMPTY_RESPONSE_LENGTHS, normalizeResponseLengths, type ResponseLengthSe
 export { CODEX_RESPONSE_LENGTH_PRESETS, STORY_RESPONSE_LENGTH_PRESETS, SUMMARY_RESPONSE_LENGTH_PRESETS } from '../../features/settings/response-length'
 export type { ResponseLengthSettings } from '../../features/settings/response-length'
 
-export type AiProvider = 'openrouter' | 'nanogpt' | 'openai' | 'litellm' | 'compatible' | 'fake'
-export type SpeechProvider = 'nanogpt'
+export type AiProvider = 'openrouter' | 'nanogpt' | 'openai' | 'litellm' | 'compatible' | 'novelai' | 'fake'
+export type SpeechProvider = 'nanogpt' | 'novelai'
 export type SpeechSettings = {
   provider: SpeechProvider
+  /** Runtime only. apiKey is shared with NanoGPT dictation. */
+  novelaiToken?: string
   apiKey: string
   model: string
   voice: string
@@ -388,7 +391,7 @@ export function generationWordDelayMs(settings: Pick<AiSettings, 'generationWord
 }
 
 export function textProviderSupportsGeneration(provider: AiProvider) {
-  return provider === 'nanogpt' || provider === 'litellm' || provider === 'fake'
+  return provider === 'novelai' || provider === 'nanogpt' || provider === 'litellm' || provider === 'fake'
 }
 
 export function textAiIsConfigured(settings: Pick<AiSettings, 'provider' | 'apiKey' | 'mainModel'>) {
@@ -401,11 +404,11 @@ function normalizeSpeechSettings(value: unknown): SpeechSettings {
   const rawConcurrency = typeof speech.maxParallelRequests === 'number' || typeof speech.maxParallelRequests === 'string' ? String(speech.maxParallelRequests).trim() : '1'
   const concurrency = /^\d+$/.test(rawConcurrency) ? Math.max(1, Math.min(8, Number(rawConcurrency))) : 1
   return {
-    provider: 'nanogpt',
+    provider: speech.provider === 'novelai' ? 'novelai' : 'nanogpt',
     apiKey: typeof speech.apiKey === 'string' ? speech.apiKey : '',
     model: typeof speech.model === 'string' && speech.model.trim() ? speech.model : initialSpeechSettings.model,
     voice: typeof speech.voice === 'string' ? speech.voice : initialSpeechSettings.voice,
-    readAloudAfterGeneration: speech.readAloudAfterGeneration === true,
+    readAloudAfterGeneration: speech.provider !== 'novelai' && speech.readAloudAfterGeneration === true,
     maxParallelRequests: String(concurrency),
     openaiApiKey: typeof speech.openaiApiKey === 'string' ? speech.openaiApiKey : '',
     transcriptionModel: typeof speech.transcriptionModel === 'string' && speech.transcriptionModel.trim() ? speech.transcriptionModel : initialSpeechSettings.transcriptionModel,
@@ -484,7 +487,7 @@ export function normalizeAiSettings(value?: StoredAiSettings): AiSettings {
     ...initialAiSettings,
     ...storedValue,
     apiKey: value?.provider === 'fake' ? '' : typeof value?.apiKey === 'string' ? value.apiKey : initialAiSettings.apiKey,
-    baseUrl: value?.provider === 'fake' ? '' : value?.provider === 'nanogpt' && typeof value.baseUrl === 'string' && value.baseUrl.trim().replace(/\/+$/, '') === 'https://nano-gpt.com/api/v1' ? initialAiSettings.baseUrl : typeof value?.baseUrl === 'string' ? value.baseUrl : initialAiSettings.baseUrl,
+    baseUrl: value?.provider === 'fake' ? '' : value?.provider === 'novelai' ? NOVELAI_TEXT : value?.provider === 'nanogpt' && typeof value.baseUrl === 'string' && value.baseUrl.trim().replace(/\/+$/, '') === 'https://nano-gpt.com/api/v1' ? initialAiSettings.baseUrl : typeof value?.baseUrl === 'string' ? value.baseUrl : initialAiSettings.baseUrl,
     responseLengths,
     speech: normalizeSpeechSettings(value?.speech),
     promptCompositionVersion: PROMPT_COMPOSITION_SCHEMA_VERSION,

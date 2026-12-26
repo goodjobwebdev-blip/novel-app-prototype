@@ -27,7 +27,7 @@ export function portableProfileKinds(value: BookProfileSelections) {
 }
 export const PROFILE_PROMPT_SCOPES: Partial<Record<ProfileKind, PromptCompositionScope>> = { story: 'story', codex: 'lore', summary: 'summarize', chat: 'assistant', character: 'assistant' }
 const characterComposition: PromptComposition = { systemPrompt: 'Roleplay the selected characters at the supplied story position. Stay in character, distinguish uncertainty, and write dialogue naturally. Use only the selected speaker labels.', predefinedMessages: [{ id: 'character-context', name: 'Story context', role: 'system', enabled: true, template: '{{context.automatic}}' }, { id: 'character-additional', name: 'Selected references', role: 'system', enabled: true, template: '{{context.additional}}' }] }
-const emptyKeys: ImageSettings['keys'] = { nanogpt: '', openai: '', pruna: '', leonardo: '' }
+const emptyKeys: ImageSettings['keys'] = { nanogpt: '', openai: '', pruna: '', leonardo: '', novelai: '' }
 // Server-side/test imports have no browser storage. Do not mask browser storage failures.
 let serverLibrary: string | null = null
 function readStoredLibrary() { return typeof localStorage === 'undefined' && typeof window === 'undefined' ? serverLibrary : localStorage.getItem(SETTINGS_PROFILES_STORAGE_KEY) }
@@ -43,7 +43,7 @@ export function sanitizeProfileSettings(value: Partial<AiSettings>): AiSettings 
   const allowed = Object.fromEntries([...Object.keys(initialAiSettings), ...optionalAiKeys, 'responseLength'].filter(key => !['apiKey', 'baseUrl', 'providerProfiles'].includes(key) && value[key as keyof AiSettings] !== undefined).map(key => [key, value[key as keyof AiSettings]]))
   const settings = normalizeAiSettings(allowed)
   const { apiKey: _key, baseUrl: _url, providerProfiles: _connections, ...safe } = settings
-  const { apiKey: _speechKey, openaiApiKey: _sttKey, ...speech } = settings.speech
+  const { apiKey: _speechKey, openaiApiKey: _sttKey, novelaiToken: _token, ...speech } = settings.speech
   safe.favorites = []
   for (const key of ['mainModel', 'supportModel', 'codexModel'] as const) if (typeof safe[key] !== 'string') throw new Error('Invalid profile model identifier.')
   // normalizeAiSettings deliberately accepts unknown legacy fields; never carry those across this boundary.
@@ -109,7 +109,7 @@ export function sanitizeSettingsProfile(profile: SettingsProfile): SettingsProfi
     if (autocomplete.delayMs !== undefined && autocompleteDelayInputError(autocomplete.delayMs)) throw new Error(autocompleteDelayInputError(autocomplete.delayMs))
     if (autocomplete.length !== undefined && autocomplete.length !== 'phrase' && autocomplete.length !== 'sentence') throw new Error('Invalid autocomplete length. Choose phrase or sentence.')
   }
-  if (!['openrouter', 'nanogpt', 'openai', 'litellm', 'compatible', 'fake'].includes(raw.provider)) throw new Error('Invalid profile provider identity.')
+  if (!['openrouter', 'nanogpt', 'openai', 'litellm', 'compatible', 'novelai', 'fake'].includes(raw.provider)) throw new Error('Invalid profile provider identity.')
   for (const key of ['chatMaxModelRounds', 'characterMaxModelRounds'] as const) if (!Number.isInteger(raw[key]) || raw[key] < 1 || raw[key] > 32) throw new Error('Profile model rounds must be an integer from 1 to 32.')
   for (const key of ['mainModel', 'supportModel', 'codexModel', 'chatModel', 'characterModel', 'mainEffectiveContextLimit', 'codexEffectiveContextLimit', 'generationWordDelayMs'] as const) if (typeof raw[key] !== 'string') throw new Error(`Invalid profile field: ${key}.`)
   for (const key of ['mainThinkingEffort', 'supportThinkingEffort', 'codexThinkingEffort', 'chatThinkingEffort', 'characterThinkingEffort'] as const) if (!THINKING_EFFORT_OPTIONS.some(option => option.value === raw[key])) throw new Error(`Invalid profile field: ${key}.`)
@@ -128,6 +128,10 @@ export function sanitizeSettingsProfile(profile: SettingsProfile): SettingsProfi
     if (!composition || typeof composition.systemPrompt !== 'string' || !Array.isArray(composition.predefinedMessages) || !composition.predefinedMessages.every(message => message && typeof message.id === 'string' && ['system', 'user', 'assistant'].includes(message.role) && typeof message.enabled === 'boolean' && typeof message.template === 'string' && (message.name === undefined || typeof message.name === 'string'))) throw new Error(`Invalid ${scope} prompt composition.`)
   }
   if (!raw.responseLengths || !['story', 'codex', 'summary'].every(key => typeof raw.responseLengths[key as keyof AiSettings['responseLengths']] === 'string')) throw new Error('Invalid profile response lengths.')
+  if (profile.kind === 'tts' && raw.speech?.provider === 'novelai' &&
+      (!['v1', 'v2'].includes(raw.speech.model) || typeof raw.speech.voice !== 'string' || !raw.speech.voice.trim())) {
+    throw new Error('Choose a NovelAI voice version and enter a voice seed.')
+  }
   if (!raw.speech || !['model', 'voice', 'maxParallelRequests', 'transcriptionModel', 'transcriptionLanguage'].every(key => typeof raw.speech[key as keyof AiSettings['speech']] === 'string')) throw new Error('Invalid speech profile settings.')
   if (!/^\d+$/.test(raw.speech.maxParallelRequests) || Number(raw.speech.maxParallelRequests) < 1 || Number(raw.speech.maxParallelRequests) > 8 || typeof raw.speech.readAloudAfterGeneration !== 'boolean' || typeof raw.speech.streamTranscription !== 'boolean') throw new Error('Invalid speech profile options.')
   if (profile.kind === 'ui' && !profile.ui) throw new Error('A UI profile needs UI settings.')
@@ -352,7 +356,9 @@ export function resolveProfileSettings(selections: BookProfileSelections, global
   settings.prompts = legacyPromptMirror(settings.promptCompositions) as AiSettings['prompts']
   const tts = findProfile(library, selections.tts, 'tts').settings.speech, stt = findProfile(library, selections.stt, 'stt').settings.speech
   const credentials = resolveGlobalSpeechSettings(global)
-  settings.speech = { ...tts, apiKey: credentials.apiKey, openaiApiKey: credentials.openaiApiKey, transcriptionModel: stt.transcriptionModel, transcriptionLanguage: stt.transcriptionLanguage, streamTranscription: stt.streamTranscription }
+  settings.speech = { ...tts,
+    ...(tts.provider === 'novelai' && { novelaiToken: (global.provider === 'novelai' ? global.apiKey : global.providerProfiles?.novelai?.apiKey)?.trim() || '' }),
+    apiKey: credentials.apiKey, openaiApiKey: credentials.openaiApiKey, transcriptionModel: stt.transcriptionModel, transcriptionLanguage: stt.transcriptionLanguage, streamTranscription: stt.streamTranscription }
   settings.generationWordDelayMs = findProfile(library, selections.ui, 'ui').settings.generationWordDelayMs
   return settings
 }
@@ -391,7 +397,7 @@ export function profileConfiguration(profile: SettingsProfile): unknown {
   if (profile.kind === 'visualNovel') return profile.visualNovel
   if (profile.kind === 'vnPrompt' || profile.kind === 'vnImagePrompt') return profile.template
   if (scope) return { composition: s.promptCompositions[scope], length: s.responseLengths[profile.kind as 'story' | 'codex' | 'summary'] }
-  if (profile.kind === 'tts') return { model: s.speech.model, voice: s.speech.voice, readAloudAfterGeneration: s.speech.readAloudAfterGeneration, maxParallelRequests: s.speech.maxParallelRequests }
+  if (profile.kind === 'tts') return { provider: s.speech.provider, model: s.speech.model, voice: s.speech.voice, readAloudAfterGeneration: s.speech.readAloudAfterGeneration, maxParallelRequests: s.speech.maxParallelRequests }
   if (profile.kind === 'stt') return { transcriptionModel: s.speech.transcriptionModel, transcriptionLanguage: s.speech.transcriptionLanguage, streamTranscription: s.speech.streamTranscription }
   if (profile.kind === 'ui') return { ui: profile.ui, generationWordDelayMs: s.generationWordDelayMs }
   if (profile.kind === 'image' || profile.kind === 'video') return profile.media

@@ -1,3 +1,4 @@
+import { validateNovelAiImage } from './novelai-image.ts'
 import { verifyCast, type CastCheck } from '../studio/studio-service'
 import { hydrateBatch, insertBatch, releaseBatch, seedFor, seedLimit, setSeed, type Approval } from './media-batch'
 import { checkStorageHeadroom } from './illustration-image'
@@ -80,6 +81,7 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
     setSeed(clean, spec.seedOverride ?? undefined)
     seedFor(clean)
   }
+  if (clean.provider === 'novelai' && spec.novelaiNegativePrompt !== undefined) clean.novelaiNegativePrompt = spec.novelaiNegativePrompt
   assertUnchangedMediaModel(spec, clean)
   if (approval) {
     if (settings.favorites.find(model => model.alias === spec.modelAlias)?.cost !== approval.cost) throw new Error('The estimated price changed. Review the total again.')
@@ -122,11 +124,16 @@ function immutableRequestSignature(spec: ImageGenerationSpec) {
   return JSON.stringify({ prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), quality: spec.quality, moderation: spec.moderation, video: spec.video, leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion })
 }
 async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob, verifySources = false, batch?: Approval, cast?: CastCheck): Promise<ImageJob> {
+  if (spec.provider === 'novelai') {
+    if (batch || origin.vnShot) throw new Error('Generate NovelAI illustrations individually in Images.')
+    validateNovelAiImage(spec)
+  }
   // Validate frozen bytes without resolving the old alias against mutable favorites.
   assertGenerationSources(spec)
   if (spec.editMask !== undefined) await assertAreaEdit(spec)
   // Copy only request fields: retries must not inherit old job lifecycle metadata or rebind aliases.
   const clean: ImageGenerationSpec = structuredClone({
+    ...(spec.novelaiNegativePrompt && { novelaiNegativePrompt: spec.novelaiNegativePrompt }),
     ...compositionBoundaries(spec), ...(spec.imageSeed !== undefined && { imageSeed: spec.imageSeed }), ...(spec.lineage && { lineage: spec.lineage }),
     prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model,
     size: spec.size, task: generationTask(spec), sources: spec.sources ?? [],
@@ -232,7 +239,7 @@ export async function claimImageJob(provider: ImageProvider, owner: string): Pro
     // Keep historical results and their comparison frames out of the claim lock.
     const active: ImageJob[] = await db.table('imageJobs').where('status').anyOf('running', 'queued').toArray()
     const jobs = active.filter(job => job.provider === provider)
-    if (jobs.filter((j) => j.status === 'running').length >= IMAGE_QUEUE_CONCURRENCY) return
+    if (jobs.filter((j) => j.status === 'running').length >= (provider === 'novelai' ? 1 : IMAGE_QUEUE_CONCURRENCY)) return
     const next = jobs.filter((j) => j.status === 'queued').sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0]
     if (!next) return
     const job = { ...next, status: 'running' as const, owner, startedAt: next.providerJobId ? next.startedAt ?? Date.now() : Date.now(), heartbeat: Date.now(), error: undefined }

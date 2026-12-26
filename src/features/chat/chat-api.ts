@@ -1,3 +1,4 @@
+import { NOVELAI_TEXT, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import { thinkingRequestParameters, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import type { AiProvider } from '../../shared/ai/ai-settings'
 import { streamFakeProvider } from '../../shared/ai/fake-provider'
@@ -226,20 +227,26 @@ async function streamChatCompletionRequest(
     return { toolCalls: result.toolCalls, finishReason: result.finishReason }
   }
 
+  const novelai = request.provider === 'novelai'
+  if (novelai && (request.tools?.length || providerMessages.some(message =>
+    typeof message.content !== 'string' || message.role === 'tool' || ('tool_calls' in message && message.tool_calls?.length)))) {
+    throw new Error('NovelAI supports text-only chat. Start a conversation without images or tool history.')
+  }
   const body: Record<string, unknown> = {
     model: request.model,
     messages: providerMessages,
     stream: true,
   }
   if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens
-  if (request.provider !== 'compatible') body.stream_options = { include_usage: true }
+  if (!novelai && request.provider !== 'compatible') body.stream_options = { include_usage: true }
   if (request.tools?.length) {
     body.tools = request.tools
     body.tool_choice = 'auto'
   }
   Object.assign(body, thinkingRequestParameters(request.provider, request.thinking, request.thinkingEffort))
 
-  const response = await fetchCompletionResponse(completionEndpoint(request.baseUrl), {
+  const endpoint = completionEndpoint(novelai ? NOVELAI_TEXT : request.baseUrl)
+  const response = await fetchCompletionResponse(endpoint, novelai ? novelAiRequest(request.apiKey, 'text/event-stream', body) : {
     method: 'POST',
     headers: {
       Accept: 'text/event-stream',
@@ -252,6 +259,7 @@ async function streamChatCompletionRequest(
   diagnostics.status = response.status
   diagnostics.stage = 'HTTP response'
   if (!response.ok) {
+    if (novelai) throw novelAiError(response.status, 'text')
     const payload = await readCompletionError(response, signal)
     diagnostics.source = 'provider HTTP'
     const value = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
@@ -288,13 +296,14 @@ async function streamChatCompletionRequest(
   const consumeLine = (line: string) => {
     const trimmed = line.trim()
     const providerError = (payload?: unknown) => {
+      if (novelai) throw new Error('NovelAI returned a streaming error.')
       diagnostics.source = 'provider stream'
       const value = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
       const detail = value.error && typeof value.error === 'object' ? value.error as Record<string, unknown> : value
       diagnostics.errorType = detail.type
       diagnostics.errorCode = detail.code
     }
-    if (request.requireComplete && /^event:\s*error$/i.test(trimmed)) throw new Error('The provider returned a streaming error.')
+    if ((novelai || request.requireComplete) && /^event:\s*error$/i.test(trimmed)) throw new Error('The provider returned a streaming error.')
     if (request.validateChatResponse && trimmed.startsWith('event:')) {
       streamingError = /^event:\s*error$/i.test(trimmed)
       return false
@@ -310,7 +319,7 @@ async function streamChatCompletionRequest(
     }
     const payload = parseCompletionEvent(data)
     if (streamingError) providerError(payload)
-    if ((request.requireComplete || request.validateChatResponse) && payload && typeof payload === 'object') {
+    if ((novelai || request.requireComplete || request.validateChatResponse) && payload && typeof payload === 'object') {
       const value = payload as Record<string, unknown>
       if (streamingError || value.error != null || value.type === 'error' || value.object === 'error') {
         providerError(payload)
@@ -325,6 +334,9 @@ async function streamChatCompletionRequest(
       usage = { ...usage, ...definedUsage }
     }
     const parsed = parseChunk(payload)
+    if (novelai && (parsed.toolFragments.length || (parsed.finishReason && !['stop', 'length', 'max_tokens'].includes(parsed.finishReason)))) {
+      throw new Error('Unexpected NovelAI response. This connection supports plain text only.')
+    }
     if (request.requireComplete && parsed.finishReason !== undefined && parsed.finishReason !== 'stop') throw new Error('The provider returned an incomplete response.')
     if (parsed.finishReason) finishReason = parsed.finishReason
     parsed.toolFragments.forEach((fragment, index) => appendToolFragment(fragment, index))
@@ -350,6 +362,7 @@ async function streamChatCompletionRequest(
   })
   diagnostics.source = streamingError ? 'provider stream' : 'response validation'
 
+  if (novelai && (!receivedContent || (!done && !finishReason))) throw new Error('NovelAI returned an empty or interrupted response.')
   if (request.requireComplete && !done && finishReason !== 'stop') throw new Error('The provider did not complete the response.')
   if (request.validateChatResponse) {
     if (streamingError) throw new Error('The provider returned a streaming error.')

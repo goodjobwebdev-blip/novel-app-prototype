@@ -34,6 +34,7 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
           {spec.sources?.length ? <ol className="media-final-sources">{spec.sources.map((item, index) =>
             <InputPreview key={item.id} item={item} number={index + 1} />)}</ol> : <small>No pictures selected</small>}
           <blockquote>{spec.prompt}</blockquote>
+          {spec.novelaiNegativePrompt && <><strong>Negative prompt</strong><blockquote>{spec.novelaiNegativePrompt}</blockquote></>}
           <small>Only Generate submits this request.</small>
         </>}
       </div>

@@ -139,10 +139,15 @@ export function assembleChatGenerationRequest(input: {
   loreTypes?: LoreType[]
   skills?: CapturedChatSkill[]
   tools?: ChatToolDefinition[]
+  textOnly?: boolean
 }): NormalizedAssembledRequest {
+  const tools = input.textOnly ? [] : input.tools ?? CHAT_TOOL_DEFINITIONS
   const values = chatRequestValues(input.restrictedInstructions || input.scope === 'world' ? emptyCharacterBook : input.book, input.context, input.restrictedInstructions, input.mediaSettings)
   if (input.scope === 'world' && !input.restrictedInstructions) values['chat.workspace_instructions'] = CHAT_WORLD_WORKSPACE_INSTRUCTIONS + imageModelInstructions(input.mediaSettings)
   if (input.restrictedInstructions) values['chat.workspace_instructions'] = input.restrictedInstructions
+  if (input.textOnly && !input.restrictedInstructions) {
+    values['chat.workspace_instructions'] = 'Reply in prose using the supplied context. You cannot call tools or modify this workspace.'
+  }
   const storySources = input.context.storySoFarSources ?? []
   const sceneSources = input.context.currentSceneText.trim()
     ? source(input.context.currentSceneId || 'chat-current-scene', input.context.currentSceneTitle || 'Current scene', input.context.currentSceneText, 'Current Chat story anchor')
@@ -156,13 +161,15 @@ export function assembleChatGenerationRequest(input: {
   const historyParts = input.history.flatMap((message, index) => {
     if (memory && index < memory.count) return []
     const id = message.id || `chat-history-${index + 1}`
-    const executions = message.role === 'assistant' ? message.toolExecutions ?? [] : []
+    const executions = !input.textOnly && message.role === 'assistant' ? message.toolExecutions ?? [] : []
     // Attach only to this turn. A later question should not resubmit the manuscript.
     const quote = index === latestUserIndex && !input.restrictedInstructions && input.scope !== 'world' ? message.discussion : undefined
     const location = quote && [quote.chapterTitle, quote.sceneTitle].filter(Boolean).join(' / ')
     const content = quote
       ? ['Selected manuscript passage (' + location + '):', projectProse(quote.text).text.split('\n').map(line => '> ' + line).join('\n'), '', message.content].join('\n')
       : message.content
+    // Keep the visible exchange when switching from a tool-capable connection.
+    if (input.textOnly && !content && message.role === 'assistant') return []
     const proposalState = chatProposalHistoryState(message)
     return [normalizeRuntimeMessagePart({
       id,
@@ -173,7 +180,7 @@ export function assembleChatGenerationRequest(input: {
       message: {
         role: message.role,
         content: content || (executions.length ? null : ''),
-        ...(message.role === 'assistant' && message.thoughts ? { reasoning_content: message.thoughts } : {}),
+        ...(!input.textOnly && message.role === 'assistant' && message.thoughts ? { reasoning_content: message.thoughts } : {}),
         ...(executions.length ? { tool_calls: executions.map(execution => ({
           id: execution.callId, type: 'function' as const,
           function: { name: execution.name, arguments: execution.arguments },
@@ -200,12 +207,12 @@ export function assembleChatGenerationRequest(input: {
       'context.additional': dedupe.additional,
     },
     after: [
-      ...((input.tools ?? CHAT_TOOL_DEFINITIONS).length ? [normalizeAppManagedPart({
+      ...(tools.length ? [normalizeAppManagedPart({
         id: 'chat-tool-history-instructions', role: 'system', sourceKind: 'app-managed', ownership: 'app-managed',
         name: 'Tool history protocol', content: CHAT_TOOL_HISTORY_INSTRUCTIONS,
       })] : []),
       ...(input.restrictedInstructions ? [normalizeAppManagedPart({ id: 'character-boundary', role: 'system', sourceKind: 'app-managed', sourceId: 'character-boundary', name: 'Character context boundary', ownership: 'app-managed', content: input.restrictedInstructions })] : []),
-      ...(input.restrictedInstructions && input.mediaSettings ? [normalizeAppManagedPart({ id: 'character-media-models', role: 'system', sourceKind: 'app-managed', name: 'Available media models', ownership: 'app-managed', content: imageModelInstructions(input.mediaSettings) })] : []),
+      ...(!input.textOnly && input.restrictedInstructions && input.mediaSettings ? [normalizeAppManagedPart({ id: 'character-media-models', role: 'system', sourceKind: 'app-managed', name: 'Available media models', ownership: 'app-managed', content: imageModelInstructions(input.mediaSettings) })] : []),
       ...chatSkillParts(input.restrictedInstructions ? [] : input.skills),
       ...(!input.history[latestUserIndex]?.discussion && !input.restrictedInstructions && input.context.sceneBeats?.length ? [normalizeAppManagedPart({ id: 'scene-planning-beats', role: 'system', sourceKind: 'app-managed', sourceId: input.context.currentSceneId, name: 'Scene planning beats', ownership: 'app-managed', content: `Planning only, distinct from manuscript facts. Use propose_scene_beat to suggest changes; approval is required.\n${JSON.stringify(input.context.sceneBeats)}` })] : []),
       ...(memory ? [normalizeAppManagedPart({
@@ -214,7 +221,7 @@ export function assembleChatGenerationRequest(input: {
       })] : []),
       ...historyParts,
     ],
-    structuredParts: [normalizeStructuredTools(loreTypesForTools(input.tools ?? CHAT_TOOL_DEFINITIONS, input.loreTypes) as unknown as Array<Record<string, unknown>>)],
+    structuredParts: [normalizeStructuredTools(loreTypesForTools(tools, input.loreTypes) as unknown as Array<Record<string, unknown>>)],
     dynamicSourceDedupe: dedupe.decisions,
   })
   if (!input.mentionSources?.length && (!input.restrictedInstructions || !input.context.requiredCharacterSources?.length)) return assembled
