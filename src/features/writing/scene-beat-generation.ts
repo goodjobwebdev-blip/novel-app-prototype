@@ -1,3 +1,4 @@
+import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import type { RewriteRequestPreview } from './ProseRewriteDialog'
 import { textProviderSupportsGeneration, loadAiSettings } from '../../shared/ai/ai-settings'
 import { getBookAiSettings, getBookContextSettings, type StructuralEntity } from '../../data/persistence'
@@ -30,5 +31,5 @@ export async function prepareSceneBeatRequest(input: { bookId: string; book: Boo
 export async function generateSceneBeat(input: Parameters<typeof prepareSceneBeatRequest>[0], chunk: (text: string) => void, signal: AbortSignal, onRequest?: (value: RewriteRequestPreview) => void) {
   const { settings, model, request } = await prepareSceneBeatRequest(input, signal)
   onRequest?.({ model, request })
-  await streamTextProviderCompletion({ provider: settings.provider, task: 'story', thinkingEffort: settings.mainThinkingEffort, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model, systemPrompt: '', userMessage: '', messages: request.providerMessages }, chunk, signal)
+  await streamTextProviderCompletion({ provider: settings.provider, task: 'story', maxTokens: novelAiOutputTokens(settings), thinkingEffort: settings.mainThinkingEffort, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model, systemPrompt: '', userMessage: '', messages: request.providerMessages }, chunk, signal)
 }

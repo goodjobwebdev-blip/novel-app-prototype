@@ -75,7 +75,7 @@ import { getChat, listChatMessages, saveChatContextProfile, type ChatEntity, typ
 import { prepareChatSkillContext } from '../features/chat/chat-skills'
 import { assembleChatGenerationRequest, finalizeChatProviderRequest } from '../features/chat/chat-request'
 import { getCachedModelCatalog, providerModelEndpoint, saveModelCatalog, type ProviderModel } from '../shared/ai/model-catalog'
-import { NOVELAI_DEFAULT_MODEL, novelAiError, novelAiRequest } from '../shared/ai/novelai.ts'
+import { NOVELAI_DEFAULT_MODEL, NOVELAI_OUTPUT_OPTIONS, novelAiError, novelAiRequest } from '../shared/ai/novelai.ts'
 import { FAKE_PROVIDER_MODEL } from '../shared/ai/fake-provider'
 import { saveRequiredSettingsForLeave } from '../features/settings/settings-leave-policy'
 import { fetchSpeechModels, type SpeechModel } from '../features/speech/tts-service'
@@ -739,6 +739,14 @@ function ProfileEditor({ settings, onChange, kind, library, book, textProviderCo
             <Button onClick={() => { void refreshModels() }} disabled={loading} leadingIcon={<RefreshCw aria-hidden="true" />}>{loading ? 'Loading models…' : 'Reload model list'}</Button>
           </div>
           <p className={`status ${statusKind}`} role="status">{status}</p>
+          {settings.provider === 'novelai' && <Select
+            label="NovelAI output limit"
+            description="Maximum tokens per reply for writing, summaries and chat. This is separate from the context cap and the length requested in your prompt. NovelAI may stop sooner."
+            value={settings.novelaiMaxTokens}
+            onChange={event => update('novelaiMaxTokens', Number(event.target.value))}
+          >
+            {NOVELAI_OUTPUT_OPTIONS.map(tokens => <option key={tokens} value={tokens}>{tokens.toLocaleString()} tokens</option>)}
+          </Select>}
           <div className="model-role-settings">{modelRoles.map(({ key: role, label, description }) => {
             const configuredModel = settings[`${role}Model`].trim()
             const mainModel = settings.mainModel.trim()

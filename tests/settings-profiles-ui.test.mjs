@@ -284,6 +284,28 @@ test('Active text provider belongs beside Reload in Text models, not other model
   assertNoActiveTextProvider(mounted.host)
 })
 
+test('NovelAI output limits belong to the selected text profile and leave the context cap unchanged', async t => {
+  let mounted
+  preserveLocalStorage(t, () => mounted)
+  ai.saveAiSettings({ ...ai.loadAiSettings(), provider: 'novelai', apiKey: 'test-only-novelai-key' })
+  const first = profiles.createSettingsProfile('text', 'Long NovelAI replies')
+  profiles.saveSettingsProfile({ ...first, settings: { ...first.settings, mainModel: 'glm-4-6', mainEffectiveContextLimit: '8192' } })
+  mounted = await mount(t, App, { initialProfileId: first.id })
+  await waitForProfileUsage(mounted.host)
+  const label = 'NovelAI output limit'
+  assert.equal(field(mounted.host, label).value, '1000')
+  await change(field(mounted.host, label), '2048')
+  assert.equal(profile(first.id).settings.novelaiMaxTokens, 1000)
+  await click(button(mounted.host, 'Save profile'))
+  const saved = profiles.resolveProfileSettings({ ...defaults(), text: first.id })
+  assert.equal(saved.novelaiMaxTokens, 2048)
+  assert.equal(saved.mainEffectiveContextLimit, '8192')
+  await change(field(mounted.host, 'Active text provider'), 'fake')
+  assert.ok(!mounted.host.textContent.includes(label))
+  await change(field(mounted.host, 'Active text provider'), 'novelai')
+  assert.equal(field(mounted.host, label).value, '2048')
+})
+
 test('Text Models saves or discards the global provider without replacing profile roles, and labels combined drafts explicitly', async (t) => {
   let mounted
   preserveLocalStorage(t, () => mounted)

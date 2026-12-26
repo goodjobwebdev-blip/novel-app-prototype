@@ -76,6 +76,7 @@ export async function streamTextProviderCompletion(
       thinking: request.thinking === true || (request.thinkingEffort !== undefined && request.thinkingEffort !== 'default'),
       thinkingEffort: request.thinkingEffort,
       maxTokens: request.maxTokens,
+      onMetadata: lifecycle.onMetadata,
     }, (chunk) => {
       if (chunk.thoughts) lifecycle.onThoughts?.(chunk.thoughts)
       if (chunk.content) onChunk(chunk.content)

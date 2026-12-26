@@ -1,3 +1,4 @@
+import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { textProviderSupportsGeneration, loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
 import { defaultBookProfileSelections, resolveProfileSettings } from '../settings/settings-profiles'
 import { getBookAiSettings } from '../../data/persistence'
@@ -61,7 +62,7 @@ async function requestSupport(request: ReturnType<typeof assembleCompositionRequ
   if (!generationContextDiagnostics(model, limit, '', textProviderRequestText({ systemPrompt: '', userMessage: '', messages: request.providerMessages })).fits) throw new Error('The enhancement request exceeds the Support model context limit.')
   onRequest?.({ model, request })
   let output = ''
-  await streamTextProviderCompletion({ provider: settings.provider, task: 'enhancement', thinkingEffort: settings.supportThinkingEffort, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model, systemPrompt: '', userMessage: '', messages: request.providerMessages }, text => { output += text }, signal)
+  await streamTextProviderCompletion({ provider: settings.provider, task: 'enhancement', maxTokens: novelAiOutputTokens(settings), thinkingEffort: settings.supportThinkingEffort, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model, systemPrompt: '', userMessage: '', messages: request.providerMessages }, text => { output += text }, signal)
   signal.throwIfAborted()
   if (!output.trim() || output.length > 32000) throw new Error('The model returned an empty or oversized prompt. The previous draft was kept.')
   return output.trim()

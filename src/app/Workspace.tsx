@@ -147,6 +147,7 @@ import ResourceListRow from '../shared/ui/ResourceListRow'
 import SearchField from '../shared/ui/SearchField'
 import MarkdownEditor, { type CodexMentionClick, type GenerationContext, type GenerationResult, type MarkdownEditorHandle } from '../features/editor/MarkdownEditor'
 import type { NanoGPTStreamMetadata } from '../shared/ai/nanogpt'
+import { NovelAiOutputLimitError, isOutputLimit, novelAiOutputTokens } from '../shared/ai/novelai.ts'
 import { fetchTextProviderModelContextLength as lookupModelContextLength, streamTextProviderCompletion, textProviderRequestText } from '../shared/ai/text-provider'
 import { assertPromptTemplateValid, type BookPromptValues } from '../shared/ai/prompt-template'
 import { assembleStoryGenerationRequest, STORY_CONTINUE_FALLBACK } from '../features/writing/story-request'
@@ -267,6 +268,7 @@ type GenerationRequestSnapshot = {
   effectiveContextLimit?: string
 }
 type GenerationDetails = NanoGPTStreamMetadata & {
+  outputLimit?: number
   task: 'Story' | 'Codex' | 'Summary'
   action: 'Generate' | 'Regenerate' | 'Summarize' | 'Re-summarize'
   targetTitle: string
@@ -2966,12 +2968,14 @@ export default function Workspace() {
       targetTitle: activeDocument.title,
       requestedModel: requestSnapshot.model,
       provider: requestSnapshot.provider === 'fake' ? 'Fake (testing)' : requestSnapshot.provider === 'novelai' ? 'NovelAI' : requestSnapshot.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
+      outputLimit: novelAiOutputTokens(settings),
       estimatedRequestTokens: requestSnapshot.estimatedRequestTokens,
       modelContextTokens: requestSnapshot.modelContextTokens,
     })
     const runDocumentId = activeDocument.id
     const ownsRun = () => generationAbortRef.current === controller && activeDocumentIdRef.current === runDocumentId
     let status: 'complete' | 'cancelled' | 'error' = 'complete'
+    let outputLimited = false
     const renderer = createBufferedWordRenderer({
       delayMs: generationWordDelayMs(settings),
       signal: controller.signal,
@@ -2985,6 +2989,7 @@ export default function Workspace() {
       await streamTextProviderCompletion({
         provider: requestSnapshot.provider,
         task: isCodex ? 'codex' : 'story',
+        maxTokens: novelAiOutputTokens(settings),
         thinkingEffort: isCodex ? settings.codexThinkingEffort : settings.mainThinkingEffort,
         apiKey: settings.apiKey.trim(),
         baseUrl: requestSnapshot.baseUrl,
@@ -3014,7 +3019,10 @@ export default function Workspace() {
       } else if (controller.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
         status = 'cancelled'
       } else {
-        status = 'error'
+        // Preserve the appended passage for undo and Regenerate. A cutoff never
+        // commits a replacement summary or automatically requests a continuation.
+        outputLimited = error instanceof NovelAiOutputLimitError
+        if (!outputLimited) status = 'error'
         showToast(error instanceof Error ? error.message : 'Generation stopped unexpectedly.')
       }
     } finally {
@@ -3043,7 +3051,7 @@ export default function Workspace() {
         }
         if (isCodex) changedSinceSnapshotRef.current = true
         await flushDocument('generation', true)
-        if (settings.speech.readAloudAfterGeneration) {
+        if (!outputLimited && settings.speech.readAloudAfterGeneration) {
           const textToRead = isCodex ? result.resultDocument : result.generatedText
           void startTtsSession(settings.speech, textToRead, `${isCodex ? 'Codex' : 'Story'} · ${activeDocument.title}`, { bookId: currentBook.id, entityId: activeDocument.id }).catch((error) => showToast(error instanceof Error ? error.message : 'Automatic read aloud failed.'))
         }
@@ -3117,6 +3125,7 @@ export default function Workspace() {
         provider: settings.provider === 'fake' ? 'Fake (testing)' : settings.provider === 'novelai' ? 'NovelAI' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
         estimatedRequestTokens: diagnostics.requestTokens,
         modelContextTokens: diagnostics.modelContextTokens,
+        outputLimit: novelAiOutputTokens(settings),
         startedAt: generationStartedAtRef.current,
         status: 'sending',
         thoughts: '',
@@ -3126,6 +3135,7 @@ export default function Workspace() {
       await streamTextProviderCompletion({
         provider: settings.provider,
         task: 'summary',
+        maxTokens: novelAiOutputTokens(settings),
         thinkingEffort: settings.supportThinkingEffort,
         apiKey: settings.apiKey.trim(),
         baseUrl: settings.baseUrl,
@@ -3960,13 +3970,15 @@ function GenerationDetailsDialog({ details, elapsedSeconds, onClose }: {
   const visibleElapsed = details.finishedAt
     ? Math.max(0, Math.floor((details.finishedAt - details.startedAt) / 1000))
     : elapsedSeconds
-  const status = details.status === 'complete'
-    ? 'Complete'
-    : details.status === 'cancelled'
-      ? 'Cancelled'
-      : details.status === 'error'
-        ? 'Failed'
-        : generationPhaseLabel(details.status)
+  const status = details.provider === 'NovelAI' && isOutputLimit(details.finishReason)
+    ? 'Output limit reached'
+    : details.status === 'complete'
+      ? 'Complete'
+      : details.status === 'cancelled'
+        ? 'Cancelled'
+        : details.status === 'error'
+          ? 'Failed'
+          : generationPhaseLabel(details.status)
   const tokens = details.totalTokens !== undefined
     ? details.totalTokens.toLocaleString()
     : details.promptTokens !== undefined || details.completionTokens !== undefined
@@ -4008,6 +4020,7 @@ function GenerationDetailsDialog({ details, elapsedSeconds, onClose }: {
               <div><dt>Tokens</dt><dd>{tokens}</dd></div>
               {details.estimatedRequestTokens !== undefined && <div><dt>Estimated request</dt><dd>~{details.estimatedRequestTokens.toLocaleString()} tokens</dd></div>}
               {details.modelContextTokens !== undefined && <div><dt>Context window</dt><dd>{details.modelContextTokens.toLocaleString()} tokens</dd></div>}
+              {details.outputLimit !== undefined && <div><dt>Requested output limit</dt><dd>{details.outputLimit.toLocaleString()} tokens</dd></div>}
               {details.finishReason && <div><dt>Finish reason</dt><dd>{details.finishReason}</dd></div>}
               {details.responseId && <div><dt>Response ID</dt><dd>{details.responseId}</dd></div>}
             </dl>
