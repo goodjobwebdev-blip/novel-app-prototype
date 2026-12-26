@@ -45,6 +45,14 @@ async function waitForProfileUsage(host) {
   }
   assert.fail(`Linked-book usage did not finish loading: ${host.querySelector('.profile-header-meta')?.textContent ?? 'Missing profile metadata'}`)
 }
+async function waitForProfileSave(host) {
+  // Saving checks linked Books asynchronously. Observe completion before reading the profile.
+  const saveStatus = () => host.querySelector('.profile-save-bar [role="status"]')?.textContent
+  for (let attempt = 0; attempt < 200 && saveStatus() === 'Saving…'; attempt++) {
+    await act(async () => { await delay() })
+  }
+  assert.equal(saveStatus(), 'Saved', host.querySelector('.settings-profiles-panel > [role="alert"]')?.textContent ?? 'Profile save did not finish')
+}
 async function mount(t, Component, props = {}) {
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
@@ -162,6 +170,9 @@ for (const conflict of [false, true]) {
 test('book Profiles renders twelve live selections and Edit links, without detailed editors or credentials', () => {
   const html = renderToStaticMarkup(React.createElement(BookProfilesPanel, { library: library(), selections: defaults(), busy: false, error: '', onChange() {}, onEdit() {}, onRetry() {} }))
   assert.equal((html.match(/<select/g) || []).length, 12)
+  for (const kind of ['text', 'story', 'codex', 'summary', 'tts', 'stt', 'image', 'video', 'ui', 'visualNovel', 'vnPrompt', 'vnImagePrompt']) {
+    assert.ok(html.includes(`aria-label="Edit ${profileLabels[kind]} profile"`), `Missing book assignment for ${kind}`)
+  }
   assert.equal((html.match(/aria-label="Edit [^"]+ profile"/g) || []).length, 12)
   assert.match(html, /snapshot this book/)
   assert.doesNotMatch(html, /type="password"|Exact model ID|textarea|Chat prompt preset|Character chat prompt preset/)
@@ -1650,12 +1661,7 @@ test('Visual Novel model profiles and both prompt editors are accessible during 
   assert.equal(field(editor.host, 'Include previous illustration').checked, true)
   await click(sheet)
   await click(button(editor.host, 'Save profile'))
-  // Saving checks linked Books asynchronously. Observe completion before reading the profile.
-  const saveStatus = () => editor.host.querySelector('.profile-save-bar [role="status"]')?.textContent
-  for (let attempt = 0; attempt < 200 && saveStatus() === 'Saving…'; attempt++) {
-    await act(async () => { await delay() })
-  }
-  assert.equal(saveStatus(), 'Saved')
+  await waitForProfileSave(editor.host)
   assert.equal(profile(models.id).visualNovel.illustrationReferences.characterSheet, true)
   assert.equal(profile(models.id).visualNovel.textModel, 'custom/novel')
   assert.equal(profile(models.id).visualNovel.turnLength, 'short')
@@ -1782,13 +1788,14 @@ test('Chat opens the book text profile, follows its assigned prompt and guards t
   const text = profiles.createSettingsProfile('text', 'Station roles')
   profiles.saveSettingsProfile({ ...text, settings: { ...text.settings, mainModel: 'station/main', chatModel: '', chatPromptPresetId: chat.id } })
   const selections = { ...defaults(), text: text.id }
-  const book = await mount(t, BookProfilesPanel, { library: library(), selections, busy: false, error: '', onChange() {}, onRetry() {}, onEdit(id, roles) { assert.equal(id, text.id); assert.equal(roles, true) } })
-  assert.deepEqual([...book.host.querySelectorAll('.book-profile-group h2')].map(item => item.textContent), ['Writing', 'Chat', 'Media', 'Speech', 'Visual Novel', 'Appearance'])
-  assert.match(book.host.textContent, /Assistant · station\/main · Station assistant/)
-  await click(book.host.querySelector('[aria-label="Edit chat roles"]'))
-  await book.close()
-  const { host } = await mount(t, App, { initialProfileId: text.id })
-  await click(button(host, 'Chat'))
+  const { book } = await persistence.createBook(ai.initialAiSettings, 'Station book')
+  await persistence.saveBookProfileSelections(book.id, selections)
+  const { host } = await mount(t, App, { book: { id: book.id, title: book.title } })
+  assert.deepEqual([...host.querySelectorAll('.book-profile-group h2')].map(item => item.textContent), ['Writing', 'Chat', 'Media', 'Speech', 'Visual Novel', 'Appearance'])
+  assert.match(host.textContent, /Assistant · station\/main · Station assistant/)
+  await click(host.querySelector('[aria-label="Edit chat roles"]'))
+  assert.equal(host.querySelector('#ai-tab-chat').getAttribute('aria-selected'), 'true')
+  assert.match(host.querySelector('.profile-header-meta').textContent, /Selected for “Station book”/)
   assert.equal(field(host, 'Profile / preset').value, text.id)
   await change(field(host, 'Edit settings'), 'chat')
   assert.equal(field(host, 'Profile / preset').value, chat.id)
@@ -1801,13 +1808,16 @@ test('Chat opens the book text profile, follows its assigned prompt and guards t
   await click(button(host, 'Discard and continue'))
   assert.equal(field(host, 'Profile / preset').value, text.id)
   assert.equal(profile(chat.id).name, 'Station assistant')
+  await click(button(host, 'Back to Profiles · Station book'))
+  assert.equal(field(host, 'Text models').value, text.id)
+  assert.equal((await persistence.getBookProfileSelections(book.id)).text, text.id)
 })
 
 test('image favorites share editable enhancement presets and reset independently after saving', async t => {
   const image = profiles.createSettingsProfile('image', 'Station illustrations')
   const favorites = media.documentedImageModels.filter(item => item.provider === 'novelai').map(item => media.imageFavorite(item, []))
   profiles.saveSettingsProfile({ ...image, media: { favorites, defaultAlias: favorites[0].alias } })
-  const { host } = await mount(t, Panel, panelProps({ initialProfileId: image.id }))
+  const { host, close } = await mount(t, Panel, panelProps({ initialProfileId: image.id }))
   await waitForProfileUsage(host)
   const favorite = index => host.querySelectorAll('.image-favorite')[index]
   const picker = index => field(favorite(index), 'Enhancement preset')
@@ -1821,15 +1831,29 @@ test('image favorites share editable enhancement presets and reset independently
   assert.match(favorite(0).textContent, /affects 2 favorites/)
   assert.equal(profile(image.id).media.enhancementPresets, undefined)
   await click(button(host, 'Save profile'))
+  await waitForProfileSave(host)
   await waitForProfileUsage(host)
   const selected = () => profiles.resolveProfileMediaSettings({ ...defaults(), image: image.id })
   assert.equal(selected().enhancementPresets[0].instructions, 'Use fine ink lines.')
   assert.equal(selected().enhancementPresets[0].name, 'Engraving')
+  const book = await mount(t, BookProfilesPanel, { library: library(), selections: { ...defaults(), image: image.id }, busy: false, error: '', onChange() {}, onEdit() {}, onRetry() {} })
+  assert.match(book.host.textContent, /Enhance with Engraving/)
+  await book.close()
   assert.equal(selected().favorites.filter(item => item.enhancementPresetId === id).length, 2)
   await click(button(favorite(0), 'Reset to automatic'))
   await click(button(host, 'Save profile'))
+  await waitForProfileSave(host)
   assert.equal(selected().favorites.filter(item => item.enhancementPresetId === id).length, 1)
   assert.equal(selected().favorites[0].enhancementPresetId, undefined)
+  await close()
+  const selections = { ...defaults(), image: image.id }
+  const definitions = profiles.settingsProfilesForSelections(selections)
+  const exported = definitions.find(item => item.id === image.id)
+  assert.equal(exported.media.enhancementPresets[0].id, id)
+  assert.equal(exported.media.keys, undefined)
+  assert.equal(profiles.importSettingsProfiles(definitions, selections).image, image.id)
+  assert.throws(() => profiles.saveSettingsProfile({ ...exported, media: { ...exported.media, enhancementPresets: [] } }), /available enhancement preset/)
+  assert.equal(selected().enhancementPresets[0].id, id)
 })
 
 test.after(async () => {

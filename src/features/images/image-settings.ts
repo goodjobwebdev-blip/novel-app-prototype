@@ -160,7 +160,7 @@ export function resolveImageSpec(prompt: string, alias?: string, size?: string, 
   if (!prompt?.trim() || prompt.length > 32000) throw new Error('Enter a generation prompt of 1–32,000 characters.')
   const selected = alias || settings.defaultAliases?.[task] || settings.defaultAlias
   const model = settings.favorites.find((favorite) => favorite.alias.toLowerCase() === selected.toLowerCase())
-  if (!model) throw new Error('Choose a favorite generation model in global Settings → Image or Video profiles first.')
+  if (!model) throw new Error('Choose a favorite generation model in global Settings → AI → Media first.')
   if (!modelTasks(model).includes(task)) throw new Error(`${model.alias} does not support ${generationTaskNames[task].toLowerCase()}.`)
   const needsSource = task === 'image-to-image' || task === 'image-to-video'
   if (needsSource && !sources.length) throw new Error(`${generationTaskNames[task]} requires a source image.`)

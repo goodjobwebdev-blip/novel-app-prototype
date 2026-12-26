@@ -567,7 +567,7 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
           </div>
           {book.currentSummary && <BookSummaryPreview book={book} settings={settings} />}
         </>}
-      </> : <BookProfilesPanel library={library} selections={selections} busy={profileBusy} error={profileError} onRetry={() => setProfileLoadVersion(version => version + 1)} onChange={(kind, id) => { void selectBookProfile(kind, id) }} onEdit={openGlobalProfile} />
+      </> : <BookProfilesPanel library={library} selections={selections} textProvider={settings.provider} busy={profileBusy} error={profileError} onRetry={() => setProfileLoadVersion(version => version + 1)} onChange={(kind, id) => { void selectBookProfile(kind, id) }} onEdit={openGlobalProfile} />
       : <SettingsProfilesPanel key={editProfileId ?? 'global'} ref={profilePanelRef} section={globalSection} initialProfileId={editProfileId} initialChatRoles={editChatRoles} bookSelections={localGlobal ? selections : undefined} bookOriginTitle={localGlobal ? book?.title : undefined} returnActions={localGlobal && book || onLastBook || localGlobal && onBack ? <div className="global-settings-return" aria-label="Return to book">
         {localGlobal && book && <button className="settings-return-link" type="button" disabled={leaveSaving} onClick={() => navigate(() => { setLocalGlobal(false); setSettingsTab('profiles') })}>Back to Profiles · {book.title}</button>}
         {(onLastBook || localGlobal && onBack) && <button className="settings-return-link" type="button" disabled={leaveSaving} onClick={() => navigate(onLastBook ?? onBack)}>Back to last book{lastBookTitle || book?.title ? ` · ${lastBookTitle || book?.title}` : ''}</button>}

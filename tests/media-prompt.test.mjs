@@ -113,7 +113,10 @@ test('enhancement sends Support thinking effort alongside the Support model', as
     t.after(async () => { if (!response.body.locked) await response.body.cancel() })
     return response
   })
-  assert.equal(await enhanceMediaPrompt(draft, 'Still', undefined, abort.signal, undefined, settings), 'Moonlit arch')
+  const preset = { id: 'custom', name: 'Custom', instructions: 'Use {{rain}} and ink.' }
+  assert.equal(await enhanceMediaPrompt(draft, 'Still', undefined, abort.signal, undefined, settings, preset), 'Moonlit arch')
+  assert.equal(body.messages[0].content, preset.instructions)
+  assert.equal(JSON.parse(body.messages.at(-1).content).guidance, draft.enhancementGuidance)
   assert.equal(body.model, 'helper')
   assert.equal(body.reasoning_effort, 'low')
 })

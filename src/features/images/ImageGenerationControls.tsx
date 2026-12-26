@@ -20,7 +20,7 @@ export function ImageModelPicker({ models, value, onChange, disabled = false }: 
     disabled={disabled}
     placeholder="Choose model"
     searchPlaceholder="Search favorites"
-    emptyText={models.length ? 'No favorite models match that search.' : 'Add a compatible favorite model in global Settings → Image or Video profiles.'}
+    emptyText={models.length ? 'No favorite models match that search.' : 'Add a compatible favorite model in global Settings → AI → Media.'}
     options={models.map(model => ({ value: model.alias, title: model.alias, subtitle: `${imageProviderNames[model.provider]} · ${model.name}` }))}
     onChange={alias => { const model = models.find(candidate => candidate.alias === alias); if (model) onChange(model) }}
   />
@@ -144,6 +144,6 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
     {favorite && <p className="image-model-summary"><strong>{favorite.name}</strong><span>{imageProviderNames[favorite.provider]}{favorite.provider === 'novelai' ? ' · May use Anlas' : favorite.cost != null ? ` · estimated $${favorite.cost.toFixed(4)} per output` : ' · Cost unavailable'}</span></p>}
     {settings.error && <p role="alert">{settings.error}</p>}
     {!settings.loading && value.alias && !favorite && <p role="alert">The selected model “{value.alias}” is unavailable for this task in the current media profiles. Choose a model explicitly or edit the profile in global Settings.</p>}
-    {!settings.loading && !compatible.length && <p className="image-help">Add a favorite model supporting {generationTaskNames[task].toLowerCase()} in global Settings → {isVideo ? 'Video' : 'Image'} profiles.</p>}
+    {!settings.loading && !compatible.length && <p className="image-help">Add a favorite model supporting {generationTaskNames[task].toLowerCase()} in global Settings → AI → Media → {isVideo ? 'Video' : 'Images'}.</p>}
   </fieldset>
 }
