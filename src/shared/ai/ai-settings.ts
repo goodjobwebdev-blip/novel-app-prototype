@@ -1,4 +1,4 @@
-import { NOVELAI_TEXT } from './novelai.ts'
+import { NOVELAI_DEFAULT_OUTPUT, NOVELAI_TEXT, normalizeNovelAiOutput } from './novelai.ts'
 import { normalizeThinkingEffort, type ThinkingEffort } from './thinking-effort'
 import { normalizeChatRoundLimit } from '../../features/chat/chat-round-limit'
 import type { ProviderProfile } from '../../features/settings/provider-profiles'
@@ -91,6 +91,7 @@ export type AiSettings = {
   mainModel: string
   mainModelContextLength?: number
   mainEffectiveContextLimit: string
+  novelaiMaxTokens: number
   supportModel: string
   supportModelContextLength?: number
   chatModel: string
@@ -358,6 +359,7 @@ export const initialAiSettings: AiSettings = {
   chatThinkingEffort: 'default',
   mainModel: '',
   mainEffectiveContextLimit: '',
+  novelaiMaxTokens: NOVELAI_DEFAULT_OUTPUT,
   supportModel: '',
   chatModel: '',
   characterModel: '',
@@ -493,6 +495,7 @@ export function normalizeAiSettings(value?: StoredAiSettings): AiSettings {
     promptCompositionVersion: PROMPT_COMPOSITION_SCHEMA_VERSION,
     promptCompositions,
     prompts: promptMirror,
+    novelaiMaxTokens: normalizeNovelAiOutput(value?.novelaiMaxTokens),
     mainEffectiveContextLimit: typeof value?.mainEffectiveContextLimit === 'string' ? value.mainEffectiveContextLimit : '',
     codexEffectiveContextLimit: typeof value?.codexEffectiveContextLimit === 'string' ? value.codexEffectiveContextLimit : '',
     favorites: Array.isArray(value?.favorites) ? [...value.favorites] : [],

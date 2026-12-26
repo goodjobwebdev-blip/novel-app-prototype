@@ -86,6 +86,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react'
+import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { streamChatCompletion, type ChatCompletionUsage } from './chat-api'
 import ActionMenu, { type ActionMenuItem } from '../../shared/ui/ActionMenu'
 import Button, { IconButton } from '../../shared/ui/Button'
@@ -1144,6 +1145,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           provider: settings.provider,
           model: activeChat.model,
           messages: finalizedRequest.messages,
+          maxTokens: novelAiOutputTokens(settings),
           validateChatResponse: true,
           diagnosticRound: roundNumber,
           thinking: activeChat.thinking,

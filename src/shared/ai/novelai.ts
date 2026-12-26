@@ -1,5 +1,31 @@
 // Fixed origins for the same persistent token, independent of custom connection URLs.
 export const NOVELAI_DEFAULT_MODEL = { id: 'glm-4-6', name: 'GLM 4.6' }
+// These are app choices, not advertised provider limits. Keep them within the
+// smallest output reserve used by generationContextDiagnostics.
+export const NOVELAI_OUTPUT_OPTIONS = [256, 512, 1000, 2048]
+export const NOVELAI_DEFAULT_OUTPUT = 1000
+
+export function normalizeNovelAiOutput(value: unknown) {
+  return typeof value === 'number' && NOVELAI_OUTPUT_OPTIONS.includes(value) ? value : NOVELAI_DEFAULT_OUTPUT
+}
+
+export function novelAiOutputTokens(settings: { provider: string; novelaiMaxTokens?: number }) {
+  return settings.provider === 'novelai' ? normalizeNovelAiOutput(settings.novelaiMaxTokens) : undefined
+}
+
+export function isOutputLimit(reason?: string) {
+  return reason === 'length' || reason === 'max_tokens'
+}
+
+export class NovelAiOutputLimitError extends Error {
+  constructor(tokens: number) {
+    super(`NovelAI reached its output token limit. Arc requested up to ${tokens.toLocaleString()} tokens. The response is incomplete. ` +
+      (NOVELAI_OUTPUT_OPTIONS.includes(tokens) && tokens < Math.max(...NOVELAI_OUTPUT_OPTIONS)
+        ? 'Try a higher limit in AI → Models → Text models or request a shorter section.'
+        : 'Request a shorter section or continue from the last sentence.'))
+  }
+}
+
 export const NOVELAI_TEXT = 'https://text.novelai.net/oa/v1'
 export const NOVELAI_VOICE = 'https://text.novelai.net/ai/generate-voice'
 export const NOVELAI_IMAGE = 'https://image.novelai.net/ai/generate-image'

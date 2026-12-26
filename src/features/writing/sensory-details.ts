@@ -1,3 +1,4 @@
+import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { protectedRanges } from '../editor/document-projection.ts'
 import { sensoryPrompts } from './prose-transformations'
 import { prepareQuickToolRequest } from './quick-tool-generation'
@@ -64,7 +65,7 @@ export async function generateSensoryDetails(capture: QuickToolCapture, existing
   const { settings, model, request } = await prepareSensoryDetailRequest(capture, existing, signal)
   signal.throwIfAborted()
   const parser = createSensoryVariantParser(capture.snapshot.text, existing, variant => { signal.throwIfAborted(); onVariant(variant) })
-  await streamTextProviderCompletion({ provider: settings.provider, task: 'story', thinkingEffort: settings.mainThinkingEffort, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model, systemPrompt: '', userMessage: '', messages: request.providerMessages }, text => { signal.throwIfAborted(); parser.push(text) }, signal)
+  await streamTextProviderCompletion({ provider: settings.provider, task: 'story', maxTokens: novelAiOutputTokens(settings), thinkingEffort: settings.mainThinkingEffort, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model, systemPrompt: '', userMessage: '', messages: request.providerMessages }, text => { signal.throwIfAborted(); parser.push(text) }, signal)
   signal.throwIfAborted()
   return parser.finish()
 }

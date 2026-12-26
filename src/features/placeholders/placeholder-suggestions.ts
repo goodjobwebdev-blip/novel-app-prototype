@@ -1,3 +1,4 @@
+import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { streamTextProviderCompletion } from '../../shared/ai/text-provider'
 import { prepareQuickToolRequest } from '../writing/quick-tool-generation'
 import type { QuickToolCapture } from '../writing/quick-tools'
@@ -34,7 +35,7 @@ export async function suggestPlaceholders(capture: QuickToolCapture, signal: Abo
   signal.throwIfAborted()
   let output = ''
   await streamTextProviderCompletion({
-    provider: settings.provider, task: 'story', thinkingEffort: settings.mainThinkingEffort,
+    provider: settings.provider, task: 'story', maxTokens: novelAiOutputTokens(settings), thinkingEffort: settings.mainThinkingEffort,
     apiKey: settings.apiKey, baseUrl: settings.baseUrl, model,
     systemPrompt: '', userMessage: '', messages: request.providerMessages,
   }, chunk => { output += chunk }, signal)

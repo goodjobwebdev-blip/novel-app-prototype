@@ -1,3 +1,4 @@
+import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { compareOutlineSiblings, orderedBookOutline } from '../../data/outline-order'
 import { proseText, proseEntities } from '../editor/document-projection.ts'
 import { generationContextDiagnostics, type ContextDiagnostics } from '../../shared/context/context-service'
@@ -200,7 +201,7 @@ export async function generateAutotitleSuggestion(settings: AiSettings, request:
   let output = ''
   await streamTextProviderCompletion({
     provider: settings.provider,
-    task: 'autotitle', thinkingEffort: settings.supportThinkingEffort,
+    task: 'autotitle', maxTokens: novelAiOutputTokens(settings), thinkingEffort: settings.supportThinkingEffort,
     apiKey: settings.apiKey.trim(),
     baseUrl: settings.baseUrl,
     model: request.model,

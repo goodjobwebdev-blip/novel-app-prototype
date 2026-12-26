@@ -1,3 +1,4 @@
+import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { database, getEntity, getBookAiSettings, isCodexEntryArchived, type ArcEntity, type BookEntity, type CodexEntryEntity } from '../../data/persistence'
 import { entityAvailableInBook } from '../worlds/world-service'
 import { checkpointBookAvailable, checkpointPlaced, resolveCodexState, timelineOrderSignature, visibleTimelineOutline, type CodexCheckpoint, type StoryCutoff, type TimelineMode, type TimelineWorld } from './codex-timeline'
@@ -72,7 +73,7 @@ export async function generateTimelineSummary(bookId: string, entryId: string, c
   const settings = await getBookAiSettings(bookId, loadAiSettings().favorites)
   if (!settings.supportModel || !textProviderSupportsGeneration(settings.provider) || (settings.provider !== 'fake' && !settings.apiKey.trim())) throw new Error('Configure a supported provider and Support model before summarizing.')
   let content = ''
-  await streamTextProviderCompletion({ provider: settings.provider, task: 'summary', thinkingEffort: settings.supportThinkingEffort, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model: settings.supportModel, systemPrompt: 'Summarize only the supplied story state. Preserve established facts and uncertainty. Do not infer future events or add outside knowledge. Return only the summary.', userMessage: sourceText }, chunk => { content += chunk }, signal)
+  await streamTextProviderCompletion({ provider: settings.provider, task: 'summary', maxTokens: novelAiOutputTokens(settings), thinkingEffort: settings.supportThinkingEffort, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model: settings.supportModel, systemPrompt: 'Summarize only the supplied story state. Preserve established facts and uncertainty. Do not infer future events or add outside knowledge. Return only the summary.', userMessage: sourceText }, chunk => { content += chunk }, signal)
   signal.throwIfAborted()
   if (!content.trim()) throw new Error('The model returned no summary.')
   if (timelineOrderSignature(await readTimelineWorld(bookId)) !== orderSignature) throw new Error('Story order changed during generation. The summary was not saved.')

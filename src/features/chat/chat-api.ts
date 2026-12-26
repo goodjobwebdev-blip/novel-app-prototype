@@ -1,4 +1,4 @@
-import { NOVELAI_TEXT, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
+import { NOVELAI_DEFAULT_OUTPUT, NOVELAI_TEXT, NovelAiOutputLimitError, isOutputLimit, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import { thinkingRequestParameters, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import type { AiProvider } from '../../shared/ai/ai-settings'
 import { streamFakeProvider } from '../../shared/ai/fake-provider'
@@ -38,6 +38,7 @@ export type ChatCompletionRequest = {
   provider: AiProvider
   model: string
   maxTokens?: number
+  onMetadata?: (metadata: Pick<ChatCompletionUsage, 'promptTokens' | 'completionTokens' | 'totalTokens'> & { finishReason?: string }) => void
   requireComplete?: boolean
   /** Other consumers of this transport report usage in their own UI. */
   suppressChatUsage?: boolean
@@ -179,6 +180,7 @@ export async function streamChatCompletion(
   try {
     return await streamChatCompletionRequest(request, onChunk, signal, onResponse, diagnostics)
   } catch (error) {
+    if (error instanceof NovelAiOutputLimitError) throw error
     if (request.diagnosticRound === undefined || signal.aborted || (error instanceof Error && error.name === 'AbortError')) throw error
     const now = Date.now()
     const seconds = (ms: number) => `${Math.max(0, Math.round(ms / 1000))} s`
@@ -237,7 +239,9 @@ async function streamChatCompletionRequest(
     messages: providerMessages,
     stream: true,
   }
-  if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens
+  // NovelAI can default to a very short completion when max_tokens is absent.
+  const maxTokens = request.maxTokens ?? (novelai ? NOVELAI_DEFAULT_OUTPUT : undefined)
+  if (maxTokens !== undefined) body.max_tokens = maxTokens
   if (!novelai && request.provider !== 'compatible') body.stream_options = { include_usage: true }
   if (request.tools?.length) {
     body.tools = request.tools
@@ -337,7 +341,7 @@ async function streamChatCompletionRequest(
     if (novelai && (parsed.toolFragments.length || (parsed.finishReason && !['stop', 'length', 'max_tokens'].includes(parsed.finishReason)))) {
       throw new Error('Unexpected NovelAI response. This connection supports plain text only.')
     }
-    if (request.requireComplete && parsed.finishReason !== undefined && parsed.finishReason !== 'stop') throw new Error('The provider returned an incomplete response.')
+    if (!novelai && request.requireComplete && parsed.finishReason !== undefined && parsed.finishReason !== 'stop') throw new Error('The provider returned an incomplete response.')
     if (parsed.finishReason) finishReason = parsed.finishReason
     parsed.toolFragments.forEach((fragment, index) => appendToolFragment(fragment, index))
     if (parsed.chunk.content || parsed.chunk.thoughts) {
@@ -362,7 +366,12 @@ async function streamChatCompletionRequest(
   })
   diagnostics.source = streamingError ? 'provider stream' : 'response validation'
 
-  if (novelai && (!receivedContent || (!done && !finishReason))) throw new Error('NovelAI returned an empty or interrupted response.')
+  if (novelai) {
+    // Read the entire last delta (and any trailing usage) before reporting a cutoff.
+    request.onMetadata?.({ finishReason, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, totalTokens: usage.totalTokens })
+    if (isOutputLimit(finishReason)) throw new NovelAiOutputLimitError(maxTokens!)
+    if (!receivedContent || (!done && !finishReason)) throw new Error('NovelAI returned an empty or interrupted response.')
+  }
   if (request.requireComplete && !done && finishReason !== 'stop') throw new Error('The provider did not complete the response.')
   if (request.validateChatResponse) {
     if (streamingError) throw new Error('The provider returned a streaming error.')

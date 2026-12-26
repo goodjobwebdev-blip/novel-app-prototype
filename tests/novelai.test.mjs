@@ -22,6 +22,8 @@ const ai = await import('../src/shared/ai/ai-settings.ts')
 const { switchProviderProfile } = await import('../src/features/settings/provider-profiles.ts')
 const profiles = await import('../src/features/settings/settings-profiles.ts')
 const { providerModelEndpoint } = await import('../src/shared/ai/model-catalog.ts')
+const { streamChatCompletion } = await import('../src/features/chat/chat-api.ts')
+const { novelAiOutputTokens, NovelAiOutputLimitError } = await import('../src/shared/ai/novelai.ts')
 const { streamTextProviderCompletion } = await import('../src/shared/ai/text-provider.ts')
 const { assembleChatGenerationRequest, finalizeChatProviderRequest } = await import('../src/features/chat/chat-request.ts')
 const image = await import('../src/features/images/image-settings.ts')
@@ -102,6 +104,64 @@ test('writing streams on the fixed host and text-only chat keeps prose without t
   await assert.rejects(streamTextProviderCompletion(text, () => {}, controller.signal), { name: 'AbortError' })
   await assert.rejects(streamTextProviderCompletion({ ...text, task: 'autocomplete' }, () => {}, new AbortController().signal), /explicit/)
   assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('NovelAI always sends a numeric output limit, independently of response prompts and context caps', async t => {
+  const legacy = ai.normalizeAiSettings({ provider: 'novelai', responseLengths: { story: 'Three paragraphs' }, mainEffectiveContextLimit: '8192' })
+  assert.equal(novelAiOutputTokens(legacy), 1000)
+  assert.equal(novelAiOutputTokens({ ...legacy, novelaiMaxTokens: -10 }), 1000)
+  assert.equal(novelAiOutputTokens({ ...legacy, provider: 'litellm' }), undefined)
+  const custom = novelAiOutputTokens({ ...legacy, novelaiMaxTokens: 2048 })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests.push(JSON.parse(init.body))
+    return new Response('data: {"choices":[{"delta":{"content":"A full sentence."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+  })
+  const signal = new AbortController().signal
+  for (const task of ['story', 'codex', 'summary']) {
+    await streamTextProviderCompletion({ ...text, task, maxTokens: undefined }, () => {}, signal)
+  }
+  const chat = { ...text, thinking: false, validateChatResponse: true, maxTokens: undefined }
+  await streamChatCompletion(chat, () => {}, signal)
+  await streamChatCompletion({ ...chat, maxTokens: custom }, () => {}, signal)
+  await streamChatCompletion({ ...chat, provider: 'litellm' }, () => {}, signal)
+  assert.deepEqual(requests.map(r => r.max_tokens), [1000, 1000, 1000, 1000, 2048, undefined])
+  assert.ok(requests.every(r => !('stop' in r) && !('max_length' in r)))
+})
+
+test('HTTP 200 with an output cutoff keeps the last delta, reports the requested limit and never retries', async t => {
+  let reason = 'length'
+  t.mock.method(globalThis, 'fetch', async () => new Response([
+    'data: {"choices":[{"delta":{"content":"The door opened."}}]}',
+    'data: ' + JSON.stringify({ choices: [{ delta: { content: ' Where' }, finish_reason: reason }] }),
+    'data: {"choices":[],"usage":{"completion_tokens":75,"prompt_tokens":123}}',
+    'data: [DONE]', '',
+  ].join('\n\n'), { status: 200 }))
+  const check = error => {
+    assert.ok(error instanceof NovelAiOutputLimitError)
+    assert.match(error.message, /output token limit/i)
+    assert.match(error.message, /512 tokens/)
+    assert.doesNotMatch(error.message, /TEST_ONLY|The door|Where|Tool arguments|Round:/)
+    return true
+  }
+  const request = { ...text, maxTokens: 512 }
+  const signal = new AbortController().signal
+  const chat = []
+  await assert.rejects(streamChatCompletion({ ...request, thinking: false, validateChatResponse: true, diagnosticRound: 1 },
+    chunk => chat.push(chunk.content), signal), check)
+  assert.equal(chat.join(''), 'The door opened. Where')
+  reason = 'max_tokens'
+  for (const task of ['story', 'codex', 'summary']) {
+    const parts = []
+    let metadata
+    await assert.rejects(streamTextProviderCompletion({ ...request, task }, chunk => parts.push(chunk), signal, {
+      onMetadata: value => { metadata = value },
+    }), check)
+    assert.equal(parts.join(''), 'The door opened. Where')
+    assert.equal(metadata.finishReason, reason)
+    assert.equal(metadata.completionTokens, 75)
+  }
+  assert.equal(fetch.mock.callCount(), 4)
 })
 
 test('HTTP and stream failures do not expose tokens or private text and do not retry', async t => {
