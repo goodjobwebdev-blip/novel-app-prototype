@@ -215,8 +215,11 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
       if (existing) return existing as ImageJob
     }
     if (approval) await db.table('entities').update(approval.id, { imageGenerations: approval.imageGenerations, updatedAt: Date.now() })
-    const record: ImageJob = { ...clean, ...origin,
-      ...(allowAnlas && { localAnlasAuthorization: true }), ...(directRetry ? { directUserMessageId: directRetry.directUserMessageId } : {}), localConnectionFingerprint, id: imageId('image-job'), bookTitle: book?.title, status: 'queued', createdAt: Date.now() }
+    const record: ImageJob = {
+      ...clean, ...origin, ...(directRetry ? { directUserMessageId: directRetry.directUserMessageId } : {}),
+      localConnectionFingerprint, ...(allowAnlas && { localAnlasAuthorization: true as const }),
+      id: imageId('image-job'), bookTitle: book?.title, status: 'queued', createdAt: Date.now(),
+    }
     if (shot) {
       // Unrevealed images and directions must not appear in the general queue.
       record.hiddenInQueue = true

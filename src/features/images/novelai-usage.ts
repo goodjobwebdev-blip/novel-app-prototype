@@ -27,7 +27,7 @@ export type NovelAiSubscription = {
   opus: boolean
   included?: number
   purchased?: number
-  usage?: { percent: number; exhausted: boolean; secondsPerPercent?: number }
+  usage?: { percent: number; extra: number; exhausted: boolean; secondsPerPercent?: number }
 }
 
 function count(value: unknown) {
@@ -56,13 +56,16 @@ export async function readNovelAiSubscription(key: string, signal: AbortSignal, 
   const opus = data.active && data.tier === 3
   const usage = data.usage
   const percent = count(usage?.percent)
+  const extra = usage?.purchasedPercent === undefined ? 0 : count(usage.purchasedPercent)
   return {
     opus,
     included: count(data.trainingStepsLeft?.fixedTrainingStepsLeft),
     purchased: count(data.trainingStepsLeft?.purchasedTrainingSteps),
-    usage: opus && percent !== undefined && typeof usage.isNegative === 'boolean'
-      ? { percent, exhausted: usage.isNegative || percent === 0, secondsPerPercent: count(usage.timeUntilNextPercent) }
-      : undefined,
+    usage: opus && percent !== undefined && extra !== undefined && extra <= 400 && typeof usage.isNegative === 'boolean'
+      ? {
+        percent, extra, exhausted: usage.isNegative || (percent === 0 && extra === 0),
+        secondsPerPercent: count(usage.timeUntilNextPercent),
+      } : undefined,
   }
 }
 

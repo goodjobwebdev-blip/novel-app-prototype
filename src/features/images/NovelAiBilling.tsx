@@ -17,9 +17,10 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
   const [snapshot, setSnapshot] = useState<Snapshot>({})
   const [permissionError, setPermissionError] = useState('')
   const [revision, setRevision] = useState(0)
+  const [requested, setRequested] = useState(false)
   const refresh = () => setRevision(n => n + 1)
   useEffect(() => {
-    if (!enabled) { setSnapshot({}); return }
+    if (!enabled) { setSnapshot({}); setRequested(false); return }
     const controller = new AbortController()
     const { signal } = controller
     async function load() {
@@ -30,7 +31,7 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
         fingerprint = await imageConnectionFingerprint('novelai', key)
         if (signal.aborted) return
         // Opening a chat proposal must never contact an image provider.
-        if (manual && !revision) { setSnapshot({ fingerprint }); return }
+        if (manual && !requested) { setSnapshot({ fingerprint }); return }
         setSnapshot({ fingerprint, loading: true })
         const account = await readNovelAiSubscription(key, signal)
         if (!signal.aborted) setSnapshot({ fingerprint, account })
@@ -41,7 +42,7 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
     setSnapshot({ loading: true })
     void load()
     return () => controller.abort()
-  }, [enabled, manual, revision])
+  }, [enabled, manual, requested, revision])
 
   useEffect(() => {
     if (!enabled) return
@@ -79,7 +80,8 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
     } catch { setPermissionError('Could not save this change. Check your browser storage.') }
   }
   return {
-    account, allowed, permit, refresh, loading, error, permissionError, estimate, steps,
+    account, allowed, permit, loading, error, permissionError, estimate, steps,
+    refresh: () => { setRequested(true); refresh() },
     blocked: !fingerprint || !!loading || (!allowed && estimate.cost !== 0),
     canSwitch: v5 && account?.opus && estimate.cost !== 0,
     canToggle: !!fingerprint,
@@ -108,8 +110,12 @@ export default function NovelAiBilling({ billing, switchModel }: {
         </div>
         {usage && <meter aria-label="V5 allowance remaining" min={0} max={Math.max(100, usage.percent)}
           value={usage.exhausted ? 0 : usage.percent} />}
+        {!!usage?.extra && <p>Extra V5 usage · {usage.extra}%{!usage.percent && !usage.exhausted && ' · Using boost'}</p>}
       </>}
-      {account && <small>Subscription Anlas · {account.included?.toLocaleString() ?? 'Unknown'}　 Purchased · {account.purchased?.toLocaleString() ?? 'Unknown'}</small>}
+      {account && <div className="novelai-billing-row">
+        <small>Subscription Anlas · {account.included?.toLocaleString() ?? 'Unknown'}</small>
+        <small>Purchased Anlas · {account.purchased?.toLocaleString() ?? 'Unknown'}</small>
+      </div>}
       {!loading && (error || estimate.reason) && <p>{error || estimate.reason}</p>}
     </div>
     {billing.canSwitch && switchModel && <Button size="small" onClick={switchModel}>Switch to V4.5</Button>}
@@ -119,7 +125,7 @@ export default function NovelAiBilling({ billing, switchModel }: {
     </label>
     <small>{allowed
       ? `Spending enabled for this connection on this device. If charged, expect about ${estimate.paid} Anlas per image.`
-      : 'Arc checks for free generation before sending. NovelAI determines the final charge.'}</small>
+      : 'On for this connection on this device. Arc blocks requests unless it can verify free generation. NovelAI determines the final charge.'}</small>
     {billing.permissionError && <p role="alert">{billing.permissionError}</p>}
   </section>
 }

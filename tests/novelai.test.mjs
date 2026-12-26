@@ -241,11 +241,15 @@ test('the four local NovelAI models share preview pricing and single-image trans
     return Response.json({ ...opus, paymentProcessorData: { secret: token } })
   })
   assert.deepEqual(account, { opus: true, included: 4200, purchased: 25,
-    usage: { percent: 46, exhausted: false, secondsPerPercent: 6000 } })
+    usage: { percent: 46, extra: 0, exhausted: false, secondsPerPercent: 6000 } })
+  const boost = await readNovelAiSubscription(token, new AbortController().signal, async () =>
+    Response.json({ ...opus, usage: { percent: 0, purchasedPercent: 80, isNegative: false } }))
+  assert.equal(boost.usage.extra, 80)
   for (const model of models) {
     const v5 = model.id.startsWith('nai-diffusion-5-')
     for (const size of model.sizes) {
       assert.equal(novelAiEstimate(model.id, size, account).cost, 0)
+      assert.equal(novelAiEstimate(model.id, size, boost).cost, 0)
       assert.equal(novelAiEstimate(model.id, size, { opus: false }).cost, v5 ? 26 : 20)
       assert.equal(novelAiEstimate(model.id, size).cost, undefined)
       assert.equal(novelAiEstimate(model.id, size, { opus: true }).cost, v5 ? undefined : 0)
@@ -277,6 +281,7 @@ test('protected V5 jobs recheck the account at dispatch and never POST when free
   const request = { provider: 'novelai', model: model.id, size: model.sizes[1], prompt: 'A lighthouse' }
   for (const result of [
     { ...opus, active: false }, { ...opus, tier: 2 }, { ...opus, active: 'true' }, {},
+    { ...opus, usage: { percent: 0, purchasedPercent: '80', isNegative: false } },
     { ...opus, usage: undefined }, { ...opus, usage: { percent: 0, isNegative: false } },
     { ...opus, usage: { percent: 10, isNegative: true } }, { ...opus, usage: { percent: 10 } },
     { ...opus, usage: { percent: '100', isNegative: false } }, new Response(token, { status: 401 }),
