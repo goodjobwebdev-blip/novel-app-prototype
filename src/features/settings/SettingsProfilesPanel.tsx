@@ -91,7 +91,7 @@ function profileSummary(profile: SettingsProfile | undefined, provider?: AiProvi
     const roles = [`Main · ${settings.mainModel || 'not selected'}`, `Support · ${settings.supportModel || 'not selected'}`, `Codex · ${settings.codexModel || 'Main'}`]
     if (provider) roles.unshift(providers[provider])
     if (provider === 'novelai') roles.push(`Output limit · ${settings.novelaiMaxTokens.toLocaleString()} tokens`)
-    else roles.push(`Autocomplete · ${autocomplete.enabled ? autocomplete.model || 'not selected' : 'Off'}`)
+    else roles.push(`Autocomplete: ${autocomplete.enabled ? 'On' : 'Off'} · ${autocomplete.model || 'model not selected'}`)
     return roles.join(' / ')
   }
   if (profile.kind === 'visualNovel') {
