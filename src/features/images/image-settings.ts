@@ -1,3 +1,4 @@
+import { builtInPresets, validateEnhancementPresets } from './enhancement-presets'
 import { novelAiImageModels, validateNovelAiImage } from './novelai-image.ts'
 import { loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
 import { buildLeonardoRequest, leonardoModels, leonardoDefaults, validateLeonardoOptions, validateLeonardoSize, LEONARDO_CONTRACT_VERSION } from './leonardo-contracts'
@@ -81,11 +82,15 @@ export function loadImageSettings(): ImageSettings {
 }
 export function validateImageSettings(settings: ImageSettings): ImageSettings {
   const aliases = new Set<string>()
+  const enhancementPresets = validateEnhancementPresets(settings.enhancementPresets)
+  const presetIds = new Set([...builtInPresets, ...enhancementPresets].map(item => item.id))
   if (!Array.isArray(settings.favorites) || settings.favorites.length > 80) throw new Error('Choose up to 80 favorite media models.')
   const favorites = settings.favorites.map((favorite) => {
     const alias = String(favorite.alias ?? '').trim()
     if (!alias || alias.length > 64 || aliases.has(alias.toLowerCase())) throw new Error('Give every favorite a unique alias, up to 64 characters.')
     aliases.add(alias.toLowerCase())
+    const { enhancementPresetId } = favorite
+    if (enhancementPresetId !== undefined && !presetIds.has(enhancementPresetId)) throw new Error(`Choose an available enhancement preset for ${alias}.`)
     if (!IMAGE_PROVIDERS.includes(favorite.provider) || !favorite.id?.trim() || !Array.isArray(favorite.sizes)) throw new Error('Choose a supported generation model.')
     const validSizes = favorite.sizes.map((size) => imageSize(size.value, favorite.provider)).filter((size): size is ImageSize => Boolean(size))
     const enabled = [...new Set(favorite.enabledSizes ?? [])].filter((size) => validSizes.some((valid) => valid.value === size))
@@ -97,7 +102,7 @@ export function validateImageSettings(settings: ImageSettings): ImageSettings {
           validSizes.length !== favorite.sizes.length || validSizes.some(size => !model.sizes.some(option => option.value === size.value))) {
         throw new Error('Choose a supported NovelAI text-to-image model and size.')
       }
-      return { ...model, alias, enabledSizes: enabled, defaultSize: favorite.defaultSize }
+      return { ...model, alias, enabledSizes: enabled, defaultSize: favorite.defaultSize, ...(enhancementPresetId ? { enhancementPresetId } : {}) }
     }
     if (favorite.provider === 'leonardo') {
       if (tasks.length !== 1 || tasks[0] !== 'text-to-image' || favorite.maxSourceImages || favorite.quality !== undefined || favorite.moderation !== undefined || favorite.videoResolutions || favorite.videoDurations || favorite.aspectRatios) throw new Error('Leonardo supports text-to-image only, with namespaced options.')
@@ -121,7 +126,7 @@ export function validateImageSettings(settings: ImageSettings): ImageSettings {
     const match = favorites.find((favorite) => favorite.alias === requested && modelTasks(favorite).includes(task)) ?? favorites.find((favorite) => modelTasks(favorite).includes(task))
     return match ? [[task, match.alias]] : []
   }))
-  return { keys: Object.fromEntries(IMAGE_PROVIDERS.map((provider) => [provider, String(settings.keys[provider] || '').trim()])) as ImageSettings['keys'], favorites, defaultAlias, defaultAliases }
+  return { keys: Object.fromEntries(IMAGE_PROVIDERS.map((provider) => [provider, String(settings.keys[provider] || '').trim()])) as ImageSettings['keys'], favorites, defaultAlias, defaultAliases, ...(enhancementPresets.length ? { enhancementPresets } : {}) }
 }
 export function saveImageSettings(settings: ImageSettings) {
   const clean = validateImageSettings(settings)

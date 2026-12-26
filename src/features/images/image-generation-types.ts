@@ -47,10 +47,12 @@ export type ImageModel = {
   videoDurations?: number[]
   aspectRatios?: string[]
 }
-export type FavoriteImageModel = ImageModel & OpenAIImageOptions & { alias: string; enabledSizes: string[]; defaultSize: string; leonardoOptions?: LeonardoOptions }
+export type EnhancementPreset = { id: string; name: string; instructions: string }
+export type FavoriteImageModel = ImageModel & OpenAIImageOptions & { enhancementPresetId?: string; alias: string; enabledSizes: string[]; defaultSize: string; leonardoOptions?: LeonardoOptions }
 export type ImageSettings = {
   keys: Record<ImageProvider, string>
   favorites: FavoriteImageModel[]
+  enhancementPresets?: EnhancementPreset[]
   defaultAlias: string
   defaultAliases?: Partial<Record<GenerationTask, string>>
 }

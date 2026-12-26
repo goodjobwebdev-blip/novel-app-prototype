@@ -59,9 +59,9 @@ function sanitizeMedia(value: Omit<ImageSettings, 'keys'>): Omit<ImageSettings, 
     if (favorite.supportsSeed !== undefined && typeof favorite.supportsSeed !== 'boolean') throw new Error('Invalid seed capability.')
     if (favorite.cost !== undefined && !Number.isFinite(favorite.cost)) throw new Error('Invalid media model cost.')
   }
-  const favoriteKeys = ['id', 'name', 'provider', 'sizes', 'source', 'cost', 'description', 'tasks', 'supportsSeed', 'maxSourceImages', 'videoResolutions', 'videoDurations', 'aspectRatios', 'quality', 'moderation', 'leonardoOptions', 'alias', 'enabledSizes', 'defaultSize']
+  const favoriteKeys = ['id', 'name', 'provider', 'sizes', 'source', 'cost', 'description', 'tasks', 'supportsSeed', 'maxSourceImages', 'videoResolutions', 'videoDurations', 'aspectRatios', 'quality', 'moderation', 'leonardoOptions', 'alias', 'enabledSizes', 'defaultSize', 'enhancementPresetId']
   const favorites = value.favorites.map(favorite => Object.fromEntries(favoriteKeys.filter(key => key in favorite).map(key => [key, favorite[key as keyof typeof favorite]]))) as ImageSettings['favorites']
-  const { keys: _keys, ...media } = validateImageSettings({ keys: emptyKeys, favorites, defaultAlias: value.defaultAlias, defaultAliases: value.defaultAliases })
+  const { keys: _keys, ...media } = validateImageSettings({ keys: emptyKeys, favorites, enhancementPresets: value.enhancementPresets, defaultAlias: value.defaultAlias, defaultAliases: value.defaultAliases })
   return media
 }
 
@@ -382,13 +382,15 @@ export function resolveProfileMediaSettings(selections?: BookProfileSelections):
   for (const favorite of scoped(video, 'video')) {
     const existing = favorites.find(item => item.alias.toLowerCase() === favorite.alias.toLowerCase())
     if (existing) {
-      const { tasks: _imageTasks, ...imageModel } = existing, { tasks: _videoTasks, ...videoModel } = favorite
+      // Enhancement is owned by the image profile, even for a model shared with video.
+      const { tasks: _imageTasks, enhancementPresetId: _imagePreset, ...imageModel } = existing
+      const { tasks: _videoTasks, enhancementPresetId: _videoPreset, ...videoModel } = favorite
       if (JSON.stringify(imageModel) !== JSON.stringify(videoModel)) throw new Error(`Image and video profiles have conflicting alias “${favorite.alias}”. Rename one alias in Settings.`)
       existing.tasks = [...new Set([...existing.tasks, ...favorite.tasks])]
     } else favorites.push(favorite)
   }
   const defaults = (media: Omit<ImageSettings, 'keys'>, kind: 'image' | 'video') => Object.fromEntries(Object.entries(media.defaultAliases ?? {}).filter(([task]) => task.endsWith(kind)))
-  return { keys: { ...loadImageSettings().keys }, favorites, defaultAlias: image.defaultAlias || video.defaultAlias, defaultAliases: { ...defaults(image, 'image'), ...defaults(video, 'video') } }
+  return { keys: { ...loadImageSettings().keys }, favorites, ...(image.enhancementPresets ? { enhancementPresets: structuredClone(image.enhancementPresets) } : {}), defaultAlias: image.defaultAlias || video.defaultAlias, defaultAliases: { ...defaults(image, 'image'), ...defaults(video, 'video') } }
 }
 
 /** Compare only owned fields, so migration neither loses differences nor duplicates unrelated defaults. */

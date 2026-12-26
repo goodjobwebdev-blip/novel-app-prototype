@@ -198,6 +198,7 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
   const [profileBusy, setProfileBusy] = useState(false)
   const [profileLoadVersion, setProfileLoadVersion] = useState(0)
   const [localGlobal, setLocalGlobal] = useState(Boolean(book && initialProfileId))
+  const [editChatRoles, setEditChatRoles] = useState(false)
   const [editProfileId, setEditProfileId] = useState(initialProfileId ?? (!book && initialTab === 'images' ? initialLibrary.defaults.image : !book && initialTab === 'speech' ? initialLibrary.defaults.tts : undefined))
   const profilePanelRef = useRef<SettingsProfilesPanelRef | null>(null)
   const profileSavingRef = useRef(false)
@@ -243,7 +244,7 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
   }, [isBookSettings, selections, library])
   useEffect(() => {
     if (!initialProfileId || initialProfileId === editProfileId) return
-    const destination = () => { const nextTab = loadSettingsProfiles().profiles.find(profile => profile.id === initialProfileId)?.kind === 'ui' ? 'appearance' : 'ai'; setEditProfileId(initialProfileId); setLocalGlobal(Boolean(book)); setSettingsTab(nextTab) }
+    const destination = () => { const nextTab = loadSettingsProfiles().profiles.find(profile => profile.id === initialProfileId)?.kind === 'ui' ? 'appearance' : 'ai'; setEditChatRoles(false); setEditProfileId(initialProfileId); setLocalGlobal(Boolean(book)); setSettingsTab(nextTab) }
     if (!isBookSettings) profilePanelRef.current?.requestLeave(destination)
     else void leaveSettings(destination)
   }, [initialProfileId])
@@ -534,8 +535,8 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
       leaveSavingRef.current = false; setLeaveSaving(false)
     }
   }
-  function openGlobalProfile(id?: string) {
-    navigate(() => { const nextTab = loadSettingsProfiles().profiles.find(profile => profile.id === id)?.kind === 'ui' ? 'appearance' : 'ai'; setEditProfileId(id); setSettingsTab(nextTab); setLocalGlobal(true) })
+  function openGlobalProfile(id?: string, chatRoles = false) {
+    navigate(() => { const nextTab = loadSettingsProfiles().profiles.find(profile => profile.id === id)?.kind === 'ui' ? 'appearance' : 'ai'; setEditChatRoles(chatRoles); setEditProfileId(id); setSettingsTab(nextTab); setLocalGlobal(true) })
   }
   const visibleContextSettings = contextSection === 'chat' && chatContextProfile
     ? { ...contextSettings, profiles: { ...contextSettings.profiles, chat: chatContextProfile } }
@@ -567,7 +568,7 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
           {book.currentSummary && <BookSummaryPreview book={book} settings={settings} />}
         </>}
       </> : <BookProfilesPanel library={library} selections={selections} busy={profileBusy} error={profileError} onRetry={() => setProfileLoadVersion(version => version + 1)} onChange={(kind, id) => { void selectBookProfile(kind, id) }} onEdit={openGlobalProfile} />
-      : <SettingsProfilesPanel key={editProfileId ?? 'global'} ref={profilePanelRef} section={globalSection} initialProfileId={editProfileId} bookOriginTitle={localGlobal ? book?.title : undefined} returnActions={localGlobal && book || onLastBook || localGlobal && onBack ? <div className="global-settings-return" aria-label="Return to book">
+      : <SettingsProfilesPanel key={editProfileId ?? 'global'} ref={profilePanelRef} section={globalSection} initialProfileId={editProfileId} initialChatRoles={editChatRoles} bookSelections={localGlobal ? selections : undefined} bookOriginTitle={localGlobal ? book?.title : undefined} returnActions={localGlobal && book || onLastBook || localGlobal && onBack ? <div className="global-settings-return" aria-label="Return to book">
         {localGlobal && book && <button className="settings-return-link" type="button" disabled={leaveSaving} onClick={() => navigate(() => { setLocalGlobal(false); setSettingsTab('profiles') })}>Back to Profiles · {book.title}</button>}
         {(onLastBook || localGlobal && onBack) && <button className="settings-return-link" type="button" disabled={leaveSaving} onClick={() => navigate(onLastBook ?? onBack)}>Back to last book{lastBookTitle || book?.title ? ` · ${lastBookTitle || book?.title}` : ''}</button>}
       </div> : null} onSaved={() => { const effective = resolveProfileSettings(selections ?? Object.fromEntries(bookProfileKinds.map(kind => [kind, loadSettingsProfiles().defaults[kind]])) as BookProfileSelections, loadAiSettings().favorites); setSettings(effective); onSavedRef.current?.(effective) }} renderEditor={props => <ProfileEditor key={`${props.kind}-${editProfileId ?? ''}`} {...props} book={book} />} application={<><TtsCacheSettings /><GlobalContextDefaults value={applicationContext} saved={!applicationContextError} saveError={applicationContextError} onRetry={() => saveApplicationContext(applicationContext)} onChange={saveApplicationContext} /></>} sync={<SyncSettingsPanel />} />}
@@ -575,7 +576,7 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
   </Root>
 }
 
-function ProfileEditor({ settings, onChange, kind, library, book, textProviderControl }: ProfileEditorProps & { book?: AiSettingsProps['book'] }) {
+function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = false, textProviderControl }: ProfileEditorProps & { book?: AiSettingsProps['book'] }) {
   const promptTab: keyof AiPrompts = kind === 'codex' ? 'lore' : kind === 'summary' ? 'summarize' : kind === 'chat' || kind === 'character' ? 'assistant' : 'story'
 
 
@@ -733,7 +734,7 @@ function ProfileEditor({ settings, onChange, kind, library, book, textProviderCo
   if (kind === 'tts' || kind === 'stt') return <SpeechSettingsPanel kind={kind} settings={settings} onChange={speech => changeAiSettings(current => ({ ...current, speech }))} />
   return <>
         {kind === 'text' && <section className="settings-card models-card">
-          <div className="card-heading"><div><span>02</span><h2>Models</h2></div><p>All roles use the active global text connection. Main writes; Support summarizes; Codex builds your world; Chat and Character chat initialize new conversations.</p></div>
+          <div className="card-heading"><div><span>02</span><h2>Models</h2></div><p>{chatRoles ? 'Choose the models and prompts for new conversations. Writing shares this text profile. Existing chats keep their saved choices.' : 'Main writes, Support summarizes and enhances prompts, and Codex builds your world. Choose conversation models in Chat.'}</p></div>
           <div className="text-provider-controls">
             {textProviderControl}
             <Button onClick={() => { void refreshModels() }} disabled={loading} leadingIcon={<RefreshCw aria-hidden="true" />}>{loading ? 'Loading models…' : 'Reload model list'}</Button>
@@ -747,7 +748,7 @@ function ProfileEditor({ settings, onChange, kind, library, book, textProviderCo
           >
             {NOVELAI_OUTPUT_OPTIONS.map(tokens => <option key={tokens} value={tokens}>{tokens.toLocaleString()} tokens</option>)}
           </Select>}
-          <div className="model-role-settings">{modelRoles.map(({ key: role, label, description }) => {
+          <div className="model-role-settings">{modelRoles.filter(({ key }) => (key === 'chat' || key === 'character') === chatRoles).map(({ key: role, label, description }) => {
             const configuredModel = settings[`${role}Model`].trim()
             const mainModel = settings.mainModel.trim()
             const emptyTitle = role === 'codex' || role === 'chat' || role === 'character' ? `Use Main · ${mainModel || 'not selected'}` : `No ${label.split(' · ')[0]} model`
@@ -787,7 +788,7 @@ function ProfileEditor({ settings, onChange, kind, library, book, textProviderCo
               {(role === 'chat' || role === 'character') && <Select label="Max model rounds per response" description="Default for new chats. One assistant model request is one round; several tools in that request still count as one. Existing chats keep their own limit." value={role === 'chat' ? settings.chatMaxModelRounds : settings.characterMaxModelRounds} onChange={event => update(role === 'chat' ? 'chatMaxModelRounds' : 'characterMaxModelRounds', Number(event.target.value))}>{Array.from({ length: 32 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</Select>}
             </section>
           })}
-            {settings.provider !== 'novelai' && <section className="model-role-setting" aria-labelledby="autocomplete-model-heading">
+            {!chatRoles && settings.provider !== 'novelai' && <section className="model-role-setting" aria-labelledby="autocomplete-model-heading">
               <header><h3 id="autocomplete-model-heading">Autocomplete</h3><p>Suggest a short continuation after a pause while writing a scene.</p></header>
               <Checkbox label="Enable autocomplete" checked={settings.autocomplete.enabled} onChange={event => updateAutocomplete('enabled', event.target.checked)} />
               <p className="profile-linked-warning" role="note">Opt in only if you agree to automatically send manuscript excerpts while typing to the active global text connection. After Save, this applies to every book linked to this Text profile and may incur provider costs. Cancellation may still be billed. Unsaved changes send nothing; Save itself does not start a request.</p>

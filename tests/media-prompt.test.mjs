@@ -117,3 +117,23 @@ test('enhancement sends Support thinking effort alongside the Support model', as
   assert.equal(body.model, 'helper')
   assert.equal(body.reasoning_effort, 'low')
 })
+
+test('image enhancement follows the provider and model ID, honors overrides and keeps video standard', async () => {
+  const { resolveEnhancementPreset, standardPreset } = await import('../src/features/images/enhancement-presets.ts')
+  const full = { provider: 'novelai', id: 'nai-diffusion-4-5-full', alias: 'City' }
+  const preset = resolveEnhancementPreset(full)
+  assert.equal(preset.name, 'NovelAI V4.5')
+  assert.equal(resolveEnhancementPreset({ ...full, id: 'nai-diffusion-4-5-curated', alias: 'New' }).id, preset.id)
+  assert.equal(resolveEnhancementPreset({ ...full, provider: 'openai' }).id, standardPreset.id)
+  assert.equal(resolveEnhancementPreset({ ...full, id: 'unknown' }).id, standardPreset.id)
+  assert.equal(resolveEnhancementPreset({ ...full, enhancementPresetId: 'standard' }).id, standardPreset.id)
+  assert.equal(resolveEnhancementPreset(full, [], 'text-to-video').id, standardPreset.id)
+  const messages = assembleMediaEnhancementRequest(draft, 'Still', preset).providerMessages
+  assert.match(messages[0].content, /NovelAI Diffusion V4.5.*tags/)
+  assert.equal(JSON.parse(messages[1].content).guidance, draft.enhancementGuidance)
+  const custom = { id: 'ink', name: 'Ink', instructions: 'Use {{rain}} and ink.' }
+  const chosen = resolveEnhancementPreset({ ...full, enhancementPresetId: 'ink' }, [custom])
+  assert.equal(assembleMediaEnhancementRequest(draft, 'Still', chosen).providerMessages[0].content, custom.instructions)
+  assert.notEqual(mediaEnhancementFingerprint(draft, 'Still', chosen), mediaEnhancementFingerprint(draft, 'Still', { ...chosen, instructions: 'Changed' }))
+  assert.notEqual(mediaEnhancementFingerprint(draft, 'Still', chosen), mediaEnhancementFingerprint(draft, 'Still', preset))
+})

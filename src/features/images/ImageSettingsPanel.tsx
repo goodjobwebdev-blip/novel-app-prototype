@@ -1,3 +1,4 @@
+import EnhancementPresetFields from './EnhancementPresetFields'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import type { AiSettings } from '../../shared/ai/ai-settings'
 import { modelTasks, type ImageModel, type ImageProvider, type ImageSettings, type OpenAIImageQuality, type OpenAIImageModeration } from './image-generation-types'
@@ -154,6 +155,7 @@ const ImageSettingsPanel = forwardRef<ImageSettingsPanelRef, ImageSettingsPanelP
             </Select>
           </>}
         </div>
+        {mediaKind === 'image' && <EnhancementPresetFields settings={settings} index={index} onChange={change} />}
         <div className="image-favorite-actions">
           {discovered && <Button onClick={() => { const enabledSizes = discovered.sizes.map((s) => s.value).filter((s) => f.enabledSizes.includes(s)); const active = enabledSizes.length ? enabledSizes : [discovered.sizes[0].value]; update({ name: discovered.name, source: discovered.source, cost: discovered.cost, description: discovered.description, tasks: tasksForKind(discovered), maxSourceImages: discovered.maxSourceImages, videoResolutions: discovered.videoResolutions, videoDurations: discovered.videoDurations, aspectRatios: discovered.aspectRatios, sizes: discovered.sizes, enabledSizes: active, defaultSize: active.includes(f.defaultSize) ? f.defaultSize : active[0] }) }}>Update capabilities</Button>}
           <a href={f.source} target="_blank" rel="noreferrer">Provider documentation</a>
