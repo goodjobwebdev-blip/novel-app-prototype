@@ -276,6 +276,38 @@ test('the four local NovelAI models share preview pricing and single-image trans
   }
 })
 
+test('NovelAI favorites keep shared enhancement instructions across V5 and V4.5 profile saves', async t => {
+  const { resolveEnhancementPreset } = await import('../src/features/images/enhancement-presets.ts')
+  const { assembleMediaEnhancementRequest } = await import('../src/features/images/media-prompt.ts')
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Preset selection must stay local'))
+  const models = await fetchImageModels('novelai', token)
+  const favorites = models.map(model => image.imageFavorite(model, []))
+  const profile = profiles.createSettingsProfile('image', 'NovelAI illustrations')
+  const selections = { ...profiles.defaultBookProfileSelections(), image: profile.id }
+  const custom = { id: 'ink', name: 'Ink', instructions: 'Use fine ink lines.' }
+  const save = rows => {
+    profiles.saveSettingsProfile({ ...profile, media: { favorites: rows, defaultAlias: rows[0].alias, enhancementPresets: [custom] } })
+    return profiles.resolveProfileMediaSettings(selections)
+  }
+  const automatic = save(favorites)
+  for (const favorite of automatic.favorites.filter(item => item.provider === 'novelai')) {
+    const preset = resolveEnhancementPreset(favorite, automatic.enhancementPresets)
+    assert.equal(preset.id, favorite.id.startsWith('nai-diffusion-5-') ? 'standard' : 'novelai-v45')
+  }
+  const shared = save(favorites.map(item => ({ ...item, enhancementPresetId: custom.id })))
+  const v5 = shared.favorites.find(item => item.id === 'nai-diffusion-5-full')
+  const preset = resolveEnhancementPreset(v5, shared.enhancementPresets)
+  const draft = { alias: v5.alias, prompt: 'A lighthouse', size: v5.defaultSize, enhancementGuidance: 'Keep the fog' }
+  const messages = assembleMediaEnhancementRequest(draft, v5.name, preset).providerMessages
+  assert.equal(messages[0].content, custom.instructions)
+  assert.equal(JSON.parse(messages[1].content).guidance, draft.enhancementGuidance)
+  const reset = save(shared.favorites.filter(item => item.provider === 'novelai')
+    .map(item => item.id === v5.id ? { ...item, enhancementPresetId: undefined } : item))
+  for (const item of reset.favorites.filter(item => item.provider === 'novelai')) {
+    assert.equal(resolveEnhancementPreset(item, reset.enhancementPresets).id, item.id === v5.id ? 'standard' : custom.id)
+  }
+})
+
 test('protected V5 jobs recheck the account at dispatch and never POST when free usage is uncertain', async () => {
   const model = (await fetchImageModels('novelai', token)).find(m => m.id === 'nai-diffusion-5-full')
   const request = { provider: 'novelai', model: model.id, size: model.sizes[1], prompt: 'A lighthouse' }

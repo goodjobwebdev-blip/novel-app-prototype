@@ -10,10 +10,11 @@ import { loadAiSettings } from '../../shared/ai/ai-settings'
 import { defaultBookProfileSelections, resolveProfileSettings } from '../settings/settings-profiles'
 import { getBookAiSettings } from '../../data/persistence'
 import { cancelSttSession, getSttState, normalizeTranscriptForInsertion, startSttSession, stopSttSession, subscribeSttState } from '../speech/stt-service'
-import type { MediaGenerationDraft } from './image-generation-types'
+import { standardPreset } from './enhancement-presets'
+import type { EnhancementPreset, MediaGenerationDraft } from './image-generation-types'
 import { enhanceMediaPrompt, mediaEnhancementFingerprint, normalizeMediaPromptDraft, revisePrompt } from './media-prompt'
 
-export default function MediaPromptEditor({ children, placeholder, value, onChange, capability, bookId, confirmDiscard }: { children?: ReactNode; confirmDiscard?: boolean; placeholder?: string; value: MediaGenerationDraft; onChange: (value: MediaGenerationDraft) => void; capability: string; bookId?: string }) {
+export default function MediaPromptEditor({ children, placeholder, value, onChange, capability, bookId, confirmDiscard, preset = standardPreset }: { preset?: EnhancementPreset; children?: ReactNode; confirmDiscard?: boolean; placeholder?: string; value: MediaGenerationDraft; onChange: (value: MediaGenerationDraft) => void; capability: string; bookId?: string }) {
   const draft = normalizeMediaPromptDraft(value)
   const [busy, setBusy] = useState(false), [status, setStatus] = useState('')
   const [preview, setPreview] = useState<{ original: string; suggested: string; fingerprint: string }>()
@@ -26,7 +27,7 @@ export default function MediaPromptEditor({ children, placeholder, value, onChan
   const [sttState, setSttState] = useState(getSttState)
   const dictationTarget = useRef<ExpandableTextInputDictationTarget | null>(null)
   const ownsDictation = useRef(false)
-  const current = useRef({ value, onChange, capability }); current.current = { value, onChange, capability }
+  const current = useRef({ value, onChange, capability, preset }); current.current = { value, onChange, capability, preset }
   useEffect(() => () => { owner.current?.abort(); owner.current = null }, [bookId])
   useEffect(() => {
     function invalidate() {
@@ -66,7 +67,7 @@ export default function MediaPromptEditor({ children, placeholder, value, onChan
 
   function accept(text: string) {
     if (expandedEditorOpen.current || dictationTarget.current || owner.current) return
-    if (preview && preview.fingerprint !== mediaEnhancementFingerprint(value, capability)) {
+    if (preview && preview.fingerprint !== mediaEnhancementFingerprint(value, capability, preset)) {
       setStatus('The draft changed. Your edits were kept.')
     } else {
       setUndo(draft.prompt)
@@ -136,17 +137,17 @@ export default function MediaPromptEditor({ children, placeholder, value, onChan
     if (owner.current || expandedEditorOpen.current || dictationTarget.current || !draft.prompt.trim()) return
     const controller = new AbortController(); owner.current = controller
     const snapshot = draft
-    const fingerprint = mediaEnhancementFingerprint(snapshot, capability)
+    const fingerprint = mediaEnhancementFingerprint(snapshot, capability, preset)
     setBusy(true); setStatus('Enhancing…')
     try {
-      const output = await enhanceMediaPrompt(snapshot, capability, bookId, controller.signal)
+      const output = await enhanceMediaPrompt(snapshot, capability, bookId, controller.signal, undefined, undefined, preset)
       if (owner.current !== controller) return
       // Expanded editors hold unapplied local text that the fingerprint cannot see.
       if (expandedEditorOpen.current) {
         setStatus('An expanded editor is open. Your text was kept; apply or close it before enhancing again.')
         return
       }
-      if (mediaEnhancementFingerprint(current.current.value, current.current.capability) !== fingerprint) {
+      if (mediaEnhancementFingerprint(current.current.value, current.current.capability, current.current.preset) !== fingerprint) {
         setStatus('The draft changed while enhancing. Your edits were kept; enhance again when ready.')
         return
       }
@@ -172,7 +173,7 @@ export default function MediaPromptEditor({ children, placeholder, value, onChan
         setStatus('Previous prompt restored')
       }}>Undo</Button>}
     </div>
-    <Disclosure title="Guidance" description="Enhance sends text to your Support model.">
+    <Disclosure title="Guidance" description={`${preset.name} · Enhance sends text to your Support model.`}>
       <div className="media-prompt-tools">
         {['Preserve character', 'Improve motion', 'Refine lighting'].map(label =>
           <Button key={label} onClick={() => change({ enhancementGuidance: [draft.enhancementGuidance, label].filter(Boolean).join('\n').slice(0, 32000) })}>{label}</Button>)}

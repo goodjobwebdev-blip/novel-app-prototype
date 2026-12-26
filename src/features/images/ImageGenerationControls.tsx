@@ -1,6 +1,7 @@
 import NovelAiBilling, { useNovelAiBilling } from './NovelAiBilling'
 import Button, { IconButton } from '../../shared/ui/Button'
 import MediaPromptEditor from './MediaPromptEditor'
+import { resolveEnhancementPreset } from './enhancement-presets'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Image, Type, Video, X } from 'lucide-react'
 import SearchableSelect from '../../shared/ui/SearchableSelect'
@@ -20,7 +21,7 @@ export function ImageModelPicker({ models, value, onChange, disabled = false }: 
     disabled={disabled}
     placeholder="Choose model"
     searchPlaceholder="Search favorites"
-    emptyText={models.length ? 'No favorite models match that search.' : 'Add a compatible favorite model in global Settings → Image or Video profiles.'}
+    emptyText={models.length ? 'No favorite models match that search.' : 'Add a compatible favorite model in global Settings → AI → Media.'}
     options={models.map(model => ({ value: model.alias, title: model.alias, subtitle: `${imageProviderNames[model.provider]} · ${model.name}` }))}
     onChange={alias => { const model = models.find(candidate => candidate.alias === alias); if (model) onChange(model) }}
   />
@@ -113,7 +114,7 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
         {option.endsWith('video') ? <Video size={18} /> : <Image size={18} />}
       </span>,
     }))} onChange={selectTask} className="image-generation-task-control" />
-    <MediaPromptEditor key={bookId ?? 'global'} value={value} onChange={onChange} bookId={bookId} capability={favorite ? `${favorite.name}: ${favorite.description ?? ''}. Tasks: ${modelTasks(favorite).join(', ')}.` : 'No media model selected'} />
+    <MediaPromptEditor preset={resolveEnhancementPreset(favorite, settings.enhancementPresets, task)} key={bookId ?? 'global'} value={value} onChange={onChange} bookId={bookId} capability={favorite ? `${favorite.name}: ${favorite.description ?? ''}. Tasks: ${modelTasks(favorite).join(', ')}.` : 'No media model selected'} />
     <div className="image-generation-pickers">
       <ImageModelPicker value={value.alias} models={compatible} onChange={chooseModel} disabled={disabled} />
       {!isVideo && <Select label="Size" value={value.size} disabled={disabled} onChange={event => onChange({ ...value, size: event.target.value })}>
@@ -145,6 +146,6 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
     {billing ? <NovelAiBilling billing={billing} /> : favorite && <p className="image-model-summary"><strong>{favorite.name}</strong><span>{imageProviderNames[favorite.provider]}{favorite.cost != null ? ` · estimated $${favorite.cost.toFixed(4)} per output` : ' · Cost unavailable'}</span></p>}
     {settings.error && <p role="alert">{settings.error}</p>}
     {!settings.loading && value.alias && !favorite && <p role="alert">The selected model “{value.alias}” is unavailable for this task in the current media profiles. Choose a model explicitly or edit the profile in global Settings.</p>}
-    {!settings.loading && !compatible.length && <p className="image-help">Add a favorite model supporting {generationTaskNames[task].toLowerCase()} in global Settings → {isVideo ? 'Video' : 'Image'} profiles.</p>}
+    {!settings.loading && !compatible.length && <p className="image-help">Add a favorite model supporting {generationTaskNames[task].toLowerCase()} in global Settings → AI → Media → {isVideo ? 'Video' : 'Images'}.</p>}
   </fieldset>
 }

@@ -75,3 +75,16 @@
   .profile-leave-dialog { top: 12%; }
 }
 @media (max-width: 360px) { .profile-header-main > .profile-selection { flex-basis: 100%; } }
+
+.book-profile-group { min-width: 0; display: grid; gap: var(--control-gap); }
+.book-profile-group > h2 { margin: var(--space-3) 0 0; font-size: 15px; }
+.book-profile-row > strong { align-self: center; overflow-wrap: anywhere; }
+.profile-library-controls > .profile-current { color: var(--ink); }
+.profile-default-group { min-width: 0; border: 0; margin: 0; padding: 0; }
+.profile-default-group > legend { padding: var(--space-3) 0; font-size: 15px; font-weight: 600; }
+.settings-profiles-panel [aria-label="AI sections"] { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.settings-profiles-panel [aria-label="AI sections"] button { min-width: 0; padding-inline: 4px; }
+.settings-profiles-panel { container-type: inline-size; }
+@container (max-width: 600px) {
+  .settings-profiles-panel [aria-label="AI sections"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
