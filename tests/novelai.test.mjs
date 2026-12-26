@@ -27,6 +27,7 @@ const { novelAiOutputTokens, NovelAiOutputLimitError } = await import('../src/sh
 const { streamTextProviderCompletion } = await import('../src/shared/ai/text-provider.ts')
 const { assembleChatGenerationRequest, finalizeChatProviderRequest } = await import('../src/features/chat/chat-request.ts')
 const image = await import('../src/features/images/image-settings.ts')
+const { maySpendAnlas, setAnlasPermission, readNovelAiSubscription, novelAiEstimate } = await import('../src/features/images/novelai-usage.ts')
 const { composeSpec } = await import('../src/features/images/art-direction.ts')
 const { generateProviderImage, fetchImageModels } = await import('../src/features/images/image-providers.ts')
 const { enqueueImageJob } = await import('../src/features/images/image-store.ts')
@@ -182,6 +183,10 @@ test('HTTP and stream failures do not expose tokens or private text and do not r
   assert.equal(fetch.mock.callCount(), 4)
 })
 
+const subscriptionUrl = 'https://image.novelai.net/user/subscription'
+const opus = { tier: 3, active: true, usage: { percent: 46, isNegative: false, timeUntilNextPercent: 6000 },
+  trainingStepsLeft: { fixedTrainingStepsLeft: 4200, purchasedTrainingSteps: 25 } }
+
 test('image review, queue and JSON transport keep the negative prompt, size and zero seed', async () => {
   ai.saveAiSettings({ ...ai.initialAiSettings, provider: 'novelai', apiKey: token })
   const models = await fetchImageModels('novelai', token, () => assert.fail('local catalog'))
@@ -208,7 +213,8 @@ test('image review, queue and JSON transport keep the negative prompt, size and 
     assert.deepEqual([parameters.width, parameters.height, parameters.seed, parameters.n_samples], [832, 1216, 0, 1])
     return Response.json({ images: [{ image: png, index: 0, seed: 0 }] }, { status: 201 })
   }
-  const generate = (input, fetcher = send) => generateProviderImage(input, token, new AbortController().signal, () => assert.fail('no ticket'), fetcher)
+  const generate = (input, fetcher = send) => generateProviderImage(input, token, new AbortController().signal,
+    () => assert.fail('no ticket'), (url, init) => url === subscriptionUrl ? Response.json(opus) : fetcher(url, init))
   const output = await generate(job)
   assert.equal(output.image.type, 'image/png')
   assert.equal(output.seed, 0)
@@ -218,6 +224,151 @@ test('image review, queue and JSON transport keep the negative prompt, size and 
   assert.equal(requests, 1)
   await assert.rejects(generate(job, async () => Response.json({ images: [] })), /no usable image/)
   await assert.rejects(generate(job, async () => new Response(token, { status: 402 })), /Anlas/)
+})
+
+test('the four local NovelAI models share preview pricing and single-image transport defaults', async () => {
+  const models = await fetchImageModels('novelai', token, () => assert.fail('local catalog'))
+  assert.deepEqual(models.map(m => m.id).sort(), ['nai-diffusion-4-5-curated', 'nai-diffusion-4-5-full',
+    'nai-diffusion-5-curated', 'nai-diffusion-5-full'])
+  const account = await readNovelAiSubscription(token, new AbortController().signal, async (url, init) => {
+    assert.equal(url, subscriptionUrl)
+    assert.equal(init.method, 'GET')
+    assert.equal(init.cache, 'no-store')
+    assert.equal(init.headers.Authorization, 'Bearer ' + token)
+    assert.equal(init.credentials, 'omit')
+    assert.equal(init.redirect, 'error')
+    assert.equal(init.body, undefined)
+    return Response.json({ ...opus, paymentProcessorData: { secret: token } })
+  })
+  assert.deepEqual(account, { opus: true, included: 4200, purchased: 25,
+    usage: { percent: 46, extra: 0, exhausted: false, secondsPerPercent: 6000 } })
+  const boost = await readNovelAiSubscription(token, new AbortController().signal, async () =>
+    Response.json({ ...opus, usage: { percent: 0, purchasedPercent: 80, isNegative: false } }))
+  assert.equal(boost.usage.extra, 80)
+  for (const model of models) {
+    const v5 = model.id.startsWith('nai-diffusion-5-')
+    for (const size of model.sizes) {
+      assert.equal(novelAiEstimate(model.id, size, account).cost, 0)
+      assert.equal(novelAiEstimate(model.id, size, boost).cost, 0)
+      assert.equal(novelAiEstimate(model.id, size, { opus: false }).cost, v5 ? 26 : 20)
+      assert.equal(novelAiEstimate(model.id, size).cost, undefined)
+      assert.equal(novelAiEstimate(model.id, size, { opus: true }).cost, v5 ? undefined : 0)
+    }
+    const request = { provider: 'novelai', model: model.id, size: model.sizes[0], prompt: 'A lighthouse', imageSeed: 0 }
+    let calls = 0
+    await assert.rejects(generateProviderImage(request, token, new AbortController().signal, () => assert.fail(),
+      async (url, init) => {
+        if (++calls === 1) {
+          assert.equal(url, subscriptionUrl)
+          return Response.json(v5 ? opus : { tier: 3, active: true })
+        }
+        assert.equal(url, 'https://image.novelai.net/ai/generate-image')
+        const { parameters, model: id } = JSON.parse(init.body)
+        assert.equal(id, model.id)
+        assert.deepEqual([parameters.params_version, parameters.steps, parameters.scale, parameters.n_samples],
+          v5 ? [4, 23, 7, 1] : [3, 28, 5, 1])
+        assert.equal(parameters.v4_prompt.caption.base_caption, request.prompt)
+        assert.equal(parameters.v4_negative_prompt.caption.base_caption, '')
+        assert.equal(parameters.prompt, request.prompt)
+        return new Response(token, { status: 402 })
+      }), /Anlas balance/)
+    assert.equal(calls, 2)
+  }
+})
+
+test('NovelAI favorites keep shared enhancement instructions across V5 and V4.5 profile saves', async t => {
+  const { resolveEnhancementPreset } = await import('../src/features/images/enhancement-presets.ts')
+  const { assembleMediaEnhancementRequest } = await import('../src/features/images/media-prompt.ts')
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Preset selection must stay local'))
+  const models = await fetchImageModels('novelai', token)
+  const favorites = models.map(model => image.imageFavorite(model, []))
+  const profile = profiles.createSettingsProfile('image', 'NovelAI illustrations')
+  const selections = { ...profiles.defaultBookProfileSelections(), image: profile.id }
+  const custom = { id: 'ink', name: 'Ink', instructions: 'Use fine ink lines.' }
+  const save = rows => {
+    profiles.saveSettingsProfile({ ...profile, media: { favorites: rows, defaultAlias: rows[0].alias, enhancementPresets: [custom] } })
+    return profiles.resolveProfileMediaSettings(selections)
+  }
+  const automatic = save(favorites)
+  for (const favorite of automatic.favorites.filter(item => item.provider === 'novelai')) {
+    const preset = resolveEnhancementPreset(favorite, automatic.enhancementPresets)
+    assert.equal(preset.id, favorite.id.startsWith('nai-diffusion-5-') ? 'standard' : 'novelai-v45')
+  }
+  const shared = save(favorites.map(item => ({ ...item, enhancementPresetId: custom.id })))
+  const v5 = shared.favorites.find(item => item.id === 'nai-diffusion-5-full')
+  const preset = resolveEnhancementPreset(v5, shared.enhancementPresets)
+  const draft = { alias: v5.alias, prompt: 'A lighthouse', size: v5.defaultSize, enhancementGuidance: 'Keep the fog' }
+  const messages = assembleMediaEnhancementRequest(draft, v5.name, preset).providerMessages
+  assert.equal(messages[0].content, custom.instructions)
+  assert.equal(JSON.parse(messages[1].content).guidance, draft.enhancementGuidance)
+  const reset = save(shared.favorites.filter(item => item.provider === 'novelai')
+    .map(item => item.id === v5.id ? { ...item, enhancementPresetId: undefined } : item))
+  for (const item of reset.favorites.filter(item => item.provider === 'novelai')) {
+    assert.equal(resolveEnhancementPreset(item, reset.enhancementPresets).id, item.id === v5.id ? 'standard' : custom.id)
+  }
+})
+
+test('protected V5 jobs recheck the account at dispatch and never POST when free usage is uncertain', async () => {
+  const model = (await fetchImageModels('novelai', token)).find(m => m.id === 'nai-diffusion-5-full')
+  const request = { provider: 'novelai', model: model.id, size: model.sizes[1], prompt: 'A lighthouse' }
+  for (const result of [
+    { ...opus, active: false }, { ...opus, tier: 2 }, { ...opus, active: 'true' }, {},
+    { ...opus, usage: { percent: 0, purchasedPercent: '80', isNegative: false } },
+    { ...opus, usage: undefined }, { ...opus, usage: { percent: 0, isNegative: false } },
+    { ...opus, usage: { percent: 10, isNegative: true } }, { ...opus, usage: { percent: 10 } },
+    { ...opus, usage: { percent: '100', isNegative: false } }, new Response(token, { status: 401 }),
+    new Response('not JSON'), new Error(token),
+  ]) {
+    const calls = []
+    await assert.rejects(generateProviderImage(request, token, new AbortController().signal, () => assert.fail(),
+      async (url, init) => {
+        calls.push([url, init.method])
+        if (result instanceof Error) throw result
+        return result instanceof Response ? result : Response.json(result)
+      }), e => {
+        assert.doesNotMatch(e.message, /NOVELAI_TEST_ONLY/)
+        return true
+      })
+    assert.deepEqual(calls, [[subscriptionUrl, 'GET']])
+  }
+  const controller = new AbortController()
+  let calls = 0
+  await assert.rejects(generateProviderImage(request, token, controller.signal, () => assert.fail(), async () => {
+    calls++
+    controller.abort()
+    return Response.json(opus)
+  }), { name: 'AbortError' })
+  assert.equal(calls, 1)
+})
+
+test('Anlas spending requires the same connection to opt in both before queueing and when sending', async t => {
+  ai.saveAiSettings({ ...ai.initialAiSettings, provider: 'novelai', apiKey: token })
+  const model = (await fetchImageModels('novelai', token)).find(m => m.id === 'nai-diffusion-5-curated')
+  const favorite = image.imageFavorite(model, [])
+  const library = profiles.loadSettingsProfiles()
+  profiles.saveSettingsProfile({ ...library.profiles.find(item => item.id === library.defaults.image),
+    media: { favorites: [favorite], defaultAlias: favorite.alias } })
+  const spec = composeSpec({ alias: favorite.alias, size: '832x1216', prompt: 'A lighthouse' },
+    profiles.resolveProfileMediaSettings(), [], undefined, 0)
+  const protectedJob = await enqueueImageJob({ ...spec, localAnlasAuthorization: true })
+  const fingerprint = protectedJob.localConnectionFingerprint
+  assert.equal(maySpendAnlas(fingerprint), false)
+  assert.equal(protectedJob.localAnlasAuthorization, undefined)
+  t.after(() => setAnlasPermission(fingerprint, false))
+  setAnlasPermission(fingerprint, true)
+  assert.equal(maySpendAnlas('another connection'), false)
+  const permitted = await enqueueImageJob(spec)
+  assert.equal(permitted.localAnlasAuthorization, true)
+  const calls = []
+  const submit = job => generateProviderImage(job, token, new AbortController().signal, () => assert.fail(), async url => {
+    calls.push(url)
+    return url === subscriptionUrl ? Response.json({ ...opus, tier: 1 }) : new Response(token, { status: 402 })
+  })
+  await assert.rejects(submit(protectedJob), /Anlas protection/)
+  await assert.rejects(submit(permitted), /Anlas balance/)
+  setAnlasPermission(fingerprint, false)
+  await assert.rejects(submit(permitted), /Anlas protection/)
+  assert.deepEqual(calls, [subscriptionUrl, 'https://image.novelai.net/ai/generate-image', subscriptionUrl])
 })
 
 test('read-aloud uses the voice seed, plays cached audio offline and never falls back to the dictation key', async t => {

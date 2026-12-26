@@ -1,3 +1,4 @@
+import { novelAiDefaults } from './novelai-usage'
 import { role } from '../studio/character'
 import { seedFor } from './media-batch'
 import { useState } from 'react'
@@ -25,7 +26,8 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
         {problem && <p role="alert">{problem}</p>}
         {spec && <>
           <strong>{imageProviderNames[spec.provider]} · {spec.modelAlias}</strong>
-          <small>{[spec.model, spec.task, spec.size.value, spec.quality, spec.moderation && 'Moderation ' + spec.moderation,
+          <small>{[spec.model, spec.task, spec.size.value,
+            spec.provider === 'novelai' && novelAiDefaults(spec.model).steps + ' steps', spec.quality, spec.moderation && 'Moderation ' + spec.moderation,
             video?.duration && video.duration + ' s', video?.aspectRatio, video?.resolution,
             video?.fps && video.fps + ' fps', video?.numFrames && video.numFrames + ' frames',
             seedFor(spec) != null && 'Seeds ' + Array.from({ length: count }, (_, i) => seedFor(spec, i)).join(', '), video?.draft && 'Draft'].filter(Boolean).join(' · ')}</small>

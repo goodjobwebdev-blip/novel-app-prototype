@@ -26,6 +26,7 @@ import BookArtDirection from './BookArtDirection'
 import { SceneContext } from './SceneContext'
 import { seedFor, seedLimit, type Approval } from './media-batch'
 import MediaPresets from './MediaPresets'
+import NovelAiBilling, { useNovelAiBilling } from './NovelAiBilling'
 import RequestPreview from './RequestPreview'
 import './media-context.css'
 import './media-composer.css'
@@ -100,7 +101,7 @@ function Outputs({ model, draft, change }: {
     {model.provider === 'novelai' && <label className="preset-fields">Negative prompt (optional)
       <textarea rows={3} maxLength={32000} value={draft.novelaiNegativePrompt ?? ''} placeholder="text, watermark, blurry"
         onChange={event => change({ ...draft, novelaiNegativePrompt: event.target.value })} />
-      <small>Describe what to leave out. NovelAI generates one image at 28 steps and may charge Anlas.</small>
+      <small>Describe what to leave out of the image.</small>
     </label>}
     {maxSeed !== undefined && <label className="preset-fields">Seed (optional)
       <input type="number" step={1} min={0} max={maxSeed} placeholder="Random" value={seed ?? ''}
@@ -127,6 +128,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const styleRows = styleIds.length && stills.data?.key === styleKey ? stills.data.rows : []
   const extra = directionSources(styleRows, sources)
   const { model, models, resolved, problem } = presentation(draft, settings, extra, direction?.ratio)
+  const billing = useNovelAiBilling(model, resolved.size)
+  const fallback = billing?.canSwitch && models.find(item =>
+    item.provider === 'novelai' && item.id === model?.id.replace('-5-', '-4-5-'))
   const task = resolved.task!
   const target = draft.sceneTarget
   const selection = draft.sceneContext?.selection
@@ -235,7 +239,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     setApproval({ value: { count, id: 'batch-' + crypto.randomUUID(), cost: model?.cost }, signature })
   }
   async function generate() {
-    if (!mounted.current || !spec || justQueued || lock.current || latest.current.draft !== draft) return
+    if (!mounted.current || !spec || billing?.blocked || justQueued || lock.current || latest.current.draft !== draft) return
     if (count !== (approval?.value.count ?? 1)) return
     if (approval && (signature !== approval.signature || (kind === 'video' && !acceptVideo))) return
     lock.current = true
@@ -262,7 +266,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     }
   }
   const destination = bookTitle || (bookId ? 'This book' : 'Library')
-  const cost = model?.provider === 'novelai' ? 'May use Anlas' : model?.cost != null && Number.isFinite(model.cost) && model.cost >= 0
+  const cost = billing ? billing.estimate.label : model?.cost != null && Number.isFinite(model.cost) && model.cost >= 0
     ? (count > 1 ? 'Est. total $' : 'Est. $') + (model.cost * count).toFixed(4) : 'Cost unavailable'
   const generateLabel = count === 1 ? 'Generate ' + kind : 'Generate ' + count + ' ' + kind + 's'
   const effective = model && withModel(resolved, model)
@@ -294,6 +298,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <strong>{model?.alias || 'Choose model'}</strong>
           {model && <small>{imageProviderNames[model.provider]} · {summary}</small>}
         </Button>
+        {billing && <NovelAiBilling billing={billing} switchModel={fallback ? () => change(withModel({ ...draft, task }, fallback)) : undefined} />}
         {bookId && <div className="media-context-rows">
           {target && <SceneContext title={bookTitle ?? 'This Book'} info={info} error={scene.error} draft={draft} change={change}
             capacity={capacity} pick={row => { setError(''); setEntry(row); setSheet('codex') }} />}
@@ -338,7 +343,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       </div>
       <div className="media-review-options">
         <RequestPreview count={count} destination={destination} spec={spec} cost={cost} problem={reason} disabled={reading || busy} />
-        <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || reading || justQueued} loading={busy} onClick={request}>{generateLabel}</Button>
+        <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || billing?.blocked || reading || justQueued} loading={busy} onClick={request}>{generateLabel}</Button>
       </div>
     </div>
     {approval && <IllustrationModal title="Confirm batch" onClose={() => { if (!busy) setApproval(undefined) }}

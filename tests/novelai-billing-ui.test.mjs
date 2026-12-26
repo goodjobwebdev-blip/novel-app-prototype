@@ -1,0 +1,83 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { build } from 'esbuild'
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+
+test('NovelAI costs refresh, restore protection on account change and stay offline in unopened proposals', async t => {
+  const dom = new JSDOM('<div id="app"></div>', { url: 'https://arc.test/' })
+  const { window } = dom
+  Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, IS_REACT_ACT_ENVIRONMENT: true })
+  const { createRoot } = await import('react-dom/client')
+  const host = document.getElementById('app')
+  const root = createRoot(host)
+  t.after(async () => {
+    try { await act(async () => root.unmount()) } finally { window.close() }
+  })
+  const compiled = await build({
+    stdin: { contents: `
+      export { default as Billing, useNovelAiBilling } from './src/features/images/NovelAiBilling.tsx'
+      export { novelAiImageModels } from './src/features/images/novelai-image.ts'
+      export { saveAiSettings, initialAiSettings } from './src/shared/ai/ai-settings.ts'
+    `, resolveDir: process.cwd() },
+    bundle: true, platform: 'node', format: 'cjs', write: false, external: ['react', 'react-dom'],
+    jsx: 'automatic', loader: { '.css': 'empty' },
+  })
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', compiled.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
+  const { Billing, useNovelAiBilling, novelAiImageModels, saveAiSettings, initialAiSettings } = module.exports
+  const connect = key => saveAiSettings({ ...initialAiSettings, provider: 'novelai', apiKey: key })
+  connect('test-first')
+  const model = novelAiImageModels.find(item => item.id === 'nai-diffusion-5-full')
+  let percent = 0
+  let switched = false
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method])
+    return Response.json({ active: true, tier: 3, usage: { percent, isNegative: false, timeUntilNextPercent: 6000 },
+      trainingStepsLeft: { fixedTrainingStepsLeft: 875, purchasedTrainingSteps: 35 } })
+  })
+  function View({ manual }) {
+    const billing = useNovelAiBilling(model, '1024x1024', manual)
+    return React.createElement('div', { 'data-blocked': String(billing.blocked) },
+      React.createElement(Billing, { billing, switchModel: () => { switched = true } }))
+  }
+  const find = text => [...host.querySelectorAll('button')].find(button => button.textContent === text)
+  const toggle = () => host.querySelector('input[type=checkbox]')
+  const blocked = () => host.firstChild.dataset.blocked
+  async function settle() {
+    for (let n = 0; n < 100 && find('Checking…'); n++) await act(async () => { await delay(10) })
+    assert.ok(!find('Checking…'), 'subscription check finished')
+  }
+  await act(async () => root.render(React.createElement(View, { manual: true })))
+  await settle()
+  assert.equal(calls.length, 0)
+  assert.equal(toggle().checked, true)
+  await act(async () => find('Check allowance').click())
+  await settle()
+  assert.equal(blocked(), 'true')
+  assert.match(host.textContent, /Est. 26 Anlas/)
+  assert.match(host.textContent, /Subscription Anlas · 875/)
+  assert.match(host.textContent, /Purchased Anlas · 35/)
+  await act(async () => find('Switch to V4.5').click())
+  assert.equal(switched, true)
+  await act(async () => toggle().click())
+  assert.equal(blocked(), 'false')
+  assert.match(host.textContent, /Spending enabled/)
+  await act(async () => connect('test-second'))
+  await settle()
+  assert.equal(toggle().checked, true)
+  assert.equal(blocked(), 'true')
+  percent = 75
+  await act(async () => find('Refresh').click())
+  await settle()
+  assert.equal(host.querySelector('meter').value, 75)
+  assert.match(host.textContent, /Est. 0 Anlas/)
+  assert.equal(blocked(), 'false')
+  assert.doesNotMatch(host.textContent, /test-first|test-second/)
+  assert.ok(calls.length >= 2 && calls.every(([url, method]) => url === 'https://image.novelai.net/user/subscription' && method === 'GET'))
+})

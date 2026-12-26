@@ -1,3 +1,4 @@
+import { maySpendAnlas } from './novelai-usage.ts'
 import { validateNovelAiImage } from './novelai-image.ts'
 import { verifyCast, type CastCheck } from '../studio/studio-service'
 import { hydrateBatch, insertBatch, releaseBatch, seedFor, seedLimit, setSeed, type Approval } from './media-batch'
@@ -143,6 +144,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
   })
   // Digest before opening IndexedDB: Web Crypto must not suspend its transaction.
   const localConnectionFingerprint = await imageConnectionFingerprint(clean.provider, captureImageCredentials(clean.provider))
+  const allowAnlas = clean.provider === 'novelai' && maySpendAnlas(localConnectionFingerprint)
   const db = await database()
   const shot = origin.vnShot
   const verify = verifySources && clean.sources?.some(item => item.codex || item.gallery)
@@ -213,7 +215,11 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
       if (existing) return existing as ImageJob
     }
     if (approval) await db.table('entities').update(approval.id, { imageGenerations: approval.imageGenerations, updatedAt: Date.now() })
-    const record: ImageJob = { ...clean, ...origin, ...(directRetry ? { directUserMessageId: directRetry.directUserMessageId } : {}), localConnectionFingerprint, id: imageId('image-job'), bookTitle: book?.title, status: 'queued', createdAt: Date.now() }
+    const record: ImageJob = {
+      ...clean, ...origin, ...(directRetry ? { directUserMessageId: directRetry.directUserMessageId } : {}),
+      localConnectionFingerprint, ...(allowAnlas && { localAnlasAuthorization: true as const }),
+      id: imageId('image-job'), bookTitle: book?.title, status: 'queued', createdAt: Date.now(),
+    }
     if (shot) {
       // Unrevealed images and directions must not appear in the general queue.
       record.hiddenInQueue = true

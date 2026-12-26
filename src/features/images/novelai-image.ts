@@ -1,17 +1,22 @@
 import { NOVELAI_IMAGE, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
-import { generationTask, type ImageGenerationSpec, type ImageModel } from './image-generation-types.ts'
+import { generationTask, type ImageGenerationSpec, type ImageModel, type ImageJob } from './image-generation-types.ts'
+import { maySpendAnlas, novelAiDefaults, novelAiEstimate, NOVELAI_USAGE_CHANGED, readNovelAiSubscription } from './novelai-usage.ts'
 
-export const novelAiImageModels: ImageModel[] = ['full', 'curated'].map(variant => ({
-  provider: 'novelai',
-  id: 'nai-diffusion-4-5-' + variant,
-  name: 'NovelAI Diffusion V4.5 ' + (variant === 'full' ? 'Full' : 'Curated'),
-  tasks: ['text-to-image'], supportsSeed: true,
-  sizes: [[1024, 1024], [832, 1216], [1216, 832]].map(([width, height]) => ({
-    value: width + 'x' + height, width, height,
-  })),
-  source: 'https://image.novelai.net/docs/index.html',
-  description: 'One illustration at 28 steps. May use Anlas. No reference images or batches.',
-}))
+export const novelAiImageModels: ImageModel[] = ['4-5', '5'].flatMap(version =>
+  ['full', 'curated'].map((variant): ImageModel => {
+    const id = 'nai-diffusion-' + version + '-' + variant
+    const { steps, v5 } = novelAiDefaults(id)
+    return {
+      provider: 'novelai', id,
+      name: 'NovelAI Diffusion V' + version.replace('-', '.') + (variant === 'full' ? ' Full' : ' Curated'),
+      tasks: ['text-to-image'], supportsSeed: true,
+      sizes: [[1024, 1024], [832, 1216], [1216, 832]].map(([width, height]) => ({
+        value: width + 'x' + height, width, height,
+      })),
+      source: 'https://docs.novelai.net/en/image/models/',
+      description: `One image at ${steps} steps. ${v5 ? 'Uses the V5 allowance on Opus.' : 'Unlimited on Opus.'} Other plans use Anlas.`,
+    }
+  }))
 
 export const novelAiMaxSeed = 0xffffffff
 
@@ -34,22 +39,37 @@ export function validateNovelAiImage(spec: ImageGenerationSpec) {
   }
 }
 
-export async function generateNovelAiImage(spec: ImageGenerationSpec, key: string, signal: AbortSignal, fetcher: typeof fetch) {
+export async function generateNovelAiImage(spec: ImageJob, key: string, signal: AbortSignal, fetcher: typeof fetch) {
   signal.throwIfAborted()
   validateNovelAiImage(spec)
+  // The preview may be stale by the time this job reaches the front of the queue.
+  // Paid requests require permission both at enqueue and at dispatch.
+  if (spec.localAnlasAuthorization !== true || !maySpendAnlas(spec.localConnectionFingerprint)) {
+    const account = await readNovelAiSubscription(key, signal, fetcher)
+    const estimate = novelAiEstimate(spec.model, spec.size, account)
+    if (estimate.cost !== 0) throw new Error('Anlas protection blocked this request. ' + estimate.reason)
+  }
+  signal.throwIfAborted()
+  const { steps, scale, params_version } = novelAiDefaults(spec.model)
   const seed = spec.imageSeed ?? crypto.getRandomValues(new Uint32Array(1))[0]
   const negative = spec.novelaiNegativePrompt ?? ''
   const caption = (text: string) => ({ caption: { base_caption: text, char_captions: [] }, use_coords: false, use_order: true })
   const body = {
     action: 'generate', model: spec.model, input: spec.prompt,
     parameters: {
-      params_version: 3, n_samples: 1, width: spec.size.width, height: spec.size.height,
-      seed, steps: 28, sampler: 'k_euler_ancestral', noise_schedule: 'karras', scale: 5,
+      params_version, prompt: spec.prompt, n_samples: 1, width: spec.size.width, height: spec.size.height,
+      seed, steps, sampler: 'k_euler_ancestral', noise_schedule: 'karras', scale,
       negative_prompt: negative, v4_prompt: caption(spec.prompt), v4_negative_prompt: caption(negative),
     },
   }
   // Request the JSON variant explicitly. A ZIP response must never trigger a second paid request.
-  const response = await fetcher(NOVELAI_IMAGE, { ...novelAiRequest(key, 'application/json', body), signal })
+  let response: Response
+  try {
+    response = await fetcher(NOVELAI_IMAGE, { ...novelAiRequest(key, 'application/json', body), signal })
+  } finally {
+    // Even a failed response may have consumed the allowance.
+    if (typeof window !== 'undefined') window.dispatchEvent(new (window.Event ?? Event)(NOVELAI_USAGE_CHANGED))
+  }
   if (!response.ok) throw novelAiError(response.status, 'image')
   const result = await response.json().catch(() => null)
   signal.throwIfAborted()

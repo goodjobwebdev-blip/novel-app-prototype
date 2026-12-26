@@ -118,6 +118,8 @@ export type ImageJob = ImageGenerationSpec & {
   assetId?: string; decision?: 'kept' | 'discarded'; hiddenInChat?: boolean; hiddenInQueue?: boolean
   // Device-local digest of the endpoint/account approved at enqueue and retained by durable tickets; never export.
   localConnectionFingerprint?: string
+  // Snapshot at enqueue only. Excluded from exports, drafts and profile settings.
+  localAnlasAuthorization?: true
   providerJobId?: string; owner?: string; heartbeat?: number
 }
 export type GalleryImage = {
