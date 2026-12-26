@@ -75,7 +75,7 @@ const ImageSettingsPanel = forwardRef<ImageSettingsPanelRef, ImageSettingsPanelP
   useEffect(() => { if (!controlled) onDirtyChange?.(dirty) }, [controlled, dirty, onDirtyChange])
   useEffect(() => { if (controlled && saveTimerRef.current !== null) { window.clearTimeout(saveTimerRef.current); saveTimerRef.current = null } }, [controlled])
   useEffect(() => () => { if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current) }, [])
-  const models = provider === 'pruna' ? documentedImageModels.filter((m) => m.provider === provider) : catalogs[provider] ?? documentedImageModels.filter((m) => m.provider === provider)
+  const models = provider === 'pruna' || provider === 'novelai' ? documentedImageModels.filter((m) => m.provider === provider) : catalogs[provider] ?? documentedImageModels.filter((m) => m.provider === provider)
   const search = query.trim().toLowerCase()
   const visibleModels = models.filter(model => {
     const tasks = tasksForKind(model)
@@ -89,7 +89,7 @@ const ImageSettingsPanel = forwardRef<ImageSettingsPanelRef, ImageSettingsPanelP
       const next = { ...catalogs, [selectedProvider]: models }
       setCatalogs(next)
       try { localStorage.setItem('arc-image-catalog-v1', JSON.stringify(next)) } catch { /* Favorites can still be saved separately. */ }
-      setMessage(selectedProvider === 'leonardo' ? `${models.length} documented Leonardo models loaded. Account access and live transport are not verified; see per-model discovery status.` : `${models.length} generation models with verified capabilities loaded.`)
+      setMessage(selectedProvider === 'novelai' ? 'NovelAI models loaded locally. Access depends on your subscription.' : selectedProvider === 'leonardo' ? `${models.length} documented Leonardo models loaded. Account access and live transport are not verified; see per-model discovery status.` : `${models.length} generation models with verified capabilities loaded.`)
     } catch (e) { setError(e instanceof Error ? e.message : 'Models could not be loaded.') }
     finally { setBusy(false) }
   }
@@ -104,7 +104,7 @@ const ImageSettingsPanel = forwardRef<ImageSettingsPanelRef, ImageSettingsPanelP
     <h1 id="page-title">{mediaKind === 'image' ? 'Image models' : mediaKind === 'video' ? 'Video models' : 'Image & video generation'}</h1>
     <p className="image-help">{controlled ? 'Edit this shared media profile. Changes apply to linked books only after Save in global Settings. Credentials are managed separately in Connections.' : 'Configure device-global favorite models.'} Source images are sent to the selected provider only when generation starts.</p>
     {!hideCredentials && <Disclosure className="image-settings-section" title="Provider API keys" description="Credentials used only by image and video providers." open={!settings.favorites.length}>
-      <div className="image-provider-fields">{IMAGE_PROVIDERS.map((p) => <Input
+      <div className="image-provider-fields">{IMAGE_PROVIDERS.filter(p => p !== 'novelai').map((p) => <Input
         key={p}
         label={p === 'pruna' ? 'Optional LiteLLM API key for images' : `${imageProviderNames[p]} API key`}
         type="password"
@@ -118,8 +118,8 @@ const ImageSettingsPanel = forwardRef<ImageSettingsPanelRef, ImageSettingsPanelP
     <h2>Favorite models</h2>
     <Disclosure className="image-settings-section" title="Add a favorite model" description="Load provider models, then save the ones you use for generation." open={!visibleFavorites.length}>
       <div className="image-model-discovery">
-        <Select label="Provider" value={provider} onChange={(e) => { setProvider(e.target.value as ImageProvider); setQuery('') }}>{IMAGE_PROVIDERS.map((p) => <option key={p} value={p}>{imageProviderNames[p]}</option>)}</Select>
-        <Button disabled={busy} loading={busy} onClick={() => { void refresh() }}>{provider === 'pruna' ? 'Load documented models' : 'Refresh models'}</Button>
+        <Select label="Provider" value={provider} onChange={(e) => { setProvider(e.target.value as ImageProvider); setQuery('') }}>{IMAGE_PROVIDERS.filter(p => p !== 'novelai' || mediaKind !== 'video').map((p) => <option key={p} value={p}>{imageProviderNames[p]}</option>)}</Select>
+        <Button disabled={busy} loading={busy} onClick={() => { void refresh() }}>{provider === 'pruna' || provider === 'novelai' ? 'Load documented models' : 'Refresh models'}</Button>
       </div>
       <span className="image-catalog-label">Find a model</span>
       <div className="image-catalog-browser"><SearchField placeholder="Search models" aria-label="Search image and video models" value={query} onChange={(e) => setQuery(e.target.value)} /><div className="image-catalog">{visibleModels.map((m) => <div key={m.id}>

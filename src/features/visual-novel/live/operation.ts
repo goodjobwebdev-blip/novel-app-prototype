@@ -43,6 +43,9 @@ export async function liveClient(
     summarize: (messages: Messages) => requestNarrativeJson(bookId, messages, signal, approved, purpose),
     generate: (messages: Messages) => requestLiveJson(bookId, messages, signal, approved, () => onStatus?.('generating'), onDetails),
   } : approved
+  // The original action covers the turn or first ending summary. Each extra
+  // NovelAI recap needs its own explicit user action before sending.
+  let summaryRequested = false
   // The head can change between summary batches, e.g. a deletion in another
   // tab. Recheck before each send, then again inside the final transaction.
   async function send<T>(request: () => Promise<T>) {
@@ -57,6 +60,13 @@ export async function liveClient(
     fits: client.fits,
     summaryFits: client.summaryFits ?? client.fits,
     summarize: messages => send(() => {
+      if ('provider' in client && client.provider === 'novelai' && (purpose === 'memory' || summaryRequested)) {
+        const reason = purpose === 'memory' ? 'This turn needs a recap of earlier events.' : 'The scene summary needs another part.'
+        if (!window.confirm(reason + ' Send one additional summary request to NovelAI?')) {
+          throw new Error('NovelAI summary cancelled.')
+        }
+      }
+      summaryRequested = true
       onStatus?.('summarizing')
       return client.summarize(messages)
     }),

@@ -66,9 +66,9 @@ function measure({ model, limit, contextLimit }: GenerationRole, ordered: Messag
 }
 
 export async function liveBudget(bookId: string, approvalKey?: string) {
-  const { plan: { turn, summary, approval } } = await connection(bookId, approvalKey)
+  const { plan: { provider, turn, summary, approval } } = await connection(bookId, approvalKey)
   return {
-    approval,
+    approval, provider,
     fits: (messages: Messages) => measure(turn, orderedText(messages)).fits,
     summaryFits: (messages: Messages) => measure(summary, orderedText(messages)).fits,
   }

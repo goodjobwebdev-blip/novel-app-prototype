@@ -96,6 +96,11 @@ function Outputs({ model, draft, change }: {
         {resolutions.map(value => <option key={value}>{value}</option>)}
       </Select>}
     </>}
+    {model.provider === 'novelai' && <label className="preset-fields">Negative prompt (optional)
+      <textarea rows={3} maxLength={32000} value={draft.novelaiNegativePrompt ?? ''} placeholder="text, watermark, blurry"
+        onChange={event => change({ ...draft, novelaiNegativePrompt: event.target.value })} />
+      <small>Describe what to leave out. NovelAI generates one image at 28 steps and may charge Anlas.</small>
+    </label>}
     {maxSeed !== undefined && <label className="preset-fields">Seed (optional)
       <input type="number" step={1} min={0} max={maxSeed} placeholder="Random" value={seed ?? ''}
         onChange={event => change({ ...draft, seedOverride: event.target.value === '' ? null : Number(event.target.value) })} />
@@ -218,7 +223,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     }
     catch (e) { reason = e instanceof Error ? e.message : 'Check generation settings.' }
   }
-  const count = draft.count ?? 1
+  const count = model?.provider === 'novelai' ? 1 : draft.count ?? 1
   const [approval, setApproval] = useState<{ value: Approval; signature: string }>()
   const [acceptVideo, setAcceptVideo] = useState(false)
   const signature = count === 1 ? '' : JSON.stringify([bookId, target, spec, count, model?.cost])
@@ -256,7 +261,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     }
   }
   const destination = bookTitle || (bookId ? 'This book' : 'Library')
-  const cost = model?.cost != null && Number.isFinite(model.cost) && model.cost >= 0
+  const cost = model?.provider === 'novelai' ? 'May use Anlas' : model?.cost != null && Number.isFinite(model.cost) && model.cost >= 0
     ? (count > 1 ? 'Est. total $' : 'Est. $') + (model.cost * count).toFixed(4) : 'Cost unavailable'
   const generateLabel = count === 1 ? 'Generate ' + kind : 'Generate ' + count + ' ' + kind + 's'
   const effective = model && withModel(resolved, model)
@@ -278,7 +283,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
               const recent = preset ? [preset.definition.id, ...(draft.recent ?? []).filter(id => id !== preset.definition.id)].slice(0, 6) : draft.recent
               change({ ...next, preset, recent })
             }} />
-          <Select aria-label="Output count" value={count} onChange={event => change({ ...draft, count: Number(event.target.value) as StandaloneDraft['count'] })}>
+          <Select aria-label="Output count" disabled={model?.provider === 'novelai'} value={count} onChange={event => change({ ...draft, count: Number(event.target.value) as StandaloneDraft['count'] })}>
             {[1, 2, 4, 8].map(n => <option value={n} key={n}>{n} {n === 1 ? 'output' : 'outputs'}</option>)}
           </Select>
         </div>

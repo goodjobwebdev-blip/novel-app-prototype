@@ -502,6 +502,7 @@ test('Connection provider selects the complete credential group without activati
     ['nanogpt', 'NanoGPT', ['API key for NanoGPT', 'NanoGPT Speech API key', 'NanoGPT media API key']],
     ['litellm', 'LiteLLM', ['API key for LiteLLM', 'LiteLLM base URL', 'Pruna / LiteLLM media API key']],
     ['openrouter', 'OpenRouter', ['API key for OpenRouter']],
+    ['novelai', 'NovelAI', ['API key for NovelAI']],
     ['compatible', 'OpenAI-compatible', ['API key for OpenAI-compatible', 'Endpoint URL']],
     ['fake', 'Fake (testing)', []],
     ['leonardo', 'Leonardo.AI', ['Leonardo.AI media API key']],
@@ -533,6 +534,7 @@ test('provider credential drafts survive switching groups and Save/Discard prese
     ['openai', [['API key for OpenAI', 'openai-text-draft'], ['OpenAI Speech API key', 'openai-speech-draft'], ['OpenAI media API key', 'openai-media-draft']]],
     ['nanogpt', [['API key for NanoGPT', 'nano-text-draft'], ['NanoGPT Speech API key', 'nano-speech-draft'], ['NanoGPT media API key', 'nano-media-draft']]],
     ['litellm', [['API key for LiteLLM', 'litellm-text-draft'], ['LiteLLM base URL', 'https://gateway.example/v1'], ['Pruna / LiteLLM media API key', 'pruna-media-draft']]],
+    ['novelai', [['API key for NovelAI', 'novelai-token-draft']]],
     ['leonardo', [['Leonardo.AI media API key', 'leonardo-media-draft']]],
   ]
   for (const [provider, fields] of edits) {
@@ -552,6 +554,7 @@ test('provider credential drafts survive switching groups and Save/Discard prese
   assert.equal(saved.providerProfiles.openai.apiKey, 'openai-text-draft')
   assert.equal(saved.providerProfiles.litellm.apiKey, 'litellm-text-draft')
   assert.equal(saved.providerProfiles.litellm.baseUrl, 'https://gateway.example/v1')
+  assert.equal(saved.providerProfiles.novelai.apiKey, 'novelai-token-draft')
   assert.equal(saved.speech.apiKey, 'nano-speech-draft')
   assert.equal(saved.speech.openaiApiKey, 'openai-speech-draft')
   assert.equal(savedMedia.keys.nanogpt, 'nano-media-draft')

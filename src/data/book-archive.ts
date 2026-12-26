@@ -24,6 +24,7 @@ import { readDrafts, sceneDrafts, type DraftMetadata } from '../features/scene-d
 import { documentBlocks, protectedRanges, remapDocumentBlocks } from '../features/editor/document-projection.ts'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
 import { imageSize } from '../features/images/image-settings'
+import { validateNovelAiImage } from '../features/images/novelai-image.ts'
 import { buildLeonardoRequest } from '../features/images/leonardo-contracts'
 import type { ArcEntity, BookArchiveData, Illustration } from './persistence'
 import { assertImageFile } from '../features/images/illustration-image'
@@ -265,7 +266,7 @@ function portableProfiles(entities: ArcEntity[], definitions?: SettingsProfile[]
   if (!selections.length) return undefined
   valid(selections.length === 1)
   const metadata = selections[0].modelMetadata
-  if (metadata !== undefined) valid(metadata && typeof metadata === 'object' && !Array.isArray(metadata) && Object.entries(metadata).every(([key, length]) => /^(openrouter|nanogpt|openai|litellm|compatible|fake):\S/.test(key) && Number.isSafeInteger(length) && Number(length) > 0))
+  if (metadata !== undefined) valid(metadata && typeof metadata === 'object' && !Array.isArray(metadata) && Object.entries(metadata).every(([key, length]) => /^(openrouter|nanogpt|openai|litellm|compatible|novelai|fake):\S/.test(key) && Number.isSafeInteger(length) && Number(length) > 0))
   const profiles = definitions ?? selections[0].definitions as SettingsProfile[] | undefined
   valid(Array.isArray(profiles) && profiles.length <= 1000)
   const clean = profiles.map(sanitizeSettingsProfile), byId = new Map(clean.map(profile => [profile.id, profile]))
@@ -504,7 +505,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   for (const stored of storedGallery as StoredGalleryImage[]) {
     const record = independentEditorImage(stored)
     valid(record.entryId === undefined && record.illustrationId === undefined)
-    valid(record.provider === undefined || ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(record.provider))
+    valid(record.provider === undefined || ['openai', 'nanogpt', 'pruna', 'leonardo', 'novelai'].includes(record.provider))
     valid([record.model, record.modelAlias, record.bookTitle, record.requestedSize, record.revisedPrompt].every((value) => value === undefined || typeof value === 'string'))
     valid([record.seed, record.cost, record.durationMs].every((value) => value === undefined || Number.isFinite(value)))
     valid(record.bookId === book.id && (record.kept === true || (visualNovel && record.kept === false)) && typeof record.prompt === 'string' && record.prompt.length <= 32000 && Number.isFinite(record.createdAt))
@@ -551,7 +552,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   valid(Array.isArray(imageJobs) && imageJobs.length <= 100000 && unique(imageJobs))
   for (const job of imageJobs) {
     valid(job.bookId === book.id && job.status === 'completed' && job.decision === 'kept' && typeof job.assetId === 'string' && assetIds.has(job.assetId))
-    valid(typeof job.prompt === 'string' && typeof job.modelAlias === 'string' && typeof job.model === 'string' && ['openai', 'nanogpt', 'pruna', 'leonardo'].includes(job.provider) && typeof job.size?.value === 'string' && Number.isFinite(job.createdAt))
+    valid(typeof job.prompt === 'string' && typeof job.modelAlias === 'string' && typeof job.model === 'string' && ['openai', 'nanogpt', 'pruna', 'leonardo', 'novelai'].includes(job.provider) && typeof job.size?.value === 'string' && Number.isFinite(job.createdAt))
     validateComposition(job)
     if (job.batch) {
       const saved = savedBatches.get(job.assetId)
@@ -567,6 +568,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     if (job.messageId) valid(byId.get(job.messageId)?.type === 'chatMessage' && byId.get(job.messageId)?.parentId === job.chatId)
     valid(job.task === undefined || ['text-to-image', 'image-to-image', 'text-to-video', 'image-to-video'].includes(job.task))
     valid(job.sources === undefined)
+    if (job.provider === 'novelai') validateNovelAiImage(job)
     if (job.provider === 'leonardo') buildLeonardoRequest(job)
     delete job.providerJobId; delete job.owner; delete job.heartbeat; delete job.sources
   }

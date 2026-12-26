@@ -75,6 +75,7 @@ import { getChat, listChatMessages, saveChatContextProfile, type ChatEntity, typ
 import { prepareChatSkillContext } from '../features/chat/chat-skills'
 import { assembleChatGenerationRequest, finalizeChatProviderRequest } from '../features/chat/chat-request'
 import { getCachedModelCatalog, providerModelEndpoint, saveModelCatalog, type ProviderModel } from '../shared/ai/model-catalog'
+import { NOVELAI_DEFAULT_MODEL, novelAiError, novelAiRequest } from '../shared/ai/novelai.ts'
 import { FAKE_PROVIDER_MODEL } from '../shared/ai/fake-provider'
 import { saveRequiredSettingsForLeave } from '../features/settings/settings-leave-policy'
 import { fetchSpeechModels, type SpeechModel } from '../features/speech/tts-service'
@@ -129,6 +130,7 @@ function textModelConnectionKey(settings: Pick<AiSettings, 'provider' | 'baseUrl
 
 function cachedTextModelCatalog(settings: Pick<AiSettings, 'provider' | 'baseUrl' | 'apiKey'>) {
   return settings.provider === 'fake' ? { models: [FAKE_PROVIDER_MODEL] } : getCachedModelCatalog(settings)
+    ?? (settings.provider === 'novelai' ? { models: [NOVELAI_DEFAULT_MODEL] } : undefined)
 }
 
 function ttsCatalogConnectionKey(settings: AiSettings['speech']) {
@@ -615,7 +617,7 @@ function ProfileEditor({ settings, onChange, kind, library, book, textProviderCo
     invalidateModelRefresh()
     const cached = cachedTextModelCatalog(settings)
     setModels(cached?.models ?? [])
-    setStatus(cached ? `${cached.models.length} cached models available.` : 'Reload the global connection’s model catalog to choose a model.')
+    setStatus(settings.provider === 'novelai' ? 'Choose a text model for each role. Reload to check the NovelAI catalog. Chat supports text only. Tools and automatic generation are unavailable.' : cached ? `${cached.models.length} cached models available.` : 'Reload the global connection’s model catalog to choose a model.')
   }, [settings.provider, settings.apiKey, settings.baseUrl])
   function changeAiSettings(transform: (current: AiSettings) => AiSettings) {
     const next = transform(latestAiSettingsRef.current)
@@ -658,22 +660,27 @@ function ProfileEditor({ settings, onChange, kind, library, book, textProviderCo
     const ownsRequest = () => requestId === modelRefreshSequenceRef.current && textModelConnectionKey(latestAiSettingsRef.current) === connectionKey
     setLoading(true); setStatus('Contacting the provider…'); setStatusKind('quiet')
     try {
-      const response = await fetch(providerModelEndpoint(requestSettings), { headers: { Accept: 'application/json', Authorization: `Bearer ${requestSettings.apiKey.trim()}` }, signal: controller.signal })
+      const options = requestSettings.provider === 'novelai'
+        ? novelAiRequest(requestSettings.apiKey, 'application/json')
+        : { headers: { Accept: 'application/json', Authorization: `Bearer ${requestSettings.apiKey.trim()}` } }
+      const response = await fetch(providerModelEndpoint(requestSettings), { ...options, signal: controller.signal })
+      if (requestSettings.provider === 'novelai' && !response.ok) throw novelAiError(response.status, 'text')
       const payload = await response.json().catch(() => ({})) as { data?: ProviderModel[]; message?: string; error?: { message?: string } }
       if (!response.ok) throw new Error(payload.error?.message || payload.message || `Provider returned ${response.status}.`)
       const nextModels = Array.isArray(payload.data) ? payload.data.filter((model) => typeof model.id === 'string' && model.id.length > 0) : []
       if (!ownsRequest()) return
+      if (requestSettings.provider === 'novelai' && !nextModels.length) throw new Error('NovelAI returned an empty model catalog.')
       const cached = saveModelCatalog(requestSettings, nextModels)
       setModels(nextModels)
       setStatus(nextModels.length ? (cached.persisted ? `${nextModels.length} models cached.` : `${nextModels.length} models loaded, but the browser could not persist the cache.`) : 'The provider returned no models.')
       setStatusKind(nextModels.length && cached.persisted ? 'success' : 'error')
     } catch (error) {
       if (!ownsRequest() || isAbortError(error)) return
-      const cached = getCachedModelCatalog(requestSettings)
+      const cached = cachedTextModelCatalog(requestSettings)
       if (cached?.models.length) {
         setModels(cached.models)
         const reason = error instanceof Error ? error.message : 'Could not refresh the model list.'
-        setStatus(`Refresh failed; keeping ${cached.models.length} cached models. ${reason}`)
+        setStatus(requestSettings.provider === 'novelai' ? `Refresh failed. Keeping the previous model list. ${reason}` : `Refresh failed; keeping ${cached.models.length} cached models. ${reason}`)
       } else {
         setModels([])
         setStatus(error instanceof Error ? error.message : 'Could not load the model list.')
@@ -772,7 +779,7 @@ function ProfileEditor({ settings, onChange, kind, library, book, textProviderCo
               {(role === 'chat' || role === 'character') && <Select label="Max model rounds per response" description="Default for new chats. One assistant model request is one round; several tools in that request still count as one. Existing chats keep their own limit." value={role === 'chat' ? settings.chatMaxModelRounds : settings.characterMaxModelRounds} onChange={event => update(role === 'chat' ? 'chatMaxModelRounds' : 'characterMaxModelRounds', Number(event.target.value))}>{Array.from({ length: 32 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</Select>}
             </section>
           })}
-            <section className="model-role-setting" aria-labelledby="autocomplete-model-heading">
+            {settings.provider !== 'novelai' && <section className="model-role-setting" aria-labelledby="autocomplete-model-heading">
               <header><h3 id="autocomplete-model-heading">Autocomplete</h3><p>Suggest a short continuation after a pause while writing a scene.</p></header>
               <Checkbox label="Enable autocomplete" checked={settings.autocomplete.enabled} onChange={event => updateAutocomplete('enabled', event.target.checked)} />
               <p className="profile-linked-warning" role="note">Opt in only if you agree to automatically send manuscript excerpts while typing to the active global text connection. After Save, this applies to every book linked to this Text profile and may incur provider costs. Cancellation may still be billed. Unsaved changes send nothing; Save itself does not start a request.</p>
@@ -793,7 +800,7 @@ function ProfileEditor({ settings, onChange, kind, library, book, textProviderCo
               <p className="effective-model-note">{settings.autocomplete.model.trim() ? `Autocomplete model: ${settings.autocomplete.model.trim()}. No role fallback.` : 'Autocomplete is unavailable until you explicitly choose a model. Main is never substituted.'}</p>
               <Input label="Autocomplete delay (ms)" description="Pause before requesting a suggestion, 100–10000 milliseconds. Independent of Text reveal speed." type="number" min={MIN_AUTOCOMPLETE_DELAY_MS} max={MAX_AUTOCOMPLETE_DELAY_MS} step="1" value={Number.isFinite(settings.autocomplete.delayMs) ? settings.autocomplete.delayMs : ''} onChange={event => updateAutocomplete('delayMs', event.target.value === '' ? NaN : Number(event.target.value))} error={autocompleteDelayInputError(settings.autocomplete.delayMs) || undefined} />
               <Select label="Autocomplete length" description="Independent of Story, Codex, and Summary response length presets." value={settings.autocomplete.length} onChange={event => updateAutocomplete('length', event.target.value === 'sentence' ? 'sentence' : 'phrase')}><option value="phrase">Short phrase</option><option value="sentence">One sentence</option></Select>
-            </section>
+            </section>}
           </div>
         </section>}
 
@@ -1106,7 +1113,7 @@ function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookP
   }
 
   if (preview && type === 'chat' && previewChat && !previewPromptErrors.length) {
-    chatNormalizedRequest = assembleChatGenerationRequest({ ...previewChatOptions, scope: ownerKind, mediaSettings: previewMediaSettings, composition: previewChat.promptComposition, book: metadata, context: preview, history: previewHistory, restrictedInstructions: previewCharacter?.instructions, tools: availableChatTools(Boolean(previewChat.character), previewHistory, ownerKind) })
+    chatNormalizedRequest = assembleChatGenerationRequest({ ...previewChatOptions, scope: ownerKind, mediaSettings: previewMediaSettings, composition: previewChat.promptComposition, book: metadata, context: preview, history: previewHistory, restrictedInstructions: previewCharacter?.instructions, textOnly: settings.provider === 'novelai', tools: availableChatTools(Boolean(previewChat.character), previewHistory, ownerKind) })
     chatNormalizedRequest.parts.forEach((part, index) => requestMessages.push({
       key: part.id,
       role: part.role ?? 'user',
@@ -1282,8 +1289,8 @@ function SpeechSettingsPanel({ kind, settings, onChange }: { kind: 'tts' | 'stt'
   }
 
   useEffect(() => {
-    if (kind === 'tts') void loadModels()
-    else void loadSttModels()
+    if (kind === 'stt') void loadSttModels()
+    else if (settings.speech.provider === 'nanogpt') void loadModels()
     return () => {
       ttsLoadSequenceRef.current += 1
       ttsLoadControllerRef.current?.abort()
@@ -1292,7 +1299,7 @@ function SpeechSettingsPanel({ kind, settings, onChange }: { kind: 'tts' | 'stt'
       sttLoadControllerRef.current?.abort()
       sttLoadControllerRef.current = null
     }
-  }, [kind, settings.speech.apiKey, settings.speech.openaiApiKey])
+  }, [kind, settings.speech.provider, settings.speech.apiKey, settings.speech.openaiApiKey])
 
   function updateSpeech(patch: Partial<AiSettings['speech']>) {
     const current = latestSpeechRef.current
@@ -1315,6 +1322,18 @@ function SpeechSettingsPanel({ kind, settings, onChange }: { kind: 'tts' | 'stt'
     onChange(next)
   }
 
+  const previousVoice = useRef<Partial<Record<AiSettings['speech']['provider'], Pick<AiSettings['speech'], 'model' | 'voice'>>>>({})
+  function changeSpeechProvider(provider: AiSettings['speech']['provider']) {
+    const current = settings.speech
+    previousVoice.current[current.provider] = { model: current.model, voice: current.voice }
+    const defaults = provider === 'novelai' ? { model: 'v2', voice: 'winter morning' } : initialAiSettings.speech
+    const { model, voice } = previousVoice.current[provider] ?? defaults
+    invalidateTtsLoad()
+    setLoading(false)
+    setModels([])
+    setMessage('')
+    updateSpeech({ provider, model, voice, readAloudAfterGeneration: false })
+  }
   const unavailableModel = models.length > 0 && !selected
   const unavailableVoice = Boolean(selected?.voices.length && settings.speech.voice && !selected.voices.includes(settings.speech.voice))
   const unavailableStt = sttModels.length > 0 && !selectedStt
@@ -1322,7 +1341,21 @@ function SpeechSettingsPanel({ kind, settings, onChange }: { kind: 'tts' | 'stt'
 
   return <section className="speech-settings">
     {kind === 'tts' && <section className="settings-card">
-      <div className="card-heading"><div><span>02</span><h2>Text to speech</h2></div><Button size="small" variant="ghost" onClick={() => { void loadModels() }} disabled={loading} leadingIcon={<RefreshCw className={loading ? 'spinning' : ''} aria-hidden="true" />}>{loading ? 'Loading…' : 'Reload'}</Button></div>
+      <div className="card-heading"><div><span>02</span><h2>Text to speech</h2></div>{settings.speech.provider === 'nanogpt' && <Button size="small" variant="ghost" onClick={() => { void loadModels() }} disabled={loading} leadingIcon={<RefreshCw className={loading ? 'spinning' : ''} aria-hidden="true" />}>{loading ? 'Loading…' : 'Reload'}</Button>}</div>
+      <Select label="Narration provider" value={settings.speech.provider} onChange={event => changeSpeechProvider(event.target.value as AiSettings['speech']['provider'])}>
+        <option value="nanogpt">NanoGPT</option>
+        <option value="novelai">NovelAI</option>
+      </Select>
+      {settings.speech.provider === 'novelai' ? <>
+        <div className="speech-settings-grid">
+          <Select label="Voice model" value={settings.speech.model} onChange={event => updateSpeech({ model: event.target.value })}>
+            <option value="v2">NovelAI v2</option><option value="v1">NovelAI v1</option>
+          </Select>
+          <Input label="Voice seed" description="Reuse the same words to keep a consistent narrator." value={settings.speech.voice}
+            onChange={event => updateSpeech({ voice: event.target.value })} placeholder="winter morning" />
+        </div>
+        <p className="speech-help">Read aloud uses your saved NovelAI connection. For long passages, choose Generate next part for each additional request. Cached audio plays automatically.</p>
+      </> : <>
       {message && <p className="speech-help">{message}</p>}
       {unavailableModel && <p className="speech-model-unavailable" role="alert">Saved model “{settings.speech.model}” is unavailable. Arc will not silently switch paid models.</p>}
       <SearchableSelect label="Text-to-speech model" value={settings.speech.model} searchPlaceholder="Search TTS models" emptyText={models.length ? 'No TTS models match that search.' : 'Reload to fetch TTS models.'} description={`${models.length} text-to-speech model${models.length === 1 ? '' : 's'} available.`} options={[...(!selected && settings.speech.model ? [{ value: settings.speech.model, title: settings.speech.model, subtitle: 'Saved model is unavailable', disabled: true }] : []), ...models.map(model => ({ value: model.id, title: model.name, subtitle: model.id, meta: model.price || 'Price unavailable', badges: model.voices.length ? [`${model.voices.length} voices`] : undefined }))]} onChange={modelId => { const model = models.find(candidate => candidate.id === modelId); if (model) updateSpeech({ model: model.id, voice: model.voices.includes(settings.speech.voice) ? settings.speech.voice : model.voices[0] ?? '' }) }} />
@@ -1331,6 +1364,7 @@ function SpeechSettingsPanel({ kind, settings, onChange }: { kind: 'tts' | 'stt'
         <Input label="Maximum parallel TTS requests" description="Default 1. Audio may generate concurrently but always plays in prose order." type="number" min="1" max="8" value={settings.speech.maxParallelRequests} onChange={(event) => updateSpeech({ maxParallelRequests: event.target.value })} />
       </div>
       <Checkbox className="speech-toggle" label="Read aloud after generation" description="Story reads only the latest generated passage; Codex reads the resulting entry; Chat reads the new visible assistant answer." checked={settings.speech.readAloudAfterGeneration} onChange={(event) => updateSpeech({ readAloudAfterGeneration: event.target.checked })} />
+      </>}
     </section>}
     {kind === 'stt' && <section className="settings-card stt-settings-card">
       <div className="card-heading"><div><span>03</span><h2>Speech to text</h2></div><Button size="small" variant="ghost" onClick={() => { void loadSttModels() }} disabled={sttLoading} leadingIcon={<RefreshCw className={sttLoading ? 'spinning' : ''} aria-hidden="true" />}>{sttLoading ? 'Loading…' : 'Reload'}</Button></div>

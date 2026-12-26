@@ -21,6 +21,7 @@ import { editProposalDraft, type EditableProposal, type EditableProposalField, t
 import type { ChatImageProposal, ImageJob } from '../images/image-generation-types'
 import { loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
 import { clonePromptComposition, normalizePromptComposition, type PromptComposition } from '../../shared/ai/prompt-composition'
+import { NOVELAI_DEFAULT_MODEL } from '../../shared/ai/novelai.ts'
 import { getCachedModelCatalog } from '../../shared/ai/model-catalog'
 import { FAKE_PROVIDER_MODEL } from '../../shared/ai/fake-provider'
 import { KeyedAsyncQueue } from '../../shared/utils/keyed-async-queue'
@@ -837,6 +838,7 @@ export async function fetchAvailableChatModels(settings: AiSettings): Promise<Ch
   if (settings.provider === 'fake') return [{ ...FAKE_PROVIDER_MODEL }]
   if (!settings.apiKey.trim()) throw new Error('Add an API key in Book AI settings before loading chat models.')
   const cached = getCachedModelCatalog(settings)
+  if (!cached && settings.provider === 'novelai') return [{ ...NOVELAI_DEFAULT_MODEL }]
   if (!cached) throw new Error('No cached model list. Open Book AI settings and use Reload model list first.')
   return cached.models.map((model) => ({
     id: model.id,

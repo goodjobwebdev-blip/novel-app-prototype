@@ -1,4 +1,4 @@
-import { loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
+import { textProviderSupportsGeneration, loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
 import { defaultBookProfileSelections, resolveProfileSettings } from '../settings/settings-profiles'
 import { getBookAiSettings } from '../../data/persistence'
 import { generationContextDiagnostics } from '../../shared/context/context-service'
@@ -54,7 +54,7 @@ async function requestSupport(request: ReturnType<typeof assembleCompositionRequ
   signal.throwIfAborted()
   const model = settings.supportModel.trim()
   if (!model) throw new Error('Choose a Support text model in AI settings to enhance prompts.')
-  if (!['nanogpt', 'litellm', 'fake'].includes(settings.provider)) throw new Error('Choose a supported text provider in AI settings.')
+  if (!textProviderSupportsGeneration(settings.provider)) throw new Error('Choose a supported text provider in AI settings.')
   if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error('Add your text provider API key in AI settings.')
   const limit = settings.supportModelContextLength ?? await fetchTextProviderModelContextLength({ provider: settings.provider, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model }).catch(() => undefined)
   signal.throwIfAborted()

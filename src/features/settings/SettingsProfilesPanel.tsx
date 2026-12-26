@@ -38,7 +38,7 @@ export const profileLabels: Record<ProfileKind, string> = {
 }
 const modelKinds = ['text', 'tts', 'stt', 'image', 'video', 'visualNovel'] as const
 const promptKinds = ['story', 'codex', 'summary', 'chat', 'character', 'vnPrompt', 'vnImagePrompt'] as const
-const providers: Record<AiProvider, string> = { openrouter: 'OpenRouter', nanogpt: 'NanoGPT', openai: 'OpenAI', litellm: 'LiteLLM', compatible: 'OpenAI-compatible', fake: 'Fake (testing)' }
+const providers: Record<AiProvider, string> = { novelai: 'NovelAI', openrouter: 'OpenRouter', nanogpt: 'NanoGPT', openai: 'OpenAI', litellm: 'LiteLLM', compatible: 'OpenAI-compatible', fake: 'Fake (testing)' }
 type ConnectionProvider = AiProvider | 'leonardo'
 const connectionProviders: Record<ConnectionProvider, string> = { ...providers, leonardo: 'Leonardo.AI' }
 export type GlobalSettingsSection = 'ai' | 'appearance' | 'application' | 'sync'
@@ -57,7 +57,7 @@ export function profileCatalogSettings(settings: AiSettings, connection: AiSetti
 }
 export function withoutProfileCredentials(settings: AiSettings): AiSettings {
   return { ...settings, apiKey: '', baseUrl: '', providerProfiles: undefined,
-    speech: { ...settings.speech, apiKey: '', openaiApiKey: '' } }
+    speech: { ...settings.speech, apiKey: '', openaiApiKey: '', novelaiToken: undefined } }
 }
 function profileSummary(profile?: SettingsProfile) {
   if (!profile) return 'Setup required — select an available profile.'
@@ -71,7 +71,7 @@ function profileSummary(profile?: SettingsProfile) {
     const effort = THINKING_EFFORT_OPTIONS.find(option => option.value === visual.thinkingEffort)?.label ?? 'Inherit from Main'
     return `${visual.textModel || 'Main model'} · Thinking effort: ${effort} · ${visual.imageAlias || 'Default image model'} · Automatic illustrations ${visual.automaticIllustrations ? 'on' : 'off'}`
   }
-  if (profile.kind === 'tts') return `${settings.speech.model} · ${settings.speech.voice}`
+  if (profile.kind === 'tts') return `${settings.speech.provider === 'novelai' ? 'NovelAI · ' : ''}${settings.speech.model} · ${settings.speech.voice}`
   if (profile.kind === 'stt') return settings.speech.transcriptionModel
   if (profile.kind === 'image' || profile.kind === 'video') return `${profile.media?.favorites.length ?? 0} favorite models`
   if (profile.kind === 'ui') return `Theme: ${profile.ui?.activeThemeId || 'default'} · Reveal: ${settings.generationWordDelayMs} ms/word`
@@ -471,7 +471,9 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
       <section className="profile-connection-fields" aria-label={`${connectionProviders[editedProvider]} connection`}>
         <h3>{connectionProviders[editedProvider]} connection</h3>
         {editedProvider === 'leonardo' ? <Input label="Leonardo.AI media API key" description="Image generation only. No text-provider fallback. Stored on this device; account access and browser CORS are not verified." type="password" autoComplete="off" value={imageKeys.leonardo} onChange={event => setImageKeys({ ...imageKeys, leonardo: event.target.value })} /> : <>
-        {editedProvider !== 'fake' && <Input label={`API key for ${providers[editedProvider]}`} aria-label="Text API key" type="password" autoComplete="off" value={editedConnection.apiKey} onChange={event => updateProviderConnection('apiKey', event.target.value)} />}
+        {editedProvider !== 'fake' && <Input label={`API key for ${providers[editedProvider]}`}
+          description={editedProvider === 'novelai' ? 'Use Get Persistent API Token in NovelAI → User Settings → Account. Shared by writing, images and read-aloud. Stored in this browser’s local storage. Use only on a trusted device.' : undefined}
+          aria-label={editedProvider === 'novelai' ? 'NovelAI persistent API token' : 'Text API key'} type="password" autoComplete="off" value={editedConnection.apiKey} onChange={event => updateProviderConnection('apiKey', event.target.value)} />}
         {(editedProvider === 'compatible' || editedProvider === 'litellm') && <Input label={editedProvider === 'litellm' ? 'LiteLLM base URL' : 'Endpoint URL'} value={editedConnection.baseUrl} onChange={event => updateProviderConnection('baseUrl', event.target.value)} />}
         {editedProvider === 'nanogpt' && <Input label="NanoGPT Speech API key" description="Optional speech override; otherwise uses the global NanoGPT connection." type="password" autoComplete="off" value={connection.speech.apiKey} onChange={event => setConnection({ ...connection, speech: { ...connection.speech, apiKey: event.target.value } })} />}
         {editedProvider === 'openai' && <Input label="OpenAI Speech API key" description="Optional transcription override; otherwise uses the global OpenAI connection." type="password" autoComplete="off" value={connection.speech.openaiApiKey} onChange={event => setConnection({ ...connection, speech: { ...connection.speech, openaiApiKey: event.target.value } })} />}

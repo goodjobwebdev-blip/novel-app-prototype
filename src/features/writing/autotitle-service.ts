@@ -2,7 +2,7 @@ import { compareOutlineSiblings, orderedBookOutline } from '../../data/outline-o
 import { proseText, proseEntities } from '../editor/document-projection.ts'
 import { generationContextDiagnostics, type ContextDiagnostics } from '../../shared/context/context-service'
 import { fetchTextProviderModelContextLength, streamTextProviderCompletion } from '../../shared/ai/text-provider'
-import type { AiSettings } from '../../shared/ai/ai-settings'
+import { textProviderSupportsGeneration, type AiSettings } from '../../shared/ai/ai-settings'
 import {
   getEntity,
   isCodexEntryArchived,
@@ -147,8 +147,8 @@ function parseSuggestion(output: string) {
 }
 
 export async function prepareAutotitleRequest(ownerId: string, targetId: string, settings: AiSettings): Promise<AutotitleRequest> {
-  if (!['nanogpt', 'litellm', 'fake'].includes(settings.provider)) throw new Error('Dedicated autotitle supports NanoGPT, LiteLLM, or Fake (testing). Choose one in AI settings.')
-  if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error(`Add your ${settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT'} API key in AI settings before generating a title.`)
+  if (!textProviderSupportsGeneration(settings.provider)) throw new Error('Dedicated autotitle supports NanoGPT, LiteLLM, NovelAI, or Fake (testing). Choose one in AI settings.')
+  if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error(`Add your ${settings.provider === 'novelai' ? 'NovelAI' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT'} API key in AI settings before generating a title.`)
   const [owner, targetEntity] = await Promise.all([
     getEntity<ArcEntity>(ownerId),
     getEntity<ArcEntity>(targetId),

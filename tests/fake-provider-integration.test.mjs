@@ -16,6 +16,7 @@ const textProvider = readFileSync(new URL('../src/shared/ai/text-provider.ts', i
 
 test('Fake is a text-only provider and clears text connection credentials in normalized settings', () => {
   assert.match(aiSettings, /export type AiProvider = [^\n]*'fake'/)
+  assert.match(aiSettings, /function textProviderSupportsGeneration[^}]*provider === 'fake'/)
   assert.match(aiSettings, /export type SpeechProvider = 'nanogpt'/)
   assert.match(aiSettings, /apiKey: value\?\.provider === 'fake' \? ''/)
   assert.match(aiSettings, /baseUrl: value\?\.provider === 'fake' \? ''/)
@@ -44,7 +45,7 @@ test('Story, Codex, and Summary use the shared text provider boundary and diagno
 })
 
 test('Autotitle accepts LiteLLM and Fake through the shared text provider boundary', () => {
-  assert.match(autotitle, /\['nanogpt', 'litellm', 'fake'\]\.includes\(settings\.provider\)/)
+  assert.match(autotitle, /textProviderSupportsGeneration\(settings\.provider\)/)
   assert.match(autotitle, /fetchTextProviderModelContextLength/)
   assert.match(autotitle, /streamTextProviderCompletion\(\{[\s\S]*task: 'autotitle'/)
 })
@@ -60,7 +61,7 @@ test('Chat loads Fake locally, skips key validation, and dispatches Fake before 
 })
 
 test('LiteLLM routes Story, Codex, and Summary through the shared OpenAI-compatible chat transport', () => {
-  assert.match(textProvider, /if \(request\.provider === 'litellm'\) \{[\s\S]*return streamChatCompletion\(\{/)
+  assert.match(textProvider, /if \(request\.provider === 'litellm' \|\| request\.provider === 'novelai'\) \{[\s\S]*return streamChatCompletion\(\{/)
   assert.match(textProvider, /messages: textProviderMessages\(request\) as ChatCompletionMessage\[\]/)
-  assert.match(workspace, /\['nanogpt', 'litellm', 'fake'\]\.includes\(settings\.provider\)/)
+  assert.match(workspace, /textProviderSupportsGeneration\(settings\.provider\)/)
 })

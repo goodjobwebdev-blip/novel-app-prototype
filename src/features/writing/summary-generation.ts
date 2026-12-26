@@ -1,5 +1,5 @@
 import { playTables } from '../../data/visual-novel-tables.ts'
-import { loadAiSettings } from '../../shared/ai/ai-settings'
+import { textProviderSupportsGeneration, loadAiSettings } from '../../shared/ai/ai-settings'
 import { database, getBookAiSettings, getEntity, getOrCreateSummary, isCodexEntryArchived, listSeries, saveBookAiSettings, saveSummaryContent, createSnapshot, type BookEntity, type SummaryEntity } from '../../data/persistence'
 import { entityAvailableInWorkspace as entityAvailableInBook, worldPromptValues, type WorkspaceOwner } from '../../app/workspace-owner'
 import type { ChatMessageEntity } from '../chat/chat-service'
@@ -27,8 +27,8 @@ export async function prepareSummaryGeneration(book: WorkspaceOwner, summary: Su
   const defaults = loadAiSettings()
   const settings = await getBookAiSettings(book.id, defaults.favorites)
   signal.throwIfAborted()
-  if (!['nanogpt', 'litellm', 'fake'].includes(settings.provider) || (settings.provider !== 'fake' && !settings.apiKey.trim()) || !settings.supportModel.trim()) {
-    throw new Error('Choose NanoGPT, LiteLLM, or Fake (testing) and a Support model in Book settings before summarizing.')
+  if (!textProviderSupportsGeneration(settings.provider) || (settings.provider !== 'fake' && !settings.apiKey.trim()) || !settings.supportModel.trim()) {
+    throw new Error('Choose NanoGPT, LiteLLM, NovelAI, or Fake (testing) and a Support model in Book settings before summarizing.')
   }
   const composition = settings.promptCompositions.summarize
   assertPromptTemplateValid(composition.systemPrompt, 'summarize')

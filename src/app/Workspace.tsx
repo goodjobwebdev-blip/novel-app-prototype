@@ -127,7 +127,7 @@ import { loadSyncSettings } from '../features/sync/sync-settings'
 import { getSyncLink, getBookSyncState } from '../features/sync/sync-persistence'
 import { getWorldSyncState } from '../features/sync/world-sync-service'
 import { useBookLibrary } from '../data/useBookLibrary'
-import { generationWordDelayMs, loadAiSettings, textAiIsConfigured, type AiSettings } from '../shared/ai/ai-settings'
+import { generationWordDelayMs, textProviderSupportsGeneration, loadAiSettings, textAiIsConfigured, type AiSettings } from '../shared/ai/ai-settings'
 import { createBufferedWordRenderer } from '../features/writing/buffered-word-renderer'
 import { applyIfStillCurrent } from '../shared/utils/async-state-guard'
 import { LatestAsyncIntent, bookScopeMatches } from './book-scope-guard'
@@ -216,7 +216,7 @@ import {
 import { buildSummarySource, getSummaryStateMap, summaryStatesForEntities, type SummaryState } from '../features/writing/summary-service'
 import { buildCodexMentionIndex, type CodexMentionEntry, type CodexMentionTerm } from '../features/codex/codex-trigger-service'
 import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleEntity, type AutotitleRequest, type AutotitleTargetType } from '../features/writing/autotitle-service'
-import { dismissTtsState, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
+import { dismissTtsState, generateNextTtsPart, prepareSpeechPlayback, getTtsState, pauseTtsSession, replayTtsSession, resumeTtsSession, seekTtsBy, seekTtsTo, startTtsSession, stopTtsSession, subscribeTtsState, type TtsState } from '../features/speech/tts-service'
 import { useVoiceMemo } from '../features/voice-memos/useVoiceMemo'
 import { useSceneDrafts } from '../features/scene-drafts/useSceneDrafts'
 import { draftFormat, readDrafts, saveSceneDraft, sceneDraftKey, sceneDraftPromotion, sceneDrafts, type DraftFormat, type DraftKey } from '../features/scene-drafts/drafts'
@@ -271,7 +271,7 @@ type GenerationDetails = NanoGPTStreamMetadata & {
   action: 'Generate' | 'Regenerate' | 'Summarize' | 'Re-summarize'
   targetTitle: string
   requestedModel: string
-  provider: 'NanoGPT' | 'LiteLLM' | 'Fake (testing)'
+  provider: 'NanoGPT' | 'NovelAI' | 'LiteLLM' | 'Fake (testing)'
   startedAt: number
   finishedAt?: number
   status: GenerationPhase | 'complete' | 'cancelled' | 'error'
@@ -2782,12 +2782,12 @@ export default function Workspace() {
       return
     }
     if (controller.signal.aborted || activeDocumentIdRef.current !== activeDocument.id || currentBookIdRef.current !== currentBook.id) return
-    if (!['nanogpt', 'litellm', 'fake'].includes(settings.provider)) {
-      showToast('Text generation currently supports NanoGPT, LiteLLM, or Fake (testing). Choose one in workspace settings.')
+    if (!textProviderSupportsGeneration(settings.provider)) {
+      showToast('Text generation currently supports NanoGPT, LiteLLM, NovelAI, or Fake (testing). Choose one in workspace settings.')
       return
     }
     if (settings.provider !== 'fake' && !settings.apiKey.trim()) {
-      showToast(`Add your ${settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT'} API key in workspace settings before generating.`)
+      showToast(`Add your ${settings.provider === 'novelai' ? 'NovelAI' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT'} API key in workspace settings before generating.`)
       return
     }
     const selectedModel = isCodex ? settings.codexModel.trim() || settings.mainModel.trim() : settings.mainModel.trim()
@@ -2965,7 +2965,7 @@ export default function Workspace() {
       action: mode === 'regenerate' ? 'Regenerate' : 'Generate',
       targetTitle: activeDocument.title,
       requestedModel: requestSnapshot.model,
-      provider: requestSnapshot.provider === 'fake' ? 'Fake (testing)' : requestSnapshot.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
+      provider: requestSnapshot.provider === 'fake' ? 'Fake (testing)' : requestSnapshot.provider === 'novelai' ? 'NovelAI' : requestSnapshot.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
       estimatedRequestTokens: requestSnapshot.estimatedRequestTokens,
       modelContextTokens: requestSnapshot.modelContextTokens,
     })
@@ -3114,7 +3114,7 @@ export default function Workspace() {
         action: action === 'resummarize' ? 'Re-summarize' : 'Summarize',
         targetTitle: source.source.title,
         requestedModel: settings.supportModel,
-        provider: settings.provider === 'fake' ? 'Fake (testing)' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
+        provider: settings.provider === 'fake' ? 'Fake (testing)' : settings.provider === 'novelai' ? 'NovelAI' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
         estimatedRequestTokens: diagnostics.requestTokens,
         modelContextTokens: diagnostics.modelContextTokens,
         startedAt: generationStartedAtRef.current,
@@ -3773,6 +3773,7 @@ function TtsStatusBar() {
   useEffect(() => subscribeTtsState(setTts), [])
   if (tts.status === 'idle') return null
   const label = tts.status === 'preparing' ? 'Preparing text'
+    : tts.status === 'awaiting' ? 'Ready to generate'
     : tts.status === 'generating' ? 'Generating audio'
       : tts.status === 'playing' ? 'Playing'
         : tts.status === 'paused' ? 'Paused'
@@ -3793,6 +3794,7 @@ function TtsStatusBar() {
         <small aria-live="polite">{label}{tts.chunkCount ? ` · Part ${Math.max(1, tts.chunkIndex || 1)} of ${tts.chunkCount}` : ''}{tts.error ? ` · ${tts.error}` : ''}</small>{tts.cachedChunks !== undefined && <small>{tts.cachedChunks} cached parts · {tts.missingChunks ?? 0} new audio requests</small>}
       </div>
       <div className="tts-status-actions">
+        {tts.status === 'awaiting' && <button className="tts-playback-toggle tts-next-part" type="button" onClick={generateNextTtsPart}>Generate next part</button>}
         {tts.status === 'playing' && <IconButton className="tts-playback-toggle" type="button" onClick={pauseTtsSession} aria-label="Pause audio" title="Pause"><Pause aria-hidden="true" /></IconButton>}
         {tts.status === 'paused' && <IconButton className="tts-playback-toggle" type="button" onClick={() => { void resumeTtsSession() }} aria-label="Resume audio" title="Resume"><Play aria-hidden="true" fill="currentColor" /></IconButton>}
         {tts.canReplay && !playbackActive && <IconButton className="tts-playback-toggle" type="button" onClick={() => { void replayTtsSession() }} aria-label="Replay generated audio" title="Replay"><RotateCcw aria-hidden="true" /></IconButton>}

@@ -27,6 +27,7 @@ function selectedModel(settings: ImageSettings, override: string, ratio?: string
     if (override) throw new Error('The Visual Novel image model is missing from this Book’s image profile. Check the selected alias in Settings.')
     throw new Error('Choose an image model in the Book’s image profile to enable illustrations.')
   }
+  if (model.provider === 'novelai') throw new Error('Generate NovelAI illustrations individually in Images. Choose another model for automatic illustrations.')
   const credentials = captureImageCredentials(model.provider)
   if (!(typeof credentials === 'string' ? credentials : credentials.key && credentials.gatewayUrl)) {
     throw new Error('Set up the ' + model.provider + ' connection in Settings to enable illustrations.')

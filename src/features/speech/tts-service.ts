@@ -1,3 +1,4 @@
+import { NOVELAI_VOICE, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import { defaultTtsOwner, pinTtsCache, readTtsCachePlan, readTtsModelInfo, saveTtsModelInfo, writeTtsCacheChunk, type TtsOwner, type TtsCacheIdentity, type TtsCachePlan } from './tts-cache.ts'
 import { readingProse } from '../placeholders/placeholders.ts'
 import type { SpeechSettings } from '../../shared/ai/ai-settings'
@@ -10,7 +11,7 @@ export type SpeechModel = {
   maxChars?: number
 }
 
-export type TtsStatus = 'idle' | 'preparing' | 'generating' | 'playing' | 'paused' | 'waiting' | 'stopping' | 'stopped' | 'complete' | 'failed'
+export type TtsStatus = 'idle' | 'preparing' | 'generating' | 'playing' | 'paused' | 'waiting' | 'awaiting' | 'stopping' | 'stopped' | 'complete' | 'failed'
 export type TtsState = {
   status: TtsStatus
   label: string
@@ -35,6 +36,7 @@ let state: TtsState = { status: 'idle', label: '', chunkIndex: 0, chunkCount: 0 
 let sessionId = 0
 let activeController: AbortController | null = null
 let activeAudio: HTMLAudioElement | null = null
+let nextPart: (() => void) | null = null
 let finishActiveAudio: (() => void) | null = null
 let retainedPlayback: RetainedPlayback | null = null
 let objectUrls = new Set<string>()
@@ -173,7 +175,16 @@ function splitOversizedUnit(text: string, maxChars: number) {
   for (const sentence of sentences) {
     if (sentence.length > maxChars) {
       push()
-      for (let start = 0; start < sentence.length; start += maxChars) chunks.push(sentence.slice(start, start + maxChars).trim())
+      for (let start = 0; start < sentence.length;) {
+        let end = Math.min(sentence.length, start + maxChars)
+        if (end < sentence.length) {
+          const space = sentence.lastIndexOf(' ', end)
+          if (space > start + maxChars / 2) end = space
+          else if (/^[\uDC00-\uDFFF]$/.test(sentence[end])) end--
+        }
+        chunks.push(sentence.slice(start, end).trim())
+        start = end
+      }
       continue
     }
     const candidate = current ? `${current} ${sentence}` : sentence
@@ -210,7 +221,7 @@ function chunkSpeakableText(normalized: string, model: string, modelInfo?: Speec
 
 export function estimateSpeechRequest(settings: SpeechSettings, markdown: string, modelInfo?: SpeechModel) {
   const text = normalizeSpeakableText(markdown)
-  const chunks = chunkSpeakableText(text, settings.model, modelInfo)
+  const chunks = speechChunks(settings, text, modelInfo)
   return {
     characters: text.length,
     words: text ? text.split(/\s+/).length : 0,
@@ -219,20 +230,41 @@ export function estimateSpeechRequest(settings: SpeechSettings, markdown: string
   }
 }
 
-export function ttsAudioIdentity(settings: SpeechSettings): TtsCacheIdentity { return { provider: settings.provider, profile: 'nanogpt-speech', endpoint: `${TTS_BASE}/tts`, model: settings.model, voice: settings.voice.trim(), format: 'mp3', version: 'spoken-projection-2:paragraph-chunker-1', parameters: {} } }
+function speechChunks(settings: SpeechSettings, text: string, modelInfo?: SpeechModel) {
+  if (settings.provider !== 'novelai') return chunkSpeakableText(text, settings.model, modelInfo)
+  // Keep short passages intact and avoid submitting a chapter as one voice request.
+  const maxChars = 1000
+  if (text.length <= maxChars) return text ? [text] : []
+  return chunkSpeakableText(text, settings.model, { id: settings.model, name: 'NovelAI', voices: [], maxChars })
+}
+function speechKey(settings: SpeechSettings) {
+  return settings.provider === 'novelai' ? settings.novelaiToken?.trim() || '' : settings.apiKey.trim()
+}
+
+export function ttsAudioIdentity(settings: SpeechSettings): TtsCacheIdentity {
+  if (settings.provider === 'novelai') return {
+    provider: settings.provider, profile: 'novelai-speech', endpoint: NOVELAI_VOICE,
+    model: settings.model, voice: settings.voice.trim(), format: 'mp3',
+    version: 'spoken-projection-2:novelai-parts-1', parameters: { voice: -1 },
+  }
+  return { provider: settings.provider, profile: 'nanogpt-speech', endpoint: `${TTS_BASE}/tts`, model: settings.model, voice: settings.voice.trim(), format: 'mp3', version: 'spoken-projection-2:paragraph-chunker-1', parameters: {} }
+}
 export type SpeechPlaybackPlan = { text: string; identity: TtsCacheIdentity; chunks: string[]; cache: TtsCachePlan; modelInfo?: SpeechModel; cachedChunks: number; missingChunks: number; missingCharacters: number }
 export async function prepareSpeechPlayback(settings: SpeechSettings, markdown: string, owner: TtsOwner = defaultTtsOwner, signal?: AbortSignal): Promise<SpeechPlaybackPlan> {
   const text = normalizeSpeakableText(markdown)
   if (!text) throw new Error('There is no readable text for this action.')
-  if (settings.provider !== 'nanogpt') throw new Error('NanoGPT is the only supported TTS provider in this version.')
+  if (settings.provider !== 'nanogpt' && settings.provider !== 'novelai') throw new Error('Unsupported TTS provider.')
+  if (settings.provider === 'novelai' && !['v1', 'v2'].includes(settings.model)) throw new Error('Choose a NovelAI voice model in Speech settings.')
   if (!settings.model.trim()) throw new Error('Choose a TTS model in Speech settings.')
   if (!settings.voice.trim()) throw new Error('Choose a TTS voice in Speech settings.')
   const identity = ttsAudioIdentity(settings)
-  let modelInfo = await readTtsModelInfo<SpeechModel>(settings.model)
+  let modelInfo = settings.provider === 'novelai' ? undefined : await readTtsModelInfo<SpeechModel>(settings.model)
   signal?.throwIfAborted()
-  let chunks = chunkSpeakableText(text, settings.model, modelInfo), cache = await readTtsCachePlan(owner, identity, chunks)
+  let chunks = speechChunks(settings, text, modelInfo), cache = await readTtsCachePlan(owner, identity, chunks)
   signal?.throwIfAborted()
-  if (cache.cached.some(blob => !blob)) {
+  const needsAudio = cache.cached.some(blob => !blob)
+  if (needsAudio && settings.provider === 'novelai' && !speechKey(settings)) throw new Error('Add your NovelAI persistent API token in AI → Connections.')
+  if (needsAudio && settings.provider === 'nanogpt') {
     if (!settings.apiKey.trim()) throw new Error('Add a NanoGPT Speech API key in Speech settings to generate missing audio.')
     const models = await fetchSpeechModels(settings.apiKey, signal).catch(error => { signal?.throwIfAborted(); return [] as SpeechModel[] })
     signal?.throwIfAborted()
@@ -288,6 +320,22 @@ async function pollAudioUrl(ticket: Record<string, unknown>, apiKey: string, sig
 }
 
 async function requestChunk(settings: SpeechSettings, text: string, signal: AbortSignal): Promise<GeneratedAudio> {
+  if (settings.provider === 'novelai') {
+    signal.throwIfAborted()
+    const response = await fetch(NOVELAI_VOICE, {
+      ...novelAiRequest(speechKey(settings), 'audio/mpeg', {
+        text, version: settings.model, voice: -1, seed: settings.voice.trim(), opus: false,
+      }), signal,
+    })
+    if (!response.ok) throw novelAiError(response.status, 'voice')
+    const audio = await response.blob()
+    signal.throwIfAborted()
+    const bytes = new Uint8Array(await audio.slice(0, 3).arrayBuffer())
+    const mp3 = (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) || String.fromCharCode(...bytes) === 'ID3'
+    if (audio.size < 4 || !mp3 || !/^audio\/(mpeg|mp3)\b/i.test(audio.type)) throw new Error('NovelAI returned invalid MP3 audio.')
+    signal.throwIfAborted()
+    return audioFromBlob(audio)
+  }
   const response = await fetch(`${TTS_BASE}/tts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': settings.apiKey.trim() },
@@ -334,6 +382,25 @@ export function stopTtsSession() {
   finishActiveAudio = null
   if (!canReplay) cleanupObjectUrls()
   emit({ ...state, status: 'stopped', canReplay, error: undefined })
+}
+
+export function generateNextTtsPart() {
+  nextPart?.()
+}
+
+function waitForPartRequest(signal: AbortSignal, chunkIndex: number) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const finish = () => {
+      signal.removeEventListener('abort', finish)
+      if (nextPart === finish) nextPart = null
+      if (signal.aborted) reject(signal.reason)
+      else resolve()
+    }
+    nextPart = finish
+    signal.addEventListener('abort', finish, { once: true })
+    emit({ ...state, status: 'awaiting', chunkIndex, currentTime: 0, duration: 0 })
+  })
 }
 
 export function pauseTtsSession() {
@@ -440,7 +507,7 @@ export async function startTtsSession(settings: SpeechSettings, markdown: string
   try {
     plan = prepared && prepared.text === normalizeSpeakableText(markdown) && JSON.stringify(prepared.identity) === JSON.stringify(ttsAudioIdentity(settings)) && JSON.stringify(prepared.cache.owner) === JSON.stringify(owner) ? prepared : await prepareSpeechPlayback(settings, markdown, owner, controller.signal)
     controller.signal.throwIfAborted()
-    if (plan.missingChunks && !settings.apiKey.trim()) throw new Error('Add a Speech API key to generate missing audio.')
+    if (plan.missingChunks && !speechKey(settings)) throw new Error('Add a Speech API key to generate missing audio.')
   } catch (error) {
     if (currentSession !== sessionId || controller.signal.aborted) return
     activeController = null
@@ -451,7 +518,9 @@ export async function startTtsSession(settings: SpeechSettings, markdown: string
   if (currentSession !== sessionId || controller.signal.aborted) { releaseCache(); return }
   emit({ status: 'generating', label, chunkIndex: 0, chunkCount: count, cachedChunks: plan.cachedChunks, missingChunks: plan.missingChunks, currentTime: 0, duration: 0, canReplay: false })
   const generatedItems: GeneratedAudio[] = new Array(count)
-  const deferred = chunks.map(() => {
+  // Read aloud authorizes one NovelAI request. Never prefetch additional uncached parts.
+  const manual = settings.provider === 'novelai'
+  const deferred = (manual ? [] : chunks).map(() => {
     let resolve!: (value: { url: string; objectUrl: boolean }) => void
     let reject!: (reason?: unknown) => void
     const promise = new Promise<{ url: string; objectUrl: boolean }>((res, rej) => { resolve = res; reject = rej })
@@ -503,14 +572,26 @@ export async function startTtsSession(settings: SpeechSettings, markdown: string
   }
   const abortPending = () => { deferred.forEach(item => { if (!item.ready) item.reject(new DOMException('Aborted', 'AbortError')) }); activeAudio?.pause(); finishActiveAudio?.() }
   controller.signal.addEventListener('abort', abortPending, { once: true })
-  const workers = Array.from({ length: Math.min(concurrency, chunks.length) }, () => worker())
+  const workers = Array.from({ length: Math.min(concurrency, deferred.length) }, () => worker())
 
   let completed = false
   try {
-    for (let index = 0; index < deferred.length; index += 1) {
-      if (!deferred[index].ready && index > 0) emit({ ...state, status: 'waiting', label, chunkIndex: index, chunkCount: count, currentTime: 0, duration: 0, canReplay: false })
-      const generated = await deferred[index].promise
-      await playAudio(generated.url, currentSession, index + 1, count, label)
+    let requested = false
+    for (let index = 0; index < count; index += 1) {
+      if (manual) {
+        if (!plan.cache.cached[index] && !inFlight.has(plan.cache.keys[index])) {
+          if (requested) await waitForPartRequest(controller.signal, index + 1)
+          controller.signal.throwIfAborted()
+          requested = true
+          emit({ ...state, status: 'generating', chunkIndex: index + 1, currentTime: 0, duration: 0 })
+        }
+        generatedItems[index] = await getAudio(index)
+        controller.signal.throwIfAborted()
+      } else {
+        if (!deferred[index].ready && index > 0) emit({ ...state, status: 'waiting', label, chunkIndex: index, chunkCount: count, currentTime: 0, duration: 0, canReplay: false })
+        await deferred[index].promise
+      }
+      await playAudio(generatedItems[index].url, currentSession, index + 1, count, label)
       if (fatalError !== undefined) throw fatalError
       if (controller.signal.aborted || currentSession !== sessionId) return
     }

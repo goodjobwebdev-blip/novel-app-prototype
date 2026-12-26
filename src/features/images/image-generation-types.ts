@@ -1,6 +1,6 @@
 import type { ShotBinding } from '../interactive-story/types'
 import type { LeonardoOptions } from './leonardo-contracts'
-export type ImageProvider = 'nanogpt' | 'openai' | 'pruna' | 'leonardo'
+export type ImageProvider = 'nanogpt' | 'openai' | 'pruna' | 'leonardo' | 'novelai'
 export const IMAGE_QUEUE_CONCURRENCY = 3
 export type GenerationTask = 'text-to-image' | 'image-to-image' | 'text-to-video' | 'image-to-video'
 export type MediaKind = 'image' | 'video'
@@ -55,6 +55,7 @@ export type ImageSettings = {
   defaultAliases?: Partial<Record<GenerationTask, string>>
 }
 export type ImageGenerationSpec = OpenAIImageOptions & {
+  novelaiNegativePrompt?: string
   imageSeed?: number
   seedOverride?: number | null
   batch?: import('./media-batch').Batch

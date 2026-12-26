@@ -80,7 +80,7 @@ function portableWorldProfiles(source: WorldArchiveData): WorldArchiveData {
     valid(byId.get(profile.settings.chatPromptPresetId ?? '')?.kind === 'chat')
     valid(byId.get(profile.settings.characterPromptPresetId ?? '')?.kind === 'character')
   }
-  if (selection.modelMetadata !== undefined) valid(selection.modelMetadata && typeof selection.modelMetadata === 'object' && !Array.isArray(selection.modelMetadata) && Object.entries(selection.modelMetadata).every(([name, length]) => /^(openrouter|nanogpt|openai|litellm|compatible|fake):\S/.test(name) && Number.isSafeInteger(length) && Number(length) > 0))
+  if (selection.modelMetadata !== undefined) valid(selection.modelMetadata && typeof selection.modelMetadata === 'object' && !Array.isArray(selection.modelMetadata) && Object.entries(selection.modelMetadata).every(([name, length]) => /^(openrouter|nanogpt|openai|litellm|compatible|novelai|fake):\S/.test(name) && Number.isSafeInteger(length) && Number(length) > 0))
   selection.definitions = clean
   return { ...source, entities, settingsProfiles: clean }
 }

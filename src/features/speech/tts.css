@@ -13,6 +13,7 @@
 .tts-status-actions button:active { transform: scale(.94); }
 .tts-status-actions button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 72%, transparent); outline-offset: 2px; }
 .tts-status-actions .tts-playback-toggle { border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); background: color-mix(in srgb, var(--surface-2) 78%, var(--accent) 8%); color: var(--accent-bright); }
+.tts-status-actions .tts-next-part { min-height: 40px; padding: 5px 10px; max-width: 10em; font-size: 13px; }
 .tts-status-actions .tts-stop { border-color: color-mix(in srgb, var(--danger) 32%, var(--line)); background: color-mix(in srgb, var(--surface-2) 86%, var(--danger) 6%); color: var(--danger); }
 .tts-status-actions .tts-stop:hover { border-color: color-mix(in srgb, var(--danger) 58%, var(--line)); background: color-mix(in srgb, var(--surface-2) 76%, var(--danger) 13%); color: color-mix(in srgb, var(--danger) 82%, white); }
 .tts-playback-timeline { min-width: 0; padding-top: 9px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 40px 40px minmax(72px,1fr) 40px 40px; align-items: center; gap: 7px; }

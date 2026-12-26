@@ -56,6 +56,9 @@ export async function generateChatMemory(chat: ChatEntity, messages: ChatMessage
 
   // Carry only the running summary between batches. Keep whole messages when
   // possible, and split a single oversized message without dropping its tail.
+  if (settings.provider === 'novelai' && !diagnostics(request(turns)).fits) {
+    throw new Error('This history needs multiple requests. Choose a smaller range for NovelAI.')
+  }
   let start = 0
   while (start < turns.length) {
     signal.throwIfAborted()

@@ -1,7 +1,7 @@
 import { selectionProse, selectionWordCount, type QuickToolCapture } from './quick-tools'
 import { protectedRanges } from '../editor/document-projection.ts'
 import { resolveSceneWriting, sceneWritingValues } from './scene-writing'
-import { loadAiSettings } from '../../shared/ai/ai-settings'
+import { textProviderSupportsGeneration, loadAiSettings } from '../../shared/ai/ai-settings'
 import { getBookAiSettings } from '../../data/persistence'
 import { assembleCompositionRequest, normalizeAppManagedPart } from '../../shared/ai/prompt-composition'
 import { generationContextDiagnostics } from '../../shared/context/context-service'
@@ -47,7 +47,7 @@ export async function prepareSynonymRequest(capture: QuickToolCapture, existing:
   if (capture.document.bookId !== capture.bookId || Number(capture.document.archivedAt) > 0) throw new Error('This document is not editable in this Book.')
   const settings = await getBookAiSettings(capture.bookId, loadAiSettings().favorites)
   signal.throwIfAborted()
-  if (!['nanogpt', 'litellm', 'fake'].includes(settings.provider)) throw new Error('Choose a text provider in Book AI settings.')
+  if (!textProviderSupportsGeneration(settings.provider)) throw new Error('Choose a text provider in Book AI settings.')
   if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error('Add your API key in Book AI settings.')
   const model = settings.supportModel.trim()
   if (!model) throw new Error('Choose a Support model in Book AI settings for synonyms.')
