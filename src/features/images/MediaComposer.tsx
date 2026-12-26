@@ -11,6 +11,7 @@ import GalleryPicker from './GalleryPicker'
 import IllustrationModal from './IllustrationModal'
 import { ImageModelPicker } from './ImageGenerationControls'
 import MediaPromptEditor from './MediaPromptEditor'
+import { resolveEnhancementPreset } from './enhancement-presets'
 import { sourceFromBlob, selectedGallerySource } from './generation-source'
 import { outputKind, type FavoriteImageModel, type GalleryImage, type GenerationSource, type MediaKind } from './image-generation-types'
 import { useImageQuery, useImageSettings, useImageUrl } from './image-hooks'
@@ -273,7 +274,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         <SegmentedControl label="Output" fullWidth value={kind} onChange={next => replace(sources, next)}
           options={[{ value: 'image', label: 'Image', icon: <Image /> }, { value: 'video', label: 'Video', icon: <Video /> }]} />
         {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
-        <MediaPromptEditor confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
+        <MediaPromptEditor preset={resolveEnhancementPreset(model, settings.enhancementPresets, task)} confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
           onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'}>
         <div className="media-setup">

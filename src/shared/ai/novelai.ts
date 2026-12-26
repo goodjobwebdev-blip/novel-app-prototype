@@ -21,7 +21,7 @@ export class NovelAiOutputLimitError extends Error {
   constructor(tokens: number) {
     super(`NovelAI reached its output token limit. Arc requested up to ${tokens.toLocaleString()} tokens. The response is incomplete. ` +
       (NOVELAI_OUTPUT_OPTIONS.includes(tokens) && tokens < Math.max(...NOVELAI_OUTPUT_OPTIONS)
-        ? 'Try a higher limit in AI → Models → Text models or request a shorter section.'
+        ? 'Try a higher limit in AI → Writing → Text models or request a shorter section.'
         : 'Request a shorter section or continue from the last sentence.'))
   }
 }

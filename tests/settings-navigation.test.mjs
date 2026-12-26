@@ -235,7 +235,7 @@ test('inline Story Edit guards Back to Profiles, retains failed Save drafts, and
   await openBook()
   await openBookSettings()
   await openInlineProfile('Story prompt', selections.story)
-  assert.equal(field('Prompt preset type').value, 'story')
+  assert.equal(field('Edit settings').value, 'story')
   const originalName = profile(selections.story).name
   await renameProfile()
   await change(field('Profile name'), 'Unsaved story name')
@@ -372,7 +372,7 @@ for (const scope of ['global', 'book']) {
       await click(ariaButton('Media settings'))
       const expectedId = scope === 'book' ? selections[kind] : profiles.loadSettingsProfiles().defaults[kind]
       await settle(() => field('Profile / preset')?.value === expectedId)
-      assert.equal(field('Model profile type').value, kind)
+      assert.equal(field('Edit settings').value, kind)
       assert.deepEqual(railLabels(), ['AI', 'UI', 'Application', 'Sync'])
       assert.equal(document.querySelectorAll('.book-profile-rows').length, 0, 'Media deep links open the global editor, not book profile selection')
       await assertUi(defaultUi)

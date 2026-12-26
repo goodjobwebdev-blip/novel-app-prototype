@@ -268,3 +268,7 @@
 }
 .prompt-revision { border-top: 1px solid var(--line); padding-block: 12px; }
 .prompt-revision p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 32dvh; overflow: auto; margin: 0 0 8px; }
+
+.enhancement-preset { margin-top: var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+.enhancement-preset .image-help { white-space: pre-wrap; }
+.enhancement-actions { display: flex; flex-wrap: wrap; gap: var(--control-gap); margin-top: var(--space-3); }
