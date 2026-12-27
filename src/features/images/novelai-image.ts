@@ -1,11 +1,11 @@
 import { NOVELAI_IMAGE, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import { generationTask, type ImageGenerationSpec, type ImageModel, type ImageJob } from './image-generation-types.ts'
-import { maySpendAnlas, novelAiDefaults, novelAiEstimate, NOVELAI_USAGE_CHANGED, readNovelAiSubscription } from './novelai-usage.ts'
+import { maySpendAnlas, novelAiDefaults, novelAiEstimate, novelAiSampling, novelAiFreeSteps, NOVELAI_USAGE_CHANGED, readNovelAiSubscription } from './novelai-usage.ts'
 
 export const novelAiImageModels: ImageModel[] = ['4-5', '5'].flatMap(version =>
   ['full', 'curated'].map((variant): ImageModel => {
     const id = 'nai-diffusion-' + version + '-' + variant
-    const { steps, v5 } = novelAiDefaults(id)
+    const { steps, scale, v5 } = novelAiDefaults(id)
     return {
       provider: 'novelai', id,
       name: 'NovelAI Diffusion V' + version.replace('-', '.') + (variant === 'full' ? ' Full' : ' Curated'),
@@ -14,7 +14,7 @@ export const novelAiImageModels: ImageModel[] = ['4-5', '5'].flatMap(version =>
         value: width + 'x' + height, width, height,
       })),
       source: 'https://docs.novelai.net/en/image/models/',
-      description: `One image at ${steps} steps. ${v5 ? 'Uses the V5 allowance on Opus.' : 'Unlimited on Opus.'} Other plans use Anlas.`,
+      description: `Defaults to ${steps} steps and guidance ${scale}. ${v5 ? 'Uses the V5 allowance on Opus.' : 'Unlimited on Opus at these settings.'} Above ${novelAiFreeSteps} steps or on other plans, expect an Anlas charge.`,
     }
   }))
 
@@ -37,20 +37,22 @@ export function validateNovelAiImage(spec: ImageGenerationSpec) {
   if (negative !== undefined && (typeof negative !== 'string' || negative.length > 32000)) {
     throw new Error('Enter a NovelAI negative prompt of up to 32,000 characters.')
   }
+  return novelAiSampling(spec.model, spec.novelaiSampling)
 }
 
 export async function generateNovelAiImage(spec: ImageJob, key: string, signal: AbortSignal, fetcher: typeof fetch) {
   signal.throwIfAborted()
-  validateNovelAiImage(spec)
+  const { steps, scale } = validateNovelAiImage(spec)
+  const { params_version } = novelAiDefaults(spec.model)
   // The preview may be stale by the time this job reaches the front of the queue.
   // Paid requests require permission both at enqueue and at dispatch.
   if (spec.localAnlasAuthorization !== true || !maySpendAnlas(spec.localConnectionFingerprint)) {
+    if (steps > novelAiFreeSteps) throw new Error(`Anlas protection requires ${novelAiFreeSteps} steps or fewer.`)
     const account = await readNovelAiSubscription(key, signal, fetcher)
-    const estimate = novelAiEstimate(spec.model, spec.size, account)
+    const estimate = novelAiEstimate(spec.model, spec.size, account, { steps, scale })
     if (estimate.cost !== 0) throw new Error('Anlas protection blocked this request. ' + estimate.reason)
   }
   signal.throwIfAborted()
-  const { steps, scale, params_version } = novelAiDefaults(spec.model)
   const seed = spec.imageSeed ?? crypto.getRandomValues(new Uint32Array(1))[0]
   const negative = spec.novelaiNegativePrompt ?? ''
   const caption = (text: string) => ({ caption: { base_caption: text, char_captions: [] }, use_coords: false, use_order: true })

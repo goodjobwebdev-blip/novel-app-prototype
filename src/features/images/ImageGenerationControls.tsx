@@ -38,7 +38,7 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
   const task = generationTask(value)
   const compatible = settings.favorites.filter((model) => modelTasks(model).includes(task))
   const favorite = compatible.find((model) => model.alias === value.alias)
-  const billing = useNovelAiBilling(favorite, value.size, true)
+  const billing = useNovelAiBilling(favorite, value.size, true, value.novelaiSampling)
   const needsSource = task === 'image-to-image' || task === 'image-to-video'
   const isVideo = task.endsWith('video')
   const sources = value.sources ?? []
@@ -66,9 +66,9 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
   const selectTask = (nextTask: GenerationTask) => {
     const nextAlias = settings.defaultAliases?.[nextTask] ?? settings.defaultAlias
     const nextModel = settings.favorites.find((model) => model.alias === nextAlias && modelTasks(model).includes(nextTask))
-    onChange({ ...value, task: nextTask, alias: nextModel?.alias ?? '', size: nextModel?.defaultSize ?? value.size, sources: nextTask.startsWith('image-to-') ? sources.slice(0, nextModel?.maxSourceImages ?? 1) : [], resolution: nextModel?.videoResolutions?.[0], duration: nextModel?.videoDurations?.[0] ?? 5, aspectRatio: nextModel?.aspectRatios?.[0] })
+    onChange({ ...value, task: nextTask, novelaiSampling: undefined, alias: nextModel?.alias ?? '', size: nextModel?.defaultSize ?? value.size, sources: nextTask.startsWith('image-to-') ? sources.slice(0, nextModel?.maxSourceImages ?? 1) : [], resolution: nextModel?.videoResolutions?.[0], duration: nextModel?.videoDurations?.[0] ?? 5, aspectRatio: nextModel?.aspectRatios?.[0] })
   }
-  const chooseModel = (model: FavoriteImageModel) => onChange({ ...value, alias: model.alias, size: model.enabledSizes.includes(value.size) ? value.size : model.defaultSize, sources: sources.slice(0, model.maxSourceImages ?? 0), resolution: model.videoResolutions?.includes(value.resolution ?? '') ? value.resolution : model.videoResolutions?.[0], duration: model.videoDurations?.includes(value.duration ?? -1) ? value.duration : model.videoDurations?.[0] ?? value.duration, aspectRatio: model.aspectRatios?.includes(value.aspectRatio ?? '') ? value.aspectRatio : model.aspectRatios?.[0] })
+  const chooseModel = (model: FavoriteImageModel) => onChange({ ...value, alias: model.alias, novelaiSampling: model.alias === value.alias ? value.novelaiSampling : undefined, size: model.enabledSizes.includes(value.size) ? value.size : model.defaultSize, sources: sources.slice(0, model.maxSourceImages ?? 0), resolution: model.videoResolutions?.includes(value.resolution ?? '') ? value.resolution : model.videoResolutions?.[0], duration: model.videoDurations?.includes(value.duration ?? -1) ? value.duration : model.videoDurations?.[0] ?? value.duration, aspectRatio: model.aspectRatios?.includes(value.aspectRatio ?? '') ? value.aspectRatio : model.aspectRatios?.[0] })
   const upload = async (files: FileList | null) => {
     if (!files) return
     const revision = sourceEpoch.current.revision
@@ -143,7 +143,7 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
       <ol className="image-source-list">{sources.map(source => <SourcePreview key={source.id} source={source} onRemove={() => onChange({ ...value, sources: sources.filter(item => item.id !== source.id) })} />)}</ol>
       <small>{sources.length} / {favorite?.maxSourceImages ?? 0} selected</small>
     </section>}
-    {billing ? <NovelAiBilling billing={billing} /> : favorite && <p className="image-model-summary"><strong>{favorite.name}</strong><span>{imageProviderNames[favorite.provider]}{favorite.cost != null ? ` · estimated $${favorite.cost.toFixed(4)} per output` : ' · Cost unavailable'}</span></p>}
+    {billing ? <NovelAiBilling billing={billing} onSamplingChange={novelaiSampling => onChange({ ...value, novelaiSampling })} /> : favorite && <p className="image-model-summary"><strong>{favorite.name}</strong><span>{imageProviderNames[favorite.provider]}{favorite.cost != null ? ` · estimated $${favorite.cost.toFixed(4)} per output` : ' · Cost unavailable'}</span></p>}
     {settings.error && <p role="alert">{settings.error}</p>}
     {!settings.loading && value.alias && !favorite && <p role="alert">The selected model “{value.alias}” is unavailable for this task in the current media profiles. Choose a model explicitly or edit the profile in global Settings.</p>}
     {!settings.loading && !compatible.length && <p className="image-help">Add a favorite model supporting {generationTaskNames[task].toLowerCase()} in global Settings → AI → Media → {isVideo ? 'Video' : 'Images'}.</p>}
