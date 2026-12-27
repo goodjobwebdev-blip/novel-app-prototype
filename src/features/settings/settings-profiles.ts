@@ -35,7 +35,7 @@ function storeLibrary(value: string) {
   if (typeof localStorage === 'undefined' && typeof window === 'undefined') serverLibrary = value
   else localStorage.setItem(SETTINGS_PROFILES_STORAGE_KEY, value)
 }
-const optionalAiKeys = ['mainModelContextLength', 'supportModelContextLength', 'codexModelContextLength', 'chatModelContextLength', 'characterModelContextLength', 'chatPromptPresetId', 'characterPromptPresetId']
+const optionalAiKeys = ['roleProviders', 'mainModelContextLength', 'supportModelContextLength', 'codexModelContextLength', 'chatModelContextLength', 'characterModelContextLength', 'chatPromptPresetId', 'characterPromptPresetId']
 
 /** Explicit runtime-shape allowlist: credentials are absent, not merely blank, on disk. */
 export function sanitizeProfileSettings(value: Partial<AiSettings>): AiSettings {
@@ -141,6 +141,7 @@ export function sanitizeSettingsProfile(profile: SettingsProfile): SettingsProfi
     // Profile connection identity is never a routing decision.
     settings.provider = initialAiSettings.provider
   } else {
+    delete settings.roleProviders
     delete settings.chatPromptPresetId
     delete settings.characterPromptPresetId
   }
@@ -403,7 +404,7 @@ export function profileConfiguration(profile: SettingsProfile): unknown {
   if (profile.kind === 'stt') return { transcriptionModel: s.speech.transcriptionModel, transcriptionLanguage: s.speech.transcriptionLanguage, streamTranscription: s.speech.streamTranscription }
   if (profile.kind === 'ui') return { ui: profile.ui, generationWordDelayMs: s.generationWordDelayMs }
   if (profile.kind === 'image' || profile.kind === 'video') return profile.media
-  return { autocomplete: normalizeAutocompleteSettings(s.autocomplete), ...Object.fromEntries(['mainModel', 'supportModel', 'codexModel', 'chatModel', 'characterModel', 'mainThinkingEffort', 'supportThinkingEffort', 'codexThinkingEffort', 'chatThinkingEffort', 'characterThinkingEffort', 'mainModelContextLength', 'supportModelContextLength', 'codexModelContextLength', 'chatModelContextLength', 'characterModelContextLength', 'mainEffectiveContextLimit', 'codexEffectiveContextLimit', 'novelaiMaxTokens', 'chatMaxModelRounds', 'characterMaxModelRounds', 'chatPromptPresetId', 'characterPromptPresetId'].map(key => [key, s[key as keyof AiSettings]])) }
+  return { roleProviders: s.roleProviders, autocomplete: normalizeAutocompleteSettings(s.autocomplete), ...Object.fromEntries(['mainModel', 'supportModel', 'codexModel', 'chatModel', 'characterModel', 'mainThinkingEffort', 'supportThinkingEffort', 'codexThinkingEffort', 'chatThinkingEffort', 'characterThinkingEffort', 'mainModelContextLength', 'supportModelContextLength', 'codexModelContextLength', 'chatModelContextLength', 'characterModelContextLength', 'mainEffectiveContextLimit', 'codexEffectiveContextLimit', 'novelaiMaxTokens', 'chatMaxModelRounds', 'characterMaxModelRounds', 'chatPromptPresetId', 'characterPromptPresetId'].map(key => [key, s[key as keyof AiSettings]])) }
 }
 
 export function settingsProfilesForSelections(selections: BookProfileSelections, library = loadSettingsProfiles()): SettingsProfile[] {

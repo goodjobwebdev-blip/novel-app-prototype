@@ -1,4 +1,5 @@
 import { generationContextDiagnostics } from '../../shared/context/context-service'
+import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { proseText } from '../editor/document-projection'
 import { captureCharacterFrame } from './character-chat'
 import { streamChatCompletion, type ChatCompletionMessage } from './chat-api'
@@ -38,7 +39,7 @@ export async function generateChatMemory(chat: ChatEntity, messages: ChatMessage
   signal.throwIfAborted()
   if (messages.some(m => m.parentId !== chat.id || m.bookId !== chat.bookId)) throw new Error('The conversation changed. Reopen Chat to compress history.')
   if (chat.character) await captureCharacterFrame(chat, messages)
-  const settings = await getChatBookAiSettings(chat.bookId)
+  const settings = await getChatBookAiSettings(chat.bookId, chat.provider)
   if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error('Add an API key in Book AI settings before compressing history.')
   if (!chat.model.trim()) throw new Error('Choose a chat model before compressing history.')
   const turns = messages.map(m => visibleTurn(m, Boolean(chat.character))).filter(m => m.content)
@@ -47,7 +48,7 @@ export async function generateChatMemory(chat: ChatEntity, messages: ChatMessage
     chat.model, chat.modelContextLength, chat.effectiveContextLimit, JSON.stringify(input))
   const budget = diagnostics([])
   if (!budget.limitValid) throw new Error(budget.limitError)
-  const maxTokens = Math.min(1536, Math.floor(budget.usableInputTokens / 6))
+  const maxTokens = Math.min(1536, Math.floor(budget.usableInputTokens / 6), novelAiOutputTokens(settings) ?? Infinity)
   let memory = prior ? proseText(prior) : undefined
   const request = (transcript: Turn[]): ChatCompletionMessage[] => [
     { role: 'system', content: instructions + ' Aim for at most ' + Math.floor(maxTokens / 2) + ' words.' },

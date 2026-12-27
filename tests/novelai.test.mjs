@@ -360,6 +360,33 @@ test('NovelAI favorites keep shared enhancement instructions across V5 and V4.5 
   }
 })
 
+test('saving old profiles keeps custom V5 names and IDs distinct from the new built-in', async t => {
+  const { resolveEnhancementPreset } = await import('../src/features/images/enhancement-presets.ts')
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Loading a profile must stay local'))
+  const models = await fetchImageModels('novelai', token)
+  const profile = profiles.createSettingsProfile('image', 'Before the V5 preset')
+  const selections = { ...profiles.defaultBookProfileSelections(), image: profile.id }
+  const favorites = models.map(model => image.imageFavorite(model, []))
+  const first = favorites[0]
+  first.enhancementPresetId = 'novelai-v5'
+  const enhancementPresets = [
+    { id: 'novelai-v5', name: 'NovelAI V5', instructions: 'Only etchings.' },
+    { id: 'custom-novelai-v5', name: 'NovelAI V5 (custom)', instructions: 'Use ink.' },
+  ]
+  profiles.saveSettingsProfile({ ...profile, media: { favorites, enhancementPresets, defaultAlias: first.alias } })
+  const saved = profiles.resolveProfileMediaSettings(selections)
+  const migrated = saved.favorites.find(item => item.alias === first.alias)
+  assert.equal(resolveEnhancementPreset(migrated, saved.enhancementPresets).instructions, 'Only etchings.')
+  assert.equal(saved.enhancementPresets[1].instructions, 'Use ink.')
+  assert.equal(first.enhancementPresetId, 'novelai-v5')
+  assert.notEqual(migrated.enhancementPresetId, 'novelai-v5')
+  const pinned = saved.favorites.map(item => item.alias === first.alias ? item : { ...item, enhancementPresetId: 'novelai-v5' })
+  profiles.saveSettingsProfile({ ...profile, media: { favorites: pinned, enhancementPresets: saved.enhancementPresets, defaultAlias: first.alias } })
+  const second = profiles.resolveProfileMediaSettings(selections)
+  assert.equal(second.favorites[0].enhancementPresetId, migrated.enhancementPresetId)
+  assert.equal(resolveEnhancementPreset(second.favorites[1], second.enhancementPresets).id, 'novelai-v5')
+})
+
 test('protected V5 jobs recheck the account at dispatch and never POST when free usage is uncertain', async () => {
   const model = (await fetchImageModels('novelai', token)).find(m => m.id === 'nai-diffusion-5-full')
   const request = { provider: 'novelai', model: model.id, size: model.sizes[1], prompt: 'A lighthouse' }
@@ -489,29 +516,52 @@ test('long narration waits for each additional request, supports Stop and replay
   assert.equal(tts.getTtsState().status, 'complete')
 })
 
-test('saving old profiles keeps custom V5 names and IDs distinct from the new built-in', async t => {
-  const { resolveEnhancementPreset } = await import('../src/features/images/enhancement-presets.ts')
-  t.mock.method(globalThis, 'fetch', () => assert.fail('Loading a profile must stay local'))
-  const models = await fetchImageModels('novelai', token)
-  const profile = profiles.createSettingsProfile('image', 'Before the V5 preset')
-  const selections = { ...profiles.defaultBookProfileSelections(), image: profile.id }
-  const favorites = models.map(model => image.imageFavorite(model, []))
-  const first = favorites[0]
-  first.enhancementPresetId = 'novelai-v5'
-  const enhancementPresets = [
-    { id: 'novelai-v5', name: 'NovelAI V5', instructions: 'Only etchings.' },
-    { id: 'custom-novelai-v5', name: 'NovelAI V5 (custom)', instructions: 'Use ink.' },
-  ]
-  profiles.saveSettingsProfile({ ...profile, media: { favorites, enhancementPresets, defaultAlias: first.alias } })
-  const saved = profiles.resolveProfileMediaSettings(selections)
-  const migrated = saved.favorites.find(item => item.alias === first.alias)
-  assert.equal(resolveEnhancementPreset(migrated, saved.enhancementPresets).instructions, 'Only etchings.')
-  assert.equal(saved.enhancementPresets[1].instructions, 'Use ink.')
-  assert.equal(first.enhancementPresetId, 'novelai-v5')
-  assert.notEqual(migrated.enhancementPresetId, 'novelai-v5')
-  const pinned = saved.favorites.map(item => item.alias === first.alias ? item : { ...item, enhancementPresetId: 'novelai-v5' })
-  profiles.saveSettingsProfile({ ...profile, media: { favorites: pinned, enhancementPresets: saved.enhancementPresets, defaultAlias: first.alias } })
-  const second = profiles.resolveProfileMediaSettings(selections)
-  assert.equal(second.favorites[0].enhancementPresetId, migrated.enhancementPresetId)
-  assert.equal(resolveEnhancementPreset(second.favorites[1], second.enhancementPresets).id, 'novelai-v5')
+test('a NovelAI writing connection can use a tool-capable OpenRouter chat and independent Support transport', async t => {
+  const { forTextRole } = await import('../src/features/settings/provider-profiles.ts')
+  const { chatSupportsTools, saveModelCatalog } = await import('../src/shared/ai/model-catalog.ts')
+  const settings = { ...ai.initialAiSettings, provider: 'novelai', mainModel: 'glm-4-6', apiKey: token,
+    supportModel: 'helper', chatModel: 'assistant', roleProviders: { chat: 'openrouter', support: 'openrouter' },
+    providerProfiles: { openrouter: { apiKey: 'ROUTER_MOCK' } } }
+  const support = forTextRole(settings, 'support')
+  const chat = forTextRole(settings, 'chat')
+  saveModelCatalog(chat, [{ id: 'assistant', supported_parameters: ['tools'] }, { id: 'no-tools', supports_tools: false }, { id: 'empty', supported_parameters: [] }])
+  assert.equal(chatSupportsTools(chat, chat.chatModel), true)
+  assert.equal(chatSupportsTools(chat, 'no-tools'), false)
+  assert.equal(chatSupportsTools(chat, 'empty'), false)
+  assert.equal(chatSupportsTools(forTextRole(settings, 'main'), 'glm-4-6'), false)
+  assert.equal(novelAiOutputTokens(support), undefined)
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.headers.Authorization, JSON.parse(init.body)])
+    return new Response('data: {"choices":[{"delta":{"content":"Done."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+  })
+  const controller = new AbortController()
+  t.after(() => controller.abort())
+  await streamTextProviderCompletion({ ...text, task: 'summary', provider: support.provider, apiKey: support.apiKey,
+    baseUrl: support.baseUrl, model: support.supportModel, maxTokens: novelAiOutputTokens(support) }, () => {}, controller.signal)
+  assert.equal(calls[0][0], 'https://openrouter.ai/api/v1/chat/completions')
+  assert.equal(calls[0][1], 'Bearer ROUTER_MOCK')
+  assert.equal(calls[0][2].model, 'helper')
+  assert.equal(calls[0][2].max_tokens, undefined)
+  assert.doesNotMatch(JSON.stringify(calls), /NOVELAI_TEST_ONLY/)
+})
+
+test('legacy defaults and role overrides resolve the same catalog and completion endpoints', async t => {
+  const { forTextProvider } = await import('../src/features/settings/provider-profiles.ts')
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    new Response('data: {"choices":[{"delta":{"content":"Done."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'))
+  for (const [provider, endpoint] of [['openai', 'https://api.openai.com/v1'], ['openrouter', 'https://openrouter.ai/api/v1']]) {
+    const active = ai.normalizeAiSettings({ provider, apiKey: 'own-key' })
+    const override = forTextProvider({ ...ai.initialAiSettings, providerProfiles: { [provider]: { apiKey: 'own-key' } } }, provider)
+    assert.equal(active.baseUrl, endpoint)
+    assert.equal(override.baseUrl, active.baseUrl)
+    assert.equal(providerModelEndpoint(active), endpoint + '/models')
+    await streamTextProviderCompletion({ ...text, provider, apiKey: active.apiKey, baseUrl: active.baseUrl }, () => {}, t.signal)
+    assert.equal(fetch.mock.calls.at(-1).arguments[0], endpoint + '/chat/completions')
+  }
+  const custom = ai.normalizeAiSettings({ provider: 'compatible', apiKey: 'custom-key' })
+  assert.equal(custom.baseUrl, '')
+  await assert.rejects(streamTextProviderCompletion({ ...text, provider: custom.provider,
+    apiKey: custom.apiKey, baseUrl: custom.baseUrl }, () => {}, t.signal), /endpoint/)
+  assert.equal(fetch.mock.callCount(), 2)
 })

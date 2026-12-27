@@ -1,3 +1,4 @@
+import { forTextRole } from '../settings/provider-profiles.ts'
 import { getBookAiSettings } from '../../data/persistence'
 import { textProviderSupportsGeneration, loadAiSettings } from '../../shared/ai/ai-settings'
 import { assembleCompositionRequest, normalizeAppManagedPart } from '../../shared/ai/prompt-composition'
@@ -46,7 +47,7 @@ export async function analyzeVoice(
 ): Promise<VoiceResult[]> {
   signal.throwIfAborted()
   if (!targets.length) return []
-  const settings = await getBookAiSettings(capture.bookId, loadAiSettings().favorites)
+  const settings = forTextRole(await getBookAiSettings(capture.bookId, loadAiSettings().favorites), 'main')
   signal.throwIfAborted()
   const { provider, apiKey, baseUrl, mainThinkingEffort, mainEffectiveContextLimit } = settings
   const model = settings.mainModel.trim()

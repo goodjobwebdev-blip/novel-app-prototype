@@ -200,3 +200,29 @@ test('review flags changed NovelAI lettering or emphasis without editing the sug
   }
   assert.equal(novelAiReviewNotice(standardPreset, original, 'Other wording'), '')
 })
+
+test('V5 enhancement uses the independent Support connection with the selected instructions', async t => {
+  const { recommendedPreset } = await import('../src/features/images/enhancement-presets.ts')
+  const preset = recommendedPreset({ provider: 'novelai', id: 'nai-diffusion-5-full' })
+  const settings = { ...initialAiSettings, provider: 'novelai', mainModel: 'glm-4-6', apiKey: 'MAIN_ONLY',
+    supportModel: 'helper', supportModelContextLength: 32000, roleProviders: { support: 'openrouter' },
+    providerProfiles: { openrouter: { apiKey: 'SUPPORT_ONLY' } } }
+  const scene = { ...draft, prompt: 'Пустой перрон. Text: Last Train', enhancementGuidance: 'Акварель.' }
+  const suggestion = 'no humans, train platform, watercolor, text, english text. Text: Last Train'
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
+    assert.equal(init.headers.Authorization, 'Bearer SUPPORT_ONLY')
+    assert.doesNotMatch(init.body, /MAIN_ONLY|SUPPORT_ONLY|SOURCE-SECRET/)
+    const body = JSON.parse(init.body)
+    assert.equal(body.model, 'helper')
+    assert.equal(body.messages[0].content, preset.instructions)
+    assert.equal(JSON.parse(body.messages.at(-1).content).originalPrompt, scene.prompt)
+    const event = { choices: [{ delta: { content: suggestion }, finish_reason: 'stop' }] }
+    const response = new Response(`data: ${JSON.stringify(event)}\n\ndata: [DONE]\n\n`)
+    t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+    return response
+  })
+  assert.equal(await enhanceMediaPrompt(scene, 'V5 Full', undefined, t.signal, undefined, settings, preset), suggestion)
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(scene.prompt, 'Пустой перрон. Text: Last Train')
+})

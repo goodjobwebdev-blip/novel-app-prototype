@@ -1,3 +1,4 @@
+import { forTextRole } from '../settings/provider-profiles.ts'
 import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { playTables } from '../../data/visual-novel-tables.ts'
 import { textProviderSupportsGeneration, loadAiSettings } from '../../shared/ai/ai-settings'
@@ -26,10 +27,11 @@ export async function prepareSummaryGeneration(book: WorkspaceOwner, summary: Su
   book = await summaryAccess(book.id, summary)
   if (book.type === 'world') bookValues = worldPromptValues(book)
   const defaults = loadAiSettings()
-  const settings = await getBookAiSettings(book.id, defaults.favorites)
+  const bookSettings = await getBookAiSettings(book.id, defaults.favorites)
+  const settings = forTextRole(bookSettings, 'support')
   signal.throwIfAborted()
   if (!textProviderSupportsGeneration(settings.provider) || (settings.provider !== 'fake' && !settings.apiKey.trim()) || !settings.supportModel.trim()) {
-    throw new Error('Choose NanoGPT, LiteLLM, NovelAI, or Fake (testing) and a Support model in Book settings before summarizing.')
+    throw new Error('Choose a Support model and configure its connection in AI settings before summarizing.')
   }
   const composition = settings.promptCompositions.summarize
   assertPromptTemplateValid(composition.systemPrompt, 'summarize')
@@ -55,7 +57,7 @@ export async function prepareSummaryGeneration(book: WorkspaceOwner, summary: Su
   signal.throwIfAborted()
   if (modelContextLength && modelContextLength !== settings.supportModelContextLength) {
     // The metadata writer resolves live profiles; keep this operation's captured settings.
-    await saveBookAiSettings(book.id, { ...settings, supportModelContextLength: modelContextLength })
+    await saveBookAiSettings(book.id, { ...bookSettings, supportModelContextLength: modelContextLength })
     signal.throwIfAborted()
   }
   const messages = normalizedRequest.providerMessages

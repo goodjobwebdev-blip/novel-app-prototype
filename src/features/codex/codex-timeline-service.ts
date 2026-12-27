@@ -1,3 +1,4 @@
+import { forTextRole } from '../settings/provider-profiles.ts'
 import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { database, getEntity, getBookAiSettings, isCodexEntryArchived, type ArcEntity, type BookEntity, type CodexEntryEntity } from '../../data/persistence'
 import { entityAvailableInBook } from '../worlds/world-service'
@@ -70,7 +71,7 @@ export async function generateTimelineSummary(bookId: string, entryId: string, c
   const checkpoint = entry.checkpoints?.find(point => point.id === checkpointId)
   if (checkpointId !== 'baseline' && !checkpoint) throw new Error('This checkpoint no longer exists.')
   const sourceText = proseText(checkpoint?.content ?? entry.content), orderSignature = timelineOrderSignature(world)
-  const settings = await getBookAiSettings(bookId, loadAiSettings().favorites)
+  const settings = forTextRole(await getBookAiSettings(bookId, loadAiSettings().favorites), 'support')
   if (!settings.supportModel || !textProviderSupportsGeneration(settings.provider) || (settings.provider !== 'fake' && !settings.apiKey.trim())) throw new Error('Configure a supported provider and Support model before summarizing.')
   let content = ''
   await streamTextProviderCompletion({ provider: settings.provider, task: 'summary', maxTokens: novelAiOutputTokens(settings), thinkingEffort: settings.supportThinkingEffort, apiKey: settings.apiKey, baseUrl: settings.baseUrl, model: settings.supportModel, systemPrompt: 'Summarize only the supplied story state. Preserve established facts and uncertainty. Do not infer future events or add outside knowledge. Return only the summary.', userMessage: sourceText }, chunk => { content += chunk }, signal)

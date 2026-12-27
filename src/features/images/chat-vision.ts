@@ -22,7 +22,7 @@ export async function prepareChatVision(
 ): Promise<string[] | undefined> {
   if (!sources.length) return
   const entry = getCachedModelCatalog(settings)?.models.find(item => item.id === model)
-  if (settings.provider === 'fake' || entry?.max_images === 0 || !acceptsImages(model, entry)) {
+  if (settings.provider === 'fake' || settings.provider === 'novelai' || entry?.max_images === 0 || !acceptsImages(model, entry)) {
     throw new Error('Choose a vision-capable Chat model to discuss images, or remove the attached images.')
   }
   const limit = entry?.max_images

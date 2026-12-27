@@ -249,6 +249,7 @@ async function streamChatCompletionRequest(
   }
   Object.assign(body, thinkingRequestParameters(request.provider, request.thinking, request.thinkingEffort))
 
+  if (!novelai && !request.baseUrl.trim()) throw new Error('Set the provider endpoint in AI → Connections.')
   const endpoint = completionEndpoint(novelai ? NOVELAI_TEXT : request.baseUrl)
   const response = await fetchCompletionResponse(endpoint, novelai ? novelAiRequest(request.apiKey, 'text/event-stream', body) : {
     method: 'POST',

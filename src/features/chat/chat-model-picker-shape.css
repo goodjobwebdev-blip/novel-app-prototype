@@ -18,3 +18,6 @@
     width: 100%;
   }
 }
+
+.chat-connection-fields { display: grid; min-width: 0; gap: var(--control-gap); }
+.chat-connection-fields > .arc-field { margin: 0; }

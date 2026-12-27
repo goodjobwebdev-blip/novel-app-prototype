@@ -1873,3 +1873,42 @@ test('image favorites share editable enhancement presets and reset independently
 test.after(async () => {
   try { (await persistence.database()).close() } finally { dom.window.close() }
 })
+
+test('a shared Text profile can route Writing and Chat to independent catalogs without changing Connections', async t => {
+  let mounted
+  preserveLocalStorage(t, () => mounted)
+  const global = { ...ai.loadAiSettings(), provider: 'fake', apiKey: '', baseUrl: '',
+    providerProfiles: { novelai: { apiKey: 'writing-private' }, openrouter: { apiKey: 'chat-private' } } }
+  ai.saveAiSettings(global)
+  const text = profiles.createSettingsProfile('text', 'Mixed connections')
+  mounted = await mount(t, App, { initialProfileId: text.id })
+  const { host } = mounted
+  await waitForProfileUsage(host)
+  const role = id => host.querySelector('#' + id + '-model-heading').closest('section')
+  await change(field(role('main'), 'Main provider'), 'novelai')
+  await change(field(role('main'), 'Exact model ID'), 'glm-4-6')
+  assert.ok(field(host, 'NovelAI output limit'))
+  assert.equal(field(role('support'), 'Support provider').value, '')
+  await click(button(host, 'Save profile'))
+  await waitForProfileSave(host)
+  await click(button(host, 'Chat'))
+  await waitForProfileUsage(host)
+  await change(field(role('chat'), 'Chat provider'), 'openrouter')
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([String(url), options.headers.Authorization])
+    return Response.json({ data: [{ id: 'router/helper', context_length: 72000 }] })
+  })
+  await click(button(role('chat'), 'Reload OpenRouter models'))
+  assert.deepEqual(calls, [['https://openrouter.ai/api/v1/models', 'Bearer chat-private']])
+  await change(field(role('chat'), 'Exact model ID'), 'router/helper')
+  await click(button(host, 'Save profile'))
+  await waitForProfileSave(host)
+  const saved = profile(text.id).settings
+  assert.deepEqual(saved.roleProviders, { main: 'novelai', chat: 'openrouter' })
+  assert.equal(saved.mainModel, 'glm-4-6')
+  assert.equal(saved.chatModel, 'router/helper')
+  assert.equal(saved.chatModelContextLength, 72000)
+  assert.doesNotMatch(JSON.stringify(saved), /writing-private|chat-private/)
+  assert.equal(ai.loadAiSettings().provider, 'fake')
+})

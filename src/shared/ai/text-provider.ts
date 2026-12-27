@@ -65,7 +65,8 @@ export async function streamTextProviderCompletion(
     return { toolCalls: [], finishReason: requireComplete ? metadata.finishReason : 'stop' }
   }
   if (request.provider === 'novelai' && request.task === 'autocomplete') throw new Error('NovelAI requires an explicit generation action.')
-  if (request.provider === 'litellm' || request.provider === 'novelai') {
+  if (request.provider === 'litellm' || request.provider === 'novelai' || request.provider === 'openrouter' ||
+      request.provider === 'openai' || request.provider === 'compatible') {
     return streamChatCompletion({
       apiKey: request.apiKey,
       baseUrl: request.baseUrl,
@@ -82,5 +83,5 @@ export async function streamTextProviderCompletion(
       if (chunk.content) onChunk(chunk.content)
     }, signal, lifecycle.onResponse)
   }
-  throw new Error('Text generation currently supports NanoGPT, LiteLLM, NovelAI, or Fake (testing) only.')
+  throw new Error('Choose a supported text provider in AI settings.')
 }
