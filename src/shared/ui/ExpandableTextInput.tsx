@@ -7,6 +7,7 @@ import {
   useState,
   type ForwardedRef,
   type KeyboardEvent,
+  type ReactNode,
   type TextareaHTMLAttributes,
 } from 'react'
 import { Expand, Mic, Square, X } from 'lucide-react'
@@ -30,6 +31,7 @@ type ExpandableTextInputProps = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>
   dialogTitle?: string
   /** Opt in to restoring in-progress edits after a reload. Cancel restores the opening value. */
   liveDraft?: boolean
+  expandedNotice?: ReactNode
   confirmDiscard?: boolean
   /** Distinguish typing in the expanded field from rolling back on Cancel. Dictation has no input caret. */
   onLiveDraftInput?: (value: string, field: HTMLTextAreaElement | null) => void
@@ -53,6 +55,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
   dialogTitle = 'Edit prompt',
   onOpenChange,
   liveDraft = false,
+  expandedNotice,
   confirmDiscard = false,
   onLiveDraftInput,
   onDictate,
@@ -310,6 +313,7 @@ const ExpandableTextInput = forwardRef<HTMLTextAreaElement, ExpandableTextInputP
               <X aria-hidden="true" />
             </IconButton>
           </header>
+          {expandedNotice}
           <textarea ref={expandedRef} value={draft} onChange={(event) => editDraft(event.currentTarget.value, event.currentTarget)} aria-label={`Expanded ${ariaLabel}`} placeholder={textareaProps.placeholder} maxLength={textareaProps.maxLength} readOnly={textareaProps.readOnly || expandedDictation} disabled={textareaProps.disabled} spellCheck={textareaProps.spellCheck} />
           {changedBehindDraft && <p className="expandable-dictation-error" role="alert">This field changed while you were editing. Copy your draft before closing to review the latest text.</p>}
           {error && <p className="expandable-dictation-error" role="alert">{error}</p>}

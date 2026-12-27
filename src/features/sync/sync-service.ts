@@ -1,6 +1,6 @@
-import { decodeBookArchive, encodeBookArchive } from '../../data/book-archive'
+import { CURRENT_BOOK_MEDIA_FORMAT, decodeBookArchive, encodeBookArchive, previousBookArchives } from '../../data/book-archive'
 import { importBookArchiveBlob } from '../../data/book-import'
-import { readBookArchive } from '../../data/persistence'
+import { readBookArchive, type BookArchiveData } from '../../data/persistence'
 import { checkStorageHeadroom } from '../images/illustration-image'
 import { SyncApiError, createRemoteBook, downloadRemoteBook, getRemoteBook, listRemoteBooks, uploadRemoteBook, type RemoteBook } from './sync-api'
 import { archiveContentHash } from './sync-hash'
@@ -33,9 +33,9 @@ function configuredSettings() {
   return settings
 }
 
-function connectionState(bookId: string, etag: string, contentHash: string, status: BookSyncState['status'] = 'synced'): BookSyncState {
+function connectionState(bookId: string, etag: string, contentHash: string, localMediaFormat: number | undefined): BookSyncState {
   const now = Date.now()
-  return { bookId, status, remoteETag: etag, localContentHash: contentHash, localMediaFormat: 2, mediaWarning: undefined, unresolvedConflict: false, lastCheckedAt: now, lastSyncedAt: now, updatedAt: now }
+  return { bookId, status: 'synced', remoteETag: etag, localContentHash: contentHash, localMediaFormat, mediaWarning: undefined, unresolvedConflict: false, lastCheckedAt: now, lastSyncedAt: now, updatedAt: now }
 }
 
 function assertEndpoint(link: SyncLink, endpoint: string) {
@@ -61,7 +61,7 @@ async function uploadBook(settings: SyncSettings, link: SyncLink, archive: Blob,
   if (uploaded.book.currentContentHash && uploaded.book.currentContentHash !== hash) {
     throw new Error('The cloud response does not match the uploaded book. Review the cloud copy before retrying.')
   }
-  return connectionState(link.bookId, uploaded.etag, hash)
+  return connectionState(link.bookId, uploaded.etag, hash, CURRENT_BOOK_MEDIA_FORMAT)
 }
 
 async function localArchive(bookId: string): Promise<Blob> {
@@ -100,7 +100,7 @@ export async function enableBookSync(bookId: string, title: string, beforeSync: 
     if (decoded.entities.find(entity => entity.type === 'book')?.id !== bookId) throw new Error('The cloud archive belongs to a different book.')
     const remoteHash = await archiveContentHash(downloaded.archive)
     if (hash === remoteHash) {
-      await saveSyncConnection(link, connectionState(bookId, downloaded.etag, hash))
+      await saveSyncConnection(link, connectionState(bookId, downloaded.etag, hash, CURRENT_BOOK_MEDIA_FORMAT))
       return { kind: 'unchanged', message: 'Reconnected to the identical cloud version without uploading.' }
     }
     await saveSyncConnection(link, {
@@ -112,6 +112,16 @@ export async function enableBookSync(bookId: string, title: string, beforeSync: 
   }
   await saveSyncConnection(link, await uploadBook(settings, link, archive, remote.etag, hash))
   return { kind: 'uploaded', message: 'Cloud sync enabled and the first version was uploaded.' }
+}
+
+// Marker 2 can describe either encoding. Keep the current hash for the
+// write-locked comparison after download, even if an older encoding matches.
+async function matchesLocalBaseline(snapshot: BookArchiveData, hash: string, state: BookSyncState) {
+  if (hash === state.localContentHash) return true
+  for (const candidate of previousBookArchives(snapshot, state.localMediaFormat)) {
+    if (await archiveContentHash(candidate) === state.localContentHash) return true
+  }
+  return false
 }
 
 export async function syncBookNow(bookId: string, beforeSync: () => Promise<void>): Promise<SyncResult> {
@@ -135,11 +145,7 @@ export async function syncBookNow(bookId: string, beforeSync: () => Promise<void
     const snapshot = await readBookArchive(bookId)
     const archive = encodeBookArchive(snapshot)
     const hash = await archiveContentHash(archive)
-    // An upgrade alone must not trigger an upload or a false divergence.
-    const unchanged = hash === state.localContentHash || (state.localMediaFormat !== 2 && (
-      await archiveContentHash(encodeBookArchive(snapshot, 'presets')) === state.localContentHash ||
-      await archiveContentHash(encodeBookArchive(snapshot, 'legacy')) === state.localContentHash ||
-      await archiveContentHash(encodeBookArchive(snapshot, 'catalog')) === state.localContentHash))
+    const unchanged = await matchesLocalBaseline(snapshot, hash, state)
     if (remote.etag !== state.remoteETag) {
       if (!unchanged) {
         await update({ status: 'conflict', unresolvedConflict: true, message: 'This device and the cloud both changed. Choose a recovery action.', lastCheckedAt: Date.now() })
@@ -149,12 +155,13 @@ export async function syncBookNow(bookId: string, beforeSync: () => Promise<void
       if (!downloaded.etag) throw new Error('The cloud revision is missing. Nothing was overwritten.')
       await checkStorageHeadroom(downloaded.archive.size)
       const decoded = await decodeBookArchive(downloaded.archive)
-      const replacement = await replaceConnectedBookArchive(bookId, decoded, connectionState(bookId, downloaded.etag, await archiveContentHash(downloaded.archive)), { expectedLocalHash: hash, expectedLink: link, expectedState: state })
+      const incoming = connectionState(bookId, downloaded.etag, await archiveContentHash(downloaded.archive), decoded.mediaFormat)
+      const replacement = await replaceConnectedBookArchive(bookId, decoded, incoming, { expectedLocalHash: hash, expectedLink: link, expectedState: state })
       if (replacement === 'conflict') return { kind: 'conflict', message: (await getBookSyncConnection(bookId))?.state.mediaWarning ?? 'Local content changed while downloading. Nothing was overwritten. Choose a recovery action.' }
       return { kind: 'pulled', message: 'Downloaded the newer cloud version.' }
     }
     if (unchanged) {
-      await update({ status: 'synced', localContentHash: hash, localMediaFormat: 2, message: undefined, lastCheckedAt: Date.now() })
+      await update({ status: 'synced', localContentHash: hash, localMediaFormat: CURRENT_BOOK_MEDIA_FORMAT, message: undefined, lastCheckedAt: Date.now() })
       return { kind: 'unchanged', message: 'Already up to date.' }
     }
     await getBookSyncConnection(bookId, connection)
@@ -225,7 +232,7 @@ export async function importCloudBook(remote: RemoteBook): Promise<string> {
   const now = Date.now()
   const link: SyncLink = { bookId: book.id, endpoint, remoteBookId: remote.id, createdAt: now, updatedAt: now }
   if (!downloaded.etag) throw new Error('The cloud revision is missing. Nothing was imported.')
-  const state = connectionState(book.id, downloaded.etag, await archiveContentHash(downloaded.archive))
+  const state = connectionState(book.id, downloaded.etag, await archiveContentHash(downloaded.archive), decoded.mediaFormat)
   return writeConnectedBookArchive(decoded, link, state)
 }
 
