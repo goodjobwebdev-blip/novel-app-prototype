@@ -64,3 +64,52 @@
   .area-editor-work:focus-within .area-canvas { min-height: 110px; }
   .area-editor-work:has(textarea:focus) .area-canvas-tools { display: none; }
 }
+.area-novelai {
+  display: grid;
+  flex: none;
+  width: min(100%, 760px);
+  min-width: 0;
+  align-self: center;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: 4px;
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.area-novelai small { color: var(--soft); font-size: 12px; }
+.area-novelai summary { cursor: pointer; padding-block: 9px; }
+.area-novelai .arc-choice { padding: 0; min-height: 32px; font-size: 13px; }
+.area-strength { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.area-strength input { flex: 1; min-width: 74px; height: 30px; margin: 0; accent-color: var(--accent); }
+.area-novelai :is(textarea, input:not([type=range],[type=checkbox])) {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  resize: vertical;
+  background: var(--surface);
+  color: var(--ink);
+  font: 16px/1.35 var(--input-font-family, sans-serif);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 7px var(--space-2);
+}
+.area-selection-preview {
+  position: relative;
+  width: 100%;
+  height: min(25dvh, 220px);
+  background: var(--deep);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.area-selection-preview img { width: 100%; height: 100%; object-fit: contain; }
+.area-selection-preview span {
+  position: absolute;
+  inset: 0;
+  background: #22c3ff99;
+  mask-mode: luminance;
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+}

@@ -1,3 +1,6 @@
+import { checkedInpaint, inpaintStrength } from './novelai-inpaint.ts'
+import { inpaintModel } from './novelai-capabilities.ts'
+import { referenceDigest } from './novelai-fit.ts'
 import { checkedBase, checkedVariation, type Variation } from './novelai-base.ts'
 import { checkedVibe } from './novelai-vibe.ts'
 import type { GalleryImage, ImageGenerationSpec, ImageJob, ImageSize, NovelAiSampling } from './image-generation-types'
@@ -29,6 +32,7 @@ type CheckedSettings = {
   capabilities: NovelAiCapabilities
   size: { value: string; width: number; height: number }
   sampling: NovelAiSampling
+  inpainting?: number
   variation?: Variation
   hasVibe?: boolean
   hasReference: boolean
@@ -38,7 +42,7 @@ type CheckedSettings = {
 // options may hitch a ride on an imported request. Keep local job metadata inert.
 const allowedFields = new Set<string>([
   'provider', 'model', 'modelAlias', 'prompt', 'task', 'size', 'sources', 'imageSeed', 'seedOverride',
-  'novelaiBase', 'novelaiVibe', 'novelaiReference', 'localReferenceApproval', 'novelaiSampling', 'novelaiCharacters', 'novelaiNegativePrompt',
+  'novelaiInpaint', 'novelaiBase', 'novelaiVibe', 'novelaiReference', 'localReferenceApproval', 'novelaiSampling', 'novelaiCharacters', 'novelaiNegativePrompt',
   'preset', 'fromStudio', 'basePromptLength', 'basePromptTail', 'novelaiStyle', 'baseSourceCount', 'lineage', 'sceneTarget',
   'id', 'bookId', 'bookTitle', 'chatId', 'messageId', 'directUserMessageId', 'proposalId', 'submissionId',
   'status', 'createdAt', 'startedAt', 'completedAt', 'error', 'assetId', 'decision', 'hiddenInChat', 'hiddenInQueue',
@@ -47,7 +51,7 @@ const allowedFields = new Set<string>([
 
 function validateRequest(spec: ImageGenerationSpec, model: NovelAiCapabilities) {
   if (spec.provider !== 'novelai' || !model.tasks.includes(spec.task === undefined ? 'text-to-image' : spec.task) ||
-      (spec.task !== 'image-to-image' && (spec.novelaiBase !== undefined ||
+      (spec.task !== 'image-to-image' && (spec.novelaiInpaint !== undefined || spec.novelaiBase !== undefined ||
         (spec.sources !== undefined && (!Array.isArray(spec.sources) || spec.sources.length)))) ||
       Object.entries(spec).some(([key, value]) => value !== undefined && !allowedFields.has(key))) {
     throw new Error('Use text only or one supported NovelAI image input. Remove unsupported options.')
@@ -75,8 +79,9 @@ export function validateArchivedVariation(job: ImageJob, asset?: GalleryImage) {
   const sampling = novelAiSampling(job.model, job.novelaiSampling)
   const recipe = asset?.novelaiRecipe
   if (job.status !== 'completed' || job.decision !== 'kept' || job.task !== 'image-to-image' ||
-      job.sources !== undefined || job.novelaiBase || job.novelaiReference || job.novelaiVibe ||
-      job.localReferenceApproval || job.localAnlasAuthorization || !recipe?.base ||
+      job.sources !== undefined || job.novelaiInpaint || job.novelaiBase || job.novelaiReference || job.novelaiVibe ||
+      job.localReferenceApproval || job.localAnlasAuthorization || (!recipe?.base && !recipe?.inpaint) ||
+      (recipe.inpaint && (recipe.negative !== (job.novelaiNegativePrompt ?? '') || job.novelaiCharacters !== undefined)) ||
       asset?.model !== job.model || asset.requestedSize !== job.size.value || asset.prompt !== job.prompt ||
       !model.sizes.some(size => matchesNovelAiSize(size, job.size)) || recipe.submittedSeed !== job.imageSeed ||
       sampling.steps !== recipe.sampling.steps || sampling.scale !== recipe.sampling.scale) {
@@ -91,12 +96,15 @@ export function priceNovelAi(settings: CheckedSettings, account?: NovelAiSubscri
   const { capabilities: model, size, sampling: { steps } } = settings
   const pixels = size.width * size.height
   const base = Math.ceil(pixels * (2.951823174884865e-6 + 5.753298233447344e-7 * steps))
-  const paid = Math.max(2, Math.ceil(base * model.priceMultiplier * (settings.variation?.strength ?? 1)))
+  const paid = Math.max(2, Math.ceil(base * model.priceMultiplier * (settings.inpainting ?? settings.variation?.strength ?? 1)))
   let cost: number | undefined = 0
   let reason = ''
   // The bridge's general Opus discount conflicts with the official exclusion
   // for base images. Use only its paid formula. See /en/subscription/ (Opus).
-  if (settings.variation) {
+  if (settings.inpainting !== undefined) {
+    cost = paid
+    reason = 'Inpainting may cost Anlas even on Opus. The estimate assumes no allowance.'
+  } else if (settings.variation) {
     cost = paid
     reason = 'Base images are outside the Opus free benefit. The estimate depends on Strength.'
   } else if (steps > model.freeSteps) {
@@ -129,7 +137,7 @@ export function priceNovelAi(settings: CheckedSettings, account?: NovelAiSubscri
     label: charges.total === undefined ? 'Cost unknown' : `Est. ${charges.total} Anlas` } as const
 }
 
-type Selection = { model: string; variation?: Variation; novelaiReference?: PreparedReference; size?: ImageSize; novelaiSampling?: NovelAiSampling }
+type Selection = { model: string; inpainting?: number; variation?: Variation; novelaiReference?: PreparedReference; size?: ImageSize; novelaiSampling?: NovelAiSampling }
 
 function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: ImageGenerationSpec) {
   try {
@@ -144,10 +152,15 @@ function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: Im
       if (hasReference) throw new Error('Choose Vibe Transfer or Precise Reference. They cannot be combined.')
       checkedVibe(selection.model, spec.novelaiVibe)
     }
-    const variation = spec?.task === 'image-to-image' ? checkedBase(spec).settings
+    const inpainting = spec ? spec.novelaiInpaint !== undefined ? checkedInpaint(spec).strength : undefined : selection.inpainting
+    if (inpainting !== undefined) {
+      if (!inpaintModel(selection.model) || hasReference || selection.variation) throw new Error('Choose a supported inpainting model without other references.')
+      inpaintStrength(inpainting)
+    }
+    const variation = spec?.task === 'image-to-image' && inpainting === undefined ? checkedBase(spec).settings
       : selection.variation !== undefined ? checkedVariation(selection.variation) : undefined
     if (variation && hasReference) throw new Error('Choose a base image or a Character Reference.')
-    const settings = { capabilities, size, sampling, hasReference, ...(variation && { variation }), ...(spec?.novelaiVibe && { hasVibe: true }) }
+    const settings = { capabilities, size, sampling, hasReference, ...(inpainting !== undefined && { inpainting }), ...(variation && { variation }), ...(spec?.novelaiVibe && { hasVibe: true }) }
     return { ...priceNovelAi(settings, account), settings }
   } catch (error) {
     return { kind: 'unsupported', cost: undefined, paid: undefined, label: 'Check settings',
@@ -155,8 +168,8 @@ function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: Im
   }
 }
 
-export function novelAiEstimate(model: string, size: ImageSize | undefined, account?: NovelAiSubscription, sampling?: NovelAiSampling, novelaiReference?: PreparedReference, variation?: Variation) {
-  return evaluate({ model, size, novelaiSampling: sampling, novelaiReference, variation }, account)
+export function novelAiEstimate(model: string, size: ImageSize | undefined, account?: NovelAiSubscription, sampling?: NovelAiSampling, novelaiReference?: PreparedReference, variation?: Variation, inpainting?: number) {
+  return evaluate({ model, size, novelaiSampling: sampling, novelaiReference, variation, inpainting }, account)
 }
 
 export function evaluateNovelAiRequest(spec: ImageGenerationSpec, account?: NovelAiSubscription) {
@@ -165,4 +178,20 @@ export function evaluateNovelAiRequest(spec: ImageGenerationSpec, account?: Nove
 
 export function novelAiBlocked(estimate: Pick<ReturnType<typeof evaluate>, 'kind'>, allowed: boolean) {
   return estimate.kind === 'unsupported' || (!allowed && estimate.kind !== 'expected-zero')
+}
+
+// Bind the displayed charge as well as both original-resolution byte digests.
+// Regenerate and retry start a new review, even for the same frozen request.
+export function inpaintSignature(spec: ImageGenerationSpec) {
+  const { image, source, model, maskDigest, strength } = checkedInpaint(spec)
+  const estimate = novelAiEstimate(spec.model, spec.size, undefined, spec.novelaiSampling, undefined, undefined, strength)
+  if (estimate.kind !== 'estimated-paid') throw new Error('Review the inpainting estimate again.')
+  const { size, sampling, capabilities } = estimate.settings
+  return JSON.stringify(['infill', model, spec.modelAlias, size.value, spec.prompt, spec.novelaiNegativePrompt ?? '',
+    sampling, capabilities.sampler, capabilities.noise_schedule, spec.imageSeed, strength, source,
+    image.width, image.height, image.mime, maskDigest, estimate.cost])
+}
+
+export function inpaintApproval(spec: ImageGenerationSpec) {
+  return referenceDigest(new Blob([inpaintSignature(spec)]))
 }

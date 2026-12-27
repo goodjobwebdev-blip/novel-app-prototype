@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Paintbrush } from 'lucide-react'
 import Button from '../../shared/ui/Button'
 import type { ImageGenerationSpec } from './image-generation-types'
@@ -8,6 +8,11 @@ import { decideImageJob, enqueueImageJob, getGalleryImage, getImageJob } from '.
 import { MAX_IMAGE_PIXELS } from './illustration-image'
 import { resolveImageSpec } from './image-settings'
 import { areaInputs, supportsInpainting, type AreaSource } from './area-pixels'
+import { InpaintControls, InpaintReview, validEditSeed, type EditSettings } from './NovelAiArea'
+import { useNovelAiBilling } from './NovelAiBilling'
+import { captureSelection } from './novelai-inpaint'
+import { inpaintSignature } from './novelai-pricing'
+import { referenceDigest } from './novelai-fit'
 import AreaCanvas from './AreaCanvas'
 import AreaInstructions from './AreaInstructions'
 import IllustrationModal from './IllustrationModal'
@@ -62,9 +67,16 @@ function AreaEditor({ source, bookId, initialAlias, initialPrompt, onClose }: Pr
   const settings = useImageSettings(bookId)
   const models = settings.favorites.filter(item => supportsInpainting(item.provider, item.id)
     && modelTasks(item).includes('image-to-image') && (item.maxSourceImages ?? 0) >= 1)
+  const curated = settings.favorites.filter(item => item.provider === 'novelai' && item.id === 'nai-diffusion-5-curated')
   const [choice, setChoice] = useState<string>()
   const alias = choice ?? initialAlias ?? (settings.defaultAliases?.['image-to-image'] || settings.defaultAlias)
   const model = models.find(item => item.alias === alias)
+  const distance = (size: { width: number; height: number }) => Math.abs(Math.log(size.width / size.height / (source.width / source.height)))
+  const size = model?.sizes.filter(item => !item.kind).filter(item => model.enabledSizes.includes(item.value))
+    .sort((a, b) => distance(a) - distance(b))[0]
+  const [options, setOptions] = useState<EditSettings>({ negative: '', strength: 0.75, seed: '' })
+  const [approval, setApproval] = useState<{ spec: ImageGenerationSpec; fingerprint: string; signature: string }>()
+  const billing = useNovelAiBilling(model, size?.value ?? '', true, options.sampling, undefined, undefined, options.strength)
   const original = useImageUrl(source.data)
   const mask = useRef<HTMLCanvasElement>(null)
   const [selected, setSelected] = useState(false)
@@ -90,17 +102,55 @@ function AreaEditor({ source, bookId, initialAlias, initialPrompt, onClose }: Pr
     finally { locked.current = false; setBusy(false) }
   }
 
+  const ready = !billing || (!!source.gallery && !billing.blocked && validEditSeed(options.seed))
+  const valid = !!approval && !!billing && ready && approval.fingerprint === billing.fingerprint &&
+    approval.spec.model === model?.id && approval.spec.size.value === size?.value &&
+    approval.spec.prompt === prompt.trim() && approval.spec.novelaiNegativePrompt === options.negative &&
+    approval.spec.novelaiInpaint?.strength === options.strength &&
+    approval.spec.imageSeed === (options.seed ? Number(options.seed) : undefined) &&
+    approval.spec.novelaiSampling?.steps === billing.steps && approval.spec.novelaiSampling?.scale === billing.scale
+  useEffect(() => {
+    if (approval && !valid && !busy) {
+      setApproval(undefined)
+      setError('Settings or permission changed. Review the edit again.')
+    }
+  }, [approval, valid, busy])
+
   async function generate(repeat = false) {
     let spec = repeat ? request?.spec : undefined
     if (!spec) {
-      if (!model || !selected || !mask.current || !prompt.trim()) return
-      const { input, editMask } = await areaInputs(source, mask.current)
-      const ratio = source.width / source.height
-      const distance = (size: { width: number; height: number }) => Math.abs(Math.log(size.width / size.height / ratio))
-      const size = model.sizes.filter(item => !item.kind).filter(item => model.enabledSizes.includes(item.value)).sort((a, b) => distance(a) - distance(b))[0]
-      spec = { ...resolveImageSpec(prompt.trim(), model.alias, size?.value, undefined, settings, 'image-to-image', [input]), editMask }
+      if (!model || !selected || !mask.current || !prompt.trim() || !ready) return
+      if (billing) {
+        if (!size) throw new Error('Enable a supported NovelAI image size.')
+        const selection = captureSelection(source, mask.current)
+        const { data, id, name, width, height, gallery } = source
+        const input = { data, id, width, height, gallery, name: name?.trim().slice(0, 160) || 'Gallery still',
+          mime: data.type as 'image/png' | 'image/jpeg' | 'image/webp' }
+        const edit = { strength: options.strength, mask: selection, maskDigest: await referenceDigest(selection),
+          originalDigest: await referenceDigest(data) }
+        spec = resolveImageSpec(prompt.trim(), model.alias, size.value, undefined, settings, 'image-to-image',
+          [input], {}, options.sampling, undefined, edit)
+        spec.novelaiNegativePrompt = options.negative
+        if (options.seed) spec.imageSeed = Number(options.seed)
+      } else {
+        const { input, editMask } = await areaInputs(source, mask.current)
+        spec = { ...resolveImageSpec(prompt.trim(), model.alias, size?.value, undefined, settings, 'image-to-image', [input]), editMask }
+      }
+    }
+    if (spec.novelaiInpaint) {
+      if (!billing?.fingerprint || billing.blocked) throw new Error('Check your NovelAI connection and spending protection.')
+      setApproval({ spec, fingerprint: billing.fingerprint, signature: inpaintSignature(spec) })
+      return
     }
     const job = await enqueueImageJob(spec, { bookId })
+    setRequest({ id: job.id, spec })
+  }
+
+  async function approve() {
+    if (!approval || !valid) return
+    const { spec, fingerprint, signature } = approval
+    const job = await enqueueImageJob(spec, { bookId, novelAiReview: { fingerprint, allowed: true, inpaint: signature } })
+    setApproval(undefined)
     setRequest({ id: job.id, spec })
   }
 
@@ -117,21 +167,30 @@ function AreaEditor({ source, bookId, initialAlias, initialPrompt, onClose }: Pr
     <section className="area-editor">
       <div className="area-editor-work" hidden={reviewing}>
         {original && <AreaCanvas src={original} width={source.width} height={source.height} maskRef={mask}
-          disabled={busy || pending || reviewing} onSelectionChange={setSelected} />}
+          disabled={busy || pending || reviewing || !!approval} onSelectionChange={setSelected} />}
         {pending ? <p role="status">{current?.status === 'queued' ? 'Queued' : 'Generating edit'}… You can close the editor and review it in the Queue.</p> : <>
           <label className="area-model">Model
-            <select aria-label="Inpainting model" value={model?.alias ?? ''} disabled={busy || !models.length}
-              onChange={event => setChoice(event.target.value)}>
+            <select aria-label="Inpainting model" value={model?.alias ?? ''} disabled={busy || !!approval || !models.length}
+              onChange={event => {
+                setChoice(event.target.value)
+                setOptions({ ...options, sampling: undefined })
+                setError('')
+              }}>
               {!model && <option value="" disabled>{settings.loading ? 'Loading…' : 'Choose a model'}</option>}
-              {models.map(item => <option key={item.alias} value={item.alias}>{item.alias} · OpenAI</option>)}
+              {models.map(item => <option key={item.alias} value={item.alias}>{item.alias} · {item.provider === 'novelai' ? 'NovelAI' : 'OpenAI'}</option>)}
+              {curated.map(item => <option disabled key={item.alias} value={item.alias}>{item.alias} · No native inpainting</option>)}
             </select>
           </label>
+          {!!curated.length && !model && <p>V5 Curated uses V4.5 Curated for inpainting. Select V4.5 Curated explicitly to use it.</p>}
           {!settings.loading && !model && <p role="alert">{settings.error || <>
             {alias && <>{alias} does not support inpainting. </>}
-            {models.length ? 'Select a compatible model.' : 'Add a GPT Image model to your image profile in Settings.'}
+            {models.length ? 'Select a compatible model.' : 'Add a GPT Image, NovelAI V4.5 or V5 Full model to your image profile in Settings.'}
           </>}</p>}
-          <AreaInstructions bookId={bookId} value={prompt} onChange={setPrompt} disabled={busy}
-            canGenerate={Boolean(selected && model)} onGenerate={() => void act(() => generate())} />
+          {billing && (source.gallery
+            ? <InpaintControls billing={billing} value={options} change={setOptions} disabled={busy || !!approval} />
+            : <p role="alert">Keep this illustration in Gallery before using NovelAI inpainting.</p>)}
+          <AreaInstructions bookId={bookId} value={prompt} onChange={setPrompt} disabled={busy || !!approval}
+            canGenerate={Boolean(selected && model && ready)} onGenerate={() => void act(() => generate())} />
         </>}
       </div>
       {original && edited && <>
@@ -143,7 +202,9 @@ function AreaEditor({ source, bookId, initialAlias, initialPrompt, onClose }: Pr
           <Button variant="primary" disabled={busy} onClick={() => void act(() => decide(true))}>Keep</Button>
         </div>
       </>}
-      {(error || failure) && <p role="alert">{error || failure}</p>}
+      {approval && <InpaintReview spec={approval.spec} valid={valid} busy={busy} error={error}
+        approve={() => void act(approve)} cancel={() => { if (!locked.current) { setApproval(undefined); setError('') } }} />}
+      {!approval && (error || failure) && <p role="alert">{error || failure}</p>}
     </section>
   </IllustrationModal>
 }

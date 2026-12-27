@@ -86,3 +86,13 @@ export function novelAiSampling(id: string, input?: NovelAiSampling): NovelAiSam
   }
   return { steps: input.steps, scale: input.scale }
 }
+
+// The bridge routes V5 Curated through V4.5 Curated. Never change a favorite
+// implicitly, including on retry or when reading a portable recipe.
+export function inpaintModel(id: string) {
+  switch (id) {
+    case 'nai-diffusion-4-5-full': return 'nai-diffusion-4-5-full-inpainting'
+    case 'nai-diffusion-4-5-curated': return 'nai-diffusion-4-5-curated-inpainting'
+    case 'nai-diffusion-5-full': return 'nai-diffusion-5-full-inpainting'
+  }
+}

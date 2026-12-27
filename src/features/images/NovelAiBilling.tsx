@@ -16,7 +16,7 @@ import './novelai-billing.css'
 
 type Snapshot = { fingerprint?: string; account?: NovelAiSubscription; error?: string; loading?: boolean }
 
-export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: string, manual = false, sampling?: NovelAiSampling, reference?: PreparedReference, variation?: import('./novelai-base').Variation) {
+export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: string, manual = false, sampling?: NovelAiSampling, reference?: PreparedReference, variation?: import('./novelai-base').Variation, inpainting?: number) {
   const defaults = model?.provider === 'novelai' ? novelAiCapabilities(model.id) : undefined
   const enabled = !!defaults
   const [snapshot, setSnapshot] = useState<Snapshot>({})
@@ -77,7 +77,7 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
   const allowed = maySpendAnlas(fingerprint)
   const selection = !model.enabledSizes || model.enabledSizes.includes(size)
     ? model.sizes?.find(s => s.value === size) : undefined
-  const estimate = novelAiEstimate(model.id, selection, account, sampling, reference, variation)
+  const estimate = novelAiEstimate(model.id, selection, account, sampling, reference, variation, inpainting)
   const values = sampling === undefined ? defaults : sampling
   function permit(allow: boolean) {
     if (!fingerprint) return
