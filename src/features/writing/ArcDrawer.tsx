@@ -16,6 +16,7 @@ type DrawerProps = {
 }
 
 type StoryProps = DrawerProps & {
+  savedAsBeat?: boolean
   bookId: string
   onChange: (value: string) => void
   focused: boolean
@@ -109,7 +110,7 @@ function Drawer(props: (StoryProps & { kind: 'story' }) | (ChatProps & { kind: '
       </IconButton>
       {props.kind === 'chat' && !collapsed && props.attachments}
       {collapsed ? value.trim() && <button className="scene-arc-preview" type="button"
-        aria-label={story ? 'Show current Arc' : 'Resume chat draft'} {...preview}>{value.trim()}</button> :
+        aria-label={story ? 'Show current Arc' : 'Resume chat draft'} {...preview}>{story && props.savedAsBeat ? 'Arc' : value.trim()}</button> :
         <IconButton className={story ? 'scene-arc-presets' : 'scene-arc-settings'} aria-haspopup="dialog"
           aria-label={story ? 'Arc presets' : 'Chat settings'} onClick={openOptions}>
           {story ? <Bookmark /> : <Settings2 />}

@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { passageMarkers } from '../writing/scene-beats'
+import { removeBeat } from '../writing/scene-beats'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import Button, { IconButton } from '../../shared/ui/Button'
@@ -47,9 +47,9 @@ export default function EditorBlocks({ bookId, editor, disabled, editRequest, in
   const apply = (remove = false) => {
     if (!draft) return
     if (remove && draft.block.type === 'beat') {
-      let content = draft.snapshot.document
-      const ranges = [{ from: draft.snapshot.from, to: draft.snapshot.to }, ...passageMarkers(content).filter((marker) => marker.beatId === draft.block.id)]
-      for (const range of ranges.sort((a, b) => b.from - a.from)) content = content.slice(0, range.from) + content.slice(range.to)
+      let content: string
+      try { content = removeBeat(draft.snapshot.document, draft.block.id) }
+      catch (error) { setError(error instanceof Error ? error.message : 'Could not remove this beat.'); return }
       if (!editor.current?.replaceRange({ ...draft.snapshot, from: 0, to: draft.snapshot.document.length, text: draft.snapshot.document }, content, true)) { setError('The document changed. Reopen the beat.'); return }
       setDraft(null); return
     }

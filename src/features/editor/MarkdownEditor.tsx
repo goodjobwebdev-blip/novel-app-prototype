@@ -6,7 +6,7 @@ import { locateDiscussionPassage, type DiscussionPassage } from '../chat/discuss
 import { installTypewriterScroll } from './typewriter-scroll'
 import type { TypewriterSettings } from '../settings/ui-settings'
 import { installBlankSpaceFocus } from './editor-blank-space-focus'
-import { editorBlockPreview } from './EditorBlockPreview'
+import { editorBlockPreview, type BeatAction } from './EditorBlockPreview'
 import { rangeTouchesProtected, protectedRanges, sceneLineSeparators, type LocatedBlock } from './document-projection.ts'
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { defaultKeymap, history, historyKeymap, invertedEffects, isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
@@ -56,7 +56,7 @@ type MarkdownEditorProps = {
   bookId?: string
   showBeats?: boolean
   highlightDialogue?: boolean
-  onBeatAction?: (item: LocatedBlock, action: 'generate' | 'rebind') => void
+  onBeatAction?: BeatAction
   onEditBlock?: (item: LocatedBlock) => void
   value: string
   onChange: (value: string, origin: EditOrigin) => void
