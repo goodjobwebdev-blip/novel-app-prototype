@@ -142,7 +142,7 @@ test('actual Chat context settings save character references, preview them, and 
  } finally { await act(async () => root.unmount()) }
 })
 
-test('character Chat warns on failed draft writes and retries on focus without sending', async t => {
+test('character Chat stays editable when storage access is blocked and retries on focus without sending', async t => {
   const f = await fixture(1)
   const { draftKey } = await moduleAt('features/chat/chat-drafts')
   const key = draftKey(f.book.id, f.chat.id)
@@ -151,12 +151,15 @@ test('character Chat warns on failed draft writes and retries on focus without s
   await act(async () => root.render(view(f)))
   const field = () => document.querySelector('textarea[aria-label="Chat message"]')
   await settle(() => Boolean(field()))
-  const original = window.Storage.prototype.setItem
+  // Block settings reads too. The closed settings dialog renders on each edit.
   let blocked = true
-  t.mock.method(window.Storage.prototype, 'setItem', function (name, value) {
-    if (blocked && name === key) throw new DOMException('Denied', 'SecurityError')
-    original.call(this, name, value)
-  })
+  for (const method of ['getItem', 'setItem', 'removeItem']) {
+    const original = window.Storage.prototype[method]
+    t.mock.method(window.Storage.prototype, method, function (...args) {
+      if (blocked) throw new DOMException('Denied', 'SecurityError')
+      return original.apply(this, args)
+    })
+  }
   await act(async () => {
     Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(field(), 'Where is Mara?')
     field().dispatchEvent(new window.Event('input', { bubbles: true }))
@@ -164,9 +167,12 @@ test('character Chat warns on failed draft writes and retries on focus without s
   assert.match(document.body.textContent, /Only in this tab/)
   assert.ok(button('Retry') && button('Copy'))
   assert.equal(field().value, 'Where is Mara?')
+  const canLeave = () => window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }))
+  assert.equal(canLeave(), false)
   blocked = false
   await act(async () => window.dispatchEvent(new window.Event('focus')))
   assert.ok(!button('Retry'))
+  assert.equal(canLeave(), true)
   assert.equal(JSON.parse(localStorage.getItem(key)).text, 'Where is Mara?')
   assert.equal(api.calls.length, calls)
 })

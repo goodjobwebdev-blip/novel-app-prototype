@@ -33,13 +33,28 @@ function isDraft(value: unknown): value is Draft {
     typeof value.text === 'string' && typeof value.revision === 'string'
 }
 
+// If even the tab copy failed, warn before leaving, including after a
+// conversation switch. Browsers can skip beforeunload, especially on mobile.
+const memoryOnly = new Set<string>()
+function warnBeforeUnload(event: BeforeUnloadEvent) {
+  event.preventDefault()
+  event.returnValue = ''
+}
+
 // sessionStorage survives a same-tab reload, but may itself be blocked or
 // full. Never let an older tab copy stand in for a more recent failed edit.
 function checkpoint(key: string, pending?: Pending) {
-  if (pending) {
-    try { window.sessionStorage.setItem(key, JSON.stringify(pending)); return } catch { /* Memory only. */ }
+  if (typeof window === 'undefined') return
+  memoryOnly.delete(key)
+  try {
+    if (pending) window.sessionStorage.setItem(key, JSON.stringify(pending))
+    else window.sessionStorage.removeItem(key)
+  } catch {
+    try { window.sessionStorage.removeItem(key) } catch { /* Storage blocked. */ }
+    if (pending && pending.draft?.revision !== pending.base) memoryOnly.add(key)
   }
-  try { window.sessionStorage.removeItem(key) } catch { /* Storage blocked. */ }
+  if (memoryOnly.size) window.addEventListener('beforeunload', warnBeforeUnload)
+  else window.removeEventListener('beforeunload', warnBeforeUnload)
 }
 
 function restore(key: string): Pending | undefined {
@@ -153,6 +168,15 @@ function store(key: string, entry: Entry, draft?: Draft, options: { retirePrevio
   listeners.forEach(notify => notify())
 }
 
+export function resumeDrafts() {
+  // Other conversations may have been left with edits in memory too.
+  for (const [key, entry] of entries) {
+    if (entry.pending) retryDraft(key)
+  }
+  // Recheck previously blocked reads even when there was nothing to save.
+  listeners.forEach(notify => notify())
+}
+
 export function retryDraft(key: string, replace = false) {
   const entry = entryFor(key)
   if (entry.pending) store(key, entry, entry.pending.draft, { replace })
@@ -215,6 +239,18 @@ export function writeDraft(key: string, text: string, input: HTMLTextAreaElement
     start: caret ?? field?.selectionStart ?? text.length, end: caret ?? field?.selectionEnd ?? text.length,
     scrollTop: field?.scrollTop ?? 0,
   })
+}
+
+// Cancel before Send commits must restore the exact submitted revision.
+// Never roll back a passage that was consumed or replaced independently.
+export function restoreDraft(key: string, opening: Draft) {
+  const entry = entryFor(key)
+  const current = currentDraft(entry)
+  if ((opening.discussion || current?.discussion) &&
+      (!current || passageRevision(opening.revision) !== passageRevision(current.revision))) {
+    return writeDraft(key, opening.text, null, opening.mentions)
+  }
+  store(key, entry, opening)
 }
 
 export function rememberDraftPosition(key: string, input: HTMLTextAreaElement) {

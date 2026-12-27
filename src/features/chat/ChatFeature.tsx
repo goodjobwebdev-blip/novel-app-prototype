@@ -61,7 +61,10 @@ import { SETTINGS_PROFILES_EVENT } from '../settings/settings-profiles'
 import ImageProposalCard from '../images/ImageProposalCard'
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { copyChatText, DraftRecovery } from './DraftRecovery'
-import { clearDraft, draftBase, draftKey, draftStatus, retryDraft, readDraft, rememberDraftPosition, subscribeToDrafts, writeDraft, setDraftPassage } from './chat-drafts'
+import {
+  clearDraft, draftBase, draftKey, draftStatus, readDraft, rememberDraftPosition, restoreDraft,
+  resumeDrafts, setDraftPassage, subscribeToDrafts, writeDraft,
+} from './chat-drafts'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import { articleLinkTarget } from '../codex/codex-article-links'
 import remarkGfm from 'remark-gfm'
@@ -268,7 +271,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const { data: draftData, status: saveStatus } = useChatDraft(key)
   useEffect(() => {
     if (!visible || !chatId) return
-    const retry = () => { if (!document.hidden) retryDraft(key) }
+    const retry = () => { if (!document.hidden) resumeDrafts() }
     retry()
     window.addEventListener('focus', retry)
     document.addEventListener('visibilitychange', retry)
@@ -280,7 +283,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const draft = draftData?.text ?? ''
   const mentions = useMemo(() => validMentions(draft, draftData?.mentions), [draftData])
   const [previewMention, setPreviewMention] = useState<ChatMention>()
-  const expandedDraft = useRef<{ key: string; text: string; mentions: ChatMention[] } | null>(null)
+  const expandedDraft = useRef<{ key: string; opening?: ReturnType<typeof readDraft>; sent?: boolean } | null>(null)
   const passage = draftData?.discussion?.bookId === bookId && !chat?.worldId && !chat?.character ? draftData.discussion : undefined
   const attachments = useChatAttachments(bookId, chatId)
   const [mentionRequest, setMentionRequest] = useState(0)
@@ -340,7 +343,13 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const setDraft = (text: string) => {
     const initial = expandedDraft.current
-    writeDraft(key, text, inputRef.current, initial?.key === key && initial.text === text ? initial.mentions : undefined)
+    // Expanded typing uses onLiveDraftInput. Cancel may roll back to the
+    // opening revision only if it hasn't been sent in the meantime.
+    if (initial?.key === key && initial.opening?.text === text) {
+      if (!initial.sent) restoreDraft(key, initial.opening)
+      return
+    }
+    writeDraft(key, text, inputRef.current)
   }
   useLayoutEffect(() => {
     const input = inputRef.current
@@ -1424,7 +1433,11 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             discussion, mentions: attached, ...(proposal ? { imageGenerations: [proposal] } : {}),
           }, media, durableHistory)
           persisted = true
-          if (submitted?.text === draft) clearDraft(key, submitted.revision, submittedBase)
+          if (submitted?.text === draft) {
+            const expanded = expandedDraft.current
+            if (expanded?.key === key && expanded.opening?.revision === submitted.revision) expanded.sent = true
+            clearDraft(key, submitted.revision, submittedBase)
+          }
           const history = [...durableHistory, userMessage]
           publishTurn(owner, userMessage)
           if (media && isCurrentChat(sourceChat)) await attachments.refresh().catch(() => onToast('Reopen the chat to refresh the attachments.'))
@@ -1815,8 +1828,12 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const compositionTemplates = promptOpen ? [compositionDraft.systemPrompt, ...compositionDraft.predefinedMessages.filter((message) => message.enabled).map((message) => message.template)] : []
   const safeBookPromptValues = chat?.character || chat?.worldId ? emptyCharacterBook : bookPromptValues
   const compositionDiagnostics = compositionTemplates.flatMap((template) => promptTemplateDiagnostics(template, 'assistant', previewContext ? chatRequestValues(safeBookPromptValues, previewContext, previewCharacter?.instructions, previewMediaSettings) : bookTemplateValues(safeBookPromptValues)))
-  const previewRequest = promptOpen && chat && previewContext
-    ? assembleChatGenerationRequest({ scope: chat.worldId ? 'world' : 'book', composition: compositionDraft, book: safeBookPromptValues, context: previewContext, mediaSettings: previewMediaSettings, skills: promptPreviewSkills, loreTypes: promptPreviewTypes, history: messages, chatMemory: chat.chatMemory, restrictedInstructions: previewCharacter?.instructions, textOnly: !chatSupportsTools(chatConnection(chat), chat.model), tools: availableChatTools(Boolean(chat.character), messages, chat.worldId ? 'world' : 'book') })
+  // The settings sheet is mounted even while closed. Losing storage access
+  // must not unmount the composer. Send still requires the real connection.
+  let displaySettings
+  try { displaySettings = chat && loadAiSettings() } catch { /* Show the unavailable state below. */ }
+  const previewRequest = promptOpen && chat && previewContext && displaySettings
+    ? assembleChatGenerationRequest({ scope: chat.worldId ? 'world' : 'book', composition: compositionDraft, book: safeBookPromptValues, context: previewContext, mediaSettings: previewMediaSettings, skills: promptPreviewSkills, loreTypes: promptPreviewTypes, history: messages, chatMemory: chat.chatMemory, restrictedInstructions: previewCharacter?.instructions, textOnly: !chatSupportsTools(chatConnection(chat, displaySettings), chat.model), tools: availableChatTools(Boolean(chat.character), messages, chat.worldId ? 'world' : 'book') })
     : null
   const previewFinalizedRequest = previewRequest ? finalizeChatProviderRequest(previewRequest) : null
   const previewDiagnostics = chat && previewRequest
@@ -1864,8 +1881,9 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       <section className="functional-chat-composer">
         <header><h2>Chat settings</h2><IconButton aria-label="Close chat settings" onClick={() => settingsDialog.current?.close()}><X /></IconButton></header>
         <div className="chat-config-row">
-          <ChatConnectionFields key={`connection-${chat.id}`} chat={chat} pendingProvider={pendingProvider} disabled={generating}
+          {displaySettings ? <ChatConnectionFields key={`connection-${chat.id}`} defaults={displaySettings} chat={chat} pendingProvider={pendingProvider} disabled={generating}
             onProvider={setPendingProvider} onModel={(provider, model) => { void changeModel(provider, model) }} />
+            : <small role="status">Can’t read connection settings while storage is blocked.</small>}
           <div className="chat-thinking-settings">
             <Checkbox className="chat-thinking-enabled" label="Customize thinking" checked={chat.thinking} onChange={event => { void setThinking(event.target.checked) }} />
             <Select label="Thinking effort" value={normalizeThinkingEffort(chat.thinkingEffort)} disabled={!chat.thinking} onChange={event => { void setThinking(true, normalizeThinkingEffort(event.target.value)) }} description="Higher effort may take longer and use more tokens. Supported levels depend on the model.">{THINKING_EFFORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>
@@ -1896,7 +1914,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           onChange={(text, next, caret) => writeDraft(key, text, inputRef.current, next, caret)}>
         <ExpandableTextInput ref={inputRef} value={draft} onChange={setDraft} liveDraft expandedNotice={draftNotice}
           onLiveDraftInput={(text, field) => writeDraft(key, text, field)}
-          onOpenChange={open => { expandedDraft.current = open ? { key, text: draft, mentions } : null }}
+          onOpenChange={open => { expandedDraft.current = open ? { key, opening: readDraft(key) } : null }}
           onSelect={event => rememberDraftPosition(key, event.currentTarget)}
           onBlur={event => rememberDraftPosition(key, event.currentTarget)}
           onScroll={event => rememberDraftPosition(key, event.currentTarget)}
@@ -1992,8 +2010,7 @@ export function MarkdownMessage({ content, mentions, onMention, onArticleLink, p
   } }}>{mentionMarkdown(content, selected)}</ReactMarkdown></div>, [content, selected, onMention, plugins, onArticleLink, passages, onOpenPassage])
 }
 
-function chatConnection(chat: ChatEntity) {
-  const defaults = loadAiSettings()
+function chatConnection(chat: ChatEntity, defaults = loadAiSettings()) {
   return forTextProvider(defaults, chat.provider ?? defaults.provider)
 }
 
@@ -2003,17 +2020,18 @@ function assertChatConnection(settings: ReturnType<typeof chatConnection>, model
   if (!model.trim()) throw new Error('Choose a chat model before sending.')
 }
 
-function ChatConnectionFields({ chat, pendingProvider, disabled, onProvider, onModel }: {
+function ChatConnectionFields({ chat, defaults, pendingProvider, disabled, onProvider, onModel }: {
+  defaults: ReturnType<typeof loadAiSettings>
   chat: ChatEntity; pendingProvider?: AiProvider; disabled: boolean
   onProvider: (provider: AiProvider) => void; onModel: (provider: AiProvider, model: ChatModel) => void
 }) {
-  const provider = pendingProvider ?? chat.provider ?? loadAiSettings().provider
+  const provider = pendingProvider ?? chat.provider ?? defaults.provider
   const changing = provider !== chat.provider
   const [catalog, setCatalog] = useState<{ provider: AiProvider; models: ChatModel[]; status: string }>()
   const models = catalog?.provider === provider ? catalog.models : []
   useEffect(() => {
     let current = true
-    const connection = forTextProvider(loadAiSettings(), provider)
+    const connection = forTextProvider(defaults, provider)
     void fetchAvailableChatModels(connection).then(list => {
       if (current) setCatalog({ provider, models: list.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id)), status: '' })
     }).catch(error => {
@@ -2028,7 +2046,7 @@ function ChatConnectionFields({ chat, pendingProvider, disabled, onProvider, onM
     </Select>
     <ChatModelPicker key={provider} disabled={disabled} value={changing ? '' : chat.model} models={models} onChange={id => onModel(provider, models.find(model => model.id === id) ?? { id })} />
     {catalog?.provider === provider && catalog.status && <small className="chat-model-status">{catalog.status}</small>}
-    {(provider === 'novelai' || (!changing && !chatSupportsTools(chatConnection(chat), chat.model))) && <small className="chat-model-status">Text only · Tools are unavailable for this model.</small>}
+    {(provider === 'novelai' || (!changing && !chatSupportsTools(chatConnection(chat, defaults), chat.model))) && <small className="chat-model-status">Text only · Tools are unavailable for this model.</small>}
   </div>
 }
 
