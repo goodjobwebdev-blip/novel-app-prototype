@@ -26,6 +26,7 @@ import BookArtDirection, { StyleActions } from './BookArtDirection'
 import { SceneContext } from './SceneContext'
 import { seedFor, seedLimit, type Approval } from './media-batch'
 import MediaPresets from './MediaPresets'
+import NovelAiVibe, { useVibe } from './NovelAiVibe'
 import NovelAiReference, { ReferencePreview, useReferenceIssue } from './NovelAiReference'
 import { referenceSignature } from './novelai-reference'
 import NovelAiBilling, { ReferenceCost, NovelAiSamplingFields, useNovelAiBilling } from './NovelAiBilling'
@@ -147,6 +148,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     item.provider === 'novelai' && item.id === model?.id.replace('-5-', '-4-5-'))
   const nativeModel = model?.provider === 'novelai' ? model.id : draft.recipe?.model
   const native = !!nativeModel
+  const vibeStatus = useVibe(bookId, nativeModel, draft.novelaiVibe, billing?.fingerprint)
   const referenceIssue = useReferenceIssue(bookId, nativeModel, draft)
   const styleConflict = native && !!(styleIds.length || direction?.missing)
   const task = resolved.task!
@@ -247,7 +249,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   if (target) reason ||= scene.error || (!info ? 'Loading scene…' : '')
   if (styleIds.length) reason ||= stills.error || (!styleRows.length ? 'Loading style stills…' : '')
   if ((!skipStyleImages && direction?.missing) || (styleIds.length && styleRows.some(row => !row))) reason ||= 'A style still is missing. Edit art direction or skip this time.'
-  reason ||= characters.error || problem || referenceIssue
+  reason ||= characters.error || problem || referenceIssue || vibeStatus.issue
   if (!reason) {
     try {
       const chosen = draft.sceneContext && { ...draft.sceneContext,
@@ -374,8 +376,13 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <NovelAiCharacters bookId={model ? bookId : undefined} model={nativeModel} size={resolved.size}
             draft={draft.recipe && model ? { ...draft, alias: model.alias } : draft}
             change={change} cast={characters.cast} suggested={suggested} />
-          <NovelAiReference bookId={bookId} draft={draft} model={nativeModel} issue={referenceIssue} change={change} />
+          {draft.novelaiVibe && !draft.novelaiReference
+            ? <small>Remove Vibe Transfer to use Character Reference. NovelAI can’t combine them.</small>
+            : <NovelAiReference bookId={bookId} draft={draft} model={nativeModel} issue={referenceIssue} change={change} />}
+          <NovelAiVibe bookId={bookId} draft={draft} model={nativeModel} styles={styleRows} change={change}
+            status={vibeStatus} allowed={billing?.allowed} fingerprint={billing?.fingerprint} />
         </div>}
+        {!native && draft.novelaiVibe && <small>Vibe Transfer is inactive and stays local.</small>}
         {!native && draft.novelaiReference && <small>Character Reference is inactive and stays on this device.</small>}
         {!native && !!draft.novelaiCharacters?.cards.length && <small role="status">
           NovelAI character edits and positions are saved but inactive. Only Studio descriptions apply to this model.
@@ -411,7 +418,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           {extra.length > 0 && <>{extra.length} style {extra.length === 1 ? 'still' : 'stills'}{sources.length ? ' last' : ''} · </>}{spec ? 'Sent in order only on Generate' : 'All pictures stay local until resolved'}
         </small>}
         {!native && !capacity && !resolved.sources.length && !settings.loading && <small>Choose {video ? 'a video' : 'an image'} model that accepts references.</small>}
-        {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'recipe' ? reference ? 'Save as a version' : 'Save as a version · No image input'
+        {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'recipe' ? reference || spec?.novelaiVibe ? 'Save as a version' : 'Save as a version · No image input'
           : draft.derive.action === 'animate' ? 'Animation of reference 1' : 'Variation of reference 1'}</small>
           <Button variant="ghost" onClick={() => change({ ...draft, derive: undefined })}>Make independent</Button>
         </div>}

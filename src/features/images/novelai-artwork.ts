@@ -52,7 +52,7 @@ export async function lookArtwork(bookId: string, entryId: string, target?: Scen
 }
 
 // Check the full original during selection, approval and the pre-POST commit.
-export async function checkReferenceSource(db: Dexie, bookId: string | undefined, source: ReferenceSource, target?: SceneTarget) {
+export async function checkReferenceSource(db: Dexie, bookId: string | undefined, source: ReferenceSource, target?: SceneTarget, role: 'character' | 'vibe' = 'character') {
   const { id, codex, gallery, look } = source
   if (!codex && !gallery) {
     if (!id.startsWith('upload:') || look) throw new Error(unavailable)
@@ -65,12 +65,12 @@ export async function checkReferenceSource(db: Dexie, bookId: string | undefined
     if (current.issue || !current.look || !linkedToLook(current.look, id, !!codex)) throw new Error(unavailable)
   }
   await checkSelectedSources(db, bookId, [source], async (image, entry) => {
-    if (entry && (!studioCharacter(entry) || entry.bookId !== (codex ?? gallery)?.owner)) throw new Error(unavailable)
+    if (entry && ((role === 'character' && !studioCharacter(entry)) || entry.bookId !== (codex ?? gallery)?.owner)) throw new Error(unavailable)
     if (await Dexie.waitFor(artworkDigest(image)) !== source.digest) throw new Error(unavailable)
   })
 }
 
-export async function selectArtwork({ item, name, look }: ArtworkChoice, bookId?: string, target?: SceneTarget) {
+export async function selectArtwork({ item, name, look }: ArtworkChoice, bookId?: string, target?: SceneTarget, role: 'character' | 'vibe' = 'character') {
   const original = 'image' in item ? item.image : item
   const digest = await artworkDigest(original)
   const label = name || ('owner' in item ? item.name : 'image' in item
@@ -89,7 +89,7 @@ export async function selectArtwork({ item, name, look }: ArtworkChoice, bookId?
   if ('image' in item) {
     const db = await database()
     await db.transaction('r', ['entities', 'meta', 'illustrations', 'visualReferences', 'galleryImages'],
-      async () => await checkReferenceSource(db, bookId, source, target))
+      async () => await checkReferenceSource(db, bookId, source, target, role))
   }
   return { source, original }
 }

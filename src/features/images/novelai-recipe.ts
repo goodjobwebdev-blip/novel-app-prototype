@@ -1,3 +1,4 @@
+import { checkedVibe, type Vibe } from './novelai-vibe.ts'
 import type { GalleryImage, ImageJob, ImageSettings, NovelAiCharacter, NovelAiSampling } from './image-generation-types'
 import type { StandaloneDraft } from './media-composer'
 import { novelAiCapabilities, novelAiMaxSeed, novelAiSampling } from './novelai-capabilities.ts'
@@ -52,6 +53,7 @@ export type NovelAiRecipe = {
   sampling: NovelAiSampling
   negative: string
   characters: NovelAiCharacter[]
+  vibe?: Vibe
   reference?: RecipeReference
 }
 
@@ -75,10 +77,12 @@ export function checkedRecipe(asset: GalleryImage) {
       ![record.sampler, record.noiseSchedule].every(value => typeof value === 'string' && /^[a-z0-9_-]{1,64}$/i.test(value)) ||
       !record.sampling || typeof record.negative !== 'string' || record.negative.length > 32000 ||
       !Array.isArray(record.characters)) throw new Error('Invalid NovelAI recipe.')
+  if (record.vibe && record.reference) throw new Error('Conflicting NovelAI references.')
   const { submittedSeed, seedReturned, sampler, noiseSchedule, negative, characters } = record
   if (characters.length) validateCharacters({ provider: 'novelai', model: asset.model, prompt: asset.prompt,
     novelaiNegativePrompt: negative, novelaiCharacters: characters })
   return { submittedSeed, seedReturned, sampler, noiseSchedule, negative, characters: recipeCharacters(characters),
+    ...(record.vibe !== undefined && { vibe: checkedVibe(asset.model, record.vibe) }),
     ...(record.reference !== undefined && { reference: checkedReference(asset.model, record.reference) }),
     sampling: novelAiSampling(asset.model, record.sampling) }
 }
@@ -116,7 +120,7 @@ export function savedRecipe(asset: GalleryImage, retained?: ImageJob) {
     : record && (record.sampler !== capabilities.sampler || record.noiseSchedule !== capabilities.noise_schedule)
       ? 'The original sampler or noise schedule is no longer supported.' : ''
   return { model, size, seed, returned, sampling, negative, characters, preset, style, problem,
-    reference: record?.reference,
+    vibe: record?.vibe, reference: record?.reference,
     sampler: record?.sampler, noiseSchedule: record?.noiseSchedule,
     boundaries: { basePromptLength, basePromptTail, novelaiStyle }, prompt: asset.prompt }
 }
@@ -129,12 +133,13 @@ export function restoreRecipe(recipe: SavedRecipe, settings: ImageSettings, pare
   const matches = settings.favorites.filter(item => item.provider === 'novelai' && item.id === model)
   const favorite = matches.find(item => item.enabledSizes.includes(size)) ?? matches[0]
   const notes = ['Saved recipe · Edit the full prompt, including any style and context.']
+  if (recipe.vibe) notes.push('Choose the original Vibe image to reuse its settings.')
   if (!sampling) notes.push('Steps and guidance were not recorded. Review model defaults.')
   if (seed === undefined) notes.push('Seed unavailable. Starting with random.')
   if (!characters || negative === undefined) notes.push('Only recorded captions and negatives were restored.')
   return {
     alias: favorite?.alias ?? model, task: 'text-to-image', size, sources: [], prompt,
-    recipe: { model, seed, boundaries: recipe.boundaries, preset: recipe.preset, reference: recipe.reference },
+    recipe: { model, seed, boundaries: recipe.boundaries, preset: recipe.preset, vibe: recipe.vibe, reference: recipe.reference },
     direction: 'skip', explicitFraming: true, reuseNotice: notes.join(' '),
     novelaiSampling: sampling && novelAiSampling(model, sampling), seedOverride: seed ?? null,
     novelaiNegativePrompt: negative,

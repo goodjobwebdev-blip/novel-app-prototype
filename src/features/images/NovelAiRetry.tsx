@@ -52,6 +52,7 @@ export default function NovelAiRetry({ job, close }: { job: ImageJob; close: () 
         <ReferencePreview item={job.novelaiReference} />
         <strong>{allowed ? 'Upload the reference again and generate one image?' : 'Paid reference blocked. Use Create for text only.'}</strong>
       </>}
+      {job.novelaiVibe && <small>Cached Vibe · {job.novelaiVibe.source.name} · Strength {job.novelaiVibe.strength} · Information Extracted {job.novelaiVibe.extraction}</small>}
       <p>{novelAiOutcome(job)}</p>
       <p>{allowed ? 'Spending enabled for the original connection.' : 'Spending protection on. Only a verified free generation can proceed.'}
         {' '}A new generation may incur {job.novelAiSubmitted === false ? 'a charge' : 'another charge'}{estimate.paid != null && ' of about ' + estimate.paid + ' Anlas'}.</p>

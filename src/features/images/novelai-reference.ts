@@ -29,7 +29,7 @@ function revision(value: number) {
 function validDigest(value: string) {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 }
-function checkedSource(source: ReferenceSource): ReferenceSource {
+export function checkedSource(source: ReferenceSource): ReferenceSource {
   const { id, name, digest, codex, gallery, look } = source
   if (!label(id) || !label(name) || name.length > 160 || !validDigest(digest) ||
       (codex !== undefined && (!codex || gallery !== undefined || !label(codex.entryId) || !label(codex.owner) ||

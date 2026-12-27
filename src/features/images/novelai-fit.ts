@@ -52,7 +52,7 @@ function invalid(): never {
 
 // Reject oversized rasters before decoding and reject animated PNG/WebP
 // by container chunks, not by searching arbitrary bytes in compressed pixels.
-async function inspectStill(data: Blob) {
+export async function inspectStill(data: Blob) {
   if (!(data instanceof Blob)) invalid()
   const mime = await assertImageFile(data)
   if (data.type && data.type !== mime) invalid()

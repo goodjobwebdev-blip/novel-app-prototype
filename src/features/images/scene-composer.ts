@@ -21,7 +21,7 @@ export function parkDraft(draft: StandaloneDraft, others: StandaloneDraft[] = []
   // Reopening the exact same untouched selection needs only one recovery slot.
   if (!draft.sources?.length && draft.sceneTarget && others.some(row =>
     !row.sources?.length && JSON.stringify(row) === JSON.stringify(draft))) return others
-  return draft.novelaiReference || draft.novelaiSampling || draft.novelaiNegativePrompt || draft.seedOverride !== undefined || draft.explicitFraming ||
+  return draft.novelaiVibe || draft.novelaiReference || draft.novelaiSampling || draft.novelaiNegativePrompt || draft.seedOverride !== undefined || draft.explicitFraming ||
     draft.novelaiCharacters?.cards.length || draft.cast?.length || draft.preset || selectedMediaPrompt(draft) || draft.sources?.length || draft.enhancementGuidance ||
     draft.promptHistory?.length || draft.sceneTarget || draft.direction || draft.alias || draft.choices
     ? [draft, ...others] : others

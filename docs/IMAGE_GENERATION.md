@@ -16,6 +16,10 @@ If another tab saved a different draft, keep this page open. **Keep both** saves
 
 See the [mobile walkthrough and audit](media-phase-4/README.md) for updated layouts and recovery examples.
 
+## NovelAI Vibe Transfer
+
+Choose one still in **Media → Create → Vibe Transfer** with V4.5 Full or Curated. Encode explicitly for 2 Anlas, then reuse its style at different strengths. Save a Book Vibe locally or remove a cached variant in Advanced Vibe settings. See the [walkthrough and provider evidence](media-phase-11/README.md).
+
 ## NovelAI Character Reference
 
 In **Media → Create**, select a NovelAI V4.5 or V5 Full or Curated favorite. **Character Reference** lets you choose one existing illustration while keeping the prompt editable. Inspect the prepared image and the additional 5 Anlas charge. **Remove** returns to text only. See the [walkthrough, screenshots and provider contract](media-phase-10/README.md).
