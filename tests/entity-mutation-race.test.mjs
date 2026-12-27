@@ -299,3 +299,16 @@ for (const change of ['rename', 'category', 'retire type', 'body']) {
     assert.equal((await p.getEntity(summary.id)).content, 'Old description.')
   })
 }
+
+test('a delayed Book metadata save preserves unrelated fields and cannot recreate a deleted Book', async t => {
+  const { book: owner } = await book(t)
+  const { metadataValues } = await import('../src/features/chat/chat-management-schema.ts')
+  const draft = { ...metadataValues(owner), title: 'Updated title' }
+  const save = () => p.updateBookMetadata(owner.id, draft)
+  await withTransactionPaused(t, db, save, () => db.table('entities').update(owner.id, { hiddenWorldEntryIds: ['hidden-by-another-tab'] }))
+  const saved = await p.getEntity(owner.id)
+  assert.equal(saved.title, draft.title)
+  assert.deepEqual(saved.hiddenWorldEntryIds, ['hidden-by-another-tab'])
+  await assert.rejects(withTransactionPaused(t, db, save, () => p.deleteEntityTree(owner.id)), /missing book/i)
+  assert.equal(await p.getEntity(owner.id), undefined)
+})

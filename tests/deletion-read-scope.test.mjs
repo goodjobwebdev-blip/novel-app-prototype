@@ -52,6 +52,6 @@ test('deleting an entry still removes edges in both directions and keeps sibling
   await p.createCodexDependency(owner.id, a.id, b.id)
   await p.createCodexDependency(owner.id, b.id, c.id)
   const kept = await p.createCodexDependency(owner.id, a.id, c.id)
-  await p.deleteEntityTree(b.id)
+  await p.deleteEntity(b.id)
   assert.deepEqual((await db.table('codexDependencies').where('bookId').equals(owner.id).primaryKeys()), [kept.id])
 })

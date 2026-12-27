@@ -107,16 +107,18 @@ test('World Chat request assembly cannot interpolate metadata from the last Book
   assert.equal(JSON.stringify(request).includes('PRIVATE_BOOK_SECRET'), false)
   assert.match(JSON.stringify(request), /World/)
 })
-test('concurrent explicit source additions preserve both IDs and reject foreign articles', async () => {
+test('World Chat keeps explicit sources across a concurrent rename and filters foreign articles', async () => {
   const f = await fixture()
-  await Promise.all([
-    chatService.setChatArticleIncluded(f.chat.id, f.entry.id, true),
-    chatService.setChatArticleIncluded(f.chat.id, f.other.id, true),
-  ])
-  assert.deepEqual(new Set((await chatService.getChat(f.chat.id)).contextProfile.codexEntryIds), new Set([f.entry.id, f.other.id]))
   const foreignWorld = await worlds.createWorld('Other World')
   const foreign = await p.createCodexEntry(foreignWorld.id, 'Foreign', 'lore-other')
-  await assert.rejects(chatService.setChatArticleIncluded(f.chat.id, foreign.id, true), /available/)
+  const profile = { ...f.chat.contextProfile, codexEntryIds: [f.entry.id, f.other.id, foreign.id] }
+  await Promise.all([
+    chatService.saveChatContextProfile(f.chat.id, profile),
+    chatService.updateChat(f.chat.id, { title: 'New title' }),
+  ])
+  const saved = await chatService.getChat(f.chat.id)
+  assert.equal(saved.title, 'New title')
+  assert.deepEqual(new Set(saved.contextProfile.codexEntryIds), new Set([f.entry.id, f.other.id]))
 })
 
 test('document approval rolls back the body and snapshot if saving approved status fails', async () => {

@@ -32,8 +32,8 @@ async function setup(t) {
   const hidden = await add('PRIVATE', ['Nemesis', 'Obscura', 'Phantom'])
   const linked = await add('LINKED', [])
   await p.createCodexDependency(id, hidden.id, linked.id)
-  await add('VISIBLE', ['Harbor'])
-  return { id, entry }
+  const visible = await add('VISIBLE', ['Harbor'])
+  return { id, entry, visible }
 }
 
 function checkSent(preview) {
@@ -46,9 +46,18 @@ function checkSent(preview) {
 }
 
 test('World Codex requests ignore automatic triggers in saved private blocks and image URLs', async t => {
-  const { id, entry } = await setup(t)
+  const { id, entry, visible } = await setup(t)
+  const dependent = await p.createCodexEntry(id, 'Compass')
+  await p.saveDocumentContent(dependent.id, 'COMPASS_LORE')
+  await p.createCodexDependency(id, visible.id, dependent.id)
   await p.saveDocumentContent(entry.id, body)
-  const context = await buildContextValues({ bookId: id, type: 'codex', currentDocumentId: entry.id, profile: p.defaultGenerationContextProfile })
+  const profile = { ...p.defaultGenerationContextProfile, codexEntryIds: [dependent.id] }
+  const context = await buildContextValues({ bookId: id, type: 'codex', currentDocumentId: entry.id, profile })
+  assert.deepEqual(context.automaticCodex.map(item => [item.entryId, item.source]), [
+    [visible.id, 'trigger'], [dependent.id, 'dependency'],
+  ])
+  assert.deepEqual(context.automaticCodex[1].dependencyPath.map(item => item.entryId), [visible.id, dependent.id])
+  assert.ok(!context.additionalSources.some(item => item.sourceId === dependent.id))
   assert.equal(context.currentSceneText, '')
   const request = assembleCodexGenerationRequest({
     composition: defaultCodexPromptComposition, book, responseLength: '', instruction,
@@ -58,6 +67,7 @@ test('World Codex requests ignore automatic triggers in saved private blocks and
     provider: 'fake', task: 'codex', model: 'fake/test', messages: request.providerMessages, systemPrompt: '', userMessage: '',
   }, () => {}, new AbortController().signal)
   checkSent(request.providerMessages)
+  assert.equal(JSON.stringify(request.providerMessages).split('COMPASS_LORE').length - 1, 1)
 })
 
 test('World rewrite triggers use the captured visible article even before autosave', async t => {

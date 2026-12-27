@@ -481,6 +481,11 @@ test('Context preview follows live text, cursor and scene changes while the side
   await click(textButton('Context', document.querySelector('.settings-rail nav')))
   await settle(() => document.querySelector('.context-scope-banner')?.textContent.includes(fixture.scene.title))
   const contextPanel = document.querySelector('#context-panel-scene')
+  const tabs = [...document.querySelectorAll('[role="tab"][id^="context-tab-"]')]
+  assert.deepEqual(tabs.map(tab => tab.textContent.trim()), ['Story', 'Codex', 'Chat'])
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true')
+  assert.equal(tabs[0].getAttribute('aria-controls'), contextPanel.id)
+  assert.equal(contextPanel.getAttribute('aria-labelledby'), tabs[0].id)
   const picker = contextPanel.querySelector('.context-picker')
   const rules = contextPanel.querySelector('details.context-defaults-card')
   assert.ok(rules && !rules.open, 'Automatic rules start collapsed')

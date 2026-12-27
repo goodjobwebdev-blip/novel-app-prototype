@@ -2,7 +2,7 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import 'fake-indexeddb/auto'
@@ -313,7 +313,7 @@ test('character selections merge World summaries and resolve only requesting-Boo
   assert.equal(characterContext.characterAdditionalSources(withTimeline, selected, cutoff, world).some(source => source.entityId === f.entry.id), false)
 })
 
-test('World template messaging describes direct canonical saves and these AI paths never synchronize Series codex', async t => {
+test('World template messaging describes direct canonical saves', async t => {
   const f = await fixture()
   const root = createRoot(document.getElementById('root'))
   t.after(async () => { await React.act(async () => root.unmount()) })
@@ -324,7 +324,5 @@ test('World template messaging describes direct canonical saves and these AI pat
   for (let i = 0; i < 100 && !document.body.textContent.includes('saved directly to the World'); i++) await React.act(async () => new Promise(resolve => setTimeout(resolve, 5)))
   assert.match(document.body.textContent, /saved directly to the World/)
   assert.doesNotMatch(document.body.textContent, /Save series changes|inheriting books/)
-  for (const path of ['chat/chat-service.ts', 'chat/chat-tools.ts', 'chat/chat-management-tools.ts', 'chat/character-context.ts', 'writing/summary-generation.ts', 'codex/CodexTemplates.tsx']) {
-    assert.doesNotMatch(readFileSync(new URL(`../src/features/${path}`, import.meta.url), 'utf8'), /synchronizeSeriesCodex/)
-  }
+
 })

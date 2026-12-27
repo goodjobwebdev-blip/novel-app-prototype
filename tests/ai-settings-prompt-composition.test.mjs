@@ -225,3 +225,12 @@ test('reset restores only the selected composition while preserving all unrelate
     assert.deepEqual(jsonCopy(settings), before)
   }
 })
+
+test('the local Fake connection drops credentials and requires the local model', () => {
+  const settings = ai.normalizeAiSettings({ provider: 'fake', apiKey: 'old-key', baseUrl: 'https://old.invalid', mainModel: 'fake/test' })
+  assert.equal(settings.apiKey, '')
+  assert.equal(settings.baseUrl, '')
+  assert.equal(ai.textProviderSupportsGeneration('fake'), true)
+  assert.equal(ai.textAiIsConfigured(settings), true)
+  assert.equal(ai.textAiIsConfigured({ ...settings, mainModel: 'remote-model' }), false)
+})

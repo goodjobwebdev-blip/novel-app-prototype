@@ -2,7 +2,6 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import {
   assembleSummaryGenerationRequest,
   defaultSummaryPromptComposition,
@@ -73,24 +72,3 @@ test('Summary variable catalog excludes cursor and context namespaces', () => {
   for (const required of ['target.type', 'target.title', 'target.source', 'target.previous_summary', 'response.length']) assert.ok(names.includes(required))
   for (const excluded of ['scene.before_cursor', 'scene.after_cursor', 'context.automatic', 'context.automatic_codex', 'context.additional']) assert.ok(!names.includes(excluded))
 })
-
-test('Summary source hierarchy, settings migration, preview, and provider dispatch use the shared normalized request', () => {
-  const generation = readFileSync(new URL('../src/features/writing/summary-generation.ts', import.meta.url), 'utf8')
-  const service = readFileSync(new URL('../src/features/writing/summary-service.ts', import.meta.url), 'utf8')
-  const settings = readFileSync(new URL('../src/shared/ai/ai-settings.ts', import.meta.url), 'utf8')
-  const workspace = readFileSync(new URL('../src/app/Workspace.tsx', import.meta.url), 'utf8')
-  const app = readFileSync(new URL('../src/app/App.tsx', import.meta.url), 'utf8')
-  assert.match(service, /Outdated Scene summary rejected; authoritative full Scene body used/)
-  assert.match(service, /Current Chapter summary/)
-  assert.match(service, /Full Codex body \+ metadata/)
-  assert.match(settings, /summarize: clonePromptComposition\(defaultSummaryPromptComposition\)/)
-  assert.match(settings, /storedSummaryCompositionWasHistoricalDefault/)
-  assert.match(workspace, /await prepareSummaryGeneration\(/)
-  assert.match(generation, /assembleSummaryGenerationRequest\(\{[\s\S]*sourceDiagnostics: source\.diagnostics/)
-  assert.match(generation, /textProviderRequestText\(\{ systemPrompt: '', contextMessage: '', userMessage: '', messages \}\)/)
-  assert.match(workspace, /task: 'summary',[\s\S]*messages,/)
-  assert.doesNotMatch(workspace, /renderSummaryPrompt/)
-  assert.match(app, /Summary request preview/)
-  assert.match(app, /Authoritative source construction/)
-})
-

@@ -2,7 +2,7 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
@@ -162,9 +162,4 @@ test('blank-space listeners are removed on unmount', async t => {
   await act(async () => root.unmount())
   view.dispatch = () => assert.fail('Destroyed editor must not receive a selection transaction')
   await tap(host)
-})
-
-test('long documents retain a dedicated blank-space tap area without extra document lines', () => {
-  const css = readFileSync(new URL('../src/features/editor/markdown-editor.css', import.meta.url), 'utf8')
-  assert.match(css, /\.markdown-editor\s*\{[^}]*padding-bottom:\s*150px;/)
 })

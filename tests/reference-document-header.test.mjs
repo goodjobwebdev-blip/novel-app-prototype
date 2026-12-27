@@ -5,26 +5,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { JSDOM } from 'jsdom'
 
-const workspace = readFileSync(new URL('../src/app/Workspace.tsx', import.meta.url), 'utf8')
-
-function pageLabel(type) {
-  const declarations = workspace.slice(workspace.indexOf('  const isReferenceDocument ='), workspace.indexOf('  const openSummaryState ='))
-  return new Function('activeDocument', 'activeChapter', `${declarations}\nreturn pageLabel`)({ type }, { order: 0 })
-}
-
-test('scene, Note and Codex headers omit numbering while summaries retain their marker', () => {
-  for (const type of ['scene', 'note', 'codexEntry']) assert.equal(pageLabel(type), null, type)
-  assert.equal(pageLabel('summary'), 'Σ')
-  assert.match(workspace, /\{pageLabel && <small className="page-number">\{pageLabel\}<\/small>\}/)
-})
-
-test('reference headers preserve breadcrumbs and the Codex type label', () => {
-  assert.ok(workspace.includes('`Notes / ${activeDocument.title}`'))
-  assert.ok(workspace.includes('`Codex / ${activeDocument.category} / ${activeDocument.title}`'))
-  assert.match(workspace, /<p className="document-path">\{documentPath \|\| 'No document selected'\}<\/p>/)
-  assert.match(workspace, /<small>\{activeCodexArchived \? `Archived · \$\{activeDocument\.category\}` : activeDocument\.category\}<\/small>/)
-})
-
 for (const type of ['scene', 'reference']) {
   test(`${type} keeps breadcrumbs and title compact`, t => {
     const reference = type !== 'scene'

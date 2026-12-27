@@ -2,9 +2,7 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { assembleCompositionRequest, normalizeAppManagedPart } from '../src/shared/ai/prompt-composition.ts'
-import { assembleStoryGenerationRequest, defaultStoryPromptComposition, upgradeDefaultStoryPromptComposition } from '../src/features/writing/story-request.ts'
+import { assembleStoryGenerationRequest, defaultStoryPromptComposition, STORY_CONTINUE_FALLBACK, storyRequestValues, upgradeDefaultStoryPromptComposition } from '../src/features/writing/story-request.ts'
 
 const book = { title: 'Tide', series: '', seriesOrder: '', overview: 'A door under the sea.', genre: 'Fantasy', style: 'Lyrical', pov: 'Third person', tense: 'Past', language: 'English' }
 const context = {
@@ -16,40 +14,19 @@ const context = {
   additionalSources: [{ sourceId: 'codex-1', content: 'Duplicate manual lore' }, { sourceId: 'note-1', content: 'Author note' }],
 }
 
-const storyRequestSource = readFileSync(new URL('../src/features/writing/story-request.ts', import.meta.url), 'utf8')
-const aiSettingsSource = readFileSync(new URL('../src/shared/ai/ai-settings.ts', import.meta.url), 'utf8')
-const workspaceSource = readFileSync(new URL('../src/app/Workspace.tsx', import.meta.url), 'utf8')
-const appSource = readFileSync(new URL('../src/app/App.tsx', import.meta.url), 'utf8')
-
-test('default Story composition and final app-owned instruction preserve authored order', () => {
-  for (const fragment of ["name: 'Book'", "name: 'Story context'", "name: 'Response length'"]) assert.match(storyRequestSource, new RegExp(fragment))
-  assert.match(storyRequestSource, /STORY_CONTINUE_FALLBACK = 'Continue the story naturally from the generation point\.'/)
-  const request = assembleCompositionRequest({
-    composition: { systemPrompt: 'S', predefinedMessages: [{ id: 'book', role: 'system', enabled: true, template: 'B' }, { id: 'context', role: 'user', enabled: true, template: 'C' }] },
-    values: {},
-    after: [normalizeAppManagedPart({ id: 'turn', role: 'user', sourceKind: 'current-turn', ownership: 'current-turn', content: 'I' })],
-  })
-  assert.deepEqual(request.providerMessages.map((message) => message.role), ['system', 'system', 'user', 'user'])
-  assert.equal(request.parts.at(-1).ownership, 'current-turn')
-})
-
-test('Story assembly exposes caret variables and deterministic automatic context headings', () => {
-  assert.match(storyRequestSource, /'scene\.before_cursor': input\.sceneText\.slice\(0, insertionPosition\)/)
-  assert.match(storyRequestSource, /'scene\.after_cursor': input\.sceneText\.slice\(insertionPosition\)/)
-  const ordered = ['Story so far', 'Previous scene', 'Before generation point', 'After generation point', 'Automatic Codex'].map((name) => storyRequestSource.indexOf(`section('${name}'`))
-  assert.ok(ordered.every((index) => index >= 0) && ordered.every((index, position) => position === 0 || index > ordered[position - 1]))
-  assert.match(storyRequestSource, /dedupeDynamicSources\(automatic, input\.context\.additionalSources/)
-})
-
-test('Story migration, shared preview, and provider dispatch use the composition request', () => {
-  assert.match(aiSettingsSource, /promptCompositions\.story = upgradeDefaultStoryPromptComposition\(promptCompositions\.story\)/)
-  assert.match(aiSettingsSource, /storedCompositionWasHistoricalDefault/)
-  assert.match(aiSettingsSource, /storedStoryWasHistoricalDefault/)
-  assert.match(aiSettingsSource, /predefinedMessages: \[\]/)
-  assert.match(workspaceSource, /assembleStoryGenerationRequest\(\{[\s\S]*insertionPosition: context\.insertionPosition/)
-  assert.match(workspaceSource, /messages: requestSnapshot\.messages/)
-  assert.match(appSource, /storyNormalizedRequest = assembleStoryGenerationRequest/)
-  assert.match(appSource, /Captured generation point:/)
+test('Story splits the prompt at the caret and deduplicates automatic and selected lore', () => {
+  const input = { composition: defaultStoryPromptComposition, book, responseLength: '', sceneText: 'BeforeAfter', insertionPosition: 6, context }
+  const values = storyRequestValues(input)
+  assert.equal(values['scene.before_cursor'], 'Before')
+  assert.equal(values['scene.after_cursor'], 'After')
+  assert.equal(values['context.additional'], 'Author note')
+  assert.deepEqual(values['context.automatic'].split('\n\n'), [
+    '# Story so far', 'Earlier', '# Previous scene', 'Previous', '# Before generation point', 'Before',
+    '# After generation point', 'After', '# Automatic Codex', 'Lore',
+  ])
+  const request = assembleStoryGenerationRequest(input)
+  assert.deepEqual(request.providerMessages.map(message => message.role), ['system', 'system', 'user', 'user'])
+  assert.equal(request.providerMessages.at(-1).content, STORY_CONTINUE_FALLBACK)
 })
 
 function storyRequest(sceneText = 'BeforeAfter', insertionPosition = 6, prepared = context) {

@@ -55,6 +55,8 @@ test('fork uses only the selected branch, copying mentions and local image bytes
   await assert.rejects(chats.forkChat(chat, later.order), /active branch/)
   await switchReplyVersion(chat, alternative.id, first.id)
   const fork = await chats.forkChat(chat, first.order)
+  assert.deepEqual(fork.promptComposition, chat.promptComposition)
+  assert.notEqual(fork.promptComposition, chat.promptComposition)
   const rows = await chats.listChatMessages(owner.id, fork.id)
   assert.deepEqual(rows.map(m => m.content), ['@Harbor at dawn', 'A dock'])
   assert.deepEqual(rows[0].mentions, mentions)

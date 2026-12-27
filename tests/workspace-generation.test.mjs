@@ -287,6 +287,11 @@ for (const phase of ['sending', 'thinking', 'writing', 'buffered']) {
       await settle(() => requests === 1 && stopButton() && (!['writing', 'buffered'].includes(phase) || view().state.doc.toString().includes('Partial.')))
       await act(async () => new Promise(resolve => setImmediate(resolve)))
       const partial = view().state.doc.toString()
+      if (phase === 'sending') {
+        await click(button('Open Media'))
+        await settle(() => document.body.textContent.includes('Stop generation before opening Media.'))
+        assert.ok(stopButton() && !document.querySelector('.image-workspace'))
+      }
       await click(stopButton())
       await settle(() => generateButton() && !stopButton())
       assert.equal(view().state.doc.toString(), partial)
@@ -301,6 +306,10 @@ for (const phase of ['sending', 'thinking', 'writing', 'buffered']) {
       assert.equal(response.body.locked, false)
       // The next completed generation also persists the stopped partial passage.
       await waitSaved(scene.id, completed)
+      if (phase === 'sending') {
+        await click(button('Open Media'))
+        await settle(() => document.querySelector('.image-workspace'))
+      }
     } finally {
       releaseHeaders(response)
       await act(async () => root.unmount())
@@ -426,6 +435,8 @@ test('Arc preserves drafts across collapse, saves presets, and inserts without g
   assert.equal(toggle().getAttribute('aria-expanded'), 'false')
   assert.equal(document.querySelector('.scene-arc-preview').textContent, input.value)
   assert.ok(!button('Arc presets'))
+  assert.ok(button('Dictate into editor'))
+  assert.ok(generateButton())
   await click(toggle())
   assert.equal(input.value, 'Use short sentences.')
   await click(button('Arc presets'))
