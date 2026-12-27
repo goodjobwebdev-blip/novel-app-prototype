@@ -112,12 +112,39 @@ test('an entirely trimmed generation leaves neither separators nor an empty alte
   })
 })
 
+for (const [before, after, expected] of [
+  ['', '', 'One.\n\nTwo.'],
+  ['Before.', '', 'Before.\nOne.\n\nTwo.'],
+  ['Before.\n', 'After.', 'Before.\nOne.\n\nTwo.\nAfter.'],
+  ['Before.', '\nAfter.', 'Before.\nOne.\n\nTwo.\nAfter.'],
+  ['Before.\n\n', '', 'Before.\n\nOne.\n\nTwo.'],
+]) {
+  test('new-line generation preserves authored breaks and internal paragraphs at ' + JSON.stringify([before, after]), async t => {
+    const { editor } = await mount(t, before + after, before.length)
+    await act(async () => {
+      assert.ok(editor.beginGeneration('generate', 'line'))
+      for (const chunk of ['\r', '\n \t', '\n', 'One.\r', '\n\r\nTwo.', '\n\n']) editor.appendGenerationChunk(chunk)
+      const first = editor.finishGeneration('complete')
+      assert.equal(first.generatedText, 'One.\n\nTwo.')
+      assert.equal(first.resultDocument, expected)
+      assert.equal(editor.captureSelection().from, expected.indexOf('Two.') + 4)
+      assert.ok(editor.undo())
+      assert.equal(editor.captureSelection().document, before + after)
+      assert.ok(editor.redo())
+      assert.equal(editor.captureSelection().document, expected)
+      const next = generate(editor, '\nAgain.', 'regenerate')
+      assert.equal(next.resultDocument, expected.replace(first.generatedText, 'Again.'))
+      assert.equal(editor.switchContinuation(next, first.generatedText)?.resultDocument, expected)
+    })
+  })
+}
+
 test('repeated prose inside an automatic beat switches and regenerates only the generated range', async t => {
   const beat = prepareAutomaticBeat('Echo.\n\nEcho.', 5, 'Let the voice repeat.', 'beat')
   const { editor, ranges, changes } = await mount(t, beat.source, beat.position)
   const passage = text => beat.source.slice(0, beat.position) + text + beat.source.slice(beat.position)
   await act(async () => {
-    const first = generate(editor, 'Echo.')
+    const first = generate(editor, 'Echo.', 'generate', 'line')
     const second = generate(editor, 'Silence.', 'regenerate')
     const third = generate(editor, 'Footsteps.', 'regenerate')
     assert.equal(second.resultDocument, passage('Silence.'))

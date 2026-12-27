@@ -80,7 +80,7 @@ function settings() {
 }
 
 test('Generate streams into the real scene editor and becomes ready again', async t => {
-  t.mock.method(globalThis, 'fetch', async () => new Response(event({ content: 'New paragraph.\r\n\r\nAnother paragraph.' }) + 'data: [DONE]\n\n'))
+  t.mock.method(globalThis, 'fetch', async () => new Response(event({ content: '\r\n\r\nNew paragraph.\r\n\r\nAnother paragraph.\n\n' }) + 'data: [DONE]\n\n'))
   const { root, scene } = await openWorkspace(t, settings())
   try {
     const input = document.querySelector('textarea[aria-label="generation prompt"]')
@@ -93,6 +93,7 @@ test('Generate streams into the real scene editor and becomes ready again', asyn
     await settle(() => !stopButton())
     assert.doesNotMatch(document.body.textContent, /scene changed while generation/)
     const generated = view().state.doc.toString()
+    assert.equal(proseText(generated), 'Original scene.\nNew paragraph.\n\nAnother paragraph.')
     await waitSaved(scene.id, generated)
     assert.equal(button('Session word count').textContent, '0')
     await act(async () => { undo(view()) })
@@ -223,7 +224,7 @@ test('Story retains its request snapshot when profiles and the global connection
   await click(button('Close generation details'))
   await act(async () => finish())
   await settle(() => !stopButton() && view().state.doc.toString().includes('Snapshot passage.'))
-  await waitSaved(scene.id, 'Original scene.\n\nSnapshot passage.')
+  await waitSaved(scene.id, 'Original scene.\nSnapshot passage.')
   const live = await p.getBookAiSettings(book.id, [])
   assert.equal(live.mainModel, 'edited-story-model')
   assert.equal(live.mainModelContextLength, 120000)
@@ -276,14 +277,14 @@ for (const stalled of ['headers', 'body']) {
     assert.equal(view().state.doc.toString(), 'Original scene.')
     await click(generateButton())
     await settle(() => !stopButton() && view().state.doc.toString().includes('Fresh passage.'))
-    await waitSaved(scene.id, 'Original scene.\n\nFresh passage.')
+    await waitSaved(scene.id, 'Original scene.\nFresh passage.')
     await act(async () => { gate.resolve(lateCatalog); await new Promise(resolve => setImmediate(resolve)) })
     assert.equal(lateCatalog.body.locked, false)
     assert.equal(cancelled, 1)
     assert.equal(catalogCalls, 2)
     assert.equal(completions, 1)
     assert.equal((await p.getBookAiSettings(book.id, [])).mainModelContextLength, 96000)
-    assert.equal(view().state.doc.toString(), 'Original scene.\n\nFresh passage.')
+    assert.equal(view().state.doc.toString(), 'Original scene.\nFresh passage.')
   })
 }
 
@@ -334,7 +335,7 @@ for (const phase of ['sending', 'thinking', 'writing', 'buffered']) {
       await click(generateButton())
       await settle(() => requests === 2 && !stopButton() && view().state.doc.toString().includes('Next passage.'))
       const completed = view().state.doc.toString()
-      assert.equal(completed, partial + (partial.endsWith('\n') ? '\n' : '\n\n') + 'Next passage.')
+      assert.equal(completed, partial + (partial.endsWith('\n') ? '' : '\n') + 'Next passage.')
       await act(async () => { releaseHeaders(response); await new Promise(resolve => setImmediate(resolve)) })
       assert.equal(view().state.doc.toString(), completed)
       assert.equal(cancelled, phase === 'buffered' ? 0 : 1)
@@ -376,7 +377,7 @@ test('scrolling and moving the cursor during streaming preserve generation and i
       source.close()
     })
     await settle(() => !stopButton())
-    const expected = 'Original scene.\n\nFirst passage. Second passage. Third passage.'
+    const expected = 'Original scene.\nFirst passage. Second passage. Third passage.'
     assert.equal(view().state.doc.toString(), expected)
     assert.doesNotMatch(document.body.textContent, /scene changed while generation/)
     await waitSaved(scene.id, expected)
@@ -407,7 +408,7 @@ test('a real edit during streaming stops the old run without losing the edit or 
     assert.match(document.body.textContent, /scene changed while generation/)
     await click(generateButton())
     await settle(() => requests === 2 && !stopButton() && view().state.doc.toString().includes('Fresh passage.'))
-    assert.equal(view().state.doc.toString(), 'My edit.\n\nFresh passage.')
+    assert.equal(view().state.doc.toString(), 'My edit.\nFresh passage.')
     await waitSaved(scene.id, view().state.doc.toString())
   } finally { await act(async () => root.unmount()) }
 })

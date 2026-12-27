@@ -1,4 +1,4 @@
-import { documentBlocks, encodeDocumentBlock, protectedRanges, rangeTouchesProtected, type LocatedBlock } from '../editor/document-projection.ts'
+import { documentBlocks, encodeDocumentBlock, protectedRanges, rangeTouchesProtected, sceneLineSeparators, type LocatedBlock } from '../editor/document-projection.ts'
 
 export type BeatPassage = { beat: LocatedBlock; from: number; to: number; startFrom: number; endTo: number }
 export const sceneBeats = (source: string) => documentBlocks(source).filter((item) => item.block.type === 'beat')
@@ -31,8 +31,11 @@ export function prepareAutomaticBeat(source: string, cursor: number, instruction
     position = passage.endTo
   }
   const block = encodeDocumentBlock({ id, type: 'beat', text: instruction.trim() })
-  const prefix = `\n\n${block}\n${passageMarker(id, 'start')}\n\n`
-  const insert = `${prefix}\n\n${passageMarker(id, 'end')}\n\n`
+  // Keep the markers on the passage line. Hiding a marker on a line of
+  // its own would leave an empty line in the editor and in projected prose.
+  const { beforeSeparator, afterSeparator } = sceneLineSeparators(source, position)
+  const prefix = beforeSeparator + block + passageMarker(id, 'start')
+  const insert = prefix + passageMarker(id, 'end') + afterSeparator
   return { source: source.slice(0, position) + insert + source.slice(position), position: position + prefix.length, beatId: id }
 }
 export function bindBeatPassage(source: string, beatId: string, from: number, to: number) {

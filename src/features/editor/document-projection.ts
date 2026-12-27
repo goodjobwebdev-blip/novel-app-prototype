@@ -40,7 +40,10 @@ export function protectedRanges(source: string): SourceRange[] {
   const merged: SourceRange[] = []
   for (const range of ranges.sort((a, b) => a.from - b.from || b.to - a.to)) {
     const previous = merged.at(-1)
-    if (previous && range.from <= previous.to) previous.to = Math.max(previous.to, range.to)
+    // Adjacent markers can enclose an empty beat. The insertion point between
+    // them is editable even though both marker interiors remain protected.
+    const passageBoundary = previous?.to === range.from && source.startsWith('<!--arc:passage ', range.from)
+    if (previous && range.from <= previous.to && !passageBoundary) previous.to = Math.max(previous.to, range.to)
     else merged.push({ ...range })
   }
   return merged
@@ -60,6 +63,17 @@ export function projectProse(source: string) {
   return { text, ranges, sourceToProse }
 }
 export const proseText = (source: string) => projectProse(source).text
+
+/** Space scene generation against the prose, ignoring hidden beat markers. */
+export function sceneLineSeparators(source: string, from: number, to = from) {
+  const prose = projectProse(source)
+  const left = prose.sourceToProse(from)
+  const right = prose.sourceToProse(to)
+  return {
+    beforeSeparator: left > 0 && prose.text[left - 1] !== '\n' ? '\n' : '',
+    afterSeparator: right < prose.text.length && prose.text[right] !== '\n' ? '\n' : '',
+  }
+}
 export const PROSE_PROJECTION_VERSION = 1
 /** Reject pre-projection summaries in books containing private material. */
 export function proseEntities<T extends { type: string; content?: string; proseProjectionVersion?: unknown }>(entities: T[]): T[] {
