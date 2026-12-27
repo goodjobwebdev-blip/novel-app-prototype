@@ -344,7 +344,7 @@ test('NovelAI favorites keep shared enhancement instructions across V5 and V4.5 
   const automatic = save(favorites)
   for (const favorite of automatic.favorites.filter(item => item.provider === 'novelai')) {
     const preset = resolveEnhancementPreset(favorite, automatic.enhancementPresets)
-    assert.equal(preset.id, favorite.id.startsWith('nai-diffusion-5-') ? 'standard' : 'novelai-v45')
+    assert.equal(preset.id, favorite.id.startsWith('nai-diffusion-5-') ? 'novelai-v5' : 'novelai-v45')
   }
   const shared = save(favorites.map(item => ({ ...item, enhancementPresetId: custom.id })))
   const v5 = shared.favorites.find(item => item.id === 'nai-diffusion-5-full')
@@ -356,7 +356,7 @@ test('NovelAI favorites keep shared enhancement instructions across V5 and V4.5 
   const reset = save(shared.favorites.filter(item => item.provider === 'novelai')
     .map(item => item.id === v5.id ? { ...item, enhancementPresetId: undefined } : item))
   for (const item of reset.favorites.filter(item => item.provider === 'novelai')) {
-    assert.equal(resolveEnhancementPreset(item, reset.enhancementPresets).id, item.id === v5.id ? 'standard' : custom.id)
+    assert.equal(resolveEnhancementPreset(item, reset.enhancementPresets).id, item.id === v5.id ? 'novelai-v5' : custom.id)
   }
 })
 
@@ -487,4 +487,31 @@ test('long narration waits for each additional request, supports Stop and replay
   assert.equal(played, 7)
   assert.equal(fetch.mock.callCount(), 3)
   assert.equal(tts.getTtsState().status, 'complete')
+})
+
+test('saving old profiles keeps custom V5 names and IDs distinct from the new built-in', async t => {
+  const { resolveEnhancementPreset } = await import('../src/features/images/enhancement-presets.ts')
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Loading a profile must stay local'))
+  const models = await fetchImageModels('novelai', token)
+  const profile = profiles.createSettingsProfile('image', 'Before the V5 preset')
+  const selections = { ...profiles.defaultBookProfileSelections(), image: profile.id }
+  const favorites = models.map(model => image.imageFavorite(model, []))
+  const first = favorites[0]
+  first.enhancementPresetId = 'novelai-v5'
+  const enhancementPresets = [
+    { id: 'novelai-v5', name: 'NovelAI V5', instructions: 'Only etchings.' },
+    { id: 'custom-novelai-v5', name: 'NovelAI V5 (custom)', instructions: 'Use ink.' },
+  ]
+  profiles.saveSettingsProfile({ ...profile, media: { favorites, enhancementPresets, defaultAlias: first.alias } })
+  const saved = profiles.resolveProfileMediaSettings(selections)
+  const migrated = saved.favorites.find(item => item.alias === first.alias)
+  assert.equal(resolveEnhancementPreset(migrated, saved.enhancementPresets).instructions, 'Only etchings.')
+  assert.equal(saved.enhancementPresets[1].instructions, 'Use ink.')
+  assert.equal(first.enhancementPresetId, 'novelai-v5')
+  assert.notEqual(migrated.enhancementPresetId, 'novelai-v5')
+  const pinned = saved.favorites.map(item => item.alias === first.alias ? item : { ...item, enhancementPresetId: 'novelai-v5' })
+  profiles.saveSettingsProfile({ ...profile, media: { favorites: pinned, enhancementPresets: saved.enhancementPresets, defaultAlias: first.alias } })
+  const second = profiles.resolveProfileMediaSettings(selections)
+  assert.equal(second.favorites[0].enhancementPresetId, migrated.enhancementPresetId)
+  assert.equal(resolveEnhancementPreset(second.favorites[1], second.enhancementPresets).id, 'novelai-v5')
 })

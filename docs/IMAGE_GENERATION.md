@@ -65,7 +65,7 @@ Open a Book's **Gallery → Storyboard**. Expand chapters in Outline order, or t
 
 ### Try a different prompt
 
-Enter a **Prompt**. Expand **Guidance** to type an instruction or tap a shortcut such as **Preserve character** and edit the inserted wording. Only **Enhance** sends the current prompt, guidance and task/model description to the Support text model. The action sends no pictures and queues no generation. Use **Stop enhancement** to interrupt it.
+Enter a **Prompt**. Expand **Guidance** to type an instruction or tap a shortcut such as **Portrait** for a still or **Improve motion** for video. Edit the inserted wording or tap again to remove the unchanged line. See [NovelAI enhancement](media-phase-7b/README.md) for model selection and examples. Only **Enhance** sends the current prompt, guidance and task/model description to the Support text model. The action sends no pictures and queues no generation. Use **Stop enhancement** to interrupt it.
 
 Tap **Original** and **Suggested** to switch between full-width views. Edit the suggestion and choose **Apply**, or **Cancel** to keep your current draft. Generate uses the accepted prompt you can see. **Undo** brings back the previous wording. **History** holds up to ten earlier versions for this draft. **Restore** swaps wording without submitting. **Clear history** keeps the active prompt. Books, Library and individual Chat proposals have separate drafts. Older drafts continue to use their selected wording and custom instructions.
 

@@ -252,6 +252,9 @@
 .media-prompt-editor [role=status] { margin: 0; color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
 .media-prompt-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .media-prompt-tools .arc-button { min-height: 44px; padding-inline: 9px; font-size: 13px; }
+.guidance-shortcuts { display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 114px), 1fr)); }
+.guidance-shortcuts .arc-button { white-space: normal; overflow-wrap: anywhere; padding-inline: 4px; }
+.guidance-shortcuts [aria-pressed=true] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent-bright); }
 .media-guidance { margin-top: 10px; }
 .prompt-comparison { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .prompt-comparison textarea {
@@ -270,5 +273,12 @@
 .prompt-revision p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 32dvh; overflow: auto; margin: 0 0 8px; }
 
 .enhancement-preset { margin-top: var(--space-3); min-width: 0; overflow-wrap: anywhere; }
+.enhancement-preset .arc-disclosure { margin-top: var(--space-3); }
+@media (max-width: 360px) {
+  .enhancement-preset .arc-select { padding-inline: 6px 28px; }
+  .enhancement-preset .arc-select-wrap > svg { right: 6px; }
+}
+.enhancement-preset .arc-disclosure__description { color: var(--soft); font-size: 12px; }
+.enhancement-actions .arc-button { min-height: 44px; }
 .enhancement-preset .image-help { white-space: pre-wrap; }
 .enhancement-actions { display: flex; flex-wrap: wrap; gap: var(--control-gap); margin-top: var(--space-3); }

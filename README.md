@@ -55,9 +55,9 @@ Arc calls NovelAI directly from the browser. Account access, quotas and browser 
 
 ### Image prompt enhancement
 
-Open **AI → Media → Images**, expand a favorite model and open **Prompt enhancement**. Automatic uses the [NovelAI V4.5 tag format](https://docs.novelai.net/en/image/tags/) for V4.5 Full and Curated. Both V5 models and other providers use Standard by default. Choose **Make editable copy** to name and edit a preset. Other favorites in this shared image profile can select it. Saving updates every linked favorite and book. **Reset to automatic** changes only the current favorite.
+Open **AI → Media → Images**, expand a favorite and open **Prompt enhancement**. Automatic uses **NovelAI V4.5** for V4.5 Full and Curated and **NovelAI V5** for V5 Full and Curated. Other image models default to Standard. Video always uses Standard. Pick another preset or **Make editable copy** to customize it. Saving a shared copy updates all linked favorites and books. **Reset to automatic** affects just this favorite.
 
-**Enhance** sends the prompt and optional guidance to the Support text model. Review the suggestion before applying it. You can still generate directly from your original prompt. Video uses Standard.
+Describe a scene in English or Russian, optionally open **Guidance** to choose a focus, then choose **Enhance**. The Support text model suggests a revision to the editable base prompt. Review, edit and apply it or keep your original. See [the NovelAI prompt guide](docs/media-phase-7b/README.md) for examples, model differences, screenshots and limitations.
 
 ### Known gaps
 

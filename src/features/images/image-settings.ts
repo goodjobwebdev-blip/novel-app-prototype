@@ -1,4 +1,4 @@
-import { builtInPresets, validateEnhancementPresets } from './enhancement-presets'
+import { builtInPresets, migrateV5Preset, validateEnhancementPresets } from './enhancement-presets'
 import { novelAiImageModels, validateNovelAiImage } from './novelai-image.ts'
 import { loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
 import { buildLeonardoRequest, leonardoModels, leonardoDefaults, validateLeonardoOptions, validateLeonardoSize, LEONARDO_CONTRACT_VERSION } from './leonardo-contracts'
@@ -80,7 +80,8 @@ export function loadImageSettings(): ImageSettings {
     return validateImageSettings({ ...empty, ...parsed, keys: { ...empty.keys, ...parsed.keys }, defaultAliases: { ...empty.defaultAliases, ...parsed.defaultAliases } })
   } catch { return empty }
 }
-export function validateImageSettings(settings: ImageSettings): ImageSettings {
+export function validateImageSettings(input: ImageSettings): ImageSettings {
+  const settings = migrateV5Preset(input)
   const aliases = new Set<string>()
   const enhancementPresets = validateEnhancementPresets(settings.enhancementPresets)
   const presetIds = new Set([...builtInPresets, ...enhancementPresets].map(item => item.id))

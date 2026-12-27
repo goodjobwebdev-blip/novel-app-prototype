@@ -140,3 +140,63 @@ test('image enhancement follows the provider and model ID, honors overrides and 
   assert.notEqual(mediaEnhancementFingerprint(draft, 'Still', chosen), mediaEnhancementFingerprint(draft, 'Still', { ...chosen, instructions: 'Changed' }))
   assert.notEqual(mediaEnhancementFingerprint(draft, 'Still', chosen), mediaEnhancementFingerprint(draft, 'Still', preset))
 })
+
+test('switching NovelAI models follows the family unless the favorite pins an alternative', async () => {
+  const { resolveEnhancementPreset } = await import('../src/features/images/enhancement-presets.ts')
+  const custom = { id: 'ink', name: 'Ink', instructions: 'Use spare brush strokes.' }
+  const model = { provider: 'novelai', alias: 'NovelAI V4.5', id: 'nai-diffusion-5-curated' }
+  const resolve = patch => resolveEnhancementPreset({ ...model, ...patch }, [custom])
+  const automatic = resolve({})
+  assert.equal(automatic.id, 'novelai-v5')
+  assert.equal(resolve({ id: 'nai-diffusion-5-full' }).id, automatic.id)
+  assert.equal(resolve({ id: 'nai-diffusion-5-unknown' }).id, 'standard')
+  assert.equal(resolve({ provider: 'openai' }).id, 'standard')
+  assert.equal(resolve({ enhancementPresetId: 'standard' }).id, 'standard')
+  assert.equal(resolve({ enhancementPresetId: 'novelai-v45' }).id, 'novelai-v45')
+  assert.equal(resolve({ enhancementPresetId: custom.id }).instructions, custom.instructions)
+  assert.equal(resolveEnhancementPreset({ ...model, enhancementPresetId: custom.id }, [custom], 'image-to-video').id, 'standard')
+  const switched = resolve({ id: 'nai-diffusion-4-5-curated' })
+  assert.equal(switched.id, 'novelai-v45')
+  assert.equal(resolve({ id: 'nai-diffusion-4-5-full', enhancementPresetId: automatic.id }).id, automatic.id)
+  assert.notEqual(mediaEnhancementFingerprint(draft, 'Still', automatic), mediaEnhancementFingerprint(draft, 'Still', switched))
+})
+
+test('NovelAI sends literal scene details to Support without separate characters, negatives or history', async () => {
+  const { recommendedPreset } = await import('../src/features/images/enhancement-presets.ts')
+  for (const [id, prompt, guidance, format] of [
+    ['nai-diffusion-5-full', 'Аня слева. Она сжимает {{blue scarf}} и смотрит на часы справа. Акварель. На табличке «Last Train».', 'Оставь низ кадра свободным.', /natural language.*sentences/],
+    ['nai-diffusion-5-curated', 'Two sisters, [mist], 1.3::red scarf::, -1::hat::. The taller sister faces away. Text: 駅\n\nPlatform 3', 'Visual novel illustration', /visual novel cg/],
+    ['nai-diffusion-4-5-full', 'A full-length ink drawing of Mira, 62, with a cane in her left hand. {{rain}}, [fog].', 'Keep her boots in frame.', /comma-separated English tags/],
+    ['nai-diffusion-4-5-curated', 'Пустой вокзал в сумерках. Без людей. Text: Arrivals', 'Сохрани надпись.', /shared prompt budget/],
+  ]) {
+    const preset = recommendedPreset({ provider: 'novelai', id })
+    const scene = { ...draft, prompt, enhancementGuidance: guidance, novelaiNegativePrompt: 'SEPARATE',
+      promptHistory: ['EARLIER'], characterPrompts: [{ prompt: 'PRIVATE' }], characters: ['OFFSCREEN'] }
+    const messages = assembleMediaEnhancementRequest(scene, 'Still', preset).providerMessages
+    assert.equal(messages.length, 2)
+    assert.equal(messages[0].content, preset.instructions)
+    assert.match(messages[0].content, format)
+    assert.match(messages[0].content, /English or Russian/)
+    assert.match(messages[0].content, /{{rain}}/)
+    assert.match(messages[0].content, /Text:.*very end/)
+    assert.deepEqual(JSON.parse(messages[1].content), {
+      task: draft.task, model: draft.alias, capabilities: 'Still', originalPrompt: prompt, guidance,
+    })
+  }
+})
+
+test('review flags changed NovelAI lettering or emphasis without editing the suggestion', async () => {
+  const { novelAiReviewNotice, recommendedPreset, standardPreset } = await import('../src/features/images/enhancement-presets.ts')
+  const original = 'Rain. {{coat}}, [fog], 1.3::red scarf::, -1::hat::, Text: 駅\n\nExit'
+  for (const id of ['nai-diffusion-4-5-curated', 'nai-diffusion-5-full']) {
+    const preset = recommendedPreset({ provider: 'novelai', id })
+    const review = text => novelAiReviewNotice(preset, original, text)
+    assert.equal(review(original.replace('Rain.', 'rain,')), '')
+    assert.match(review(original.replace('Exit', 'EXIT')), /lettering/)
+    assert.match(review(original + ', masterpiece'), /lettering/)
+    for (const span of ['{{coat}}', '[fog]', '1.3::red scarf::', '-1::hat::']) {
+      assert.match(review(original.replace(span, span.slice(1))), /emphasis/)
+    }
+  }
+  assert.equal(novelAiReviewNotice(standardPreset, original, 'Other wording'), '')
+})

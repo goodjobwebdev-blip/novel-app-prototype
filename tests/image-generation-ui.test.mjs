@@ -604,6 +604,63 @@ test('media enhancement previews edits and restores earlier wording using guidan
 })
 
 
+test('scene shortcuts edit only guidance and switching image models retires pending and previewed suggestions', async t => {
+  const { default: Prompt } = await moduleAt('features/images/MediaPromptEditor')
+  const { resolveEnhancementPreset } = await moduleAt('features/images/enhancement-presets')
+  const fake = await moduleAt('shared/ai/fake-provider')
+  const config = { ...aiSettings.copyAiSettings(initialAiSettings), provider: 'fake', supportModel: 'fake/test', supportModelContextLength: 33000 }
+  aiSettings.saveAiSettings(config)
+  const library = profiles.loadSettingsProfiles()
+  profiles.saveSettingsProfile({ ...library.profiles.find(item => item.id === library.defaults.text), settings: config })
+  fake.clearFakeProviderTrace()
+  const original = 'Пустой вокзал. {{rain}}. Text: Last Train'
+  function Editor({ version }) {
+    const [draft, onChange] = React.useState({ prompt: original, size: '1024x1024', enhancementGuidance: 'Ink only.' })
+    const model = settings.documentedImageModels.find(item => item.id === 'nai-diffusion-' + version + '-full')
+    return h(Prompt, { value: { ...draft, alias: model.name }, onChange, capability: model.name, preset: resolveEnhancementPreset(model) })
+  }
+  const root = testRoot(t)
+  const show = version => act(async () => root.render(h(Editor, { version })))
+  const preview = () => document.querySelector('textarea[aria-label="Suggested prompt"]')
+  await show('5')
+  const summary = document.querySelector('.media-prompt-editor summary')
+  assert.match(summary.textContent, /NovelAI V5/)
+  await act(async () => summary.click())
+  const prompt = document.querySelector('textarea[aria-label="Media prompt"]')
+  const guidance = document.querySelector('textarea[aria-label="Enhancement guidance"]')
+  for (const label of ['Portrait', 'Full body', 'Emotion', 'Environment', 'Cinematic', 'Visual novel']) {
+    await click(label)
+    assert.ok(guidance.value.startsWith('Ink only.\n') && guidance.value.length > 40)
+    assert.equal(button(label).getAttribute('aria-pressed'), 'true')
+    await click(label)
+    assert.equal(guidance.value, 'Ink only.')
+  }
+  assert.equal(fake.getFakeProviderTrace().length, 0)
+  assert.equal(prompt.value, original)
+  await input(guidance, 'Ink only. [DELAY_MS:100]')
+  await click('Enhance')
+  await show('4-5')
+  assert.match(summary.textContent, /NovelAI V4.5/)
+  await show('5')
+  await settle(() => fake.getFakeProviderTrace().some(entry => entry.outcome === 'aborted'))
+  assert.ok(!preview())
+  await input(guidance, 'Ink only. [DELAY_MS:0]')
+  await click('Environment')
+  await click('Enhance')
+  await settle(() => Boolean(preview()))
+  const request = fake.getFakeProviderTrace().at(-1)
+  assert.match(request.messages[0].content, /NovelAI Diffusion V5/)
+  assert.equal(JSON.parse(request.messages.at(-1).content).guidance, guidance.value)
+  await show('4-5')
+  assert.ok(!preview())
+  await click('Enhance')
+  await settle(() => Boolean(preview()))
+  assert.match(fake.getFakeProviderTrace().at(-1).messages[0].content, /NovelAI Diffusion V4\.5/)
+  await click('Cancel')
+  assert.equal(prompt.value, original)
+  assert.ok(!button('Undo'))
+})
+
 test('Generate approves once and keeps the popup open for parallel jobs, edited drafts, and result review', async (t) => {
   configure()
   const db = await p.database()
