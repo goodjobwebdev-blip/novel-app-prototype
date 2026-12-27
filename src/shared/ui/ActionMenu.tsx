@@ -6,14 +6,19 @@ import './action-menu.css'
 
 export type ActionMenuItem = { label: string; icon?: ReactNode; onSelect: () => void; disabled?: boolean; danger?: boolean }
 
-export default function ActionMenu({ title, open, onToggle, onClose, actions, triggerIcon, disabled, menuClassName }: {
+export default function ActionMenu({ title, open, onToggle, onClose, actions, triggerIcon, disabled, menuClassName, externalTrigger }: {
+  /** An existing trigger owned by an editor widget. */
+  externalTrigger?: HTMLButtonElement
   title: string; triggerIcon?: ReactNode; menuClassName?: string; disabled?: boolean; open: boolean; onToggle: () => void; onClose: () => void; actions: ActionMenuItem[]
 }) {
   const id = useId(), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null)
-  const closeAndFocus = () => { trigger.current?.focus(); onClose() }
+  const closeAndFocus = () => { (externalTrigger ?? trigger.current)?.focus({ preventScroll: true }); onClose() }
   useLayoutEffect(() => {
-    if (!open || !menu.current || !trigger.current) return
-    const panel = menu.current, anchor = trigger.current
+    const anchor = externalTrigger ?? trigger.current
+    if (!open || !menu.current || !anchor) return
+    const panel = menu.current
+    externalTrigger?.setAttribute('aria-expanded', 'true')
+    externalTrigger?.setAttribute('aria-controls', id)
     const position = () => {
       const viewport = window.visualViewport
       const viewportLeft = viewport?.offsetLeft ?? 0, viewportTop = viewport?.offsetTop ?? 0
@@ -43,6 +48,8 @@ export default function ActionMenu({ title, open, onToggle, onClose, actions, tr
     window.visualViewport?.addEventListener('resize', position)
     window.visualViewport?.addEventListener('scroll', onClose)
     return () => {
+      externalTrigger?.setAttribute('aria-expanded', 'false')
+      externalTrigger?.removeAttribute('aria-controls')
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside)
       document.removeEventListener('scroll', scroll, true)
@@ -50,11 +57,11 @@ export default function ActionMenu({ title, open, onToggle, onClose, actions, tr
       window.visualViewport?.removeEventListener('resize', position)
       window.visualViewport?.removeEventListener('scroll', onClose)
     }
-  }, [open, onClose])
+  }, [open, onClose, externalTrigger, id])
   return <>
-    <IconButton disabled={disabled} ref={trigger} className="arc-action-menu__trigger" type="button" aria-label={`Actions for ${title}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle} onKeyDown={event => {
+    {!externalTrigger && <IconButton disabled={disabled} ref={trigger} className="arc-action-menu__trigger" type="button" aria-label={`Actions for ${title}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={onToggle} onKeyDown={event => {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); if (!open) onToggle() }
-    }}>{triggerIcon ?? <MoreHorizontal aria-hidden="true" />}</IconButton>
+    }}>{triggerIcon ?? <MoreHorizontal aria-hidden="true" />}</IconButton>}
     {open && createPortal(<div ref={menu} id={id} className={`arc-action-menu__popover ${menuClassName ?? ''}`.trim()} role="menu" tabIndex={-1} aria-label={`Actions for ${title}`} onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeAndFocus(); return }
       if (event.key === 'Tab') { closeAndFocus(); return }

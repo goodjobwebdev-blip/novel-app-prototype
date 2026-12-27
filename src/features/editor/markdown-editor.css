@@ -148,3 +148,79 @@
 .markdown-editor .cm-table-edit { display: block; margin: 0 0 .3em auto; padding: .4em .7em; color: var(--soft); background: transparent; border: 1px solid var(--line); border-radius: 5px; font: 12px/1.4 var(--input-font-family, ui-sans-serif, system-ui, sans-serif); cursor: pointer; }
 .markdown-editor .cm-table-edit:hover { color: var(--ink); border-color: var(--accent); }
 .markdown-editor .cm-table-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Planning annotations use the UI font and do not inherit manuscript line spacing. */
+.editor-block.editor-block-beat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  width: 100%;
+  margin: 4px 0;
+  padding: 0;
+  border: none;
+  border-inline-start: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  font: 400 .875rem/1.4 var(--input-font-family, system-ui, sans-serif);
+}
+.editor-block-beat[data-beat-state="linked"] {
+  background: transparent;
+  border-inline-start-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+.editor-block.editor-block-beat > button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border: none;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.editor-block.editor-block-beat > button:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--ink);
+}
+.editor-block-beat button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.editor-block.editor-block-beat .beat-instruction {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 10px 4px;
+  text-align: start;
+}
+.beat-label {
+  color: var(--accent-bright);
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.beat-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor-block.editor-block-beat .beat-menu { grid-column: 3; grid-row: 1; font: 600 20px/1 system-ui, sans-serif; }
+.editor-block.editor-block-beat .beat-generate {
+  grid-column: 2;
+  grid-row: 1;
+  padding-inline: 8px;
+  color: var(--accent-bright);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+.editor-block-beat[data-beat-state="pending"] .beat-instruction {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 44px auto;
+  gap: 0;
+  padding: 0 10px 10px;
+  color: var(--ink);
+}
+.editor-block-beat[data-beat-state="pending"] .beat-label {
+  margin-inline-end: calc(5em + 60px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.editor-block-beat[data-beat-state="broken"] .beat-label { color: var(--danger); }
+.read-only .editor-block-beat .beat-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
