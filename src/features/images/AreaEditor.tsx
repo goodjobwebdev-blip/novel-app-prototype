@@ -5,7 +5,7 @@ import type { ImageGenerationSpec } from './image-generation-types'
 import { modelTasks } from './image-generation-types'
 import { useImageQuery, useImageSettings, useImageUrl } from './image-hooks'
 import { decideImageJob, enqueueImageJob, getGalleryImage, getImageJob } from './image-store'
-import { MAX_IMAGE_PIXELS } from './illustration-image'
+import { assertImageFile, MAX_IMAGE_PIXELS } from './illustration-image'
 import { resolveImageSpec } from './image-settings'
 import { areaInputs, supportsInpainting, type AreaSource } from './area-pixels'
 import { InpaintControls, InpaintReview, validEditSeed, type EditSettings } from './NovelAiArea'
@@ -41,7 +41,11 @@ async function readResult(id: string): Promise<{ image?: Blob; status?: string; 
   if (!job) return { error: 'The edit is no longer in the queue.' }
   if (job.decision) return { error: 'This image was already ' + job.decision + '.' }
   if (job.status === 'running' || job.status === 'queued') return { status: job.status }
-  if (job.status !== 'completed' || !job.assetId) return { error: job.error || 'The edit was ' + job.status + '.' }
+  if (job.status !== 'completed' || !job.assetId) {
+    const warning = job.novelaiInpaint && job.novelAiSubmitted
+      ? ' This edit may have been charged. Check usage before approving another request.' : ''
+    return { error: (job.error || 'The edit was ' + job.status + '.') + warning }
+  }
   const asset = await getGalleryImage(job.assetId)
   return asset ? { image: asset.image } : { error: 'The edited image is no longer available.' }
 }
@@ -104,7 +108,7 @@ function AreaEditor({ source, bookId, initialAlias, initialPrompt, onClose }: Pr
 
   const ready = !billing || (!!source.gallery && !billing.blocked && validEditSeed(options.seed))
   const valid = !!approval && !!billing && ready && approval.fingerprint === billing.fingerprint &&
-    approval.spec.model === model?.id && approval.spec.size.value === size?.value &&
+    approval.spec.modelAlias === model?.alias && approval.spec.model === model?.id && approval.spec.size.value === size?.value &&
     approval.spec.prompt === prompt.trim() && approval.spec.novelaiNegativePrompt === options.negative &&
     approval.spec.novelaiInpaint?.strength === options.strength &&
     approval.spec.imageSeed === (options.seed ? Number(options.seed) : undefined) &&
@@ -125,7 +129,7 @@ function AreaEditor({ source, bookId, initialAlias, initialPrompt, onClose }: Pr
         const selection = captureSelection(source, mask.current)
         const { data, id, name, width, height, gallery } = source
         const input = { data, id, width, height, gallery, name: name?.trim().slice(0, 160) || 'Gallery still',
-          mime: data.type as 'image/png' | 'image/jpeg' | 'image/webp' }
+          mime: await assertImageFile(data) }
         const edit = { strength: options.strength, mask: selection, maskDigest: await referenceDigest(selection),
           originalDigest: await referenceDigest(data) }
         spec = resolveImageSpec(prompt.trim(), model.alias, size.value, undefined, settings, 'image-to-image',
@@ -181,7 +185,7 @@ function AreaEditor({ source, bookId, initialAlias, initialPrompt, onClose }: Pr
               {curated.map(item => <option disabled key={item.alias} value={item.alias}>{item.alias} · No native inpainting</option>)}
             </select>
           </label>
-          {!!curated.length && !model && <p>V5 Curated uses V4.5 Curated for inpainting. Select V4.5 Curated explicitly to use it.</p>}
+          {!!curated.length && !model && <p>Native V5 Curated inpainting is unverified. Choose V4.5 Curated explicitly to use its inpainting model.</p>}
           {!settings.loading && !model && <p role="alert">{settings.error || <>
             {alias && <>{alias} does not support inpainting. </>}
             {models.length ? 'Select a compatible model.' : 'Add a GPT Image, NovelAI V4.5 or V5 Full model to your image profile in Settings.'}

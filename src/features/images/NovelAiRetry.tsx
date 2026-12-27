@@ -52,7 +52,7 @@ export default function NovelAiRetry({ job, close }: { job: ImageJob; close: () 
     <div className={paid ? 'media-sheet-body nai-paid-review' : 'media-sheet-body'}>
       <strong>{model?.name ?? 'NovelAI'} · {job.model}</strong>
       {sampling
-        ? <small>{job.size.value} · {sampling.steps} steps · Prompt guidance {sampling.scale} · Seed {job.imageSeed ?? 'random'}</small>
+        ? !job.novelaiInpaint && <small>{job.size.value} · {sampling.steps} steps · Prompt guidance {sampling.scale} · Seed {job.imageSeed ?? 'random'}</small>
         : <p role="alert">{estimate.reason}</p>}
       {job.novelaiInpaint && sampling && <>
         <InpaintPreview spec={job} />

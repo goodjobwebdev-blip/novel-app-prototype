@@ -1,4 +1,4 @@
-import { decode, encode } from 'fast-png'
+import { convertIndexedToRgb, decode, encode } from 'fast-png'
 import type { GenerationSource, ImageGenerationSpec } from './image-generation-types'
 import { MAX_UPLOAD_BYTES } from './illustration-image.ts'
 import { inpaintModel } from './novelai-capabilities.ts'
@@ -15,10 +15,11 @@ export type NovelAiInpaint = {
 }
 
 type Pixels = Uint8Array | Uint8ClampedArray
+type Samples = Pixels | Uint16Array
 type Size = { width: number; height: number }
 
-function png(size: Size, data: Pixels, channels: number) {
-  const bytes = encode({ width: size.width, height: size.height, data, channels }, { zlib: { level: 3 } })
+function png(size: Size, data: Samples, channels: number) {
+  const bytes = encode({ width: size.width, height: size.height, data, channels, depth: data instanceof Uint16Array ? 16 : 8 }, { zlib: { level: 3 } })
   return new Blob([bytes.slice()], { type: 'image/png' })
 }
 
@@ -47,6 +48,7 @@ export function checkedInpaint(spec: ImageGenerationSpec) {
   const model = inpaintModel(spec.model)
   if (!model || spec.provider !== 'novelai' || spec.task !== 'image-to-image' || !edit || spec.size.kind ||
       !Array.isArray(spec.sources) || spec.sources.length !== 1 || !image?.gallery || image.codex ||
+      !['image/png', 'image/jpeg', 'image/webp'].includes(image.mime) ||
       !(image.data instanceof Blob) || image.mime !== image.data.type || !image.data.size || image.data.size > MAX_UPLOAD_BYTES ||
       !(edit.mask instanceof Blob) || edit.mask.type !== 'image/png' || !edit.mask.size || edit.mask.size > MAX_UPLOAD_BYTES ||
       typeof edit.maskDigest !== 'string' || !/^[a-f0-9]{64}$/.test(edit.maskDigest) ||
@@ -119,20 +121,41 @@ export async function inpaintParameters(spec: ImageGenerationSpec, seed: number)
   }
 }
 
-// Decode straight-alpha RGBA PNGs without drawing them through a premultiplied
-// canvas. Even RGB under zero alpha must survive outside the painted region.
-async function rgba(blob: Blob, size: Size): Promise<Pixels> {
+// Canvas premultiplication loses RGB under transparent and low-alpha pixels.
+// Keep straight PNG samples, including hidden colors and 16-bit precision.
+// Let the browser orient EXIF files just as it does for the painting surface.
+function straightPng(bytes: DataView): Samples | undefined {
+  for (let i = 33; i + 12 <= bytes.byteLength; i += 12 + bytes.getUint32(i)) {
+    if (bytes.getUint32(i + 4) === 0x65584966) return // eXIf
+  }
+  const png = decode(bytes, { checkCrc: true })
+  const { data, channels, width, height, depth, transparency } = png
+  if (channels === 4) return data
+  if (png.palette && bytes.getUint8(25) === 3) {
+    const expanded = convertIndexedToRgb(png)
+    if (expanded.length === width * height * 4) return expanded
+    return
+  }
+  // Packed, opaque grayscale and RGB have no partial alpha to preserve.
+  if (depth < 8) return
+  const alpha = depth === 16 ? 65535 : 255
+  const result = depth === 16 ? new Uint16Array(width * height * 4) : new Uint8Array(width * height * 4)
+  for (let i = 0, j = 0; i < data.length; i += channels, j += 4) {
+    result[j] = data[i]
+    result[j + 1] = channels === 3 ? data[i + 1] : data[i]
+    result[j + 2] = channels === 3 ? data[i + 2] : data[i]
+    result[j + 3] = channels === 2 ? data[i + 1]
+      : transparency?.every((value, c) => data[i + c] === value) ? 0 : alpha
+  }
+  return result
+}
+
+async function rgba(blob: Blob, size: Size): Promise<Samples> {
   const header = await inspectStill(blob)
   if (header.width * header.height !== size.width * size.height) throw new Error('Unexpected inpainting image dimensions.')
   if (blob.type === 'image/png' && header.width === size.width) {
-    const bytes = new DataView(await blob.arrayBuffer())
-    let oriented = false
-    for (let i = 33; i + 12 <= bytes.byteLength; i += 12 + bytes.getUint32(i)) {
-      if (bytes.getUint32(i + 4) === 0x65584966) oriented = true // eXIf
-    }
-    if (!oriented && bytes.getUint8(24) === 8 && bytes.getUint8(25) === 6) {
-      return decode(bytes, { checkCrc: true }).data as Uint8Array
-    }
+    const data = straightPng(new DataView(await blob.arrayBuffer()))
+    if (data) return data
   }
   const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' })
   const canvas = document.createElement('canvas')
@@ -155,6 +178,8 @@ export async function compositeInpaint(spec: ImageGenerationSpec, result: Blob) 
   const selection = await readSelection(mask, image)
   const generated = await rgba(result, layout)
   const original = await rgba(image.data, image)
+  const scale = original.BYTES_PER_ELEMENT === generated.BYTES_PER_ELEMENT ? 1
+    : original.BYTES_PER_ELEMENT === 2 ? 257 : 1 / 257
   const { x, y, width, drawWidth, drawHeight } = layout
   // Never resize the original or round-trip the selection through the smaller
   // provider canvas. Copy only painted pixels, skipping all padding.
@@ -164,7 +189,7 @@ export async function compositeInpaint(spec: ImageGenerationSpec, result: Blob) 
       const pixel = row * image.width + col
       if (selection[pixel] !== 255) continue
       const index = (offset + sample(col, image.width, drawWidth)) * 4
-      for (let c = 0; c < 4; c++) original[pixel * 4 + c] = generated[index + c]
+      for (let c = 0; c < 4; c++) original[pixel * 4 + c] = Math.round(generated[index + c] * scale)
     }
   }
   const output = png(image, original, 4)

@@ -86,6 +86,21 @@ test('undo centered fit before restoring exact RGBA, including hidden RGB and si
   await assert.rejects(compositeInpaint(spec, spec.sources[0].data), /dimensions/)
 })
 
+test('indexed transparency and 16-bit PNGs preserve hidden colors without canvas quantization', async () => {
+  const result = png(1024, 1024, new Uint8Array(1024 * 1024 * 4).fill(200))
+  const spec = await fixture(2, 1, [1])
+  for (const [encoding, expected] of [
+    [{ channels: 1, data: new Uint8Array([0, 1]), palette: [[171, 77, 19, 0], [0, 0, 0, 255]] },
+      [171, 77, 19, 0, 200, 200, 200, 200]],
+    [{ channels: 2, depth: 16, data: new Uint16Array([65401, 71, 0, 0]) },
+      [65401, 65401, 65401, 71, 51400, 51400, 51400, 51400]],
+  ]) {
+    spec.sources[0].data = new Blob([encode({ width: 2, height: 1, ...encoding })], { type: 'image/png' })
+    spec.novelaiInpaint.originalDigest = await referenceDigest(spec.sources[0].data)
+    assert.deepEqual([...await pixels(await compositeInpaint(spec, result))], expected)
+  }
+})
+
 // Only the browser's EXIF-aware decode and source resampling need a stand-in.
 // The mask PNG codec, transform, approval, transport and compositing are real.
 function renderer(t, width = 7, height = 4) {

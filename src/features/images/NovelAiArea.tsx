@@ -69,7 +69,8 @@ export function InpaintReview({ spec, busy, error, valid, approve, cancel }: {
   const current = useImageQuery(async () => {
     const source = spec.sources![0]
     const row = await savedStill(source.id)
-    return !!row && row.bookId === source.gallery?.owner && row.createdAt === source.gallery?.createdAt &&
+    return !!row && row.width === source.width && row.height === source.height &&
+      row.bookId === source.gallery?.owner && row.createdAt === source.gallery?.createdAt &&
       await referenceDigest(row.image) === spec.novelaiInpaint!.originalDigest
   }, [spec], undefined, true)
   const problem = error || current.error || (current.data === false ? 'The original changed. Reopen it before painting again.'

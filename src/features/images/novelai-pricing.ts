@@ -1,10 +1,9 @@
 import { checkedInpaint, inpaintStrength } from './novelai-inpaint.ts'
-import { inpaintModel } from './novelai-capabilities.ts'
 import { referenceDigest } from './novelai-fit.ts'
 import { checkedBase, checkedVariation, type Variation } from './novelai-base.ts'
 import { checkedVibe } from './novelai-vibe.ts'
 import type { GalleryImage, ImageGenerationSpec, ImageJob, ImageSize, NovelAiSampling } from './image-generation-types'
-import { matchesNovelAiSize, novelAiSampling, requireNovelAiModel, type NovelAiCapabilities } from './novelai-capabilities.ts'
+import { inpaintModel, matchesNovelAiSize, novelAiSampling, requireNovelAiModel, type NovelAiCapabilities } from './novelai-capabilities.ts'
 import { checkedReference, type PreparedReference } from './novelai-reference.ts'
 import { validateCharacters } from './novelai-characters.ts'
 import type { NovelAiSubscription } from './novelai-usage'
@@ -38,7 +37,7 @@ type CheckedSettings = {
   hasReference: boolean
 }
 
-// No provider parameters, references, edits, batch controls or other providers'
+// No provider parameters, references, OpenAI masks, batch controls or other providers'
 // options may hitch a ride on an imported request. Keep local job metadata inert.
 const allowedFields = new Set<string>([
   'provider', 'model', 'modelAlias', 'prompt', 'task', 'size', 'sources', 'imageSeed', 'seedOverride',
@@ -152,7 +151,7 @@ function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: Im
       if (hasReference) throw new Error('Choose Vibe Transfer or Precise Reference. They cannot be combined.')
       checkedVibe(selection.model, spec.novelaiVibe)
     }
-    const inpainting = spec ? spec.novelaiInpaint !== undefined ? checkedInpaint(spec).strength : undefined : selection.inpainting
+    const inpainting = spec?.novelaiInpaint !== undefined ? checkedInpaint(spec).strength : selection.inpainting
     if (inpainting !== undefined) {
       if (!inpaintModel(selection.model) || hasReference || selection.variation) throw new Error('Choose a supported inpainting model without other references.')
       inpaintStrength(inpainting)
@@ -184,7 +183,7 @@ export function novelAiBlocked(estimate: Pick<ReturnType<typeof evaluate>, 'kind
 // Regenerate and retry start a new review, even for the same frozen request.
 export function inpaintSignature(spec: ImageGenerationSpec) {
   const { image, source, model, maskDigest, strength } = checkedInpaint(spec)
-  const estimate = novelAiEstimate(spec.model, spec.size, undefined, spec.novelaiSampling, undefined, undefined, strength)
+  const estimate = evaluate({ model: spec.model, size: spec.size, novelaiSampling: spec.novelaiSampling, inpainting: strength })
   if (estimate.kind !== 'estimated-paid') throw new Error('Review the inpainting estimate again.')
   const { size, sampling, capabilities } = estimate.settings
   return JSON.stringify(['infill', model, spec.modelAlias, size.value, spec.prompt, spec.novelaiNegativePrompt ?? '',
