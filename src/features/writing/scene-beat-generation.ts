@@ -1,3 +1,4 @@
+import { forTextRole } from '../settings/provider-profiles.ts'
 import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import type { RewriteRequestPreview } from './ProseRewriteDialog'
 import { textProviderSupportsGeneration, loadAiSettings } from '../../shared/ai/ai-settings'
@@ -9,7 +10,7 @@ import { buildContextValues, generationContextDiagnostics } from '../../shared/c
 import { fetchTextProviderModelContextLength, streamTextProviderCompletion, textProviderRequestText } from '../../shared/ai/text-provider'
 
 export async function prepareSceneBeatRequest(input: { bookId: string; book: BookPromptValues; scene: StructuralEntity; alternateDraft?: boolean; source: string; from: number; to: number; instruction: string }, signal: AbortSignal) {
-  const settings = await getBookAiSettings(input.bookId, loadAiSettings().favorites)
+  const settings = forTextRole(await getBookAiSettings(input.bookId, loadAiSettings().favorites), 'main')
   signal.throwIfAborted()
   if (!textProviderSupportsGeneration(settings.provider)) throw new Error('Choose a text provider in Book AI settings.')
   if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error('Add your API key in Book AI settings.')

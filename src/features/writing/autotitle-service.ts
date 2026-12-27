@@ -1,3 +1,4 @@
+import { forTextRole, textProviders } from '../settings/provider-profiles.ts'
 import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { compareOutlineSiblings, orderedBookOutline } from '../../data/outline-order'
 import { proseText, proseEntities } from '../editor/document-projection.ts'
@@ -148,8 +149,9 @@ function parseSuggestion(output: string) {
 }
 
 export async function prepareAutotitleRequest(ownerId: string, targetId: string, settings: AiSettings): Promise<AutotitleRequest> {
-  if (!textProviderSupportsGeneration(settings.provider)) throw new Error('Dedicated autotitle supports NanoGPT, LiteLLM, NovelAI, or Fake (testing). Choose one in AI settings.')
-  if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error(`Add your ${settings.provider === 'novelai' ? 'NovelAI' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT'} API key in AI settings before generating a title.`)
+  settings = forTextRole(settings, settings.supportModel.trim() ? 'support' : 'main')
+  if (!textProviderSupportsGeneration(settings.provider)) throw new Error('Choose a text provider in AI settings.')
+  if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error(`Add your ${textProviders[settings.provider]} API key in AI settings.`)
   const [owner, targetEntity] = await Promise.all([
     getEntity<ArcEntity>(ownerId),
     getEntity<ArcEntity>(targetId),
@@ -198,6 +200,7 @@ export async function prepareAutotitleRequest(ownerId: string, targetId: string,
 }
 
 export async function generateAutotitleSuggestion(settings: AiSettings, request: AutotitleRequest, signal: AbortSignal) {
+  settings = forTextRole(settings, settings.supportModel.trim() ? 'support' : 'main')
   let output = ''
   await streamTextProviderCompletion({
     provider: settings.provider,

@@ -1,3 +1,4 @@
+import { forTextRole } from '../settings/provider-profiles.ts'
 import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { textProviderSupportsGeneration, loadAiSettings } from '../../shared/ai/ai-settings'
 import { getBookAiSettings, getBookContextSettings } from '../../data/persistence'
@@ -12,7 +13,7 @@ export async function prepareQuickToolRequest(capture: QuickToolCapture, instruc
   const selection = selectionProse(capture)
   if (!instruction.trim()) throw new Error('Describe the change you want.')
   if (capture.document.bookId !== capture.bookId || !['scene', 'note', 'codexEntry'].includes(capture.document.type) || Number(capture.document.archivedAt) > 0) throw new Error('This document is not editable in this Book.')
-  const settings = await getBookAiSettings(capture.bookId, loadAiSettings().favorites)
+  const settings = forTextRole(await getBookAiSettings(capture.bookId, loadAiSettings().favorites), 'main')
   signal.throwIfAborted()
   if (!textProviderSupportsGeneration(settings.provider)) throw new Error('Choose a text provider in Book AI settings.')
   if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error('Add your API key in Book AI settings.')

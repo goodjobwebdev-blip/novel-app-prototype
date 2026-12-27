@@ -1,3 +1,4 @@
+import { forTextRole } from '../../settings/provider-profiles.ts'
 import { getBookAiSettings } from '../../../data/persistence'
 import { initialAiSettings, loadAiSettings, textAiIsConfigured } from '../../../shared/ai/ai-settings'
 import { redactCompletionKey } from '../../../shared/ai/completion-stream'
@@ -24,9 +25,10 @@ type TurnResponse = { raw: string; cachedTokens?: number; details?: TurnDetails 
 type NarrativePurpose = 'memory' | 'finish' | 'suggestions'
 
 async function connection(bookId: string, approvalKey?: string) {
-  const [settings, visual] = await Promise.all([
+  const [bookSettings, visual] = await Promise.all([
     getBookAiSettings(bookId, loadAiSettings().favorites), loadVisualNovelSettings(bookId),
   ])
+  const settings = forTextRole(bookSettings, 'main')
   const plan = resolveGeneration(settings, visual)
   const { provider, turn } = plan
   if (!textAiIsConfigured({ ...settings, mainModel: turn.model }) || (provider !== 'fake' && turn.model === FAKE_PROVIDER_MODEL.id)) {
@@ -103,7 +105,8 @@ async function requestJson(
   if ((provider === 'fake') !== (model === FAKE_PROVIDER_MODEL.id)) {
     throw new Error('Choose a Visual Novel model that matches the active text connection.')
   }
-  const { fits, maxTokens } = measure(role, ordered)
+  const { fits, maxTokens: reserve } = measure(role, ordered)
+  const maxTokens = Math.min(reserve, plan.outputLimit ?? reserve)
   if (!fits) {
     throw new Error('The turn exceeds the selected text model’s context budget. Choose a larger context or start a new scene.')
   }

@@ -1,3 +1,4 @@
+import { effectiveProvider, forTextProvider, isTextProvider, roleProvider, textProviders } from '../settings/provider-profiles.ts'
 import { playTables } from '../../data/visual-novel-tables.ts'
 import { projectBookLore } from '../scene-drafts/continuity.ts'
 import { isPlayableMain } from '../scene-drafts/scene-format'
@@ -52,6 +53,7 @@ export type ChatEntity = ArcEntity & {
   bookId: string
   parentId: string
   title: string
+  provider?: AiSettings['provider']
   model: string
   modelContextLength?: number
   effectiveContextLimit: string
@@ -274,14 +276,17 @@ export async function getChat(chatId: string): Promise<ChatEntity | undefined> {
   const limitNeedsMigration = typeof chat.effectiveContextLimit !== 'string'
   const roundsNeedMigration = chat.maxModelRounds !== normalizeChatRoundLimit(chat.maxModelRounds)
   const effortNeedsMigration = chat.thinkingEffort !== normalizeThinkingEffort(chat.thinkingEffort)
-  if (!compositionNeedsNormalization && !limitNeedsMigration && !roundsNeedMigration && !effortNeedsMigration) return chat
+  if (chat.provider !== undefined && !isTextProvider(chat.provider)) throw new Error('Invalid chat provider.')
+  if (chat.provider && !compositionNeedsNormalization && !limitNeedsMigration && !roundsNeedMigration && !effortNeedsMigration) return chat
   return chatWriteQueue.run(chatId, () => updateEntityAtomically<ChatEntity>(chatId, (current) => {
     if (current.type !== 'chat') throw new Error('Chat is no longer available.')
     const currentCompositionNeedsNormalization = !current.promptComposition || !Array.isArray(current.promptComposition.predefinedMessages)
     const currentLimitNeedsMigration = typeof current.effectiveContextLimit !== 'string'
-    if (!currentCompositionNeedsNormalization && !currentLimitNeedsMigration && current.maxModelRounds === normalizeChatRoundLimit(current.maxModelRounds) && current.thinkingEffort === normalizeThinkingEffort(current.thinkingEffort)) return current
+    if (current.provider && !currentCompositionNeedsNormalization && !currentLimitNeedsMigration && current.maxModelRounds === normalizeChatRoundLimit(current.maxModelRounds) && current.thinkingEffort === normalizeThinkingEffort(current.thinkingEffort)) return current
     return {
       ...current,
+      // Legacy chats used the device default, independent of later role choices.
+      provider: current.provider ?? loadAiSettings().provider,
       maxModelRounds: normalizeChatRoundLimit(current.maxModelRounds),
       thinkingEffort: normalizeThinkingEffort(current.thinkingEffort),
       promptComposition: normalizePromptComposition(current.promptComposition),
@@ -311,7 +316,7 @@ export async function createChatWithContextSource(bookId: string, title = 'New c
   // may be book-local, but a concurrent profile save must not produce a hybrid role snapshot.
   const settings = resolveProfileSettings(selections, loadAiSettings().favorites)
   for (const modelRole of ['main', 'chat', 'character'] as const) {
-    if (settings.provider === catalogSettings.provider && settings[`${modelRole}Model`] === catalogSettings[`${modelRole}Model`]) settings[`${modelRole}ModelContextLength`] = catalogSettings[`${modelRole}ModelContextLength`]
+    if (roleProvider(settings, modelRole) === roleProvider(catalogSettings, modelRole) && settings[`${modelRole}Model`] === catalogSettings[`${modelRole}Model`]) settings[`${modelRole}ModelContextLength`] = catalogSettings[`${modelRole}ModelContextLength`]
   }
   const model = role === 'character' ? settings.characterModel : settings.chatModel
   const effort = role === 'character' ? settings.characterThinkingEffort : settings.chatThinkingEffort
@@ -323,6 +328,7 @@ export async function createChatWithContextSource(bookId: string, title = 'New c
     bookId,
     parentId: bookId,
     title,
+    provider: effectiveProvider(settings, role),
     model: model.trim() || settings.mainModel,
     modelContextLength: model.trim() ? (role === 'character' ? settings.characterModelContextLength : settings.chatModelContextLength) : settings.mainModelContextLength,
     effectiveContextLimit: model.trim() ? '' : settings.mainEffectiveContextLimit,
@@ -379,7 +385,8 @@ export async function createChatWithContextSource(bookId: string, title = 'New c
   return { chat, contextSourceTitle }
 }
 
-export async function updateChat(chatId: string, patch: Partial<Pick<ChatEntity, 'autoCompressHistory' | 'title' | 'model' | 'modelContextLength' | 'effectiveContextLimit' | 'promptComposition' | 'thinking' | 'thinkingEffort' | 'contextProfile' | 'lastMessagePreview' | 'maxModelRounds' | 'skillNoteIds' | 'directImageReferenceIds'>>): Promise<ChatEntity> {
+export async function updateChat(chatId: string, patch: Partial<Pick<ChatEntity, 'autoCompressHistory' | 'title' | 'provider' | 'model' | 'modelContextLength' | 'effectiveContextLimit' | 'promptComposition' | 'thinking' | 'thinkingEffort' | 'contextProfile' | 'lastMessagePreview' | 'maxModelRounds' | 'skillNoteIds' | 'directImageReferenceIds'>>): Promise<ChatEntity> {
+  if ('provider' in patch && (!isTextProvider(patch.provider) || !patch.model?.trim())) throw new Error('Select a chat provider and model together.')
   if (patch.maxModelRounds !== undefined) validateChatRoundLimit(patch.maxModelRounds)
   const patchSnapshot = {
     ...patch,
@@ -836,10 +843,10 @@ export async function forkChat(selected: ChatEntity, throughOrder: number): Prom
 
 export async function fetchAvailableChatModels(settings: AiSettings): Promise<ChatModel[]> {
   if (settings.provider === 'fake') return [{ ...FAKE_PROVIDER_MODEL }]
-  if (!settings.apiKey.trim()) throw new Error('Add an API key in Book AI settings before loading chat models.')
+  if (!settings.apiKey.trim()) throw new Error(`Add a ${textProviders[settings.provider]} key in AI → Connections to load models.`)
   const cached = getCachedModelCatalog(settings)
   if (!cached && settings.provider === 'novelai') return [{ ...NOVELAI_DEFAULT_MODEL }]
-  if (!cached) throw new Error('No cached model list. Open Book AI settings and use Reload model list first.')
+  if (!cached) throw new Error('No cached models. Reload this provider in AI → Chat or enter a model ID.')
   return cached.models.map((model) => ({
     id: model.id,
     name: model.name,
@@ -847,8 +854,8 @@ export async function fetchAvailableChatModels(settings: AiSettings): Promise<Ch
   }))
 }
 
-export async function getChatBookAiSettings(bookId: string) {
-  const defaults = loadAiSettings()
-  return getBookAiSettings(bookId, defaults.favorites)
+export async function getChatBookAiSettings(bookId: string, provider?: AiSettings['provider']) {
+  const settings = await getBookAiSettings(bookId, loadAiSettings().favorites)
+  return provider ? forTextProvider(settings, provider) : settings
 }
 

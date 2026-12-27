@@ -8,7 +8,7 @@ import { resolveEnhancementPreset } from '../images/enhancement-presets'
 import ImageSettingsPanel from '../images/ImageSettingsPanel'
 import { UiSettingsPanel, type AppearanceSection } from './UiSettingsPortal'
 import { defaultUiSettings } from './ui-settings'
-import { switchProviderProfile } from './provider-profiles'
+import { allowsAutocomplete, switchProviderProfile, textProviders as providers, roleProvider, effectiveProvider, forTextRole } from './provider-profiles'
 import Input from '../../shared/ui/Input'
 import Select from '../../shared/ui/Select'
 import Button from '../../shared/ui/Button'
@@ -55,14 +55,14 @@ function taskForProfile(kind: ProfileKind): AiSection {
 function chatPresetId(text: SettingsProfile | undefined, role: 'chat' | 'character', library: SettingsProfileLibrary) {
   return text?.settings[`${role}PromptPresetId`] ?? library.defaults[role]
 }
-function chatSummary(text: SettingsProfile, library: SettingsProfileLibrary) {
+function chatSummary(text: SettingsProfile, library: SettingsProfileLibrary, provider?: AiProvider) {
   return (['chat', 'character'] as const).map(role => {
     const model = text.settings[`${role}Model`] || text.settings.mainModel || 'not selected'
     const preset = library.profiles.find(item => item.id === chatPresetId(text, role, library) && item.kind === role)
-    return `${role === 'chat' ? 'Assistant' : 'Character'} · ${model} · ${preset?.name ?? 'Setup required'}`
+    const connection = effectiveProvider({ ...text.settings, provider: provider ?? text.settings.provider }, role)
+    return `${role === 'chat' ? 'Assistant' : 'Character'} · ${model} · ${preset?.name ?? 'Setup required'} · ${providers[connection]}`
   }).join(' / ')
 }
-const providers: Record<AiProvider, string> = { novelai: 'NovelAI', openrouter: 'OpenRouter', nanogpt: 'NanoGPT', openai: 'OpenAI', litellm: 'LiteLLM', compatible: 'OpenAI-compatible', fake: 'Fake (testing)' }
 type ConnectionProvider = AiProvider | 'leonardo'
 const connectionProviders: Record<ConnectionProvider, string> = { ...providers, leonardo: 'Leonardo.AI' }
 export type GlobalSettingsSection = 'ai' | 'appearance' | 'application' | 'sync'
@@ -88,10 +88,14 @@ function profileSummary(profile: SettingsProfile | undefined, provider?: AiProvi
   const { settings } = profile
   if (profile.kind === 'text') {
     const autocomplete = normalizeAutocompleteSettings(settings.autocomplete)
-    const roles = [`Main · ${settings.mainModel || 'not selected'}`, `Support · ${settings.supportModel || 'not selected'}`, `Codex · ${settings.codexModel || 'Main'}`]
-    if (provider) roles.unshift(providers[provider])
-    if (provider === 'novelai') roles.push(`Output limit · ${settings.novelaiMaxTokens.toLocaleString()} tokens`)
-    else roles.push(`Autocomplete: ${autocomplete.enabled ? 'On' : 'Off'} · ${autocomplete.model || 'model not selected'}`)
+    const active = { ...settings, provider: provider ?? settings.provider }
+    const roles = (['main', 'support', 'codex'] as const).map(role => {
+      const id = settings[`${role}Model`] || (role === 'codex' ? settings.mainModel : '')
+      return `${role === 'main' ? 'Main' : role === 'codex' ? 'Codex' : 'Support'} · ${providers[effectiveProvider(active, role)]} · ${id || 'not selected'}`
+    })
+    if (active.provider === 'novelai' || Object.values(settings.roleProviders ?? {}).includes('novelai')) roles.push(`NovelAI limit · ${settings.novelaiMaxTokens.toLocaleString()} tokens`)
+    const autocompleteProvider = roleProvider(active, 'autocomplete')
+    if (autocompleteProvider !== 'novelai') roles.push(`Autocomplete: ${autocomplete.enabled && allowsAutocomplete(active) ? 'On' : 'Off'} · ${autocomplete.model || 'model not selected'} · ${providers[autocompleteProvider]}`)
     return roles.join(' / ')
   }
   if (profile.kind === 'visualNovel') {
@@ -155,7 +159,7 @@ export function BookProfilesPanel({ library, selections, textProvider, busy, err
         {task === 'chat' ? <section className="book-profile-row">
           <strong>From {text?.name ?? 'Text models'}</strong>
           <Button disabled={!text || busy} onClick={() => text && onEdit(text.id, true)} aria-label="Edit chat roles">Edit</Button>
-          {text && <p>{chatSummary(text, library)}</p>}
+          {text && <p>{chatSummary(text, library, textProvider)}</p>}
           <p>New chats snapshot this book’s text roles and prompts. Existing chats keep their settings.</p>
         </section> : taskKinds[task].map(kind => kind !== 'chat' && kind !== 'character' && row(kind))}
       </section>)}
@@ -423,7 +427,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
         }
         const linked = await listSettingsProfileUsage(draft.id)
         setUsage(linked)
-        const autocompleteWarning = draft.kind === 'text' && draft.settings.autocomplete.enabled ? ' Autocomplete will automatically send manuscript excerpts from all linked books to the active global text connection while typing and may incur costs. Saving does not send a request itself.' : ''
+        const autocompleteWarning = draft.kind === 'text' && draft.settings.autocomplete.enabled && allowsAutocomplete({ provider: connection.provider, roleProviders: draft.settings.roleProviders }) ? ` Autocomplete will automatically send manuscript excerpts from all linked books to ${draft.settings.roleProviders?.autocomplete ? providers[draft.settings.roleProviders.autocomplete] : 'the active global text connection'} while typing and may incur costs. Saving does not send a request itself.` : ''
         if (linked.length && !window.confirm(`Save “${draft.name}”? This updates ${linked.length} linked book(s): ${linked.map(book => book.title).join(', ')}. Existing chats keep their snapshots.${autocompleteWarning}`)) return
       }
       const assertOtherChangesCurrent = () => {
@@ -492,6 +496,8 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
   const effective = draft ? profileCatalogSettings(draft.settings, connection) : null
   const sectionLabel = globalAiSections.find(([task]) => task === aiSection)![1]
   const chatRoles = aiSection === 'chat' && activeKind === 'text'
+  const currentText = library.profiles.find(item => item.kind === 'text' && item.id === (bookSelections?.text ?? textId ?? library.defaults.text))
+  const novelConnection = currentText ? forTextRole(profileCatalogSettings(currentText.settings, connection), 'main') : connection
   const profileTypeControl = section === 'ai' && aiSection !== 'connection' ? <Select className="settings-profile-type" label="Edit settings" value={kind} disabled={busy} onChange={event => chooseKind(event.target.value as ProfileKind)}>
     {taskKinds[aiSection].map(value => <option key={value} value={value}>{value === 'text' && aiSection === 'chat' ? 'Chat models and roles' : profileLabels[value]}</option>)}
   </Select> : null
@@ -511,7 +517,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
       ]} />
     </div>
     {section === 'ai' && <p className="profile-help profile-current" aria-label="Selected configuration">
-      {chatRoles ? `Shared with Writing · ${chatSummary(draft, library)}` : profileSummary(draft, connection.provider)}
+      {chatRoles ? `Shared with Writing · ${chatSummary(draft, library, connection.provider)}` : profileSummary(draft, connection.provider)}
     </p>}
     <div className="profile-header-meta">
       <span className="profile-scope-badge">Shared profile</span>
@@ -542,7 +548,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
     <SettingsBreadcrumbs items={['Global Settings', ...(section === 'ai' ? ['AI', sectionLabel] : [section === 'appearance' ? 'Appearance' : section === 'application' ? 'Application' : 'Sync']), ...(isProfileSection && draft ? [...(section === 'ai' ? [profileLabels[activeKind]] : []), draft.name] : [])]} />
     {returnActions}
     </div>
-    {section === 'ai' && <><header className="page-heading"><div><p>Global Settings</p><h1 id="page-title">AI</h1><span>One active text connection serves every text profile and role. Shared profile changes are explicit.</span></div></header>
+    {section === 'ai' && <><header className="page-heading"><div><p>Global Settings</p><h1 id="page-title">AI</h1><span>Choose a default text connection and override it for individual roles.</span></div></header>
       <SettingsSectionTabs tabs={globalAiSections} active={aiSection} onChange={chooseSection} idPrefix="ai" label="AI sections" />
       {!(isProfileSection && draft && effective) && profileTypeControl}
     </>}
@@ -579,10 +585,10 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
             onRevealSpeedChange: generationWordDelayMs => changeDraft({ ...draft, settings: { ...draft.settings, generationWordDelayMs } }),
           }}
         />
-          : draft.kind === 'visualNovel' ? <NovelModelFields library={library} connection={connection} value={draft.visualNovel!} onChange={visualNovel => changeDraft({ ...draft, visualNovel })} />
+          : draft.kind === 'visualNovel' ? <NovelModelFields library={library} connection={novelConnection} value={draft.visualNovel!} onChange={visualNovel => changeDraft({ ...draft, visualNovel })} />
           : draft.kind === 'vnPrompt' || draft.kind === 'vnImagePrompt' ? <section className="settings-card"><NovelPromptFields kind={draft.kind} value={draft.template!} onChange={template => changeDraft({ ...draft, template })} /></section>
           : draft.kind === 'image' || draft.kind === 'video' ? <ImageSettingsPanel ai={connection} value={{ ...(draft.media ?? { favorites: [], defaultAlias: '', defaultAliases: {} }), keys: imageKeys }} hideCredentials mediaKind={draft.kind} onChange={value => { const { keys: _keys, ...media } = value; changeDraft({ ...draft, media }) }} />
-          : renderEditor({ kind: draft.kind, settings: effective, library, chatRoles, onChange: settings => changeDraft({ ...draft, settings: withoutProfileCredentials(settings) }), textProviderControl: draft.kind === 'text' ? <Select label="Active text provider" description="Global setting for all text profiles and roles, including existing chats. Configure API keys and endpoints in Connections. Save to apply; role model IDs are not changed." value={connection.provider} disabled={busy} onChange={event => selectActiveTextProvider(event.target.value as AiProvider)}>{Object.entries(providers).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</Select> : undefined })}
+          : renderEditor({ kind: draft.kind, settings: effective, library, chatRoles, onChange: settings => changeDraft({ ...draft, settings: withoutProfileCredentials(settings) }), textProviderControl: draft.kind === 'text' ? <Select label="Active text provider" description="Default for all text profiles. Roles with their own provider and existing chats keep their connections. Configure keys in Connections. Review inherited model IDs before saving." value={connection.provider} disabled={busy} onChange={event => selectActiveTextProvider(event.target.value as AiProvider)}>{Object.entries(providers).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</Select> : undefined })}
       </fieldset>
       <div className="profile-save-bar"><span role="status">{busy ? 'Saving…' : connectionDirty ? dirty ? 'Unsaved profile and global text provider · no changes applied' : 'Unsaved global text provider · no changes applied' : dirty ? 'Unsaved draft · no linked books changed' : 'Saved'}</span><Button disabled={busy || !(dirty || connectionDirty)} onClick={discard}>Discard</Button><Button variant="primary" disabled={busy || !(dirty || connectionDirty) || dirty && (!usageReady || !draft.name.trim())} onClick={() => { void save() }}>{connectionDirty ? dirty ? 'Save profile & provider' : 'Save text provider' : 'Save profile'}</Button></div>
     </section>}

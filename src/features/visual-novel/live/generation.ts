@@ -1,5 +1,7 @@
+import { textProviders } from '../../settings/provider-profiles.ts'
 import type { AiSettings } from '../../../shared/ai/ai-settings'
 import { FAKE_PROVIDER_MODEL } from '../../../shared/ai/fake-provider'
+import { novelAiOutputTokens } from '../../../shared/ai/novelai.ts'
 import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../../../shared/ai/thinking-effort'
 import type { NovelTextOptions, VisualNovelModels } from '../../settings/visual-novel-profile-schema'
 
@@ -40,15 +42,16 @@ export function resolveGeneration(settings: AiSettings, visual: VisualNovelModel
   const fromMain = visual.contextLimit === undefined
   // Only public generation settings enter the approval. A changed effort,
   // auxiliary model or budget invalidates the previously displayed choice.
-  const approval = JSON.stringify({ provider, turn, summary, suggestions, showTurnDetails, fromMain })
-  return { provider, turn, summary, suggestions, showTurnDetails, fromMain, approval }
+  const outputLimit = novelAiOutputTokens(settings)
+  const approval = JSON.stringify({ provider, turn, summary, suggestions, showTurnDetails, fromMain, outputLimit })
+  return { provider, turn, summary, suggestions, showTurnDetails, fromMain, outputLimit, approval }
 }
 
 export function generationLabels(plan: ReturnType<typeof resolveGeneration>) {
   const { provider, approval, turn, summary, suggestions, fromMain } = plan
   function label(role: GenerationRole) {
     const model = provider === 'fake' ? `Fake · ${role.model} (offline)`
-      : `${provider === 'novelai' ? 'NovelAI' : provider === 'nanogpt' ? 'NanoGPT' : 'LiteLLM'} · ${role.model}`
+      : `${textProviders[provider]} · ${role.model}`
     const effort = THINKING_EFFORT_OPTIONS.find(item => item.value === role.effort)!.label
     const source = (name?: string) => name ? ` (from ${name})` : ''
     return `${model}${source(role.modelSource)} · Thinking effort: ${effort}${source(role.effortSource)}`

@@ -343,3 +343,26 @@ test('only opted-in turn requests expose ordered text and a complete redacted re
   assert.equal(result.raw, answer)
   assert.equal(JSON.parse(transport.mock.calls.at(-1).arguments[1].body).messages.at(-1).content, input.at(-1).content)
 })
+
+test('Visual Novel uses the Main connection and its NovelAI output limit for turns and summaries', async t => {
+  const id = await setup(t)
+  const selections = await p.getBookProfileSelections(id)
+  const text = profiles.loadSettingsProfiles().profiles.find(row => row.id === selections.text)
+  ai.saveAiSettings({ ...ai.loadAiSettings(), providerProfiles: { novelai: { apiKey: 'novel-key' } } })
+  const setLimit = novelaiMaxTokens => profiles.saveSettingsProfile({ ...text, settings: {
+    ...text.settings, mainModel: 'glm-4-6', roleProviders: { main: 'novelai' }, novelaiMaxTokens,
+  } })
+  setLimit(512)
+  const fetch = t.mock.method(globalThis, 'fetch', async () => stream(delta(raw), finish('stop'), '[DONE]'))
+  const { approval } = await liveGenerationSettings(id)
+  await requestLiveJson(id, messages, t.signal, approval)
+  await requestNarrativeJson(id, messages, t.signal, approval)
+  setLimit(256)
+  await assert.rejects(requestLiveJson(id, messages, t.signal, approval), /model changed/)
+  assert.equal(fetch.mock.callCount(), 2)
+  for (const { arguments: [url, init] } of fetch.mock.calls) {
+    assert.equal(url, 'https://text.novelai.net/oa/v1/chat/completions')
+    assert.equal(init.headers.Authorization, 'Bearer novel-key')
+    assert.equal(JSON.parse(init.body).max_tokens, 512)
+  }
+})

@@ -1,3 +1,4 @@
+import { roleProvider } from '../features/settings/provider-profiles.ts'
 import { hasCatalog, pruneSceneLinks, readCatalog, writeCatalog, type MediaCatalog } from '../features/images/media-catalog.ts'
 import { releaseBatch } from '../features/images/media-batch.ts'
 import { mediaDraftKeys } from '../features/images/media-draft-keys'
@@ -1101,7 +1102,7 @@ export async function saveBookNovelProfile(bookId: string, baseline: SettingsPro
 const modelRoles = ['main', 'support', 'codex', 'chat', 'character'] as const
 function withBookModelMetadata(settings: AiSettings, metadata: Record<string, number> = {}): AiSettings {
   for (const role of modelRoles) {
-    const length = metadata[`${settings.provider}:${settings[`${role}Model`]}`]
+    const length = metadata[`${roleProvider(settings, role)}:${settings[`${role}Model`]}`]
     if (Number.isSafeInteger(length) && length > 0) settings[`${role}ModelContextLength`] = length
   }
   return settings
@@ -1131,7 +1132,7 @@ export async function saveBookAiSettings(bookId: string, settings: AiSettings): 
     const modelMetadata = validatedBookModelMetadata(entity.modelMetadata)
     for (const role of modelRoles) {
       const model = snapshot[`${role}Model`], length = snapshot[`${role}ModelContextLength`]
-      if (model.trim() && snapshot.provider === current.provider && model === current[`${role}Model`] && typeof length === 'number' && Number.isSafeInteger(length) && length > 0) modelMetadata[`${snapshot.provider}:${model}`] = length
+      if (model.trim() && roleProvider(snapshot, role) === roleProvider(current, role) && model === current[`${role}Model`] && typeof length === 'number' && Number.isSafeInteger(length) && length > 0) modelMetadata[`${roleProvider(snapshot, role)}:${model}`] = length
     }
     await db.table('entities').put({ ...entity, modelMetadata })
   })
@@ -1308,7 +1309,7 @@ async function saveWorldAiSettings(ownerId: string, settings: AiSettings): Promi
     const modelMetadata = validatedBookModelMetadata(entity.modelMetadata)
     for (const role of modelRoles) {
       const model = snapshot[`${role}Model`], length = snapshot[`${role}ModelContextLength`]
-      if (model.trim() && snapshot.provider === current.provider && model === current[`${role}Model`] && typeof length === 'number' && Number.isSafeInteger(length) && length > 0) modelMetadata[`${snapshot.provider}:${model}`] = length
+      if (model.trim() && roleProvider(snapshot, role) === roleProvider(current, role) && model === current[`${role}Model`] && typeof length === 'number' && Number.isSafeInteger(length) && length > 0) modelMetadata[`${roleProvider(snapshot, role)}:${model}`] = length
     }
     await db.table('entities').put({ ...entity, modelMetadata })
   })

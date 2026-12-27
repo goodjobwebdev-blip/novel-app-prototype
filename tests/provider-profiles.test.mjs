@@ -46,8 +46,33 @@ test('LiteLLM starts with the hosted default and preserves its URL, key, and mod
 test('legacy provider profiles clear the outgoing Chat choice', () => {
   const switched = switchProviderProfile({
     ...initialAiSettings, chatModel: 'assistant', chatModelContextLength: 64000,
-    providerProfiles: { openai: { apiKey: 'test', mainModel: 'legacy-writer' } },
+    apiKey: 'outgoing-key', providerProfiles: { openai: { mainModel: 'legacy-writer' } },
   }, 'openai')
+  assert.equal(switched.apiKey, '')
+  assert.equal(switched.baseUrl, 'https://api.openai.com/v1')
   assert.equal(switched.chatModel, '')
   assert.equal(switched.chatModelContextLength, undefined)
+})
+
+test('role routing keeps model IDs and isolates connection keys, including cleared and missing providers', async () => {
+  const { forTextRole, effectiveProvider, normalizeRoleProviders } = await import('../src/features/settings/provider-profiles.ts')
+  const settings = {
+    provider: 'novelai', apiKey: '', mainModel: 'glm-4-6', supportModel: 'helper', chatModel: 'tool-model', codexModel: '', characterModel: '',
+    providerProfiles: { novelai: { apiKey: 'inactive-old-key' }, openrouter: { apiKey: 'router-key', mainModel: 'other' } },
+    roleProviders: { chat: 'openrouter', codex: 'openrouter', support: 'openai' },
+  }
+  const chat = forTextRole(settings, 'chat')
+  assert.equal(chat.provider, 'openrouter')
+  assert.equal(chat.apiKey, 'router-key')
+  assert.equal(chat.baseUrl, 'https://openrouter.ai/api/v1')
+  assert.equal(chat.mainModel, 'glm-4-6')
+  assert.equal(forTextRole(settings, 'support').apiKey, '')
+  assert.equal(forTextRole(settings, 'codex').apiKey, '')
+  assert.equal(effectiveProvider(settings, 'codex'), 'novelai')
+  assert.equal(effectiveProvider({ ...settings, codexModel: 'specific' }, 'codex'), 'openrouter')
+  assert.equal(effectiveProvider({ ...settings, roleProviders: { main: 'openai' } }, 'character'), 'openai')
+  assert.equal(settings.provider, 'novelai')
+  assert.throws(() => normalizeRoleProviders({ chat: { apiKey: 'bad' } }), /Invalid/)
+  assert.throws(() => normalizeRoleProviders({ main: 'unsupported' }), /Invalid/)
+  assert.throws(() => normalizeRoleProviders({ apiKey: 'openrouter' }), /Invalid/)
 })

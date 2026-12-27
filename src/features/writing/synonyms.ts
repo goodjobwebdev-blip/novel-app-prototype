@@ -1,3 +1,4 @@
+import { forTextRole } from '../settings/provider-profiles.ts'
 import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { selectionProse, selectionWordCount, type QuickToolCapture } from './quick-tools'
 import { protectedRanges } from '../editor/document-projection.ts'
@@ -46,7 +47,7 @@ export function parseSynonyms(output: string, original: string, existing: Synony
 export async function prepareSynonymRequest(capture: QuickToolCapture, existing: SynonymCandidate[], signal: AbortSignal) {
   const context = synonymContext(capture)
   if (capture.document.bookId !== capture.bookId || Number(capture.document.archivedAt) > 0) throw new Error('This document is not editable in this Book.')
-  const settings = await getBookAiSettings(capture.bookId, loadAiSettings().favorites)
+  const settings = forTextRole(await getBookAiSettings(capture.bookId, loadAiSettings().favorites), 'support')
   signal.throwIfAborted()
   if (!textProviderSupportsGeneration(settings.provider)) throw new Error('Choose a text provider in Book AI settings.')
   if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error('Add your API key in Book AI settings.')

@@ -1,3 +1,4 @@
+import { isTextProvider } from '../features/settings/provider-profiles.ts'
 import type { ArcEntity } from './persistence'
 
 function valid(condition: unknown): asserts condition {
@@ -15,6 +16,7 @@ export function validateArchiveChats(byId: Map<string, ArcEntity>, owner: ArcEnt
     if (row.type !== 'chat' && row.type !== 'chatMessage') continue
     valid(row.bookId === owner.id && row.worldId === (owner.type === 'world' ? owner.id : undefined))
     if (row.type === 'chat') {
+      valid(row.provider === undefined || isTextProvider(row.provider))
       valid(row.parentId === owner.id || (owner.type === 'book' && row.parentId === undefined))
       continue
     }
