@@ -150,7 +150,7 @@ test('mixed Studio and manual cards restore, reject stale Looks, and retry froze
   await assert.rejects(submit(), /Look unavailable/)
   assert.deepEqual((await getImageJob(job.id)).novelaiCharacters, approved)
   await db.table('imageJobs').update(job.id, { status: 'interrupted' })
-  await retryImageJob(job.id)
+  await retryImageJob(job.id, { job: await getImageJob(job.id), allowed: false })
   const jobs = await db.table('imageJobs').where('bookId').equals(id).toArray()
   assert.equal(jobs.length, 2)
   const retry = jobs.find(row => row.id !== job.id)

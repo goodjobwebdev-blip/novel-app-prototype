@@ -67,6 +67,7 @@ import ActionMenu, { type ActionMenuItem } from '../shared/ui/ActionMenu'
 import Button, { IconButton } from '../shared/ui/Button'
 import Toast, { type ToastVariant } from '../shared/ui/Toast'
 import { useImageQuery } from '../features/images/image-hooks'
+import { imageJobNeedsAttention } from '../features/images/image-generation-types'
 import { listImageJobs } from '../features/images/image-store'
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
@@ -417,7 +418,7 @@ export default function Workspace() {
   const visibleImageJobs = mediaQueue.data.filter((job) => !job.hiddenInQueue && !job.vnShot)
   const activeImageJobs = visibleImageJobs.filter((job) => job.status === 'queued' || job.status === 'running').length
   const reviewImageJobs = visibleImageJobs.filter((job) => job.status === 'completed' && Boolean(job.assetId) && !job.decision).length
-  const attentionImageJobs = visibleImageJobs.filter((job) => ['failed', 'interrupted'].includes(job.status)).length
+  const attentionImageJobs = visibleImageJobs.filter(imageJobNeedsAttention).length
   const [creatingBook, setCreatingBook] = useState(false)
   const creatingCodexRef = useRef(false)
   const [currentBook, setCurrentBook] = useState<WorkspaceOwner | null>(null)

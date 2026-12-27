@@ -112,6 +112,7 @@ export type MediaGenerationDraft = {
 }
 export type ChatImageProposal = {
   id: string; prompt: string; modelAlias: string; size: string
+  novelAiApproved?: true
   draft?: MediaGenerationDraft
   task?: GenerationTask
   status: 'proposed' | 'accepted' | 'rejected' | 'stale'; createdAt: number
@@ -121,15 +122,22 @@ export type ImageJob = ImageGenerationSpec & {
   vnShot?: ShotBinding
   directUserMessageId?: string
   id: string; bookId?: string; bookTitle?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled'
+  status: 'awaiting-confirmation' | 'queued' | 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled'
   createdAt: number; startedAt?: number; completedAt?: number; error?: string
   assetId?: string; decision?: 'kept' | 'discarded'; hiddenInChat?: boolean; hiddenInQueue?: boolean
   // Device-local digest of the endpoint/account approved at enqueue and retained by durable tickets; never export.
   localConnectionFingerprint?: string
   // Snapshot at enqueue only. Excluded from exports, drafts and profile settings.
   localAnlasAuthorization?: true
+  // False until the one-way, pre-POST commit. Missing on legacy requests.
+  novelAiSubmitted?: boolean
+  novelAiRetryId?: string
   providerJobId?: string; owner?: string; heartbeat?: number
 }
+export function imageJobNeedsAttention(job: ImageJob) {
+  return !job.novelAiRetryId && ['failed', 'interrupted', 'awaiting-confirmation'].includes(job.status)
+}
+
 export type GalleryImage = PromptBoundaries & {
   batch?: import('./media-batch').Batch
   preset?: import('./generation-presets').PresetInput

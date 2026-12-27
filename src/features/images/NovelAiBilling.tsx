@@ -86,7 +86,7 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
     } catch { setPermissionError('Could not save this change. Check your browser storage.') }
   }
   return {
-    account, allowed, permit, loading, error, permissionError, estimate, defaults,
+    fingerprint, account, allowed, permit, loading, error, permissionError, estimate, defaults,
     steps: values?.steps ?? NaN, scale: values?.scale ?? NaN,
     refresh: () => { setRequested(true); refresh() },
     blocked: !fingerprint || !!loading || novelAiBlocked(estimate, allowed),

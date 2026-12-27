@@ -2,7 +2,7 @@ import type { ReviewItem } from './media-review'
 import { useState } from 'react'
 import { Activity, CircleAlert, Clock, LoaderCircle } from 'lucide-react'
 import Button from '../../shared/ui/Button'
-import type { ImageJob } from './image-generation-types'
+import { imageJobNeedsAttention, type ImageJob } from './image-generation-types'
 import IllustrationModal from './IllustrationModal'
 import { ImageAssetPreview } from './ImageResults'
 import ImageJobs from './ImageResults'
@@ -11,14 +11,13 @@ import { getGalleryImage } from './image-store'
 import './media-activity.css'
 
 const active = (job: ImageJob) => job.status === 'running' || job.status === 'queued'
-const attention = (job: ImageJob) => job.status === 'failed' || job.status === 'interrupted'
 
 export function MediaActivity({ jobs, ready, onReview, error }: {
   jobs: ImageJob[]; ready: number; onReview: (items?: ReviewItem[]) => void; error: string
 }) {
   const [open, setOpen] = useState(false)
   const running = jobs.filter(active).length
-  const failed = jobs.filter(attention).length
+  const failed = jobs.filter(imageJobNeedsAttention).length
   const label = [failed && `${failed} need${failed === 1 ? 's' : ''} attention`, running && `${running} active`, ready && `${ready} ready`].filter(Boolean).join(', ')
   return <>
     <Button className="media-activity" variant="ghost" aria-label="Activity" aria-description={label || undefined} title={label || 'Activity'}

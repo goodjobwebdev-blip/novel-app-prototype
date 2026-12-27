@@ -1,3 +1,4 @@
+import { assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals, renewNovelAiApprovals } from './novelai-approval'
 import { validPromptBoundaries } from './prompt-boundaries'
 import { maySpendAnlas, novelAiFreeSteps, novelAiSampling } from './novelai-usage.ts'
 import { validateNovelAiImage } from './novelai-image.ts'
@@ -53,7 +54,8 @@ export async function listGalleryImages(bookId?: string): Promise<GalleryImage[]
     .map(asset => ({ ...asset, bookTitle: titles.get(asset.bookId ?? '') ?? asset.bookTitle }))
     .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
 }
-export type ImageJobOrigin = { sceneTarget?: ImageJob['sceneTarget']; vnShot?: ImageJob['vnShot']; replaceShot?: boolean; bookId?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string }
+export type NovelAiReview = { fingerprint?: string; allowed: boolean }
+export type ImageJobOrigin = { novelAiReview?: NovelAiReview; sceneTarget?: ImageJob['sceneTarget']; vnShot?: ImageJob['vnShot']; replaceShot?: boolean; bookId?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string }
 function assertUnchangedMediaModel(displayed: ImageGenerationSpec, current: ImageGenerationSpec) {
   if (displayed.provider !== current.provider || displayed.model !== current.model) throw new Error('The selected media model changed. Review the model in global Settings before generating.')
   if (displayed.quality !== current.quality || displayed.moderation !== current.moderation || JSON.stringify(displayed.video) !== JSON.stringify(current.video) || JSON.stringify(displayed.leonardoOptions) !== JSON.stringify(current.leonardoOptions) || displayed.leonardoContractVersion !== current.leonardoContractVersion) throw new Error('The selected media model options changed. Review the options before generating.')
@@ -110,8 +112,9 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
   return queueImageJob(clean, origin, undefined, undefined, !origin.vnShot, approval, cast)
 }
 /** Called by the writer's Generate action: approve the shown draft and queue it atomically. */
-export async function enqueueImageProposal(draft: MediaGenerationDraft, origin: Required<Pick<ImageJobOrigin, 'bookId' | 'chatId' | 'messageId' | 'proposalId'>> & Pick<ImageJobOrigin, 'submissionId'>, displayedSettings?: ImageSettings): Promise<ImageJob> {
+export async function enqueueImageProposal(draft: MediaGenerationDraft, origin: Required<Pick<ImageJobOrigin, 'bookId' | 'chatId' | 'messageId' | 'proposalId'>> & Pick<ImageJobOrigin, 'submissionId' | 'novelAiReview'>, displayedSettings?: ImageSettings): Promise<ImageJob> {
   const snapshot = structuredClone(draft)
+  origin = structuredClone(origin)
   const settings = await loadBookImageSettings(origin.bookId)
   const options = { resolution: snapshot.resolution, duration: snapshot.duration, aspectRatio: snapshot.aspectRatio, fps: snapshot.fps, numFrames: snapshot.numFrames, seed: snapshot.seed, draft: snapshot.draftVideo }
   const spec = resolveImageSpec(selectedMediaPrompt(snapshot), snapshot.alias, snapshot.size, undefined, settings, snapshot.task ?? 'text-to-image', snapshot.sources ?? [], options, snapshot.novelaiSampling)
@@ -132,13 +135,22 @@ function assertGenerationSources(spec: ImageGenerationSpec) {
 }
 function immutableRequestSignature(spec: ImageGenerationSpec) {
   return JSON.stringify({
-    novelaiCharacters: spec.novelaiCharacters, novelaiNegativePrompt: spec.novelaiNegativePrompt,
+    imageSeed: spec.imageSeed, novelaiCharacters: spec.novelaiCharacters, novelaiNegativePrompt: spec.novelaiNegativePrompt,
     novelaiSampling: spec.provider === 'novelai' ? novelAiSampling(spec.model, spec.novelaiSampling) : undefined,
     prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), quality: spec.quality, moderation: spec.moderation, video: spec.video, leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion })
 }
-async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob, verifySources = false, batch?: Approval, cast?: CastCheck): Promise<ImageJob> {
+function sameNovelAiAttempt(a: ImageJob, b: ImageJob) {
+  return a.id === b.id && a.provider === 'novelai' && a.createdAt === b.createdAt && a.status === b.status &&
+    a.completedAt === b.completedAt && a.novelAiSubmitted === b.novelAiSubmitted && !a.vnShot && !a.batch && !a.providerJobId &&
+    !a.novelAiRetryId && !a.hiddenInQueue && a.localConnectionFingerprint === b.localConnectionFingerprint &&
+    a.bookId === b.bookId && a.chatId === b.chatId && a.messageId === b.messageId && a.proposalId === b.proposalId &&
+    a.directUserMessageId === b.directUserMessageId && immutableRequestSignature(a) === immutableRequestSignature(b)
+}
+
+async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiReview, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, retry?: ImageJob, verifySources = false, batch?: Approval, cast?: CastCheck): Promise<ImageJob> {
   if (spec.provider !== 'novelai' && spec.novelaiCharacters !== undefined) throw new Error('Character prompts require NovelAI.')
   if (spec.provider === 'novelai' && (batch || origin.vnShot)) throw new Error('Generate NovelAI illustrations individually in Images.')
+  const directRetry = retry?.directUserMessageId ? retry : undefined
   const novelaiSampling = spec.provider === 'novelai' ? validateNovelAiImage(spec) : undefined
   // Validate frozen bytes without resolving the old alias against mutable favorites.
   assertGenerationSources(spec)
@@ -158,10 +170,18 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
   })
   // Digest before opening IndexedDB: Web Crypto must not suspend its transaction.
   const localConnectionFingerprint = await imageConnectionFingerprint(clean.provider, captureImageCredentials(clean.provider))
-  const allowAnlas = clean.provider === 'novelai' && maySpendAnlas(localConnectionFingerprint)
+  const novelAi = clean.provider === 'novelai'
+  const allowAnlas = novelAi && maySpendAnlas(localConnectionFingerprint)
+  if (novelAi && retry && retry.localConnectionFingerprint !== localConnectionFingerprint) {
+    throw new Error('Restore the original NovelAI connection or create a new request in Media.')
+  }
+  if (novelAiReview && (!novelAi || novelAiReview.fingerprint !== localConnectionFingerprint || novelAiReview.allowed !== allowAnlas)) {
+    throw new Error('The NovelAI connection or spending permission changed. Review the request again.')
+  }
   if (!allowAnlas && clean.novelaiSampling && clean.novelaiSampling.steps > novelAiFreeSteps) {
     throw new Error(`Anlas protection requires ${novelAiFreeSteps} steps or fewer.`)
   }
+  const approvalOwner = novelAi ? await novelAiApprovalOwner() : undefined
   const db = await database()
   const shot = origin.vnShot
   const verify = verifySources && clean.sources?.some(item => item.codex || item.gallery)
@@ -185,6 +205,14 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
       }
       origin.sceneTarget = { sceneId, draftId }
     }
+    if (novelAi) {
+      if (origin.messageId && !approvedDraft && !retry) throw new Error('Open the proposal and press Generate.')
+      if (retry) {
+        const current = await db.table('imageJobs').get(retry.id)
+        if (!current || !sameNovelAiAttempt(current, retry)) throw new Error('This request changed or has already been retried. Check Activity.')
+      }
+      await assertNovelAiOrigin(db, retry ?? origin, !!approvedDraft)
+    }
     let approval: { id: string; imageGenerations: ChatImageProposal[] } | undefined
     if (directRetry) {
       // An explicit retry is authorized by the durable user-turn claim, not by a proposal
@@ -200,7 +228,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
         || user?.type !== 'chatMessage' || user.role !== 'user' || user.bookId !== origin.bookId || user.parentId !== chat.id
         || !claim?.callId || claim.messageId !== message.id || request?.messageId !== message.id || request.jobId !== claim.jobId || request.callId !== claim.callId
         || !root || root.directUserMessageId !== user.id || root.messageId !== message.id || root.chatId !== chat.id || root.bookId !== origin.bookId || root.proposalId
-        || !current || !['failed', 'interrupted', 'cancelled'].includes(current.status) || current.providerJobId
+        || !current || !['failed', 'interrupted', 'cancelled', 'awaiting-confirmation'].includes(current.status) || current.providerJobId
         || current.directUserMessageId !== user.id || current.messageId !== message.id || current.chatId !== chat.id || current.bookId !== origin.bookId || current.proposalId
         || immutableRequestSignature(root) !== immutableRequestSignature(clean) || immutableRequestSignature(current) !== immutableRequestSignature(clean)) {
         throw new Error('The originating direct image request changed or is unavailable. Send a new request.')
@@ -210,8 +238,10 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
       const chat = await db.table('entities').get(origin.chatId)
       const proposal: ChatImageProposal | undefined = message?.imageGenerations?.find((p: ChatImageProposal) => p.id === origin.proposalId)
       if (chat?.type !== 'chat' || message?.type !== 'chatMessage' || message.parentId !== origin.chatId || message.bookId !== origin.bookId || chat.bookId !== origin.bookId || !(proposal?.status === 'accepted' || (approvedDraft && proposal?.status === 'proposed'))) throw new Error('Accept an available image proposal before generating.')
+      if (proposal?.novelAiApproved && !retry) throw new Error('This NovelAI proposal has already been approved.')
+      if (message.directImageRequest?.proposalId && !novelAi) throw new Error('This proposal requires NovelAI.')
       if (approvedDraft) {
-        const next = { ...proposal!, status: 'accepted' as const, draft: approvedDraft, prompt: clean.prompt, modelAlias: clean.modelAlias, size: clean.size.value, task: generationTask(clean) }
+        const next = { ...proposal!, ...(novelAi && { novelAiApproved: true }), status: 'accepted' as const, draft: approvedDraft, prompt: clean.prompt, modelAlias: clean.modelAlias, size: clean.size.value, task: generationTask(clean) }
         approval = { id: message.id, imageGenerations: message.imageGenerations.map((item: ChatImageProposal) => item.id === proposal!.id ? next : item) }
       }
     } else if (origin.chatId || origin.proposalId) throw new Error('This image proposal is no longer available.')
@@ -231,9 +261,17 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
       const existing = (await db.table('imageJobs').toArray()).find((job: ImageJob) => job.submissionId === origin.submissionId && job.messageId === origin.messageId && job.bookId === origin.bookId)
       if (existing) return existing as ImageJob
     }
+    // Extend the composer's double-tap protection across tabs. Separate
+    // prompts or deliberate later clicks still queue independent requests.
+    if (novelAi && novelAiReview && !retry && !origin.messageId) {
+      const recent: ImageJob[] = await db.table('imageJobs').where('createdAt').above(Date.now() - 800).toArray()
+      if (recent.some(row => row.provider === 'novelai' && !row.messageId && row.bookId === origin.bookId &&
+          immutableRequestSignature(row) === immutableRequestSignature(clean))) throw new Error('This NovelAI request was just queued. Check Activity.')
+    }
     if (approval) await db.table('entities').update(approval.id, { imageGenerations: approval.imageGenerations, updatedAt: Date.now() })
     const record: ImageJob = {
       ...clean, ...origin, ...(directRetry ? { directUserMessageId: directRetry.directUserMessageId } : {}),
+      ...(novelAi && { owner: approvalOwner, heartbeat: Date.now(), novelAiSubmitted: false }),
       localConnectionFingerprint, ...(allowAnlas && { localAnlasAuthorization: true as const }),
       id: imageId('image-job'), bookTitle: book?.title, status: 'queued', createdAt: Date.now(),
     }
@@ -249,6 +287,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
       await assignImageRequestNumbers(members.map(item => item.id))
       return members[0]
     }
+    if (novelAi && retry) await db.table('imageJobs').update(retry.id, { novelAiRetryId: record.id, localAnlasAuthorization: undefined })
     await db.table('imageJobs').add(record)
     await assignImageRequestNumbers([record.id])
     return record
@@ -262,8 +301,11 @@ export async function claimImageJob(provider: ImageProvider, owner: string): Pro
     // Keep historical results and their comparison frames out of the claim lock.
     const active: ImageJob[] = await db.table('imageJobs').where('status').anyOf('running', 'queued').toArray()
     const jobs = active.filter(job => job.provider === provider)
-    if (jobs.filter((j) => j.status === 'running').length >= (provider === 'novelai' ? 1 : IMAGE_QUEUE_CONCURRENCY)) return
-    const next = jobs.filter((j) => j.status === 'queued').sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0]
+    if (jobs.filter((j) => j.status === 'running').length >= (provider === 'novelai' ? 1 : IMAGE_QUEUE_CONCURRENCY)) {
+      if (provider === 'novelai') await renewNovelAiApprovals(db, jobs)
+      return
+    }
+    const next = jobs.filter((j) => j.status === 'queued' && (provider !== 'novelai' || ownsNovelAiApproval(j))).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0]
     if (!next) return
     const job = { ...next, status: 'running' as const, owner, startedAt: next.providerJobId ? next.startedAt ?? Date.now() : Date.now(), heartbeat: Date.now(), error: undefined }
     const hydrated = await hydrateBatch(db, job)
@@ -273,6 +315,19 @@ export async function claimImageJob(provider: ImageProvider, owner: string): Pro
     }
     await db.table('imageJobs').put(job)
     return hydrated
+  })
+}
+// Commit before calling fetch, after any allowance check. On a crash the
+// browser cannot know whether the server processed this POST. Never replay it.
+export async function markNovelAiSubmission(job: ImageJob, owner: string) {
+  const db = await database()
+  await db.transaction('rw', db.table('imageJobs'), db.table('entities'), async () => {
+    const current: ImageJob | undefined = await db.table('imageJobs').get(job.id)
+    if (!current || current.status !== 'running' || current.owner !== owner || current.novelAiSubmitted !== false ||
+        !current.localConnectionFingerprint || current.localAnlasAuthorization !== job.localAnlasAuthorization ||
+        !sameNovelAiAttempt(current, job)) throw new Error('This generation was stopped, changed or already submitted.')
+    await assertNovelAiOrigin(db, current)
+    await db.table('imageJobs').update(job.id, { novelAiSubmitted: true, localAnlasAuthorization: undefined })
   })
 }
 export async function patchOwnedImageJob(id: string, owner: string, patch: Partial<ImageJob>) {
@@ -285,6 +340,7 @@ export async function patchOwnedImageJob(id: string, owner: string, patch: Parti
       await db.table('imageJobs').update(id, { status: 'cancelled', completedAt: Date.now(), sources: undefined })
       return false
     }
+    if (current.provider === 'novelai' && patch.status) patch.localAnlasAuthorization = undefined
     await db.table('imageJobs').update(id, patch)
     return true
   })
@@ -336,7 +392,7 @@ export async function cancelImageJob(id: string) {
   const db = await database()
   await db.transaction('rw', db.table('imageJobs'), async () => {
     const job = await db.table('imageJobs').get(id)
-    if (job && ['queued', 'running'].includes(job.status)) await db.table('imageJobs').update(id, { status: 'cancelled', completedAt: Date.now() })
+    if (job && ['queued', 'running'].includes(job.status)) await db.table('imageJobs').update(id, { status: 'cancelled', completedAt: Date.now(), localAnlasAuthorization: undefined })
   })
   notifyImageStore()
 }
@@ -361,6 +417,7 @@ export async function clearImageQueue(ids: string[]) {
       const patch: Partial<ImageJob> = { hiddenInQueue: true, sources: undefined, editMask: undefined }
       if (['queued', 'running'].includes(job.status)) {
         patch.status = 'cancelled'
+        patch.localAnlasAuthorization = undefined
         patch.completedAt = Date.now()
       }
       if (job.assetId) {
@@ -413,16 +470,33 @@ export async function deleteGalleryImage(id: string) {
 // Call only while holding the provider's browser lock; no other tab can be its worker.
 export async function recoverImageJobs(provider: ImageProvider, staleBefore?: number) {
   const db = await database()
+  if (provider === 'novelai') await recoverNovelAiApprovals(db, staleBefore)
   await db.transaction('rw', db.table('imageJobs'), async () => {
     const jobs: ImageJob[] = await db.table('imageJobs').where('status').equals('running').toArray()
-    for (const job of jobs.filter((j) => j.provider === provider && (staleBefore === undefined || (j.heartbeat ?? j.startedAt ?? 0) < staleBefore))) await db.table('imageJobs').update(job.id, { status: job.providerJobId ? 'queued' : 'interrupted', error: job.providerJobId ? undefined : 'The app closed before the response was saved. Check the provider before starting another paid generation.' })
+    for (const job of jobs) {
+      if (job.provider !== provider || (staleBefore !== undefined && (job.heartbeat ?? job.startedAt ?? 0) >= staleBefore)) continue
+      await db.table('imageJobs').update(job.id, provider === 'novelai' ? interruptedNovelAi(job) : {
+        status: job.providerJobId ? 'queued' : 'interrupted',
+        error: job.providerJobId ? undefined : 'The app closed before the response was saved. Check the provider before starting another paid generation.',
+      })
+    }
   })
   notifyImageStore()
 }
-export async function retryImageJob(id: string) {
+export async function retryImageJob(id: string, reviewed?: { job: ImageJob; allowed: boolean }) {
   const db = await database()
   const job: ImageJob | undefined = await db.table('imageJobs').get(id)
-  if (!job || job.vnShot || !['failed', 'interrupted', 'cancelled'].includes(job.status)) throw new Error('This job cannot be retried.')
+  if (!job || job.vnShot || !['failed', 'interrupted', 'cancelled', 'awaiting-confirmation'].includes(job.status)) throw new Error('This job cannot be retried.')
+  if (reviewed && !sameNovelAiAttempt(job, reviewed.job)) throw new Error('The reviewed request has changed. Check Activity.')
+  if (job.provider === 'novelai') {
+    if (!reviewed) throw new Error('Review the original NovelAI request and confirm before retrying.')
+    if (job.novelAiRetryId || job.batch || job.providerJobId || job.hiddenInQueue) throw new Error('This request has already been handled or is unavailable.')
+    await queueImageJob(job, {
+      bookId: job.bookId, sceneTarget: job.sceneTarget, chatId: job.chatId, messageId: job.messageId, proposalId: job.proposalId,
+      novelAiReview: { fingerprint: job.localConnectionFingerprint, allowed: reviewed.allowed },
+    }, undefined, job)
+    return
+  }
   if (job.batch && job.hiddenInQueue) throw new Error('This batch item was cleared.')
   if (job.batch && !job.providerJobId) {
     // Paid retry of one slot. Compare the observed failure to prevent two tabs
@@ -459,7 +533,7 @@ export async function saveImageProposalDraft(origin: Required<Pick<ImageJobOrigi
       if (message?.type !== 'chatMessage' || message.bookId !== origin.bookId || message.parentId !== origin.chatId) throw new Error('The original chat is no longer available.')
       const proposals: ChatImageProposal[] = message.imageGenerations ?? []
       const proposal = proposals.find(item => item.id === origin.proposalId)
-      if (!proposal || !['proposed', 'accepted'].includes(proposal.status)) throw new Error('This media proposal is no longer editable.')
+      if (!proposal || proposal.novelAiApproved || !['proposed', 'accepted'].includes(proposal.status)) throw new Error('This media proposal is no longer editable.')
       await db.table('entities').update(message.id, { imageGenerations: proposals.map(item => item.id === proposal.id ? { ...item, draft: snapshot } : item), updatedAt: Date.now() })
     })
     notifyImageStore()

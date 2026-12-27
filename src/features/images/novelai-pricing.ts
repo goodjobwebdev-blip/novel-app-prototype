@@ -32,10 +32,10 @@ type CheckedSettings = {
 const allowedFields = new Set<string>([
   'provider', 'model', 'modelAlias', 'prompt', 'task', 'size', 'sources', 'imageSeed', 'seedOverride',
   'novelaiSampling', 'novelaiCharacters', 'novelaiNegativePrompt',
-  'preset', 'fromStudio', 'basePromptLength', 'baseSourceCount', 'lineage', 'sceneTarget',
+  'preset', 'fromStudio', 'basePromptLength', 'basePromptTail', 'baseSourceCount', 'lineage', 'sceneTarget',
   'id', 'bookId', 'bookTitle', 'chatId', 'messageId', 'directUserMessageId', 'proposalId', 'submissionId',
   'status', 'createdAt', 'startedAt', 'completedAt', 'error', 'assetId', 'decision', 'hiddenInChat', 'hiddenInQueue',
-  'localConnectionFingerprint', 'localAnlasAuthorization', 'owner', 'heartbeat',
+  'localConnectionFingerprint', 'localAnlasAuthorization', 'novelAiSubmitted', 'novelAiRetryId', 'owner', 'heartbeat',
 ] satisfies (keyof ImageJob)[])
 
 function validateRequest(spec: ImageGenerationSpec, model: NovelAiCapabilities) {
