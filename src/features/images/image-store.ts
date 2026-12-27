@@ -1,4 +1,4 @@
-import { assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals } from './novelai-approval'
+import { assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals, renewNovelAiApprovals } from './novelai-approval'
 import { maySpendAnlas, novelAiFreeSteps, novelAiSampling } from './novelai-usage.ts'
 import { validateNovelAiImage } from './novelai-image.ts'
 import { verifyCast, type CastCheck } from '../studio/studio-service'
@@ -168,11 +168,11 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
   const localConnectionFingerprint = await imageConnectionFingerprint(clean.provider, captureImageCredentials(clean.provider))
   const novelAi = clean.provider === 'novelai'
   const allowAnlas = novelAi && maySpendAnlas(localConnectionFingerprint)
-  if (novelAiReview && (!novelAi || novelAiReview.fingerprint !== localConnectionFingerprint || novelAiReview.allowed !== allowAnlas)) {
-    throw new Error('The NovelAI connection or spending permission changed. Review the request again.')
-  }
   if (novelAi && retry && retry.localConnectionFingerprint !== localConnectionFingerprint) {
     throw new Error('Restore the original NovelAI connection or create a new request in Media.')
+  }
+  if (novelAiReview && (!novelAi || novelAiReview.fingerprint !== localConnectionFingerprint || novelAiReview.allowed !== allowAnlas)) {
+    throw new Error('The NovelAI connection or spending permission changed. Review the request again.')
   }
   if (!allowAnlas && clean.novelaiSampling && clean.novelaiSampling.steps > novelAiFreeSteps) {
     throw new Error(`Anlas protection requires ${novelAiFreeSteps} steps or fewer.`)
@@ -297,7 +297,10 @@ export async function claimImageJob(provider: ImageProvider, owner: string): Pro
     // Keep historical results and their comparison frames out of the claim lock.
     const active: ImageJob[] = await db.table('imageJobs').where('status').anyOf('running', 'queued').toArray()
     const jobs = active.filter(job => job.provider === provider)
-    if (jobs.filter((j) => j.status === 'running').length >= (provider === 'novelai' ? 1 : IMAGE_QUEUE_CONCURRENCY)) return
+    if (jobs.filter((j) => j.status === 'running').length >= (provider === 'novelai' ? 1 : IMAGE_QUEUE_CONCURRENCY)) {
+      if (provider === 'novelai') await renewNovelAiApprovals(db, jobs)
+      return
+    }
     const next = jobs.filter((j) => j.status === 'queued' && (provider !== 'novelai' || ownsNovelAiApproval(j))).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0]
     if (!next) return
     const job = { ...next, status: 'running' as const, owner, startedAt: next.providerJobId ? next.startedAt ?? Date.now() : Date.now(), heartbeat: Date.now(), error: undefined }
@@ -482,10 +485,11 @@ export async function retryImageJob(id: string, reviewed?: { job: ImageJob; allo
   if (!job || job.vnShot || !['failed', 'interrupted', 'cancelled', 'awaiting-confirmation'].includes(job.status)) throw new Error('This job cannot be retried.')
   if (reviewed && !sameNovelAiAttempt(job, reviewed.job)) throw new Error('The reviewed request has changed. Check Activity.')
   if (job.provider === 'novelai') {
+    if (!reviewed) throw new Error('Review the original NovelAI request and confirm before retrying.')
     if (job.novelAiRetryId || job.batch || job.providerJobId || job.hiddenInQueue) throw new Error('This request has already been handled or is unavailable.')
     await queueImageJob(job, {
       bookId: job.bookId, sceneTarget: job.sceneTarget, chatId: job.chatId, messageId: job.messageId, proposalId: job.proposalId,
-      novelAiReview: reviewed && { fingerprint: job.localConnectionFingerprint, allowed: reviewed.allowed },
+      novelAiReview: { fingerprint: job.localConnectionFingerprint, allowed: reviewed.allowed },
     }, undefined, job)
     return
   }

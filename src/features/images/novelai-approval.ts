@@ -38,6 +38,18 @@ export function ownsNovelAiApproval(job: ImageJob) {
     !job.batch && !job.providerJobId && !job.novelAiRetryId && !job.hiddenInQueue
 }
 
+// The worker may be busy with a long generation. Keep the other approvals
+// alive during claim polling too, without authorizing any other page to run them.
+export async function renewNovelAiApprovals(db: Dexie, jobs: ImageJob[]) {
+  if (pageLocks()?.query) return
+  const now = Date.now()
+  for (const job of jobs) {
+    if (job.status === 'queued' && ownsNovelAiApproval(job) && (job.heartbeat ?? 0) < now - 30000) {
+      await db.table('imageJobs').update(job.id, { heartbeat: now })
+    }
+  }
+}
+
 export async function recoverNovelAiApprovals(db: Dexie, staleBefore?: number) {
   const jobs = db.table<ImageJob>('imageJobs')
   // Snapshot IDs before querying locks. An approval made during the query
@@ -50,12 +62,7 @@ export async function recoverNovelAiApprovals(db: Dexie, staleBefore?: number) {
   await db.transaction('rw', jobs, async () => {
     for (const job of await jobs.bulkGet(pending.map(j => j.id))) {
       if (job?.status !== 'queued' || job.provider !== 'novelai') continue
-      if (ownsNovelAiApproval(job)) {
-        // Browsers without Web Locks use a lease only to detect abandonment.
-        // No other document may consume an approval even when the lease expires.
-        if (!locks?.query && (job.heartbeat ?? 0) < Date.now() - 30000) await jobs.update(job.id, { heartbeat: Date.now() })
-        continue
-      }
+      if (ownsNovelAiApproval(job)) continue
       if (job.owner && job.novelAiSubmitted === false && (held
         ? held.some(lock => lock.name === job.owner)
         : staleBefore !== undefined && (job.heartbeat ?? job.createdAt) >= staleBefore)) continue
@@ -66,13 +73,13 @@ export async function recoverNovelAiApprovals(db: Dexie, staleBefore?: number) {
 
 export function interruptedNovelAi(job: ImageJob): Partial<ImageJob> {
   // Old running jobs had no submission marker. Treat their outcome as unknown.
-  const possible = !!job.providerJobId || (job.novelAiSubmitted ?? job.status !== 'queued')
+  const possible = !!job.providerJobId || (job.novelAiSubmitted ?? (job.status !== 'queued' || job.startedAt !== undefined))
   return {
     status: possible ? 'interrupted' : 'awaiting-confirmation',
     novelAiSubmitted: possible, owner: undefined, heartbeat: undefined,
     localAnlasAuthorization: undefined, completedAt: Date.now(),
     error: possible ? 'The app closed before the result was saved. Check NovelAI usage before retrying.'
-      : 'No generation was sent. Review this request and confirm to generate it.',
+      : 'The previous session ended. Review and confirm this request to generate it.',
   }
 }
 

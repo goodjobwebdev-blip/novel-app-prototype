@@ -61,7 +61,7 @@ export default function ImageProposalCard({ message, proposal, onResolved, onAtt
   const latestJob = ownedJobs.at(-1)
   const active = ownedJobs.filter(job => ['queued', 'running'].includes(job.status))
   return <section className="image-proposal image-ui chat-media-card">
-    <header><strong>{generationTaskNames[value.draft?.task ?? value.task ?? 'text-to-image']}</strong><span role="status">{active.length ? `${active.length} queued / generating` : latestJob?.status ?? value.status}</span></header>
+    <header><strong>{generationTaskNames[value.draft?.task ?? value.task ?? 'text-to-image']}</strong><span role="status">{active.length ? `${active.length} queued / generating` : latestJob?.status === 'awaiting-confirmation' ? 'Needs confirmation' : latestJob?.status ?? value.status}</span></header>
     <small>{value.draft?.alias ?? value.modelAlias}</small>
     <p className="image-prompt-preview">{value.draft ? selectedMediaPrompt(value.draft) : value.prompt}</p>
     {editable && <button type="button" disabled={busy} onClick={open}>Open generation tool</button>}

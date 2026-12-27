@@ -18,16 +18,19 @@ const dependencies: ImageQueueDependencies = {
 // Use the adapter's transport seam so subscription GETs stay on the safe
 // side of the submission marker. Only the generation POST consumes approval.
 function novelAiTransport(job: ImageJob, owner: string, key: string, deps: ImageQueueDependencies): typeof fetch {
+  function checkApproval() {
+    if (captureImageCredentials('novelai') !== key) throw new Error('The NovelAI connection changed. Restore the original connection before retrying.')
+    if (job.localAnlasAuthorization && !maySpendAnlas(job.localConnectionFingerprint)) throw new Error('Anlas spending permission changed. Check your settings before retrying.')
+  }
   return async (input, init) => {
     if (init?.method === 'POST') {
       if (input !== NOVELAI_IMAGE) throw new Error('Unexpected NovelAI endpoint.')
       init.signal?.throwIfAborted()
-      const current = await deps.key(job)
-      if (current !== key) throw new Error('The NovelAI connection changed. Restore the original connection before retrying.')
-      if (job.localAnlasAuthorization && !maySpendAnlas(job.localConnectionFingerprint)) throw new Error('Anlas spending permission changed. Check your settings before retrying.')
+      checkApproval()
       await markNovelAiSubmission(job, owner)
+      // A different tab may change local settings during the IndexedDB commit.
       init.signal?.throwIfAborted()
-      if (job.localAnlasAuthorization && !maySpendAnlas(job.localConnectionFingerprint)) throw new Error('Anlas spending permission changed. Check your settings before retrying.')
+      checkApproval()
     }
     return (deps.fetcher ?? fetch)(input, init)
   }
