@@ -26,7 +26,7 @@ import BookArtDirection from './BookArtDirection'
 import { SceneContext } from './SceneContext'
 import { seedFor, seedLimit, type Approval } from './media-batch'
 import MediaPresets from './MediaPresets'
-import NovelAiBilling, { useNovelAiBilling } from './NovelAiBilling'
+import NovelAiBilling, { NovelAiSamplingFields, useNovelAiBilling } from './NovelAiBilling'
 import RequestPreview from './RequestPreview'
 import './media-context.css'
 import './media-composer.css'
@@ -128,7 +128,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const styleRows = styleIds.length && stills.data?.key === styleKey ? stills.data.rows : []
   const extra = directionSources(styleRows, sources)
   const { model, models, resolved, problem } = presentation(draft, settings, extra, direction?.ratio)
-  const billing = useNovelAiBilling(model, resolved.size)
+  const billing = useNovelAiBilling(model, resolved.size, false, resolved.novelaiSampling)
   const fallback = billing?.canSwitch && models.find(item =>
     item.provider === 'novelai' && item.id === model?.id.replace('-5-', '-4-5-'))
   const task = resolved.task!
@@ -265,6 +265,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       if (mounted.current) { setApproval(undefined); setBusy(false) }
     }
   }
+  const changeSampling = (novelaiSampling?: StandaloneDraft['novelaiSampling']) => change({ ...draft, novelaiSampling })
   const destination = bookTitle || (bookId ? 'This book' : 'Library')
   const cost = billing ? billing.estimate.label : model?.cost != null && Number.isFinite(model.cost) && model.cost >= 0
     ? (count > 1 ? 'Est. total $' : 'Est. $') + (model.cost * count).toFixed(4) : 'Cost unavailable'
@@ -298,7 +299,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <strong>{model?.alias || 'Choose model'}</strong>
           {model && <small>{imageProviderNames[model.provider]} · {summary}</small>}
         </Button>
-        {billing && <NovelAiBilling billing={billing} switchModel={fallback ? () => change(withModel({ ...draft, task }, fallback)) : undefined} />}
+        {billing && <NovelAiBilling billing={billing} onSamplingChange={changeSampling} switchModel={fallback ? () => change(withModel({ ...draft, task }, fallback)) : undefined} />}
         {bookId && <div className="media-context-rows">
           {target && <SceneContext title={bookTitle ?? 'This Book'} info={info} error={scene.error} draft={draft} change={change}
             capacity={capacity} pick={row => { setError(''); setEntry(row); setSheet('codex') }} />}
@@ -383,6 +384,10 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
             && !window.confirm('Some output options will change to match this model. Keep the references and use compatible settings?')) return
           change(next)
         }} />
+        {billing && <>
+          <NovelAiSamplingFields billing={billing} onSamplingChange={changeSampling} />
+          <small>{billing.estimate.label}{billing.estimate.reason && ' · ' + billing.estimate.reason}</small>
+        </>}
         {model && <Outputs model={model} draft={resolved} change={next => change({ ...next, sources: draft.sources,
           explicitFraming: draft.explicitFraming || next.size !== resolved.size || next.aspectRatio !== resolved.aspectRatio })} />}
         {direction?.ratio && !draft.explicitFraming && <Button onClick={() => change({ ...draft, explicitFraming: true })}>Use model framing this time</Button>}

@@ -196,7 +196,7 @@ test('image review, queue and JSON transport keep the negative prompt, size and 
     media: { favorites: [favorite], defaultAlias: favorite.alias } })
   const settings = profiles.resolveProfileMediaSettings()
   const spec = composeSpec({ alias: favorite.alias, size: '832x1216', prompt: 'A lighthouse', seedOverride: 0,
-    novelaiNegativePrompt: 'lettering' }, settings, [], undefined, 0)
+    novelaiNegativePrompt: 'lettering', novelaiSampling: { steps: 18, scale: 0 } }, settings, [], undefined, 0)
   const job = await enqueueImageJob(spec)
   assert.doesNotMatch(JSON.stringify(job), /TEST_ONLY/)
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC'
@@ -210,6 +210,7 @@ test('image review, queue and JSON transport keep the negative prompt, size and 
     assert.equal(model, favorite.id)
     assert.equal(parameters.v4_prompt.caption.base_caption, 'A lighthouse')
     assert.equal(parameters.v4_negative_prompt.caption.base_caption, 'lettering')
+    assert.deepEqual([parameters.steps, parameters.scale], [18, 0])
     assert.deepEqual([parameters.width, parameters.height, parameters.seed, parameters.n_samples], [832, 1216, 0, 1])
     return Response.json({ images: [{ image: png, index: 0, seed: 0 }] }, { status: 201 })
   }
@@ -224,6 +225,57 @@ test('image review, queue and JSON transport keep the negative prompt, size and 
   assert.equal(requests, 1)
   await assert.rejects(generate(job, async () => Response.json({ images: [] })), /no usable image/)
   await assert.rejects(generate(job, async () => new Response(token, { status: 402 })), /Anlas/)
+})
+
+test('V5 steps and prompt guidance persist with the draft and job, with Anlas protection above 28 steps', async t => {
+  const { withModel } = await import('../src/features/images/media-composer.ts')
+  const { saveMediaWorkspaceDraft, loadMediaWorkspaceDraft } = await import('../src/features/images/media-draft-storage.ts')
+  ai.saveAiSettings({ ...ai.initialAiSettings, provider: 'novelai', apiKey: token })
+  const models = await fetchImageModels('novelai', token)
+  const v5 = image.imageFavorite(models.find(m => m.id === 'nai-diffusion-5-full'), [])
+  const v45 = image.imageFavorite(models.find(m => m.id === 'nai-diffusion-4-5-full'), [])
+  const library = profiles.loadSettingsProfiles()
+  profiles.saveSettingsProfile({ ...library.profiles.find(item => item.id === library.defaults.image),
+    media: { favorites: [v5, v45], defaultAlias: v5.alias } })
+  const settings = profiles.resolveProfileMediaSettings()
+  const compose = draft => composeSpec(draft, settings, [], undefined, 0)
+  const draft = { alias: v5.alias, size: '1024x1024', prompt: 'Clouds', novelaiSampling: { steps: 28, scale: 6.5 } }
+  await saveMediaWorkspaceDraft({ draft })
+  const restored = (await loadMediaWorkspaceDraft()).draft
+  assert.deepEqual(compose(withModel(restored, v45)).novelaiSampling, { steps: 28, scale: 5 })
+  const spec = compose(withModel(restored, v5))
+  const job = await enqueueImageJob(spec)
+  spec.novelaiSampling.steps = 29
+  assert.deepEqual(job.novelaiSampling, draft.novelaiSampling)
+  const requests = []
+  const submit = request => generateProviderImage(request, token, new AbortController().signal, () => assert.fail(), async (url, init) => {
+    if (url === subscriptionUrl) return Response.json(opus)
+    const { steps, scale } = JSON.parse(init.body).parameters
+    requests.push([steps, scale])
+    return new Response(token, { status: 402 })
+  })
+  await assert.rejects(submit(job), /Anlas balance/)
+  await assert.rejects(enqueueImageJob(spec), /Anlas protection/)
+  const fingerprint = job.localConnectionFingerprint
+  t.after(() => setAnlasPermission(fingerprint, false))
+  setAnlasPermission(fingerprint, true)
+  const paid = await enqueueImageJob(spec)
+  await assert.rejects(submit(paid), /Anlas balance/)
+  setAnlasPermission(fingerprint, false)
+  await assert.rejects(submit(paid), /Anlas protection/)
+  assert.deepEqual(requests, [[28, 6.5], [29, 6.5]])
+})
+
+test('invalid NovelAI sampling cannot be priced or sent', async () => {
+  const model = (await fetchImageModels('novelai', token)).find(m => m.id === 'nai-diffusion-5-full')
+  const size = model.sizes[0]
+  for (const [steps, scale] of [[0, 5], [1.5, 5], [51, 5], [23, -1], [23, 10.1], [23, 2.55], [23, NaN], [23, '7']]) {
+    const novelaiSampling = { steps, scale }
+    const request = { provider: 'novelai', model: model.id, size, prompt: 'Clouds', novelaiSampling }
+    assert.equal(novelAiEstimate(model.id, size, { opus: false }, novelaiSampling).paid, undefined)
+    await assert.rejects(generateProviderImage(request, token, new AbortController().signal, () => assert.fail(),
+      () => assert.fail('no network for invalid settings')), /Steps must|Prompt guidance must/)
+  }
 })
 
 test('the four local NovelAI models share preview pricing and single-image transport defaults', async () => {

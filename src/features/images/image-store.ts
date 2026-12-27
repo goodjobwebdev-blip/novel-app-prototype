@@ -1,4 +1,4 @@
-import { maySpendAnlas } from './novelai-usage.ts'
+import { maySpendAnlas, novelAiFreeSteps, novelAiSampling } from './novelai-usage.ts'
 import { validateNovelAiImage } from './novelai-image.ts'
 import { verifyCast, type CastCheck } from '../studio/studio-service'
 import { hydrateBatch, insertBatch, releaseBatch, seedFor, seedLimit, setSeed, type Approval } from './media-batch'
@@ -75,7 +75,7 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
   if (approval && (origin.chatId || origin.messageId || origin.proposalId || origin.vnShot || origin.submissionId || spec.editMask ||
     ![2, 4, 8].includes(approval.count) || !/^batch-[a-zA-Z0-9-]{1,100}$/.test(approval.id))) throw new Error('Invalid standalone batch approval.')
   const settings = await loadBookImageSettings(origin.bookId)
-  const clean = resolveImageSpec(spec.prompt, spec.modelAlias, spec.size.value, undefined, settings, generationTask(spec), spec.sources ?? [], spec.video ?? {})
+  const clean = resolveImageSpec(spec.prompt, spec.modelAlias, spec.size.value, undefined, settings, generationTask(spec), spec.sources ?? [], spec.video ?? {}, spec.novelaiSampling)
   if (!origin.vnShot && !origin.chatId && spec.seedOverride !== undefined) {
     if ((clean.provider === 'nanogpt' && !settings.favorites.find(model => model.alias === clean.modelAlias)?.supportsSeed) ||
         seedLimit(clean.provider, clean.model, !!clean.video) === undefined) throw new Error('This model no longer supports a seed.')
@@ -105,9 +105,9 @@ export async function enqueueImageProposal(draft: MediaGenerationDraft, origin: 
   const snapshot = structuredClone(draft)
   const settings = await loadBookImageSettings(origin.bookId)
   const options = { resolution: snapshot.resolution, duration: snapshot.duration, aspectRatio: snapshot.aspectRatio, fps: snapshot.fps, numFrames: snapshot.numFrames, seed: snapshot.seed, draft: snapshot.draftVideo }
-  const spec = resolveImageSpec(selectedMediaPrompt(snapshot), snapshot.alias, snapshot.size, undefined, settings, snapshot.task ?? 'text-to-image', snapshot.sources ?? [], options)
+  const spec = resolveImageSpec(selectedMediaPrompt(snapshot), snapshot.alias, snapshot.size, undefined, settings, snapshot.task ?? 'text-to-image', snapshot.sources ?? [], options, snapshot.novelaiSampling)
   if (displayedSettings) {
-    const displayed = resolveImageSpec(selectedMediaPrompt(snapshot), snapshot.alias, snapshot.size, undefined, displayedSettings, snapshot.task ?? 'text-to-image', snapshot.sources ?? [], options)
+    const displayed = resolveImageSpec(selectedMediaPrompt(snapshot), snapshot.alias, snapshot.size, undefined, displayedSettings, snapshot.task ?? 'text-to-image', snapshot.sources ?? [], options, snapshot.novelaiSampling)
     assertUnchangedMediaModel(displayed, spec)
   }
   return queueImageJob(spec, origin, snapshot)
@@ -122,18 +122,19 @@ function assertGenerationSources(spec: ImageGenerationSpec) {
   }
 }
 function immutableRequestSignature(spec: ImageGenerationSpec) {
-  return JSON.stringify({ prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), quality: spec.quality, moderation: spec.moderation, video: spec.video, leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion })
+  return JSON.stringify({
+    novelaiSampling: spec.provider === 'novelai' ? novelAiSampling(spec.model, spec.novelaiSampling) : undefined,
+    prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), quality: spec.quality, moderation: spec.moderation, video: spec.video, leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion })
 }
 async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob, verifySources = false, batch?: Approval, cast?: CastCheck): Promise<ImageJob> {
-  if (spec.provider === 'novelai') {
-    if (batch || origin.vnShot) throw new Error('Generate NovelAI illustrations individually in Images.')
-    validateNovelAiImage(spec)
-  }
+  if (spec.provider === 'novelai' && (batch || origin.vnShot)) throw new Error('Generate NovelAI illustrations individually in Images.')
+  const novelaiSampling = spec.provider === 'novelai' ? validateNovelAiImage(spec) : undefined
   // Validate frozen bytes without resolving the old alias against mutable favorites.
   assertGenerationSources(spec)
   if (spec.editMask !== undefined) await assertAreaEdit(spec)
   // Copy only request fields: retries must not inherit old job lifecycle metadata or rebind aliases.
   const clean: ImageGenerationSpec = structuredClone({
+    ...(novelaiSampling && { novelaiSampling }),
     ...(spec.novelaiNegativePrompt && { novelaiNegativePrompt: spec.novelaiNegativePrompt }),
     ...compositionBoundaries(spec), ...(spec.imageSeed !== undefined && { imageSeed: spec.imageSeed }), ...(spec.lineage && { lineage: spec.lineage }),
     prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model,
@@ -145,6 +146,9 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
   // Digest before opening IndexedDB: Web Crypto must not suspend its transaction.
   const localConnectionFingerprint = await imageConnectionFingerprint(clean.provider, captureImageCredentials(clean.provider))
   const allowAnlas = clean.provider === 'novelai' && maySpendAnlas(localConnectionFingerprint)
+  if (!allowAnlas && clean.novelaiSampling && clean.novelaiSampling.steps > novelAiFreeSteps) {
+    throw new Error(`Anlas protection requires ${novelAiFreeSteps} steps or fewer.`)
+  }
   const db = await database()
   const shot = origin.vnShot
   const verify = verifySources && clean.sources?.some(item => item.codex || item.gallery)
@@ -452,7 +456,7 @@ export async function saveImageProposalDraft(origin: Required<Pick<ImageJobOrigi
 export async function setImageProposal(messageId: string, proposalId: string, status: 'accepted' | 'rejected', input?: MediaGenerationDraft) {
   const source = input ? await getEntity(messageId) : undefined
   if (input && source?.type !== 'chatMessage') throw new Error('This message no longer exists.')
-  const spec = input ? resolveImageSpec(selectedMediaPrompt(input), input.alias, input.size, undefined, await loadBookImageSettings(source?.bookId), input.task ?? 'text-to-image', input.sources ?? [], { resolution: input.resolution, duration: input.duration, aspectRatio: input.aspectRatio, fps: input.fps, numFrames: input.numFrames, seed: input.seed, draft: input.draftVideo }) : undefined
+  const spec = input ? resolveImageSpec(selectedMediaPrompt(input), input.alias, input.size, undefined, await loadBookImageSettings(source?.bookId), input.task ?? 'text-to-image', input.sources ?? [], { resolution: input.resolution, duration: input.duration, aspectRatio: input.aspectRatio, fps: input.fps, numFrames: input.numFrames, seed: input.seed, draft: input.draftVideo }, input.novelaiSampling) : undefined
   const db = await database()
   await db.transaction('rw', db.table('entities'), async () => {
     const message = await db.table('entities').get(messageId)

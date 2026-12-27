@@ -1,4 +1,4 @@
-import { novelAiDefaults } from './novelai-usage'
+import { novelAiSampling } from './novelai-usage'
 import { role } from '../studio/character'
 import { seedFor } from './media-batch'
 import { useState } from 'react'
@@ -17,6 +17,7 @@ function InputPreview({ item, number }: { item: GenerationSource; number: number
 export default function RequestPreview({ count = 1, spec, cost, problem, disabled, destination }: { count?: number; destination: string; disabled: boolean; spec?: ImageGenerationSpec; cost: string; problem: string }) {
   const [open, setOpen] = useState(false)
   const video = spec?.video
+  const sampling = spec?.provider === 'novelai' ? novelAiSampling(spec.model, spec.novelaiSampling) : undefined
   return <>
     <Button disabled={disabled} className="media-preview-button" size="large" leadingIcon={<Eye />} onClick={() => setOpen(true)}>Final prompt</Button>
     {open && <IllustrationModal title="Final prompt" onClose={() => setOpen(false)}
@@ -27,7 +28,7 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
         {spec && <>
           <strong>{imageProviderNames[spec.provider]} · {spec.modelAlias}</strong>
           <small>{[spec.model, spec.task, spec.size.value,
-            spec.provider === 'novelai' && novelAiDefaults(spec.model).steps + ' steps', spec.quality, spec.moderation && 'Moderation ' + spec.moderation,
+            sampling && `${sampling.steps} steps · Prompt guidance ${sampling.scale}`, spec.quality, spec.moderation && 'Moderation ' + spec.moderation,
             video?.duration && video.duration + ' s', video?.aspectRatio, video?.resolution,
             video?.fps && video.fps + ' fps', video?.numFrames && video.numFrames + ' frames',
             seedFor(spec) != null && 'Seeds ' + Array.from({ length: count }, (_, i) => seedFor(spec, i)).join(', '), video?.draft && 'Draft'].filter(Boolean).join(' · ')}</small>
