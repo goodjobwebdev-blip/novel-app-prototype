@@ -11,8 +11,8 @@ export const novelAiMaxSeed = 0xffffffff
 
 const sizes = Object.freeze([[1024, 1024], [832, 1216], [1216, 832]].map(([width, height]) =>
   Object.freeze({ value: width + 'x' + height, width, height })))
-// Only operations explicitly enabled here are available in Arc. Reference
-// features, encoding and editing have no adapter yet.
+// Only operations explicitly enabled here are available in Arc. Precise Character
+// Reference conditions text-to-image. It never enables image-to-image.
 const tasks: readonly GenerationTask[] = Object.freeze(['text-to-image'])
 const common = {
   tasks, sizes, samples: 1, sampler: 'k_euler_ancestral', noise_schedule: 'karras',
@@ -20,10 +20,12 @@ const common = {
 } as const
 const v45 = {
   ...common, steps: 28, scale: 5, params_version: 3, characterLimit: 6, positioning: 'grid-5x5',
+  reference: Object.freeze({ fit: 'pad', maxStrength: 1 } as const),
   allowance: 'opus', priceMultiplier: 1,
 } as const
 const v5 = {
   ...common, steps: 23, scale: 7, params_version: 4, characterLimit: 22, positioning: 'free',
+  reference: Object.freeze({ fit: 'crop', maxStrength: 5 } as const),
   allowance: 'opus-v5', priceMultiplier: 1.5,
 } as const
 

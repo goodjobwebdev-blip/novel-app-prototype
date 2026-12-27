@@ -19,8 +19,8 @@ export function Inspector({ item, close }: { item: CodexStill | GalleryImage; cl
   return <FullImage title={name} onClose={close} image={{ image: item.image, width: item.width, height: item.height, alt: name, caption: '' }} />
 }
 
-export function CharacterPicker({ bookId, suggested, selected, pick }: {
-  bookId: string; suggested: string[]; selected: string[]; pick: (id: string) => void
+export function CharacterPicker({ bookId, suggested, selected, pick, readOnly }: {
+  bookId: string; suggested: string[]; selected: string[]; pick: (id: string) => void; readOnly?: boolean
 }) {
   const [query, search] = useState('')
   const [limit, setLimit] = useState(24)
@@ -59,7 +59,7 @@ export function CharacterPicker({ bookId, suggested, selected, pick }: {
       <small>{row.worldId ? 'World' : 'Book'}{selected.includes(row.id) ? ' · In draft' : suggested.includes(row.id) ? ' · In scene' : ''}</small>
     </Button>)}</div>
     {results && results.length > limit && <Button onClick={() => setLimit(limit + 24)}>Show more</Button>}
-    {!adding ? <Button leadingIcon={<Plus />} onClick={() => add(true)}>New Codex character</Button> : <>
+    {readOnly ? null : !adding ? <Button leadingIcon={<Plus />} onClick={() => add(true)}>New Codex character</Button> : <>
       <Input label="Character name" autoFocus maxLength={150} value={name} onChange={e => rename(e.target.value)} />
       <Button variant="primary" loading={busy} disabled={!name.trim()} onClick={() => void create()}>Create in this Book</Button>
     </>}

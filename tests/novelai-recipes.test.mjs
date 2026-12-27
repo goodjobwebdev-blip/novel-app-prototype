@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { p, db, book } = await persistenceTestEnvironment()
-const { savedRecipe, restoreRecipe, checkedRecipe } = await import('../src/features/images/novelai-recipe.ts')
+const { savedRecipe, restoreRecipe, checkedRecipe, recipeReference } = await import('../src/features/images/novelai-recipe.ts')
 const { composeSpec, requestStyle, presentation } = await import('../src/features/images/art-direction.ts')
 const { saveArtDirection, loadBookCatalog } = await import('../src/features/images/scene-media.ts')
 const { parkDraft } = await import('../src/features/images/scene-composer.ts')
@@ -28,6 +28,97 @@ const sample = { steps: 25, scale: 6.4 }
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC'
 const size = '832x1216'
 const legacy = { id: 'saved', kept: true, model: v5.id, provider: 'novelai', requestedSize: size, prompt, seed: 0 }
+
+const recorded = { submittedSeed: 0, seedReturned: false, sampler: 'k_euler_ancestral', noiseSchedule: 'karras',
+  sampling: sample, negative: 'watermark', characters: [{ positive: 'raincoat', negative: 'scarf' }] }
+
+test('a missing Character Reference stays historical, preserving settings without granting upload or spending permission', () => {
+  for (const [favorite, source, controls] of [
+    [imageFavorite(novelAiImageModels[0], []), { id: 'upload:local', name: 'Letter.png' }, { strength: 0.8, fidelity: 0 }],
+    [v5, { id: 'deleted', name: 'Winter portrait', gallery: { createdAt: 1234 } }, { strength: 3, preferSameOutfit: false }],
+  ]) {
+    const model = favorite.id
+    const reference = recipeReference(model, { role: 'character', source: { ...source, digest: 'a'.repeat(64) },
+      ...controls, data: new Blob(['private']), localReferenceApproval: 'secret' })
+    assert.equal('data' in reference, false)
+    assert.equal('localReferenceApproval' in reference, false)
+    const asset = { ...legacy, model, novelaiRecipe: { ...recorded, reference } }
+    const gallery = savedRecipe(asset)
+    assert.deepEqual(gallery.reference, reference)
+    const selected = { favorites: [favorite], defaultAlias: favorite.alias }
+    const draft = restoreRecipe(gallery, selected, asset.id)
+    assert.equal(draft.recipe.reference.source.name, source.name)
+    assert.equal(draft.novelaiReference, undefined)
+    assert.equal(draft.derive.parent, asset.id)
+    const spec = composeSpec(draft, selected, [], undefined, 0)
+    assert.equal(spec.task, 'text-to-image')
+    assert.equal(spec.novelaiReference, undefined)
+    assert.equal(spec.sources?.length ?? 0, 0)
+    assert.deepEqual(spec.novelaiCharacters, recorded.characters)
+    assert.equal(spec.novelaiNegativePrompt, recorded.negative)
+    assert.doesNotMatch(JSON.stringify(spec), /localReferenceApproval|localAnlasAuthorization|digest/)
+    for (const patch of [{ role: 'style' }, { strength: 6 }, { source: { ...reference.source, digest: 'broken' } },
+      { source: { ...reference.source, kind: 'invalid' } }, model === v5.id ? { fidelity: 0 } : { preferSameOutfit: true }]) {
+      assert.throws(() => checkedRecipe({ ...asset, novelaiRecipe: { ...recorded, reference: { ...reference, ...patch } } }))
+    }
+  }
+})
+
+test('Book import remaps reference identities and scoped Looks without copying inputs or local approvals', async t => {
+  const { readReferences, changeReferences } = await import('../src/features/codex/visual-reference-service.ts')
+  const { referenceDigest } = await import('../src/features/images/novelai-reference.ts')
+  const { book: { id } } = await book(t)
+  const { id: entryId } = await p.createCodexEntry(id, 'Mira')
+  const image = new Blob([Buffer.from(png, 'base64')], { type: 'image/png' })
+  const pixels = { image, thumbnail: image, width: 1, height: 1 }
+  const cover = await p.saveIllustration(entryId, pixels, { caption: '', alt: '', cropX: 50, cropY: 50 })
+  const slot = 'lore-character:face'
+  await changeReferences(await readReferences(id, entryId), { action: 'save', slotId: slot, pixels,
+    details: { name: 'Profile', description: '', tags: [] } })
+  const [variation] = (await readReferences(id, entryId)).images
+  const look = { entryId, lookId: 'winter' }
+  await updateStudio(await studioData(id, entryId), { wardrobe: { entryId, looks: [
+    { id: look.lookId, name: 'Winter', changes: {}, references: [variation.id] },
+  ] } })
+  const digest = await referenceDigest(image)
+  const still = { ...pixels, id: 'gallery-still', prompt: 'Winter', createdAt: 1, kept: true, bookId: id }
+  const results = [
+    { id: 'codex:' + cover.id, name: 'Cover', codex: { owner: id, entryId, updatedAt: cover.updatedAt } },
+    { id: variation.id, name: 'Profile', codex: { owner: id, entryId, updatedAt: variation.updatedAt, slot }, look },
+    { id: still.id, name: 'Winter', gallery: { owner: id, createdAt: still.createdAt } },
+  ].map((source, i) => {
+    const reference = recipeReference(v5.id, { role: 'character', strength: 2, preferSameOutfit: true, source: { ...source, digest } })
+    return { ...legacy, ...pixels, id: 'saved-' + i, bookId: id, createdAt: 10 + i,
+      novelaiRecipe: { ...recorded, reference: { ...reference, data: 'UNSAFE_BYTES', providerJobId: 'UNSAFE_TICKET' } } }
+  })
+  await db.table('galleryImages').bulkAdd([still, ...results])
+  const local = { localReferenceApproval: 'UNSAFE_APPROVAL', localAnlasAuthorization: true,
+    novelaiReference: { data: 'UNSAFE_BYTES' }, localConnectionFingerprint: 'UNSAFE_CONNECTION' }
+  await db.table('imageJobs').add({ id: 'kept-request', bookId: id, model: v5.id, provider: 'novelai', modelAlias: v5.alias,
+    status: 'completed', decision: 'kept', prompt, createdAt: 3, assetId: results[0].id,
+    size: { width: 832, height: 1216, value: size }, ...local })
+  const snapshot = await p.readBookArchive(id)
+  assert.equal(snapshot.imageJobs.length, 1)
+  assert.doesNotMatch(JSON.stringify(snapshot.imageJobs), /UNSAFE_|localAnlasAuthorization|novelaiReference/)
+  Object.assign(snapshot.imageJobs[0], local)
+  const blob = encodeBookArchive(snapshot)
+  assert.doesNotMatch(await blob.text(), /UNSAFE_|localAnlasAuthorization|novelaiReference/)
+  const copyId = await importBookArchiveBlob(blob)
+  t.after(() => p.deleteEntityTree(copyId))
+  const copy = await p.readBookArchive(copyId)
+  const [wardrobe] = copy.mediaCatalog.wardrobes
+  const [outfit] = wardrobe.looks
+  assert.notEqual(outfit.id, look.lookId)
+  const sources = copy.galleryImages.filter(row => row.novelaiRecipe).sort((a, b) => a.createdAt - b.createdAt)
+    .map(row => savedRecipe(row).reference.source)
+  assert.equal(sources.length, 3)
+  assert.ok(sources.every(row => row.bookId === copyId && row.digest === digest))
+  assert.equal(sources[0].id, 'codex:' + copy.illustrations[0].id)
+  assert.equal(sources[1].id, copy.visualReferences[0].id)
+  assert.deepEqual(sources[1].look, { entryId: wardrobe.entryId, lookId: outfit.id })
+  assert.equal(sources[1].entryId, wardrobe.entryId)
+  assert.equal(sources[2].id, copy.galleryImages.find(row => row.createdAt === 1).id)
+})
 
 test('kept V5 illustration survives queue clearing, changed Looks, a new style, reload and independent Book import', async t => {
   t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected network') })

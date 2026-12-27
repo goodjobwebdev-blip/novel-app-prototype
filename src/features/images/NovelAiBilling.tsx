@@ -10,12 +10,13 @@ import {
   readNovelAiSubscription, setAnlasPermission, type NovelAiSubscription,
 } from './novelai-usage'
 import { novelAiCapabilities } from './novelai-capabilities'
+import type { PreparedReference } from './novelai-reference'
 import { novelAiBlocked, novelAiEstimate } from './novelai-pricing'
 import './novelai-billing.css'
 
 type Snapshot = { fingerprint?: string; account?: NovelAiSubscription; error?: string; loading?: boolean }
 
-export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: string, manual = false, sampling?: NovelAiSampling) {
+export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: string, manual = false, sampling?: NovelAiSampling, reference?: PreparedReference) {
   const defaults = model?.provider === 'novelai' ? novelAiCapabilities(model.id) : undefined
   const enabled = !!defaults
   const [snapshot, setSnapshot] = useState<Snapshot>({})
@@ -76,7 +77,7 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
   const allowed = maySpendAnlas(fingerprint)
   const selection = !model.enabledSizes || model.enabledSizes.includes(size)
     ? model.sizes?.find(s => s.value === size) : undefined
-  const estimate = novelAiEstimate(model.id, selection, account, sampling)
+  const estimate = novelAiEstimate(model.id, selection, account, sampling, reference)
   const values = sampling === undefined ? defaults : sampling
   function permit(allow: boolean) {
     if (!fingerprint) return
@@ -90,7 +91,7 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
     steps: values?.steps ?? NaN, scale: values?.scale ?? NaN,
     refresh: () => { setRequested(true); refresh() },
     blocked: !fingerprint || !!loading || novelAiBlocked(estimate, allowed),
-    canSwitch: estimate.kind !== 'unsupported' && defaults?.allowance === 'opus-v5' && account?.opus &&
+    canSwitch: !reference && estimate.kind !== 'unsupported' && defaults?.allowance === 'opus-v5' && account?.opus &&
       estimate.settings.sampling.steps <= defaults.freeSteps && estimate.kind !== 'expected-zero',
     canToggle: !!fingerprint,
   }
@@ -129,7 +130,19 @@ export function NovelAiSamplingFields({ billing, onSamplingChange }: SamplingPro
   </div>
 }
 
-export default function NovelAiBilling({ billing, onSamplingChange, switchModel }: SamplingProps & { switchModel?: () => void }) {
+export function ReferenceCost({ estimate }: { estimate: ReturnType<typeof novelAiEstimate> }) {
+  if (estimate.kind === 'unsupported' || !estimate.charges.recurring) return null
+  const { base, recurring, total } = estimate.charges
+  return <dl className="nai-cost">
+    <div><dt>Base generation</dt><dd>{base === undefined ? 'Unknown' : base + ' Anlas'}</dd></div>
+    <div><dt>Character Reference</dt><dd>+{recurring} Anlas</dd></div>
+    <div><dt>Estimated total</dt><dd>{total === undefined ? 'Unknown' : total + ' Anlas'}</dd></div>
+  </dl>
+}
+
+export default function NovelAiBilling({ billing, onSamplingChange, switchModel, removeReference }: SamplingProps & {
+  switchModel?: () => void; removeReference?: () => void
+}) {
   const { account, estimate, loading, error, allowed, permit, refresh } = billing
   const usage = account?.usage
   const minutes = usage?.secondsPerPercent && Math.ceil(usage.secondsPerPercent / 60)
@@ -140,7 +153,9 @@ export default function NovelAiBilling({ billing, onSamplingChange, switchModel 
   const allowance = account && !account.opus ? 'Opus only' : !usage ? 'Unavailable'
     : usage.exhausted ? 'Exhausted' : usage.percent + '%'
   const unsupported = estimate.kind === 'unsupported'
-  const reason = unsupported || estimate.kind === 'estimated-paid' ? estimate.reason : loading ? '' : error || estimate.reason
+  const paidReference = !unsupported && estimate.settings.hasReference
+  const reason = paidReference && !allowed ? 'Character Reference always costs extra. Remove it to keep spending protection on.'
+    : unsupported || estimate.kind === 'estimated-paid' ? estimate.reason : loading ? '' : error || estimate.reason
   return <section className="novelai-billing" aria-label="NovelAI image costs">
     <div className="novelai-billing-row">
       <div className="novelai-price" aria-live="polite">
@@ -151,6 +166,7 @@ export default function NovelAiBilling({ billing, onSamplingChange, switchModel 
         {loading ? 'Checking…' : account || error ? 'Refresh' : 'Check allowance'}
       </Button>}
     </div>
+    <ReferenceCost estimate={estimate} />
     <div role="status" className="novelai-account">
       <dl>
         <div><dt>Subscription</dt><dd>{status}</dd></div>
@@ -165,6 +181,7 @@ export default function NovelAiBilling({ billing, onSamplingChange, switchModel 
       {reason && <p className="novelai-reason" data-blocked={billing.blocked}>
         {billing.blocked && <strong>Blocked · </strong>}{reason}
       </p>}
+      {paidReference && !allowed && removeReference && <Button onClick={removeReference}>Remove reference · Use text only</Button>}
       {error && reason !== error && <small>{error}</small>}
       {estimate.kind === 'unknown' && !loading && <small>If charged, about {estimate.paid} Anlas per image.</small>}
     </div>

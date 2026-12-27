@@ -2,6 +2,7 @@ import type Dexie from 'dexie'
 import { database, getIllustration, isCodexEntryArchived, listEntitiesByBook, type CodexEntryEntity } from '../../data/persistence.ts'
 import { entityAvailableInBook } from '../worlds/world-service.ts'
 import { readReferences } from '../codex/visual-reference-service.ts'
+import { studioCharacter } from '../studio/character.ts'
 import { assertImageFile, prepareIllustrationPixels } from './illustration-image.ts'
 import type { GenerationSource } from './image-generation-types'
 
@@ -58,18 +59,20 @@ export async function codexSource(item: CodexStill): Promise<GenerationSource> {
 
 // Device-wide Gallery includes ordinary stills across Books. A live Codex
 // cover still needs its entry, including the current Book's World visibility.
-export async function eligibleCovers(ids: string[], bookId?: string) {
+export async function eligibleCovers(ids: string[], bookId?: string, charactersOnly = false) {
   const db: Dexie = await database()
   const entities = db.table('entities')
   const book = bookId ? await entities.get(bookId) : undefined
   const entries = await entities.bulkGet(ids)
-  return new Set(entries.filter(row => row?.type === 'codexEntry' && !isCodexEntryArchived(row) &&
+  return new Set(entries.filter(row => row?.type === 'codexEntry' && !isCodexEntryArchived(row) && (!charactersOnly || studioCharacter(row)) &&
     (!row.worldId || !bookId || entityAvailableInBook(row, book))).map(row => 'codex:' + row.primaryImageId))
 }
 
 // Run under the same transaction as the queue insert. A provider retry owns
 // the approved bytes already and never re-resolves the current Codex.
-export async function checkSelectedSources(db: Dexie, bookId: string | undefined, sources: GenerationSource[]) {
+export async function checkSelectedSources(db: Dexie, bookId: string | undefined,
+  sources: Pick<GenerationSource, 'id' | 'name' | 'codex' | 'gallery'>[],
+  inspectOriginal?: (image: Blob, entry?: CodexEntryEntity) => Promise<void>) {
   const entities = db.table('entities')
   const book = bookId && await entities.get(bookId)
   for (const source of sources) {
@@ -81,16 +84,18 @@ export async function checkSelectedSources(db: Dexie, bookId: string | undefined
       const row = identity.slot ? await db.table('visualReferences').get(source.id) : await db.table('illustrations').get(source.id.slice(6))
       if (!row || row.bookId !== identity.owner || row.entryId !== identity.entryId || row.updatedAt !== identity.updatedAt ||
         (identity.slot ? row.slotId !== identity.slot : entry.primaryImageId !== row.id)) stale()
+      await inspectOriginal?.(row.image, entry)
     } else if (source.gallery) {
       const cover = source.id.startsWith('codex:')
       const row = cover ? await db.table('illustrations').get(source.id.slice(6)) : await db.table('galleryImages').get(source.id)
       if (!row || row.bookId !== source.gallery.owner || row.createdAt !== source.gallery.createdAt ||
         (!cover && (!row.kept || row.kind === 'video'))) stale()
+      const entry = cover ? await entities.get(row.entryId) : undefined
       if (cover) {
-        const entry = await entities.get(row.entryId)
         if (!entry || entry.primaryImageId !== row.id || isCodexEntryArchived(entry) ||
           (entry.worldId && book && !entityAvailableInBook(entry, book))) stale()
       }
+      await inspectOriginal?.(row.image, entry)
     }
   }
 }

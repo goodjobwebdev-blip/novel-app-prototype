@@ -238,3 +238,63 @@ test('length guidance stays local and excess lettering remains intact even with 
   assert.equal(novelAiCaptions(spec).v4_prompt.caption.char_captions.length, 0)
   assert.throws(() => compose({ ...draft, prompt: 'а'.repeat(32001) }), /32,000/)
 })
+
+test('one reference stays separate from sources through switching, replacement, reload and removal', async t => {
+  const { referencePng } = await import('./novelai-png.mjs')
+  const { referenceDigest, referenceApproval } = await import('../src/features/images/novelai-reference.ts')
+  const { NOVELAI_ANLAS_PERMISSION } = await import('../src/features/images/novelai-usage.ts')
+  const { book: { id } } = await book(t)
+  const data = referencePng(1024, 1024)
+  const digest = await referenceDigest(data)
+  const novelaiReference = { role: 'character', data, width: 1024, height: 1024, digest, strength: 3.5, preferSameOutfit: true,
+    source: { id: 'upload:first', name: 'First', digest } }
+  const selected = { ...draft, novelaiReference }
+  const gallery = { query: '', limit: 40, scope: 'book' }
+  await saveMediaWorkspaceDraft({ draft: selected, gallery }, id)
+  const loaded = (await loadMediaWorkspaceDraft(id)).draft
+  assert.equal(await referenceDigest(loaded.novelaiReference.data), digest)
+  assert.equal(compose(loaded).task, 'text-to-image')
+  assert.equal(compose(loaded).sources.length, 0)
+  assert.throws(() => compose(withModel(loaded, v45)), /Character Reference/)
+  const inactive = withModel(loaded, other)
+  assert.equal(compose(inactive).novelaiReference, undefined)
+  const back = withModel(inactive, curated5)
+  const replacement = { ...back, novelaiReference: { ...novelaiReference,
+    source: { ...novelaiReference.source, id: 'upload:second', name: 'Second' } } }
+  assert.equal(compose(replacement).novelaiReference.source.id, 'upload:second')
+  const removed = { ...replacement, novelaiReference: undefined }
+  assert.deepEqual(compose(removed), compose({ ...back, novelaiReference: undefined }))
+  for (const patch of [{ role: 'style' }, { strength: 5.1 }, { strength: -1 }, { preferSameOutfit: 1 }, { fidelity: 1 }]) {
+    assert.throws(() => compose({ ...selected, novelaiReference: { ...novelaiReference, ...patch } }))
+  }
+  localStorage.setItem(NOVELAI_ANLAS_PERMISSION, 'test')
+  t.after(() => localStorage.removeItem(NOVELAI_ANLAS_PERMISSION))
+  for (const favorite of [v5, curated5]) for (const preferSameOutfit of [false, true]) {
+    const request = composeSpec({ ...selected, alias: favorite.alias, novelaiReference: { ...novelaiReference, preferSameOutfit } },
+      settings, ['blue dusk'], 'watercolor', 0)
+    const approved = { ...request, localAnlasAuthorization: true, localConnectionFingerprint: 'test',
+      localReferenceApproval: await referenceApproval(request) }
+    let calls = 0
+    const output = await send(approved, async (_, init) => {
+      calls++
+      assert.equal(init.method, 'POST')
+      const { action, model, input, parameters } = JSON.parse(init.body)
+      assert.equal(action, 'generate')
+      assert.equal(model, favorite.id)
+      assert.match(input, /watercolor/)
+      assert.deepEqual(parameters.v4_prompt, novelAiCaptions(request).v4_prompt)
+      assert.deepEqual(parameters.v4_negative_prompt, novelAiCaptions(request).v4_negative_prompt)
+      assert.equal(parameters.image, undefined)
+      assert.deepEqual(parameters.director_reference_images, [Buffer.from(await data.arrayBuffer()).toString('base64')])
+      assert.deepEqual(parameters.director_reference_descriptions, [{ caption: {
+        base_caption: preferSameOutfit ? 'character_mainoutfit' : 'character', char_captions: [] }, legacy_uc: false }])
+      assert.deepEqual(parameters.director_reference_strength_values, [3.5])
+      assert.deepEqual(parameters.director_reference_secondary_strength_values, [0])
+      assert.deepEqual(parameters.director_reference_information_extracted, [1])
+      return Response.json({ images: [{ image: 'fixture' }] })
+    })
+    assert.equal(calls, 1)
+    assert.equal(output.novelaiRecipe.reference.preferSameOutfit, preferSameOutfit)
+    await assert.rejects(send({ ...approved, prompt: 'Changed' }, () => assert.fail('no network')), /approve/)
+  }
+})

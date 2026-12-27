@@ -26,7 +26,9 @@ import BookArtDirection, { StyleActions } from './BookArtDirection'
 import { SceneContext } from './SceneContext'
 import { seedFor, seedLimit, type Approval } from './media-batch'
 import MediaPresets from './MediaPresets'
-import NovelAiBilling, { NovelAiSamplingFields, useNovelAiBilling } from './NovelAiBilling'
+import NovelAiReference, { ReferencePreview, useReferenceIssue } from './NovelAiReference'
+import { referenceSignature } from './novelai-reference'
+import NovelAiBilling, { ReferenceCost, NovelAiSamplingFields, useNovelAiBilling } from './NovelAiBilling'
 import NovelAiCharacters from './NovelAiCharacters'
 import RequestPreview, { type ReviewPicture } from './RequestPreview'
 import { PromptLength } from './NovelAiReview'
@@ -140,11 +142,12 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const styleRows = stills.data?.key === styleKey ? stills.data.rows : []
   const extra = styleIds.length ? directionSources(styleRows, sources) : []
   const { model, models, resolved, problem } = presentation(draft, settings, extra, direction?.ratio)
-  const billing = useNovelAiBilling(model, resolved.size, false, resolved.novelaiSampling)
+  const billing = useNovelAiBilling(model, resolved.size, false, resolved.novelaiSampling, resolved.novelaiReference)
   const fallback = billing?.canSwitch && models.find(item =>
     item.provider === 'novelai' && item.id === model?.id.replace('-5-', '-4-5-'))
   const nativeModel = model?.provider === 'novelai' ? model.id : draft.recipe?.model
   const native = !!nativeModel
+  const referenceIssue = useReferenceIssue(bookId, nativeModel, draft)
   const styleConflict = native && !!(styleIds.length || direction?.missing)
   const task = resolved.task!
   const enhancementTask = native ? 'text-to-image' : task
@@ -244,7 +247,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   if (target) reason ||= scene.error || (!info ? 'Loading scene…' : '')
   if (styleIds.length) reason ||= stills.error || (!styleRows.length ? 'Loading style stills…' : '')
   if ((!skipStyleImages && direction?.missing) || (styleIds.length && styleRows.some(row => !row))) reason ||= 'A style still is missing. Edit art direction or skip this time.'
-  reason ||= characters.error || problem
+  reason ||= characters.error || problem || referenceIssue
   if (!reason) {
     try {
       const chosen = draft.sceneContext && { ...draft.sceneContext,
@@ -267,8 +270,14 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const count = native ? 1 : draft.count ?? 1
   const [approval, setApproval] = useState<{ value: Approval; signature: string }>()
   const [acceptVideo, setAcceptVideo] = useState(false)
+  const [review, setReview] = useState<string>()
+  const reference = spec?.novelaiReference
+  const paidSignature = reference && spec && billing ? JSON.stringify([
+    bookId, target, spec.modelAlias, referenceSignature(spec), billing.fingerprint, billing.allowed, billing.estimate.cost,
+  ]) : undefined
   const signature = count === 1 ? '' : JSON.stringify([bookId, target, spec, count, model?.cost])
   function request() {
+    if (reference) return setReview(paidSignature)
     if (count === 1) return void generate()
     if (!spec || lock.current || justQueued) return
     setAcceptVideo(false)
@@ -277,6 +286,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   async function generate() {
     if (!mounted.current || !spec || billing?.blocked || justQueued || lock.current || latest.current.draft !== draft) return
     if (count !== (approval?.value.count ?? 1)) return
+    if (reference ? !review || review !== paidSignature || !billing?.allowed : review) return
     if (approval && (signature !== approval.signature || (kind === 'video' && !acceptVideo))) return
     lock.current = true
     setBusy(true)
@@ -284,7 +294,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     setError('')
     try {
       await enqueueImageJob(spec, { bookId, sceneTarget: target,
-        novelAiReview: billing && { fingerprint: billing.fingerprint, allowed: billing.allowed } }, draft.derive, approval?.value,
+        novelAiReview: billing && { fingerprint: billing.fingerprint, allowed: billing.allowed,
+          reference: reference && referenceSignature(spec) } }, draft.derive, approval?.value,
         draft.cast?.length ? { members: draft.cast, text: castText(characters.cast, resolved.sources) } : undefined)
       if (count > 1 || draft.direction !== undefined || draft.explicitFraming) onQueued?.(draft)
       if (mounted.current) {
@@ -297,9 +308,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         : e instanceof Error ? e.message : 'Could not queue this request.')
     } finally {
       // Keep the modal over the tabs until a fast second tap has passed.
-      if (approval) await new Promise(resolve => window.setTimeout(resolve, 450))
+      if (approval || review) await new Promise(resolve => window.setTimeout(resolve, 450))
       lock.current = false
-      if (mounted.current) { setApproval(undefined); setBusy(false) }
+      if (mounted.current) { setApproval(undefined); setReview(undefined); setBusy(false) }
     }
   }
   const changeSampling = (novelaiSampling?: StandaloneDraft['novelaiSampling']) => change({ ...draft, novelaiSampling })
@@ -363,7 +374,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <NovelAiCharacters bookId={model ? bookId : undefined} model={nativeModel} size={resolved.size}
             draft={draft.recipe && model ? { ...draft, alias: model.alias } : draft}
             change={change} cast={characters.cast} suggested={suggested} />
+          <NovelAiReference bookId={bookId} draft={draft} model={nativeModel} issue={referenceIssue} change={change} />
         </div>}
+        {!native && draft.novelaiReference && <small>Character Reference is inactive and stays on this device.</small>}
         {!native && !!draft.novelaiCharacters?.cards.length && <small role="status">
           NovelAI character edits and positions are saved but inactive. Only Studio descriptions apply to this model.
         </small>}
@@ -378,7 +391,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <strong>Book pictures stay local with NovelAI</strong>
           <StyleActions original={direction} draft={draft} change={change} chooseProvider={chooseForStyle} />
         </div> : native && !!sources.length && <Button onClick={chooseProvider}>Choose image-reference provider</Button>}
-        {billing && <NovelAiBilling billing={billing} onSamplingChange={changeSampling} switchModel={fallback ? () => selectModel(fallback) : undefined} />}
+        {billing && <NovelAiBilling removeReference={draft.novelaiReference ? () => change({ ...draft, novelaiReference: undefined }) : undefined} billing={billing} onSamplingChange={changeSampling} switchModel={fallback ? () => selectModel(fallback) : undefined} />}
         {skipStyleImages && !!direction?.stills.length && <small>Only a starting frame can be sent. Style images are excluded.</small>}
         {(!native || !!sources.length) && <div className="media-reference-tools">
           <strong>{video && sources.length === 1 ? 'First frame' : 'References'}
@@ -398,7 +411,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           {extra.length > 0 && <>{extra.length} style {extra.length === 1 ? 'still' : 'stills'}{sources.length ? ' last' : ''} · </>}{spec ? 'Sent in order only on Generate' : 'All pictures stay local until resolved'}
         </small>}
         {!native && !capacity && !resolved.sources.length && !settings.loading && <small>Choose {video ? 'a video' : 'an image'} model that accepts references.</small>}
-        {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'recipe' ? 'Save as a version · No image input'
+        {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'recipe' ? reference ? 'Save as a version' : 'Save as a version · No image input'
           : draft.derive.action === 'animate' ? 'Animation of reference 1' : 'Variation of reference 1'}</small>
           <Button variant="ghost" onClick={() => change({ ...draft, derive: undefined })}>Make independent</Button>
         </div>}
@@ -413,7 +426,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       <span className="image-queue-status" role="status">{reading ? 'Reading references…' : reason || status}</span>
       <div className="media-destination">
         <span title={bookTitle}>{destination}</span>
-        {(!!excluded.length || !!resolved.sources.length) && <span>{spec?.sources?.length ?? 0} to send{!!excluded.length && ' · ' + excluded.length + ' local'}</span>}
+        {(!!excluded.length || !!resolved.sources.length || !!reference) && <span>{reference ? 1 : spec?.sources?.length ?? 0} to send{!!excluded.length && ' · ' + excluded.length + ' local'}</span>}
         <span>{cost}</span>
       </div>
       <div className="media-review-options">
@@ -423,6 +436,25 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || billing?.blocked || reading || justQueued} loading={busy} onClick={request}>{generateLabel}</Button>
       </div>
     </div>
+    {review && <IllustrationModal title="Approve one image" onClose={() => { if (!busy) setReview(undefined) }}
+      footer={<><Button disabled={busy} onClick={() => setReview(undefined)}>Cancel</Button>
+        <Button variant="primary" loading={busy} disabled={!billing || billing.blocked || paidSignature !== review}
+          onClick={() => void generate()}>{billing?.estimate.cost === undefined
+            ? 'Approve charge' : 'Approve ≈ ' + billing.estimate.cost + ' Anlas'}</Button></>}>
+      <div className="media-sheet-body nai-paid-review">
+        {busy ? <p role="status">Saving request…</p>
+          : !reference || !billing || paidSignature !== review ? <p role="alert">Request changed. Cancel and review the new settings.</p> : <>
+            <strong>{billing.defaults?.name} · {summary}</strong>
+            <ReferenceCost estimate={billing.estimate} />
+            <ReferencePreview item={reference} />
+            {billing.estimate.kind === 'unknown' && <small>With a paid base, expect about {billing.estimate.paid} Anlas in total.</small>}
+            <p>Upload this reference to NovelAI and pay the extra {billing.estimate.kind !== 'unsupported' && billing.estimate.charges.recurring} Anlas for one image?</p>
+            <Button variant="ghost" onClick={() => { setReview(undefined); change({ ...draft, novelaiReference: undefined }) }}>
+              Remove reference · Use text only
+            </Button>
+          </>}
+      </div>
+    </IllustrationModal>}
     {approval && <IllustrationModal title="Confirm batch" onClose={() => { if (!busy) setApproval(undefined) }}
       footer={<><Button disabled={busy} onClick={() => setApproval(undefined)}>Cancel</Button>
         <Button variant="primary" loading={busy} disabled={!spec || signature !== approval.signature || (video && !acceptVideo)} onClick={() => void generate()}>{generateLabel}</Button></>}>

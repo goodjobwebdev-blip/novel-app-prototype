@@ -1,11 +1,13 @@
 import type { ImageGenerationSpec, ImageJob, ImageSize, NovelAiSampling } from './image-generation-types'
 import { matchesNovelAiSize, novelAiSampling, requireNovelAiModel, type NovelAiCapabilities } from './novelai-capabilities.ts'
+import { checkedReference, type PreparedReference } from './novelai-reference.ts'
 import { validateCharacters } from './novelai-characters.ts'
 import type { NovelAiSubscription } from './novelai-usage'
 
-// The text-only adapter never accepts reference counts from jobs or favorites.
+// Derive counts from validated inputs. Never trust saved counts or prices.
 // https://docs.novelai.net/en/image/precisereference/ and /image/vibetransfer/
 // Encoding is a separate purchase. Reusing an encoding must not charge for it again.
+export const characterReferenceCost = 5
 type ReferenceCounts = { preciseReferences: number; vibes: number; newEncodings: number }
 
 export function novelAiCharges(base: number | undefined, references: ReferenceCounts = {
@@ -15,7 +17,7 @@ export function novelAiCharges(base: number | undefined, references: ReferenceCo
   if (![preciseReferences, vibes, newEncodings].every(count => Number.isSafeInteger(count) && count >= 0)) {
     throw new Error('Invalid NovelAI reference counts.')
   }
-  const recurring = 5 * preciseReferences + 2 * Math.max(0, vibes - 4)
+  const recurring = characterReferenceCost * preciseReferences + 2 * Math.max(0, vibes - 4)
   const encoding = 2 * newEncodings
   const generation = base === undefined ? undefined : base + recurring
   return { base, recurring, generation, encoding, total: generation === undefined ? undefined : generation + encoding }
@@ -25,13 +27,14 @@ type CheckedSettings = {
   capabilities: NovelAiCapabilities
   size: { value: string; width: number; height: number }
   sampling: NovelAiSampling
+  hasReference: boolean
 }
 
 // No provider parameters, references, edits, batch controls or other providers'
 // options may hitch a ride on an imported request. Keep local job metadata inert.
 const allowedFields = new Set<string>([
   'provider', 'model', 'modelAlias', 'prompt', 'task', 'size', 'sources', 'imageSeed', 'seedOverride',
-  'novelaiSampling', 'novelaiCharacters', 'novelaiNegativePrompt',
+  'novelaiReference', 'localReferenceApproval', 'novelaiSampling', 'novelaiCharacters', 'novelaiNegativePrompt',
   'preset', 'fromStudio', 'basePromptLength', 'basePromptTail', 'novelaiStyle', 'baseSourceCount', 'lineage', 'sceneTarget',
   'id', 'bookId', 'bookTitle', 'chatId', 'messageId', 'directUserMessageId', 'proposalId', 'submissionId',
   'status', 'createdAt', 'startedAt', 'completedAt', 'error', 'assetId', 'decision', 'hiddenInChat', 'hiddenInQueue',
@@ -42,7 +45,7 @@ function validateRequest(spec: ImageGenerationSpec, model: NovelAiCapabilities) 
   if (spec.provider !== 'novelai' || !model.tasks.includes(spec.task === undefined ? 'text-to-image' : spec.task) ||
       (spec.sources !== undefined && (!Array.isArray(spec.sources) || spec.sources.length)) ||
       Object.entries(spec).some(([key, value]) => value !== undefined && !allowedFields.has(key))) {
-    throw new Error('Generate one NovelAI image from text only. Remove unsupported options.')
+    throw new Error('Use text only or one Character Reference. Remove unsupported NovelAI options.')
   }
   for (const seed of [spec.imageSeed, spec.seedOverride ?? undefined]) {
     if (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > model.maxSeed)) {
@@ -93,13 +96,13 @@ export function priceNovelAi(settings: CheckedSettings, account?: NovelAiSubscri
       reason = 'V5 allowance exhausted. Wait for a refill or choose another model.'
     }
   }
-  const charges = novelAiCharges(cost)
+  const charges = novelAiCharges(cost, { preciseReferences: settings.hasReference ? 1 : 0, vibes: 0, newEncodings: 0 })
   const kind = charges.total === undefined ? 'unknown' : charges.total === 0 ? 'expected-zero' : 'estimated-paid'
-  return { kind, cost: charges.total, paid, charges, reason,
+  return { kind, cost: charges.total, paid: paid + charges.recurring, charges, reason,
     label: charges.total === undefined ? 'Cost unknown' : `Est. ${charges.total} Anlas` } as const
 }
 
-type Selection = { model: string; size?: ImageSize; novelaiSampling?: NovelAiSampling }
+type Selection = { model: string; novelaiReference?: PreparedReference; size?: ImageSize; novelaiSampling?: NovelAiSampling }
 
 function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: ImageGenerationSpec) {
   try {
@@ -108,7 +111,9 @@ function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: Im
     if (!size) throw new Error('Choose a supported NovelAI image size.')
     const sampling = novelAiSampling(selection.model, selection.novelaiSampling)
     if (spec) validateRequest(spec, capabilities)
-    const settings = { capabilities, size, sampling }
+    const hasReference = selection.novelaiReference !== undefined
+    if (hasReference) checkedReference(selection.model, selection.novelaiReference!)
+    const settings = { capabilities, size, sampling, hasReference }
     return { ...priceNovelAi(settings, account), settings }
   } catch (error) {
     return { kind: 'unsupported', cost: undefined, paid: undefined, label: 'Check settings',
@@ -116,8 +121,8 @@ function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: Im
   }
 }
 
-export function novelAiEstimate(model: string, size: ImageSize | undefined, account?: NovelAiSubscription, sampling?: NovelAiSampling) {
-  return evaluate({ model, size, novelaiSampling: sampling }, account)
+export function novelAiEstimate(model: string, size: ImageSize | undefined, account?: NovelAiSubscription, sampling?: NovelAiSampling, novelaiReference?: PreparedReference) {
+  return evaluate({ model, size, novelaiSampling: sampling, novelaiReference }, account)
 }
 
 export function evaluateNovelAiRequest(spec: ImageGenerationSpec, account?: NovelAiSubscription) {

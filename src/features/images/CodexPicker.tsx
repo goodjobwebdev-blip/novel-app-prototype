@@ -11,6 +11,7 @@ import { useImageQuery, useImageUrl } from './image-hooks'
 import type { CodexEntryEntity } from '../../data/persistence'
 
 type Props = {
+  charactersOnly?: boolean
   studio?: { draft: StandaloneDraft; apply: (draft: StandaloneDraft) => void }
   initialEntry?: CodexEntryEntity
   bookId: string; capacity: number; attached: string[]; busy: boolean; error: string
@@ -41,14 +42,15 @@ function Artwork({ bookId, entry, selected, attached, capacity, pick }: Pick<Pro
   })}</div>
 }
 
-export default function CodexPicker({ studio, initialEntry, bookId, capacity, attached, confirm, busy, error, close }: Props) {
+export default function CodexPicker({ charactersOnly, studio, initialEntry, bookId, capacity, attached, confirm, busy, error, close }: Props) {
   const { data: entries, error: loadError } = useImageQuery(() => visibleEntries(bookId), [bookId], undefined, true)
   const [character, edit] = useState<string>()
   const [query, setQuery] = useState(initialEntry?.title ?? '')
   const [open, setOpen] = useState(initialEntry?.id ?? '')
   const [selected, setSelected] = useState<CodexStill[]>([])
   const [limit, setLimit] = useState(40)
-  const matches = entries?.filter(row => (row.title + ' ' + row.category).toLowerCase().includes(query.trim().toLowerCase()))
+  const matches = entries?.filter(row => (!charactersOnly || studioCharacter(row)) &&
+    (row.title + ' ' + row.category).toLowerCase().includes(query.trim().toLowerCase()))
   function pick(item: CodexStill) {
     if (selected.some(row => row.id === item.id)) setSelected(selected.filter(row => row.id !== item.id))
     else setSelected(capacity === 1 ? [item] : [...selected, item])
@@ -61,7 +63,7 @@ export default function CodexPicker({ studio, initialEntry, bookId, capacity, at
       onClick={() => confirm(selected)}>Use selected</Button>
   </>}>
     <Input type="search" aria-label="Search Codex" placeholder="Search Codex" leadingIcon={<Search />} value={query} onChange={event => { setQuery(event.target.value); setLimit(40) }} />
-    <p className="illustration-help">Choose individual stills in order. Only Generate sends images to the provider.</p>
+    <p className="illustration-help">{charactersOnly ? 'Choose one character illustration or slot image.' : 'Choose individual stills in order.'} Only Generate sends images to the provider.</p>
     {(error || loadError) && <p role="alert">{error || loadError}</p>}
     {!matches?.length && entries && <p>{query ? 'No matching entries' : 'Add a cover or visual reference in Codex first.'}</p>}
     <fieldset className="codex-media-list" disabled={busy}>

@@ -2,6 +2,9 @@ import { useRef, useState } from 'react'
 import Button from '../../shared/ui/Button'
 import IllustrationModal from './IllustrationModal'
 import type { ImageJob } from './image-generation-types'
+import { ReferencePreview } from './NovelAiReference'
+import { referenceSignature } from './novelai-reference'
+import { ReferenceCost } from './NovelAiBilling'
 import { retryImageJob } from './image-store'
 import { novelAiImageModels } from './novelai-image'
 import { maySpendAnlas, novelAiEstimate } from './novelai-usage'
@@ -19,14 +22,14 @@ export default function NovelAiRetry({ job, close }: { job: ImageJob; close: () 
   const [error, setError] = useState('')
   const pending = useRef(false)
   const model = novelAiImageModels.find(item => item.id === job.model)
-  const estimate = novelAiEstimate(job.model, job.size, undefined, job.novelaiSampling)
+  const estimate = novelAiEstimate(job.model, job.size, undefined, job.novelaiSampling, job.novelaiReference)
   const sampling = estimate.kind === 'unsupported' ? undefined : estimate.settings.sampling
   const confirm = async () => {
     if (pending.current) return
     pending.current = true
     setBusy(true)
     try {
-      await retryImageJob(job.id, { job, allowed })
+      await retryImageJob(job.id, { job, allowed, reference: job.novelaiReference && referenceSignature(job) })
       close()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not queue this generation.')
@@ -36,12 +39,19 @@ export default function NovelAiRetry({ job, close }: { job: ImageJob; close: () 
   }
   return <IllustrationModal title="Review NovelAI generation" onClose={() => { if (!pending.current) close() }}
     footer={<><Button disabled={busy} onClick={close}>Cancel</Button>
-      <Button variant="primary" loading={busy} disabled={!!error || !sampling} onClick={() => void confirm()}>Generate one image</Button></>}>
-    <div className="media-sheet-body">
+      <Button variant="primary" loading={busy} disabled={!!error || !sampling || (!!job.novelaiReference && !allowed)} onClick={() => void confirm()}>
+        {job.novelaiReference ? 'Approve charge' : 'Generate one image'}
+      </Button></>}>
+    <div className={job.novelaiReference ? 'media-sheet-body nai-paid-review' : 'media-sheet-body'}>
       <strong>{model?.name ?? 'NovelAI'} · {job.model}</strong>
       {sampling
         ? <small>{job.size.value} · {sampling.steps} steps · Prompt guidance {sampling.scale} · Seed {job.imageSeed ?? 'random'}</small>
         : <p role="alert">{estimate.reason}</p>}
+      {job.novelaiReference && sampling && <>
+        <ReferenceCost estimate={estimate} />
+        <ReferencePreview item={job.novelaiReference} />
+        <strong>{allowed ? 'Upload the reference again and generate one image?' : 'Paid reference blocked. Use Create for text only.'}</strong>
+      </>}
       <p>{novelAiOutcome(job)}</p>
       <p>{allowed ? 'Spending enabled for the original connection.' : 'Spending protection on. Only a verified free generation can proceed.'}
         {' '}A new generation may incur {job.novelAiSubmitted === false ? 'a charge' : 'another charge'}{estimate.paid != null && ' of about ' + estimate.paid + ' Anlas'}.</p>

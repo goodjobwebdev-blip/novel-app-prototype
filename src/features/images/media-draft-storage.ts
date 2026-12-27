@@ -40,7 +40,8 @@ export function loadMediaWorkspaceDraft(bookId?: string, cursor?: DraftCursor): 
       if (!validDraft(saved.value) || !Array.isArray(sources?.value)) throw new Error('Incomplete media draft')
       return {
         tab: 'gallery' as const,
-        draft: { ...saved.value, sources: sources.value },
+        draft: { ...saved.value, sources: sources.value,
+          ...(saved.value.novelaiReference && { novelaiReference: { ...saved.value.novelaiReference, data: sources.reference } }) },
         ...(parked?.value?.length && { parked: parked.value }),
         gallery: { query: '', limit: 40, ...browser?.value,
           ...(bookId && browser?.value?.scope === 'all' && { collection: undefined }),
@@ -54,13 +55,16 @@ export function loadMediaWorkspaceDraft(bookId?: string, cursor?: DraftCursor): 
 // earlier writes. Browsing and prompt edits must not rewrite multi-MB Blobs.
 export function saveMediaWorkspaceDraft(value: ImageWorkspaceState, bookId?: string, previous?: ImageWorkspaceState, cursor?: DraftCursor) {
   const [key, sourcesKey, browserKey, parkedKey] = mediaDraftKeys(bookId)
-  const { sources = [], ...draft } = value.draft
+  const { sources = [], novelaiReference, ...fields } = value.draft
+  const draft = { ...fields, ...(novelaiReference && { novelaiReference: { ...novelaiReference, data: undefined } }) }
   const rows = []
   if (value.parked !== previous?.parked) rows.push({ key: parkedKey, value: value.parked ?? [] })
   const changed = value.draft !== previous?.draft || value.parked !== previous?.parked
   const revision = changed ? crypto.randomUUID() : undefined
   if (changed) rows.push({ key, value: draft, revision })
-  if (!previous || value.draft.sources !== previous.draft.sources) rows.push({ key: sourcesKey, value: sources })
+  if (!previous || value.draft.sources !== previous.draft.sources || novelaiReference?.data !== previous.draft.novelaiReference?.data) {
+    rows.push({ key: sourcesKey, value: sources, reference: novelaiReference?.data })
+  }
   if (value.gallery !== previous?.gallery) rows.push({ key: browserKey, value: value.gallery })
   const snapshot = structuredClone(rows)
   return writes.run(key, async () => {

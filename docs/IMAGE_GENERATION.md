@@ -16,15 +16,19 @@ If another tab saved a different draft, keep this page open. **Keep both** saves
 
 See the [mobile walkthrough and audit](media-phase-4/README.md) for updated layouts and recovery examples.
 
+## NovelAI Character Reference
+
+In **Media → Create**, select a NovelAI V4.5 or V5 Full or Curated favorite. **Character Reference** lets you choose one existing illustration while keeping the prompt editable. Inspect the prepared image and the additional 5 Anlas charge. **Remove** returns to text only. See the [walkthrough, screenshots and provider contract](media-phase-10/README.md).
+
 ## NovelAI character prompts
 
 Select a NovelAI V4.5 or V5 favorite in Create. Put the scene in **Prompt**, then open **Character prompts** to add manual descriptions or choose text-only identities and Looks from Studio. Order the cards, edit what to include and avoid, and optionally position the cast. Check the [illustrated guide](media-phase-7a/README.md) for model limits, reference conflicts and the exact request preview.
 
-For a style with saved pictures, choose **Use Book style text only**, **Skip Book style this time** or **Choose image-reference provider**. Explicit references stay attached and block NovelAI until resolved. Check the [composition and Book styles walkthrough](media-phase-8c/README.md) for local length guidance, lettering, picture handling and the expandable review.
+For a style with saved pictures, choose **Use Book style text only**, **Skip Book style this time** or **Choose image-reference provider**. Regular image-to-image references stay attached and block NovelAI until resolved. Character Reference is a separate input. Check the [composition and Book styles walkthrough](media-phase-8c/README.md) for local length guidance, lettering, picture handling and the expandable review.
 
 ## Revisit a NovelAI illustration
 
-Open a kept image in **Gallery → Recipe**. Expand the prompt, character, style or sampling sections to inspect and copy the recorded values. **Use saved recipe** opens the full text, editable character cards and original output choices in Create. **Reuse prompt with current settings** starts with the author's wording and current Book defaults. Both choices leave generation to you. See the [saved recipes walkthrough and screenshots](media-phase-9/README.md).
+Open a kept image in **Gallery → Recipe**. Expand the prompt, character, style or sampling sections to inspect and copy the recorded values. **Use saved recipe** opens the full text, editable character cards and original output choices in Create. **Reuse prompt with current settings** starts with the author's wording and current Book defaults. Previous Character References appear as history only. Select the artwork again to send it. Both choices leave generation to you. See the [saved recipes walkthrough and screenshots](media-phase-9/README.md).
 
 ## Create alternatives
 

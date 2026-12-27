@@ -1,3 +1,4 @@
+import { ReferencePreview } from './NovelAiReference'
 import NovelAiReview, { ReviewSection } from './NovelAiReview'
 import type { NovelAiComposition } from './novelai-composition'
 import { novelAiSampling } from './novelai-usage'
@@ -40,7 +41,13 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
   const [open, setOpen] = useState(false)
   const video = spec?.video
   const sampling = spec?.provider === 'novelai' ? novelAiSampling(spec.model, spec.novelaiSampling) : undefined
-  const pictures = <Pictures included={spec?.sources ?? []} excluded={excluded} blocked={!spec} />
+  const pictures = spec?.novelaiReference ? <ReviewSection title="Included and excluded images" open
+    summary={'1 to send · ' + excluded.length + ' local'}>
+    <strong>Character Reference</strong>
+    <ReferencePreview item={spec.novelaiReference} />
+    {!!excluded.length && <ol className="media-final-sources">{excluded.map((item, index) =>
+      <InputPreview key={item.id} item={item} number={index + 1} />)}</ol>}
+  </ReviewSection> : <Pictures included={spec?.sources ?? []} excluded={excluded} blocked={!spec} />
   return <>
     <Button disabled={disabled} className="media-preview-button" size="large" leadingIcon={<Eye />} onClick={() => setOpen(true)}>Final prompt</Button>
     {open && <IllustrationModal title="Final prompt" onClose={() => setOpen(false)}

@@ -2,7 +2,45 @@ import type { GalleryImage, ImageJob, ImageSettings, NovelAiCharacter, NovelAiSa
 import type { StandaloneDraft } from './media-composer'
 import { novelAiCapabilities, novelAiMaxSeed, novelAiSampling } from './novelai-capabilities.ts'
 import { validateCharacters } from './novelai-characters.ts'
+import { referenceRecord, type ReferenceRecord, type ReferenceSource } from './novelai-reference.ts'
 import { validPromptBoundaries } from './prompt-boundaries.ts'
+
+// Historical attribution only. No image, prepared payload or upload permission.
+// Keep the artwork's bookId distinct from the queue worker's local owner field.
+export type RecipeReference = Omit<ReferenceRecord, 'source'> & {
+  source: Pick<ReferenceSource, 'id' | 'name' | 'digest' | 'look'> & {
+    kind: 'gallery' | 'codex' | 'upload'
+    bookId?: string
+    entryId?: string
+    slot?: string
+    revision?: number
+  }
+}
+
+export function recipeReference(model: string, input: ReferenceRecord): RecipeReference {
+  const { source, ...settings } = referenceRecord(model, input)
+  const { id, name, digest, codex, gallery, look } = source
+  return { ...settings, source: {
+    id, name, digest, ...(look && { look }),
+    kind: codex ? 'codex' : gallery ? 'gallery' : 'upload',
+    ...(codex && { bookId: codex.owner, entryId: codex.entryId, slot: codex.slot, revision: codex.updatedAt }),
+    ...(gallery && { bookId: gallery.owner, revision: gallery.createdAt }),
+  } }
+}
+
+// Validate imports against the same settings and identity rules as a new selection.
+// This does not resolve an ID against today's artwork, which may no longer exist.
+function checkedReference(model: string, saved: RecipeReference) {
+  if (!saved?.source) throw new Error('Invalid Character Reference history.')
+  const { id, name, digest, kind, bookId, entryId, slot, revision, look } = saved.source
+  const source: ReferenceSource = { id, name, digest, ...(look && { look }) }
+  if (kind === 'codex' && entryId && bookId && revision !== undefined) {
+    source.codex = { entryId, owner: bookId, slot, updatedAt: revision }
+  } else if (kind === 'gallery' && revision !== undefined) {
+    source.gallery = { owner: bookId, createdAt: revision }
+  } else if (kind !== 'upload') throw new Error('Invalid Character Reference history.')
+  return recipeReference(model, { ...saved, source })
+}
 
 // Only the fields missing from Gallery. A kept still can outlive its Book,
 // Chat and retained request. The prompt, preset and dimensions stay on the still.
@@ -14,6 +52,7 @@ export type NovelAiRecipe = {
   sampling: NovelAiSampling
   negative: string
   characters: NovelAiCharacter[]
+  reference?: RecipeReference
 }
 
 export function validSeed(seed: unknown): seed is number {
@@ -40,6 +79,7 @@ export function checkedRecipe(asset: GalleryImage) {
   if (characters.length) validateCharacters({ provider: 'novelai', model: asset.model, prompt: asset.prompt,
     novelaiNegativePrompt: negative, novelaiCharacters: characters })
   return { submittedSeed, seedReturned, sampler, noiseSchedule, negative, characters: recipeCharacters(characters),
+    ...(record.reference !== undefined && { reference: checkedReference(asset.model, record.reference) }),
     sampling: novelAiSampling(asset.model, record.sampling) }
 }
 
@@ -76,6 +116,7 @@ export function savedRecipe(asset: GalleryImage, retained?: ImageJob) {
     : record && (record.sampler !== capabilities.sampler || record.noiseSchedule !== capabilities.noise_schedule)
       ? 'The original sampler or noise schedule is no longer supported.' : ''
   return { model, size, seed, returned, sampling, negative, characters, preset, style, problem,
+    reference: record?.reference,
     sampler: record?.sampler, noiseSchedule: record?.noiseSchedule,
     boundaries: { basePromptLength, basePromptTail, novelaiStyle }, prompt: asset.prompt }
 }
@@ -93,7 +134,7 @@ export function restoreRecipe(recipe: SavedRecipe, settings: ImageSettings, pare
   if (!characters || negative === undefined) notes.push('Only recorded captions and negatives were restored.')
   return {
     alias: favorite?.alias ?? model, task: 'text-to-image', size, sources: [], prompt,
-    recipe: { model, seed, boundaries: recipe.boundaries, preset: recipe.preset },
+    recipe: { model, seed, boundaries: recipe.boundaries, preset: recipe.preset, reference: recipe.reference },
     direction: 'skip', explicitFraming: true, reuseNotice: notes.join(' '),
     novelaiSampling: sampling && novelAiSampling(model, sampling), seedOverride: seed ?? null,
     novelaiNegativePrompt: negative,

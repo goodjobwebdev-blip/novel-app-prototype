@@ -1,4 +1,7 @@
 import { assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals, renewNovelAiApprovals } from './novelai-approval'
+import { checkReferenceSource } from './novelai-artwork'
+import { checkedReference, referenceApproval, referenceSignature } from './novelai-reference'
+import { verifyReferenceImage } from './novelai-fit'
 import { validPromptBoundaries } from './prompt-boundaries'
 import { maySpendAnlas, novelAiFreeSteps, novelAiSampling } from './novelai-usage.ts'
 import { validateNovelAiImage } from './novelai-image.ts'
@@ -54,7 +57,7 @@ export async function listGalleryImages(bookId?: string): Promise<GalleryImage[]
     .map(asset => ({ ...asset, bookTitle: titles.get(asset.bookId ?? '') ?? asset.bookTitle }))
     .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
 }
-export type NovelAiReview = { fingerprint?: string; allowed: boolean }
+export type NovelAiReview = { fingerprint?: string; allowed: boolean; reference?: string }
 export type ImageJobOrigin = { novelAiReview?: NovelAiReview; sceneTarget?: ImageJob['sceneTarget']; vnShot?: ImageJob['vnShot']; replaceShot?: boolean; bookId?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string }
 function assertUnchangedMediaModel(displayed: ImageGenerationSpec, current: ImageGenerationSpec) {
   if (displayed.provider !== current.provider || displayed.model !== current.model) throw new Error('The selected media model changed. Review the model in global Settings before generating.')
@@ -89,6 +92,12 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
         seedLimit(clean.provider, clean.model, !!clean.video) === undefined) throw new Error('This model no longer supports a seed.')
     setSeed(clean, spec.seedOverride ?? undefined)
     seedFor(clean)
+  }
+  if (spec.novelaiReference !== undefined) {
+    if (clean.provider !== 'novelai' || spec.provider !== 'novelai' || origin.chatId || origin.messageId || origin.vnShot || approval) {
+      throw new Error('Use Character Reference for one NovelAI image in Media.')
+    }
+    clean.novelaiReference = checkedReference(clean.model, spec.novelaiReference)
   }
   if (spec.novelaiCharacters !== undefined) {
     if (clean.provider !== 'novelai') throw new Error('Character prompts require NovelAI.')
@@ -142,12 +151,13 @@ function assertGenerationSources(spec: ImageGenerationSpec) {
 }
 function immutableRequestSignature(spec: ImageGenerationSpec) {
   return JSON.stringify({
+    reference: spec.novelaiReference && referenceSignature(spec),
     imageSeed: spec.imageSeed, novelaiCharacters: spec.novelaiCharacters, novelaiNegativePrompt: spec.novelaiNegativePrompt,
     novelaiSampling: spec.provider === 'novelai' ? novelAiSampling(spec.model, spec.novelaiSampling) : undefined,
     prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), quality: spec.quality, moderation: spec.moderation, video: spec.video, leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion })
 }
 function sameNovelAiAttempt(a: ImageJob, b: ImageJob) {
-  return a.id === b.id && a.provider === 'novelai' && a.createdAt === b.createdAt && a.status === b.status &&
+  return a.localReferenceApproval === b.localReferenceApproval && a.id === b.id && a.provider === 'novelai' && a.createdAt === b.createdAt && a.status === b.status &&
     a.completedAt === b.completedAt && a.novelAiSubmitted === b.novelAiSubmitted && !a.vnShot && !a.batch && !a.providerJobId &&
     !a.novelAiRetryId && !a.hiddenInQueue && a.localConnectionFingerprint === b.localConnectionFingerprint &&
     a.bookId === b.bookId && a.chatId === b.chatId && a.messageId === b.messageId && a.proposalId === b.proposalId &&
@@ -155,6 +165,9 @@ function sameNovelAiAttempt(a: ImageJob, b: ImageJob) {
 }
 
 async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiReview, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, retry?: ImageJob, verifySources = false, batch?: Approval, cast?: CastCheck): Promise<ImageJob> {
+  if (spec.novelaiReference !== undefined && (spec.provider !== 'novelai' || origin.chatId || origin.messageId)) {
+    throw new Error('Character Reference requires NovelAI in Media.')
+  }
   if (spec.provider !== 'novelai' && spec.novelaiCharacters !== undefined) throw new Error('Character prompts require NovelAI.')
   if (spec.provider === 'novelai' && (batch || origin.vnShot)) throw new Error('Generate NovelAI illustrations individually in Images.')
   const directRetry = retry?.directUserMessageId ? retry : undefined
@@ -165,6 +178,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
   // Copy only request fields: retries must not inherit old job lifecycle metadata or rebind aliases.
   const clean: ImageGenerationSpec = structuredClone({
     ...(novelaiSampling && { novelaiSampling }),
+    ...(spec.novelaiReference && { novelaiReference: checkedReference(spec.model, spec.novelaiReference) }),
     ...(spec.novelaiCharacters && { novelaiCharacters: spec.novelaiCharacters.map(({ positive, negative, center }) =>
       ({ positive, negative, ...(center && { center: { x: center.x, y: center.y } }) })) }),
     ...(spec.novelaiNegativePrompt && { novelaiNegativePrompt: spec.novelaiNegativePrompt }),
@@ -188,10 +202,20 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
   if (!allowAnlas && clean.novelaiSampling && clean.novelaiSampling.steps > novelAiFreeSteps) {
     throw new Error(`Anlas protection requires ${novelAiFreeSteps} steps or fewer.`)
   }
+  const reference = clean.novelaiReference
+  let localReferenceApproval: string | undefined
+  if (reference) {
+    if (!allowAnlas) throw new Error('Anlas protection blocks Character Reference. Remove it to use text only.')
+    if (novelAiReview?.reference !== referenceSignature(clean)) throw new Error('Approve the Character Reference charge for this request.')
+    await checkStorageHeadroom(reference.data.size)
+    await verifyReferenceImage(clean.model, reference)
+    localReferenceApproval = await referenceApproval(clean)
+    if (retry && retry.localReferenceApproval !== localReferenceApproval) throw new Error('The original reference request changed.')
+  } else if (novelAiReview?.reference || retry?.localReferenceApproval) throw new Error('The approved Character Reference is missing.')
   const approvalOwner = novelAi ? await novelAiApprovalOwner() : undefined
   const db = await database()
   const shot = origin.vnShot
-  const verify = verifySources && clean.sources?.some(item => item.codex || item.gallery)
+  const verify = !!reference || verifySources && clean.sources?.some(item => item.codex || item.gallery)
   const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), ...(shot ? shotTables(db) : []), ...(replaceShot || verify ? [db.table('galleryImages')] : []),
     ...(verify ? [db.table('illustrations'), db.table('visualReferences')] : []), async () => {
     if (batch) {
@@ -201,6 +225,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
         return first
       }
     }
+    if (reference) await checkReferenceSource(db, origin.bookId, reference.source, origin.sceneTarget)
     if (cast) await verifyCast(db, origin.bookId!, cast, origin.sceneTarget, clean.sources!)
     if (verify) await checkSelectedSources(db, origin.bookId, clean.sources!)
     const book = origin.bookId ? await db.table('entities').get(origin.bookId) : undefined
@@ -273,13 +298,14 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
     if (novelAi && novelAiReview && !retry && !origin.messageId) {
       const recent: ImageJob[] = await db.table('imageJobs').where('createdAt').above(Date.now() - 800).toArray()
       if (recent.some(row => row.provider === 'novelai' && !row.messageId && row.bookId === origin.bookId &&
-          immutableRequestSignature(row) === immutableRequestSignature(clean))) throw new Error('This NovelAI request was just queued. Check Activity.')
+          (localReferenceApproval ? row.localReferenceApproval === localReferenceApproval :
+            !row.localReferenceApproval && immutableRequestSignature(row) === immutableRequestSignature(clean)))) throw new Error('This NovelAI request was just queued. Check Activity.')
     }
     if (approval) await db.table('entities').update(approval.id, { imageGenerations: approval.imageGenerations, updatedAt: Date.now() })
     const record: ImageJob = {
       ...clean, ...origin, ...(directRetry ? { directUserMessageId: directRetry.directUserMessageId } : {}),
       ...(novelAi && { owner: approvalOwner, heartbeat: Date.now(), novelAiSubmitted: false }),
-      localConnectionFingerprint, ...(allowAnlas && { localAnlasAuthorization: true as const }),
+      localConnectionFingerprint, ...(localReferenceApproval && { localReferenceApproval }), ...(allowAnlas && { localAnlasAuthorization: true as const }),
       id: imageId('image-job'), bookTitle: book?.title, status: 'queued', createdAt: Date.now(),
     }
     if (shot) {
@@ -328,11 +354,16 @@ export async function claimImageJob(provider: ImageProvider, owner: string): Pro
 // browser cannot know whether the server processed this POST. Never replay it.
 export async function markNovelAiSubmission(job: ImageJob, owner: string) {
   const db = await database()
-  await db.transaction('rw', db.table('imageJobs'), db.table('entities'), async () => {
+  const artwork = job.novelaiReference ? ['meta', 'galleryImages', 'illustrations', 'visualReferences'].map(name => db.table(name)) : []
+  await db.transaction('rw', db.table('imageJobs'), db.table('entities'), ...artwork, async () => {
     const current: ImageJob | undefined = await db.table('imageJobs').get(job.id)
     if (!current || current.status !== 'running' || current.owner !== owner || current.novelAiSubmitted !== false ||
         !current.localConnectionFingerprint || current.localAnlasAuthorization !== job.localAnlasAuthorization ||
         !sameNovelAiAttempt(current, job)) throw new Error('This generation was stopped, changed or already submitted.')
+    if (current.novelaiReference) {
+      if (!current.localAnlasAuthorization || !current.localReferenceApproval) throw new Error('Character Reference approval is missing.')
+      await checkReferenceSource(db, current.bookId, current.novelaiReference.source, current.sceneTarget)
+    }
     await assertNovelAiOrigin(db, current)
     await db.table('imageJobs').update(job.id, { novelAiSubmitted: true, localAnlasAuthorization: undefined })
   })
@@ -373,6 +404,7 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
     if (current.vnShot) await deliverShot(db, current, asset)
     else await db.table('galleryImages').add(asset)
     await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id,
+      novelaiReference: undefined,
       // A masked edit compares against its saved original. Release the edit
       // payload as before. Other requests may have a local-only first frame.
       sources: !job.batch && !job.vnShot && !job.editMask && job.sources?.length ? job.sources.slice(0, 1) : undefined, editMask: undefined })
@@ -421,7 +453,7 @@ export async function clearImageQueue(ids: string[]) {
     const jobs: (ImageJob | undefined)[] = await db.table('imageJobs').bulkGet([...new Set(ids)])
     for (const job of jobs) {
       if (!job || job.hiddenInQueue) continue
-      const patch: Partial<ImageJob> = { hiddenInQueue: true, sources: undefined, editMask: undefined }
+      const patch: Partial<ImageJob> = { hiddenInQueue: true, sources: undefined, editMask: undefined, novelaiReference: undefined }
       if (['queued', 'running'].includes(job.status)) {
         patch.status = 'cancelled'
         patch.localAnlasAuthorization = undefined
@@ -490,7 +522,7 @@ export async function recoverImageJobs(provider: ImageProvider, staleBefore?: nu
   })
   notifyImageStore()
 }
-export async function retryImageJob(id: string, reviewed?: { job: ImageJob; allowed: boolean }) {
+export async function retryImageJob(id: string, reviewed?: { job: ImageJob; allowed: boolean; reference?: string }) {
   const db = await database()
   const job: ImageJob | undefined = await db.table('imageJobs').get(id)
   if (!job || job.vnShot || !['failed', 'interrupted', 'cancelled', 'awaiting-confirmation'].includes(job.status)) throw new Error('This job cannot be retried.')
@@ -500,7 +532,7 @@ export async function retryImageJob(id: string, reviewed?: { job: ImageJob; allo
     if (job.novelAiRetryId || job.batch || job.providerJobId || job.hiddenInQueue) throw new Error('This request has already been handled or is unavailable.')
     await queueImageJob(job, {
       bookId: job.bookId, sceneTarget: job.sceneTarget, chatId: job.chatId, messageId: job.messageId, proposalId: job.proposalId,
-      novelAiReview: { fingerprint: job.localConnectionFingerprint, allowed: reviewed.allowed },
+      novelAiReview: { fingerprint: job.localConnectionFingerprint, allowed: reviewed.allowed, reference: reviewed.reference },
     }, undefined, job)
     return
   }

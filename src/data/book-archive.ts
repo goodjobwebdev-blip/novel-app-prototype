@@ -1,6 +1,6 @@
 import { checkedRecipe } from '../features/images/novelai-recipe.ts'
 import { validPromptBoundaries } from '../features/images/prompt-boundaries.ts'
-import { portableLooks, validateIdentities } from '../features/studio/portable.ts'
+import { portableLooks, validateIdentities, type LookIds } from '../features/studio/portable.ts'
 import { builtins, cleanPreset } from '../features/images/generation-presets.ts'
 import { portableCatalog, portableVersions, publicMediaIds } from '../features/images/media-catalog.ts'
 import { hasVisualReferences, validateVisualReferences, type VisualReference } from '../features/codex/visual-references.ts'
@@ -82,7 +82,7 @@ export function referencedBookAssets(entities: ArcEntity[], snapshots: BookArchi
 
 // Do not treat every binary record as public. A Book snapshot can also
 // contain private player art, shared World media and archived Codex entries.
-function archiveCatalog(data: Pick<BookArchiveData, 'entities' | 'galleryImages' | 'illustrations' | 'visualReferences' | 'mediaCatalog'>, ids?: Map<string, string>, newId?: () => string, referenceIds?: Map<string,string>) {
+function archiveCatalog(data: Pick<BookArchiveData, 'entities' | 'galleryImages' | 'illustrations' | 'visualReferences' | 'mediaCatalog'>, ids?: Map<string, string>, newId?: () => string, referenceIds?: Map<string,string>, lookIds?: LookIds) {
   const { mediaCatalog, entities, galleryImages = [], illustrations } = data
   if (!mediaCatalog) return
   const assets = publicMediaIds(galleryImages, illustrations)
@@ -106,7 +106,31 @@ function archiveCatalog(data: Pick<BookArchiveData, 'entities' | 'galleryImages'
     drafts, assets: publicMediaIds(saved, eligible), stills: publicMediaIds(saved.filter(row => row.kind !== 'video'), eligible),
   })
   if (mediaCatalog.wardrobes === undefined) return projected
-  return { ...(projected ?? { labels: [], collections: [] }), wardrobes: portableLooks(mediaCatalog.wardrobes, data, drafts, ids, referenceIds, newId) }
+  return { ...(projected ?? { labels: [], collections: [] }), wardrobes: portableLooks(mediaCatalog.wardrobes, data, drafts, ids, referenceIds, newId, lookIds) }
+}
+
+// Covers, slot variations and Looks have different ID namespaces. Rebase only
+// the recorded identity. A missing source still has a name and original digest.
+function remapGallery(row: GalleryImage, remap: (row: GalleryImage) => GalleryImage,
+  ids: Map<string, string>, referenceIds: Map<string, string>, lookIds?: LookIds) {
+  const copy = remap(row)
+  if (row.novelaiRecipe?.reference === undefined) return copy
+  copy.novelaiRecipe = checkedRecipe(row)
+  const source = copy.novelaiRecipe?.reference?.source
+  valid(source)
+  const map = (id: string) => ids.get(id) ?? id
+  if (source.kind !== 'upload') {
+    if (source.slot) source.id = referenceIds.get(source.id) ?? source.id
+    else if (source.id.startsWith('codex:')) source.id = 'codex:' + map(source.id.slice(6))
+    else source.id = map(source.id)
+  }
+  if (source.bookId) source.bookId = map(source.bookId)
+  if (source.entryId) source.entryId = map(source.entryId)
+  if (source.look) {
+    const { entryId, lookId } = source.look
+    source.look = { entryId: map(entryId), lookId: lookIds?.get(entryId)?.get(lookId) ?? lookId }
+  }
+  return copy
 }
 
 // Draft IDs are local to each scene. A draft named "original" (or even one
@@ -249,7 +273,7 @@ type StoredImage = Omit<Illustration, 'image' | 'thumbnail'> & { imageSize: numb
 
 // Explicit connection schema plus credential aliases from historical adapters. Strip whole
 // connection objects, not just secrets: endpoint/account/fingerprint data is local-only too.
-const CONNECTION_FIELDS = new Set(['apikey', 'openaiapikey', 'baseurl', 'providerprofiles', 'keys', 'connections', 'connection', 'connectionid', 'connectionids', 'connectionconfig', 'endpoint', 'endpoints', 'account', 'accountid', 'accountname', 'accountfingerprint', 'connectionfingerprint', 'localconnectionfingerprint', 'credentialfingerprint', 'credentials', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'authorization', 'password', 'secret', 'token', 'owner', 'heartbeat', 'providerjobid', 'novelaisubmitted', 'novelairetryid'])
+const CONNECTION_FIELDS = new Set(['apikey', 'openaiapikey', 'baseurl', 'providerprofiles', 'keys', 'connections', 'connection', 'connectionid', 'connectionids', 'connectionconfig', 'endpoint', 'endpoints', 'account', 'accountid', 'accountname', 'accountfingerprint', 'connectionfingerprint', 'localconnectionfingerprint', 'credentialfingerprint', 'credentials', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'authorization', 'password', 'secret', 'token', 'owner', 'heartbeat', 'providerjobid', 'novelaisubmitted', 'novelairetryid', 'novelaireference', 'localreferenceapproval'])
 function withoutKeys(value: unknown, depth = 0, path: string[] = []): any {
   if (depth > 80) throw new Error('This backup contains excessively nested data.')
   if (value instanceof Blob) return value
@@ -342,7 +366,9 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
     dependencies: data.dependencies.map(row => ({ ...remap(row), bookId })),
     illustrations: data.illustrations.map(row => ({ ...remap(row), bookId })),
     ...(mediaCatalog && { mediaCatalog }),
-    galleryImages: data.galleryImages && portableVersions(data.galleryImages, data.illustrations, ids).map(row => ({ ...remap(independentEditorImage(row)), bookId })),
+    galleryImages: data.galleryImages && portableVersions(data.galleryImages, data.illustrations, ids).map(row => ({
+      ...remapGallery(independentEditorImage(row), remap, ids, referenceIds), bookId,
+    })),
     imageJobs: data.imageJobs?.map(row => remap(row)),
   }
 }
@@ -758,6 +784,8 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
   const book = entities.find((entity) => entity.type === 'book')!
   book.title = `${book.title} (imported)`
   book.updatedAt = Date.now()
+  const lookIds: LookIds = new Map()
+  const mediaCatalog = archiveCatalog(data, ids, newId, referenceIds, lookIds)
   return { bookId: book.id, data: {
     entities, ...(visualNovel && { visualNovel }),
     settingsProfiles: settingsProfiles?.map(profile => remap(profile)),
@@ -767,8 +795,9 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
     ...(data.visualReferences && { visualReferences: data.visualReferences.map(row => ({
       ...row, id: referenceIds.get(row.id)!, entryId: ids.get(row.entryId)!, bookId: book.id,
     })) }),
-    ...(data.mediaCatalog && { mediaCatalog: archiveCatalog(data, ids, newId, referenceIds) }),
-    galleryImages: data.galleryImages && portableVersions(data.galleryImages, data.illustrations, ids).map(row => remap(row)),
+    ...(data.mediaCatalog && { mediaCatalog }),
+    galleryImages: data.galleryImages && portableVersions(data.galleryImages, data.illustrations, ids).map(row =>
+      remapGallery(row, remap, ids, referenceIds, lookIds)),
     imageJobs: data.imageJobs?.map((row) => remap(row)),
   } }
 }

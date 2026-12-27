@@ -41,13 +41,14 @@ export default function GalleryRecipe({ asset, draft, bookId, onUse, close }: Pr
   const [error, setError] = useState('')
   const { data, error: readError } = useImageQuery(async () =>
     savedRecipe(asset, asset.novelaiRecipe ? undefined : await savedRequest(asset.id)), [asset.id], undefined, true)
+  const reference = data?.reference
   const matches = settings.favorites.filter(row => row.provider === 'novelai' && row.id === data?.model)
   const disabled = !data || settings.loading
   function open(full: boolean) {
     if (!data) return
     const park = Boolean(selectedMediaPrompt(draft) || draft.sources?.length || draft.preset || draft.enhancementGuidance ||
       draft.promptHistory?.length || draft.direction || draft.sceneTarget || draft.explicitFraming || draft.cast?.length ||
-      draft.novelaiCharacters?.cards.length || draft.novelaiNegativePrompt || draft.novelaiSampling ||
+      draft.novelaiReference || draft.novelaiCharacters?.cards.length || draft.novelaiNegativePrompt || draft.novelaiSampling ||
       draft.seedOverride !== undefined || draft.count || draft.choices || draft.task && draft.task !== 'text-to-image' ||
       draft.alias && (draft.alias !== (settings.defaultAliases?.['text-to-image'] ?? settings.defaultAlias) ||
         settings.favorites.find(row => row.alias === draft.alias)?.defaultSize !== draft.size))
@@ -72,6 +73,16 @@ export default function GalleryRecipe({ asset, draft, bookId, onUse, close }: Pr
           <dt>Prompt guidance</dt><dd>{data.sampling?.scale ?? unknown}</dd>
         </dl>
         <div className="media-review-sections">
+          {reference && <ReviewSection title="Character Reference" open
+            summary={reference.source.look ? 'Studio Look' : { gallery: 'Gallery', codex: 'Codex', upload: 'Upload' }[reference.source.kind]}>
+            <p dir="auto">{reference.source.name}</p>
+            <dl>
+              <dt>Strength</dt><dd>{reference.strength}</dd>
+              {reference.fidelity !== undefined && <><dt>Fidelity</dt><dd>{reference.fidelity}</dd></>}
+              {reference.preferSameOutfit !== undefined && <><dt>Prefer same outfit</dt><dd>{reference.preferSameOutfit ? 'Yes' : 'No'}</dd></>}
+            </dl>
+            <small>Restoring starts with text only. To use the artwork again, select it in Create and approve the charge.</small>
+          </ReviewSection>}
           <ReviewSection title="Effective prompt">
             <CopyText label="Positive prompt" text={data.prompt} />
             <CopyText label="Negative prompt" text={data.negative} />

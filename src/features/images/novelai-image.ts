@@ -1,7 +1,8 @@
 import { NOVELAI_IMAGE, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import type { ImageGenerationSpec, ImageJob } from './image-generation-types'
 import { maySpendAnlas, NOVELAI_USAGE_CHANGED, readNovelAiSubscription } from './novelai-usage.ts'
-import { recipeCharacters, validSeed } from './novelai-recipe.ts'
+import { checkedReference, referenceApproval, referenceParameters } from './novelai-reference.ts'
+import { recipeCharacters, recipeReference, validSeed } from './novelai-recipe.ts'
 import { novelAiCaptions } from './novelai-characters.ts'
 import { evaluateNovelAiRequest, novelAiBlocked, priceNovelAi } from './novelai-pricing.ts'
 export { novelAiImageModels, novelAiMaxSeed } from './novelai-capabilities.ts'
@@ -33,6 +34,15 @@ export async function generateNovelAiImage(spec: ImageJob, key: string, signal: 
   // A paid request requires opt-in at enqueue and at dispatch. Protected
   // requests use fresh usage only, and skip even the GET for known paid settings.
   const allowed = spec.localAnlasAuthorization === true && maySpendAnlas(spec.localConnectionFingerprint)
+  const reference = spec.novelaiReference && checkedReference(body.model, spec.novelaiReference)
+  if (reference) {
+    if (!allowed) throw new Error('Anlas protection blocked the paid Character Reference.')
+    if (!spec.localReferenceApproval || spec.localReferenceApproval !== await referenceApproval(spec)) {
+      throw new Error('Review and approve the Character Reference charge again.')
+    }
+    Object.assign(body.parameters, await referenceParameters(body.model, reference))
+    if (!maySpendAnlas(spec.localConnectionFingerprint)) throw new Error('Anlas spending permission changed.')
+  } else if (spec.localReferenceApproval) throw new Error('The approved Character Reference is missing.')
   const current = !allowed && estimate.kind === 'unknown'
     ? priceNovelAi(estimate.settings, await readNovelAiSubscription(key, signal, fetcher))
     : estimate
@@ -56,5 +66,6 @@ export async function generateNovelAiImage(spec: ImageJob, key: string, signal: 
   const seedReturned = validSeed(item.seed)
   return { b64_json: item.image, seed: seedReturned ? item.seed : seed,
     novelaiRecipe: { submittedSeed: seed, seedReturned, sampler, noiseSchedule: noise_schedule,
-      sampling, negative: body.parameters.negative_prompt, characters } }
+      sampling, negative: body.parameters.negative_prompt, characters,
+      ...(reference && { reference: recipeReference(body.model, reference) }) } }
 }
