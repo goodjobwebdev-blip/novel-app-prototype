@@ -3,7 +3,8 @@ assertTestResourceLimits()
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
@@ -30,6 +31,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 
 const p = await import('../src/data/persistence.ts')
 const mediaStore = await import('../src/features/images/image-store.ts')
+const { writeCatalog } = await import('../src/features/images/media-catalog.ts')
 const archives = await import('../src/data/book-archive.ts')
 const control = await import('../src/features/sync/sync-persistence.ts')
 const service = await import('../src/features/sync/sync-service.ts')
@@ -57,6 +59,11 @@ function cleanup(t, callback) { cleanups.get(t).push(callback) }
 async function fixture(t) {
   configure()
   const { book, scene } = await p.createBook(initialAiSettings, 'Sync safety fixture')
+  registerBookCleanup(t, book)
+  await p.saveDocumentContent(scene.id, 'BASELINE manuscript')
+  return bookFixture(book, scene, await capture(book.id))
+}
+function registerBookCleanup(t, book) {
   const callbacks = []
   cleanups.set(t, callbacks)
   t.after(async () => {
@@ -64,8 +71,8 @@ async function fixture(t) {
     try { for (const callback of callbacks.reverse()) await callback() }
     finally { await p.deleteEntityTree(book.id) }
   })
-  await p.saveDocumentContent(scene.id, 'BASELINE manuscript')
-  const baseline = await capture(book.id)
+}
+async function bookFixture(book, scene, baseline) {
   const hash = await archiveContentHash(baseline)
   const remoteId = `remote-${book.id}`
   const link = { bookId: book.id, endpoint, remoteBookId: remoteId, createdAt: 1, updatedAt: 1 }
@@ -892,3 +899,90 @@ test('mixed clients can drop individual labels, members and primary flags withou
   const warning = control.mediaLossWarning(old, { mediaCatalog: { labels: [{ assetId: 'a' }], collections: [{ ...group, members: [] }], sceneLinks: [link] } })
   for (const term of ['favorites', 'display names', 'version covers', 'collections', 'primary storyboard']) assert.ok(warning.includes(term))
 })
+
+// Exported with readBookArchive + encodeBookArchive at PR #618 (3be7694).
+// The fixture includes the original profile defaults, a kept PNG and a Book
+// preset favorite. Never generate the expected hash with the current encoder.
+async function historicalFixture(t) {
+  configure()
+  const baseline = new Blob([gunzipSync(readFileSync(new URL('./fixtures/book-618.arcbook.gz', import.meta.url)))])
+  const data = await archives.decodeBookArchive(baseline)
+  assert.equal(data.mediaFormat, 2)
+  const book = data.entities.find(row => row.type === 'book')
+  const scene = data.entities.find(row => row.type === 'scene')
+  registerBookCleanup(t, book)
+  const db = await p.database()
+  // Deleting a Book ordinarily retains kept Gallery assets and their labels.
+  cleanup(t, async () => {
+    await db.table('galleryImages').delete('art-618')
+    await writeCatalog(db, book.id)
+  })
+  const key = profiles.SETTINGS_PROFILES_STORAGE_KEY
+  const previous = storage.get(key)
+  cleanup(t, () => previous === undefined ? storage.delete(key) : storage.set(key, previous))
+  const defaults = Object.fromEntries(data.settingsProfiles.map(profile => [profile.kind, profile.id]))
+  storage.set(key, JSON.stringify({ version: 1, profiles: data.settingsProfiles, defaults }))
+  await p.writeBookArchive(data)
+  const f = await bookFixture(book, scene, baseline)
+  f.state.localMediaFormat = 2
+  return f
+}
+
+function requests(transport) {
+  return transport.calls.map(({ url, method }) => url.endsWith('/state') ? method : 'metadata')
+}
+
+async function assertCurrentBaseline(f, transport) {
+  const state = await control.getBookSyncState(f.book.id)
+  assert.equal(state.status, 'synced')
+  assert.equal(state.localMediaFormat, 3)
+  assert.equal(state.localContentHash, await archiveContentHash(await capture(f.book.id)))
+  assert.equal(state.remoteETag, `"rev-${transport.revision}"`)
+}
+
+for (const [edited, newer, expected] of [
+  [false, false, 'unchanged'], [false, true, 'pulled'],
+  [true, true, 'conflict'], [true, false, 'uploaded'],
+]) {
+  test(`#646 PR #618 Book, edited=${edited}, newer remote=${newer} → ${expected}`, async t => {
+    const f = await historicalFixture(t)
+    await control.saveSyncConnection(f.link, f.state)
+    const archive = newer ? await incomingArchive(f) : f.baseline
+    const transport = await bookTransport(f, { archive, revision: newer ? 2 : 1 })
+    installTransport(t, transport)
+    if (edited) await p.saveDocumentContent(f.scene.id, 'LOCAL manuscript')
+    const sync = () => service.syncBookNow(f.book.id, noPendingSave)
+    const result = await sync()
+    const calls = ['metadata']
+    if (expected === 'pulled') calls.push('GET')
+    if (expected === 'uploaded') calls.push('PUT')
+    assert.deepEqual([result.kind, ...requests(transport)], [expected, ...calls])
+    assert.equal(transport.writes.length, expected === 'uploaded' ? 1 : 0)
+
+    const local = await p.readBookArchive(f.book.id)
+    const cloud = await archives.decodeBookArchive(transport.stored)
+    const content = data => data.entities.find(row => row.id === f.scene.id).content
+    assert.equal(content(local), edited ? 'LOCAL manuscript' : newer ? 'REMOTE manuscript' : 'BASELINE manuscript')
+    assert.equal(content(cloud), newer ? 'REMOTE manuscript' : edited ? 'LOCAL manuscript' : 'BASELINE manuscript')
+    const original = await archives.decodeBookArchive(f.baseline)
+    for (const copy of [local, cloud]) {
+      assert.deepEqual(copy.mediaCatalog, original.mediaCatalog)
+      assert.deepEqual(copy.galleryImages[0].batch, original.galleryImages[0].batch)
+      assert.deepEqual(await copy.galleryImages[0].image.arrayBuffer(), await original.galleryImages[0].image.arrayBuffer())
+    }
+    if (expected === 'conflict') {
+      const state = await control.getBookSyncState(f.book.id)
+      assert.equal(state.unresolvedConflict, true)
+      assert.equal(state.localMediaFormat, 2)
+      assert.equal(state.localContentHash, f.hash)
+      assert.equal(state.remoteETag, baselineETag)
+      assert.equal((await sync()).kind, 'conflict')
+      assert.deepEqual(requests(transport), calls)
+    } else {
+      await assertCurrentBaseline(f, transport)
+      assert.equal((await sync()).kind, 'unchanged')
+      assert.deepEqual(requests(transport), [...calls, 'metadata'])
+      await assertCurrentBaseline(f, transport)
+    }
+  })
+}
