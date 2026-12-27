@@ -22,6 +22,10 @@ Select a NovelAI V4.5 or V5 favorite in Create. Put the scene in **Prompt**, the
 
 For a style with saved pictures, choose **Use Book style text only**, **Skip Book style this time** or **Choose image-reference provider**. Explicit references stay attached and block NovelAI until resolved. Check the [composition and Book styles walkthrough](media-phase-8c/README.md) for local length guidance, lettering, picture handling and the expandable review.
 
+## Revisit a NovelAI illustration
+
+Open a kept image in **Gallery → Recipe**. Expand the prompt, character, style or sampling sections to inspect and copy the recorded values. **Use saved recipe** opens the full text, editable character cards and original output choices in Create. **Reuse prompt with current settings** starts with the author's wording and current Book defaults. Both choices leave generation to you. See the [saved recipes walkthrough and screenshots](media-phase-9/README.md).
+
 ## Create alternatives
 
 In **Create**, tap **Presets** below the prompt. Search by task or browse the categories, favorites and recent choices. Choose **Character portrait**, pick a name from the Book’s Codex or type a subject, then adjust the lighting, composition and instructions. **Apply preset** returns to Create without sending anything. Add a character sheet separately under **Codex**. Tap the active preset to adjust, remove or replace it. Your own prompt stays editable.
@@ -52,7 +56,7 @@ In the Book's Create tab, tap **Art direction**. **Edit for this Book** saves op
 
 The final prompt uses your wording, preset instructions and inputs, approved descriptions, then the active style. NovelAI keeps character captions separate and places the entire `Text:` lettering block last. Explicit references come first. A style still already chosen by ID appears only once. Style images count toward the model limit and can change the generation task. A video model with one image input uses that picture as its first frame. Remove extra stills, change model or skip the style as needed. For unsupported ratios, choose a size under **Model and output** or use model framing this time. A missing style image needs removal or replacement before using that style.
 
-**Reuse prompt and settings** restores the base wording and available explicit pictures. Confirming replacement parks your unfinished draft. Reusing an item from the grid starts without a scene destination. To illustrate a specific scene, start from that Storyboard row. Choose descriptions for the current scene and check its current Book style before generating. This keeps previous styles out of the editable text.
+For other providers, **Reuse prompt and settings** restores the base wording and available explicit pictures. Confirming replacement parks your unfinished draft. Reusing an item from the grid starts without a scene destination. To illustrate a specific scene, start from that Storyboard row. Choose descriptions for the current scene and check its current Book style before generating. This keeps previous styles out of the editable text.
 
 ## Browse the storyboard
 
@@ -188,7 +192,7 @@ Tap **Select**, mark individual images and videos, then tap **Organize**. Create
 
 Turn on **Gallery options → Group versions** to collapse related stills. Tap a thumbnail below the preview to inspect another version or play a related animation. Choose **Compare** to switch between A and B on phones or see both on larger screens. Choose **Set cover** to change the representative tile. Each version keeps its own download, search results and actions. Deleting a version leaves the others intact. Animations also appear in **Videos**.
 
-Open a still and choose **Make variation** or **Animate**. Your prompt stays editable and replacing existing references requires confirmation. Under **More**, **Add as reference** appends a still in order. **Reuse prompt and settings** restores the available recorded choices and flags missing inputs. Check the current model settings. Opening a shortcut never submits a generation. Variations, area edits and animations from a saved still in the same workspace record a parent when available. Choose **Make independent** before generating to start separate artwork. Ordinary references and shared prompt text do not create groups.
+Open a still and choose **Make variation** or **Animate**. Your prompt stays editable and replacing existing references requires confirmation. Under **More**, **Add as reference** appends a still in order. For NovelAI, open **Recipe** to choose how to reuse the illustration. For other providers, **Reuse prompt and settings** restores the available recorded choices and flags missing inputs. Check the current model settings. Opening a shortcut never submits a generation. Variations, area edits and animations from a saved still in the same workspace record a parent when available. Choose **Make independent** before generating to start separate artwork. Ordinary references and shared prompt text do not create groups.
 
 Use the arrows or swipe to browse. Pinch or use the zoom buttons for a still. **More** also contains details, original download, deletion and **Edit area** for stills. For a still in a Book, choose **Use in Codex → Visual reference** to add an independent copy to a slot, or **Primary illustration** to set the entry cover. Replacing an existing cover requires confirmation. Videos use an inline player and cannot be attached as Codex illustrations.
 

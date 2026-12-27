@@ -1,6 +1,7 @@
 import { NOVELAI_IMAGE, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import type { ImageGenerationSpec, ImageJob } from './image-generation-types'
 import { maySpendAnlas, NOVELAI_USAGE_CHANGED, readNovelAiSubscription } from './novelai-usage.ts'
+import { recipeCharacters, validSeed } from './novelai-recipe.ts'
 import { novelAiCaptions } from './novelai-characters.ts'
 import { evaluateNovelAiRequest, novelAiBlocked, priceNovelAi } from './novelai-pricing.ts'
 export { novelAiImageModels, novelAiMaxSeed } from './novelai-capabilities.ts'
@@ -28,6 +29,7 @@ export async function generateNovelAiImage(spec: ImageJob, key: string, signal: 
       negative_prompt: spec.novelaiNegativePrompt ?? '', ...novelAiCaptions(spec),
     },
   }
+  const characters = recipeCharacters(spec.novelaiCharacters ?? [])
   // A paid request requires opt-in at enqueue and at dispatch. Protected
   // requests use fresh usage only, and skip even the GET for known paid settings.
   const allowed = spec.localAnlasAuthorization === true && maySpendAnlas(spec.localConnectionFingerprint)
@@ -51,5 +53,8 @@ export async function generateNovelAiImage(spec: ImageJob, key: string, signal: 
   if (!Array.isArray(result?.images) || result.images.length !== 1 || typeof item?.image !== 'string' || !item.image) {
     throw new Error('NovelAI returned no usable image. Check your usage before trying again.')
   }
-  return { b64_json: item.image, seed: Number.isSafeInteger(item.seed) ? item.seed : seed }
+  const seedReturned = validSeed(item.seed)
+  return { b64_json: item.image, seed: seedReturned ? item.seed : seed,
+    novelaiRecipe: { submittedSeed: seed, seedReturned, sampler, noiseSchedule: noise_schedule,
+      sampling, negative: body.parameters.negative_prompt, characters } }
 }

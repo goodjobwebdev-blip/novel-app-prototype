@@ -11,6 +11,7 @@ import AssignScene from './BatchActions'
 import MediaVersions, { Compare } from './MediaVersions'
 import { OrganizeItem } from './MediaOrganization'
 import type { Organization } from './gallery-organization'
+import GalleryRecipe from './GalleryRecipe'
 import GallerySourceAction from './GallerySourceAction'
 import GeneratedMedia from './GeneratedMedia'
 import IllustrationModal from './IllustrationModal'
@@ -52,17 +53,19 @@ function ViewerItem({ group, assets, showBatch, select, catalog, asset: initial,
   const url = useImageUrl(asset.image)
   const video = asset.kind === 'video'
   const [view, setView] = useState(centeredImageView)
+  const [recipe, setRecipe] = useState(false)
+  const canInspect = !video && asset.kept && !asset.entryId && asset.provider === 'novelai'
   const [more, setMore] = useState(false)
   const swipe = useRef<{ id: number; x: number; y: number } | undefined>(undefined)
   const cancel = () => { swipe.current = undefined }
   const browse = (delta: number) => {
     const next = position + delta
-    if (!more && next >= 0 && next < count) onMove(next)
+    if (!more && !recipe && next >= 0 && next < count) onMove(next)
   }
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (document.querySelector('dialog[aria-label="Compare versions"][open]')) return
-      if (more || view.zoom !== 1 || event.altKey || event.metaKey || event.ctrlKey || (event.target as HTMLElement)?.tagName === 'VIDEO') return
+      if (more || recipe || view.zoom !== 1 || event.altKey || event.metaKey || event.ctrlKey || (event.target as HTMLElement)?.tagName === 'VIDEO') return
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         event.preventDefault()
         browse(event.key === 'ArrowLeft' ? -1 : 1)
@@ -88,7 +91,8 @@ function ViewerItem({ group, assets, showBatch, select, catalog, asset: initial,
   }
 
   return <IllustrationModal fullScreen title={video ? 'Video' : 'Image'} onClose={onClose}
-    headerActions={<span className="media-review-progress" role="status">{position + 1} / {count}</span>}
+    headerActions={<><span className="media-review-progress" role="status">{position + 1} / {count}</span>
+      {canInspect && <Button onClick={() => setRecipe(true)}>Recipe</Button>}</>}
     footer={<div className="gallery-viewer-footer">
       <IconButton aria-label="Previous item" className="viewer-previous" disabled={!position} onClick={() => browse(-1)}><ChevronLeft /></IconButton>
       {!video && <GallerySourceAction displayName={catalog.labels.get(asset.id)?.name} asset={asset} bookId={bookId} draft={draft} onUse={onUse} />}
@@ -100,11 +104,12 @@ function ViewerItem({ group, assets, showBatch, select, catalog, asset: initial,
       {video && <div className="gallery-video-swipe">Swipe to browse</div>}
     </div>
     <MediaVersions group={group} active={initial} catalog={catalog} select={select} />
-    {more && <GalleryActions assets={assets} showBatch={showBatch} group={group} catalog={catalog} draft={draft} onUse={onUse} asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
+    {recipe && <GalleryRecipe asset={asset} bookId={bookId} draft={draft} onUse={onUse} close={() => setRecipe(false)} />}
+    {more && <GalleryActions inspect={canInspect ? () => { setMore(false); setRecipe(true) } : undefined} assets={assets} showBatch={showBatch} group={group} catalog={catalog} draft={draft} onUse={onUse} asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
   </IllustrationModal>
 }
 
-function GalleryActions({ group, assets, showBatch, catalog, asset, url, bookId, draft, onUse, onClose, onDone }: Pick<Props, 'assets' | 'showBatch' | 'group' | 'catalog' | 'asset' | 'bookId' | 'draft' | 'onUse' | 'onClose' | 'onDone'> & { url?: string }) {
+function GalleryActions({ inspect, group, assets, showBatch, catalog, asset, url, bookId, draft, onUse, onClose, onDone }: Pick<Props, 'assets' | 'showBatch' | 'group' | 'catalog' | 'asset' | 'bookId' | 'draft' | 'onUse' | 'onClose' | 'onDone'> & { url?: string; inspect?: () => void }) {
   const alternatives = asset.batch ? assets.filter(row => row.batch && batchKey(row) === batchKey(asset))
     .sort((a, b) => a.batch!.position - b.batch!.position) : []
   const [compare, setCompare] = useState(false)
@@ -129,6 +134,7 @@ function GalleryActions({ group, assets, showBatch, catalog, asset, url, bookId,
     : `Delete this ${kind} from Gallery and its Chat results? This cannot be undone.`
   return <IllustrationModal title="Media actions" onClose={() => { if (!busy) onClose() }}>
     <div className="image-gallery-viewer-actions">
+      {inspect && <Button onClick={inspect}>Generation details</Button>}
       <OrganizeItem data={catalog} asset={asset} />
       <GallerySourceAction secondary displayName={catalog.labels.get(asset.id)?.name} asset={asset} bookId={bookId} draft={draft} onUse={onUse} />
       {asset.batch && <>

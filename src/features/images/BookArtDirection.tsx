@@ -62,7 +62,7 @@ function DirectionSheet({ bookId, title, defaults, draft, onChange, chooseProvid
     <fieldset className="media-sheet-body" disabled={busy}>
       <strong>{title}</strong>
       {!mode ? <>
-        <small>{skipped ? 'Skipped this time. Saved style below.' : textOnly ? 'Text only this time. Saved style below.' : draft.direction ? 'Next generation only' : 'Book defaults'}</small>
+        <small>{skipped && draft.recipe ? 'Book defaults are off. Remove old style text in Prompt before adding a new style.' : skipped ? 'Skipped this time. Saved style below.' : textOnly ? 'Text only this time. Saved style below.' : draft.direction ? 'Next generation only' : 'Book defaults'}</small>
         <p>{value.style || 'No style instructions'}</p>
         <small>{value.ratio || 'Model framing'} · {value.stills.length} style {value.stills.length === 1 ? 'still' : 'stills'}</small>
       </> : <>
@@ -118,7 +118,7 @@ export default function BookArtDirection(props: Props) {
   const [open, setOpen] = useState(false)
   const { draft, defaults } = props
   const { direction, skipped, textOnly } = requestStyle(draft, defaults)
-  const summary = skipped ? 'Skipped this time' : textOnly ? 'Text only this time · ' + direction?.style : direction
+  const summary = skipped && draft.recipe ? 'Book defaults off · Edit style in Prompt' : skipped ? 'Skipped this time' : textOnly ? 'Text only this time · ' + direction?.style : direction
     ? [draft.direction && 'Once', draft.explicitFraming ? 'Custom framing' : direction.ratio,
       direction.stills.length > 0 && direction.stills.length + (direction.stills.length === 1 ? ' still' : ' stills'), direction.style].filter(Boolean).join(' · ')
     : 'Set a Book style'

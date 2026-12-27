@@ -105,7 +105,7 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
   return <>
     {secondary ? <>
       {still && <Button disabled={disabled} leadingIcon={<Images />} onClick={() => void prepare('add')}>Add as reference</Button>}
-      {!asset.entryId && asset.prompt && <Button disabled={disabled} leadingIcon={<RotateCcw />} onClick={() => void prepare('reuse')}>Reuse prompt and settings</Button>}
+      {asset.provider !== 'novelai' && !asset.entryId && asset.prompt && <Button disabled={disabled} leadingIcon={<RotateCcw />} onClick={() => void prepare('reuse')}>Reuse prompt and settings</Button>}
     </> : still && <>
       <Button disabled={disabled} leadingIcon={<CopyPlus />} onClick={() => void prepare('variation')}>Make variation</Button>
       <Button disabled={disabled} variant="primary" leadingIcon={<Clapperboard />} onClick={() => void prepare('animate')}>Animate</Button>
