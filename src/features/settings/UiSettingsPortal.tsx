@@ -16,6 +16,7 @@ import {
   saveUiSettings,
   type CustomUiTheme,
   type FocusModeSettings,
+  type SceneGenerationSettings,
   type ThemePalette,
   type TypewriterSettings,
   type UiSettings,
@@ -340,6 +341,19 @@ export function UiSettingsPanel({ value, onChange, profile }: UiSettingsPanelPro
         <Checkbox label="Highlight dialogue" description="Use the theme’s accent color for text inside quotation marks in story scenes." checked={settings.highlightDialogue === true} onChange={event => commit(current => ({ ...current, highlightDialogue: event.target.checked }))} />
         <div className="ui-dialogue-preview" style={controlled ? { color: activeTheme.palette.text, background: activeTheme.palette.editor } : undefined} aria-label="Dialogue styling preview">She paused. “<span style={controlled && settings.highlightDialogue ? { color: activeTheme.palette.accent } : undefined} className={settings.highlightDialogue ? 'cm-dialogue' : undefined}>Tell me what happened.</span>” The room fell silent.</div>
         <div className="ui-editor-toggles" role="group" aria-label="Scene beat settings"><Checkbox label="Show scene beats" checked={settings.sceneBeats !== false} onChange={(event) => commit((current) => ({ ...current, sceneBeats: event.target.checked }))} /><Checkbox label="Save ARC as a beat" description="Affects content: stores generation instructions as scene beats, not just their appearance." checked={settings.saveArcAsBeat !== false} onChange={(event) => commit((current) => ({ ...current, saveArcAsBeat: event.target.checked }))} /></div><p>Save nonempty drawer instructions above their generated prose. Visibility is independent; hiding beats keeps them in the book. Write private comments directly as <code>{'<!-- Your comment -->'}</code>; comments stay out of AI context and read aloud.</p>
+        <section className="ui-focus-settings">
+          <h3>Scene generation</h3>
+          <Checkbox label="Start generation on a new line" checked={settings.sceneGeneration.startOnNewLine}
+            description="Turn off to continue at the cursor. Inline generation uses your Arc instruction without inserting a beat."
+            onChange={event => commit(current => ({ ...current, sceneGeneration: { ...current.sceneGeneration, startOnNewLine: event.target.checked } }))} />
+          <Select label="Trim generated prose" value={settings.sceneGeneration.trim}
+            description="Remove an unfinished sentence or the entire paragraph it belongs to. Only newly generated prose is trimmed."
+            onChange={event => commit(current => ({ ...current, sceneGeneration: { ...current.sceneGeneration, trim: event.target.value as SceneGenerationSettings['trim'] } }))}>
+            <option value="off">Off</option>
+            <option value="sentence">By sentence</option>
+            <option value="paragraph">By paragraph</option>
+          </Select>
+        </section>
         <PhoneWritingFields value={settings.focusMode} typewriter={settings.typewriter}
           onChange={patch => commit(current => ({ ...current, ...patch }))} />
         <section className="ui-focus-settings">

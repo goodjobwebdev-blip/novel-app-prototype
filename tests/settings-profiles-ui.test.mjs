@@ -883,6 +883,25 @@ test('focus mode is a UI profile draft with automatic-only delay and independent
   assert.equal(field(host, 'Activation delay').value, '5')
 })
 
+test('scene generation options save together in the selected UI profile', async t => {
+  const custom = profiles.createSettingsProfile('ui', 'Inline prose')
+  const { host } = await mount(t, App, { initialProfileId: custom.id })
+  await click(button(host, 'Editor'))
+  const newLine = field(host, 'Start generation on a new line')
+  const trim = field(host, 'Trim generated prose')
+  assert.equal(newLine.checked, true)
+  assert.equal(trim.value, 'off')
+  await click(newLine)
+  await change(trim, 'sentence')
+  assert.deepEqual(profile(custom.id).ui.sceneGeneration, { startOnNewLine: true, trim: 'off' })
+  await click(button(host, 'Save profile'))
+  await waitForProfileSave(host)
+  assert.deepEqual(profile(custom.id).ui.sceneGeneration, { startOnNewLine: false, trim: 'sentence' })
+  await change(field(host, 'Trim generated prose'), 'paragraph')
+  await click(button(host, 'Discard'))
+  assert.equal(field(host, 'Trim generated prose').value, 'sentence')
+})
+
 test('typewriter scrolling shows the position only when enabled and saves to the chosen UI profile', async t => {
   const custom = profiles.createSettingsProfile('ui', 'Typewriter')
   const { host } = await mount(t, App, { initialProfileId: custom.id })

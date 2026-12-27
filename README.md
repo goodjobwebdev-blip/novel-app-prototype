@@ -90,6 +90,15 @@ Structured content is stored in IndexedDB through Dexie. The entity model includ
 
 The shared profile/preset library, default selections, global Connections, model favorites, and last-book location use device-local `localStorage`. UI profiles contain theme/typography/editor settings and custom themes. Shared profile edits are live after Save; the library is not automatically synchronized as a whole. A book archive carries only its selected definitions and dependencies.
 
+### Scene generation
+
+Open **Global Settings > UI > Editor > Scene generation**, choose the UI profile your book uses and **Save profile**. These options apply to scene **Generate** and **Regenerate** across text providers.
+
+- **Start generation on a new line** defaults to on and keeps a blank line around the passage where needed. Turn it off to continue directly at the cursor. Inline generation sends the Arc instruction without adding a beat block. Regenerate and Alternatives keep the original placement.
+- **Trim generated prose** defaults to **Off**. **By sentence** keeps text through the last sentence ending. **By paragraph** drops the whole final paragraph if it ends mid-sentence. A single or blank line can separate paragraphs. A final sentence ending in punctuation counts as complete even at the NovelAI output cap.
+
+Trimming applies only to generated prose when the response finishes. If nothing complete remains, the editor keeps the previous prose. Stop and connection errors leave streamed text available for manual editing.
+
 ### Mobile focus mode
 
 In **Global Settings > UI > Editor**, choose a focus mode and **Save profile**. On phones, **Automatic** hides scene controls after two seconds of continuous typing. You can choose 1, 2, 3 or 5 seconds. **Manual** adds an **Enter focus mode** button to the top bar. **Off** keeps the controls visible.

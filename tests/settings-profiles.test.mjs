@@ -142,16 +142,22 @@ test('legacy UI profiles get focus defaults and invalid focus settings cannot ov
   const withFocus = focusMode => ({ ...ui, ui: { ...ui.ui, focusMode } })
   const legacy = withFocus(undefined)
   delete legacy.ui.typewriter
+  delete legacy.ui.sceneGeneration
   delete legacy.ui.showSessionWordCount
   delete legacy.ui.includeAIWords
   const restored = profiles.sanitizeSettingsProfile(legacy).ui
   assert.equal(restored.visualNovel, undefined)
   assert.deepEqual(restored.typewriter, { mode: 'off', position: 'center' })
+  assert.deepEqual(restored.sceneGeneration, { startOnNewLine: true, trim: 'off' })
   assert.equal(restored.showSessionWordCount, true)
   assert.equal(restored.includeAIWords, false)
   const defaults = restored.focusMode
   assert.deepEqual(defaults, { mode: 'automatic', delaySeconds: 2, keepWordCount: false, keepSaveIndicator: false, keepGenerate: false })
   const stored = storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY)
+  for (const sceneGeneration of [null, [], 'off', { startOnNewLine: 1 }, { trim: 'words' }]) {
+    assert.throws(() => profiles.saveSettingsProfile({ ...ui, ui: { ...ui.ui, sceneGeneration } }), /scene generation/)
+    assert.equal(storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY), stored)
+  }
   for (const typewriter of [null, [], 'always', { mode: 'manual' }, { position: 'bottom' }]) {
     assert.throws(() => profiles.saveSettingsProfile({ ...ui, ui: { ...ui.ui, typewriter } }), /typewriter scrolling/)
     assert.equal(storage.get(profiles.SETTINGS_PROFILES_STORAGE_KEY), stored)

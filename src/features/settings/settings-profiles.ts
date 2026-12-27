@@ -1,6 +1,6 @@
 import { initialAiSettings, loadAiSettings, normalizeAiSettings, normalizeAutocompleteSettings, autocompleteDelayInputError, type AiSettings, type SpeechSettings } from '../../shared/ai/ai-settings'
 import { clonePromptComposition, legacyPromptMirror, type PromptComposition, type PromptCompositionScope } from '../../shared/ai/prompt-composition'
-import { builtInThemes, fontOptions, loadUiSettings, readFocusMode, readTypewriter, type UiSettings } from './ui-settings'
+import { builtInThemes, fontOptions, loadUiSettings, readFocusMode, readSceneGeneration, readTypewriter, type UiSettings } from './ui-settings'
 import { loadImageSettings, validateImageSettings } from '../images/image-settings'
 import { modelTasks, type ImageSettings } from '../images/image-generation-types'
 import { loadUserPromptPresets } from './prompt-presets'
@@ -83,9 +83,12 @@ function sanitizeUi(ui: UiSettings): UiSettings {
   if (!typewriter) throw new Error('Invalid typewriter scrolling settings.')
   const focusMode = readFocusMode(ui.focusMode)
   if (!focusMode) throw new Error('Invalid focus mode settings.')
+  const sceneGeneration = readSceneGeneration(ui.sceneGeneration)
+  if (!sceneGeneration) throw new Error('Invalid scene generation settings.')
   return {
     focusMode,
     typewriter,
+    sceneGeneration,
     showSessionWordCount: ui.showSessionWordCount !== false,
     includeAIWords: ui.includeAIWords === true,
     highlightDialogue: ui.highlightDialogue === true,
