@@ -5,6 +5,7 @@ import { selectedMediaPrompt } from './media-prompt'
 type Choices = Pick<MediaGenerationDraft, 'alias' | 'size' | 'resolution' | 'duration' | 'aspectRatio' | 'fps' | 'numFrames' | 'seed' | 'draftVideo'>
 export type StandaloneDraft = MediaGenerationDraft & {
   novelaiNegativePrompt?: string
+  novelaiCharacters?: import('./novelai-characters').CharacterDraft
   studioSubject?: string
   cast?: import('../studio/character').CastMember[]
   choices?: Partial<Record<GenerationTask, Choices>>
@@ -73,6 +74,12 @@ export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, ki
     seedOverride: draft.task === task ? draft.seedOverride : undefined,
     novelaiSampling: (draft.task ?? 'text-to-image') === task ? draft.novelaiSampling : undefined,
     derive: draft.derive && draft.task === task && sources[0]?.id === draft.derive.parent ? draft.derive : undefined }
+  // Attaching a picture (including a Book style still) must not silently
+  // transfer a NovelAI prompt to a different provider. Keep all inputs for review.
+  if (kind === 'image' && outputKind(draft) === 'image' &&
+      settings.favorites.some(item => item.alias === draft.alias && item.provider === 'novelai')) {
+    return { ...next, ...options(draft), seedOverride: draft.seedOverride, novelaiSampling: draft.novelaiSampling }
+  }
   const models = compatibleModels(settings, task)
   const preferred = models.filter(item => sources.length <= (item.maxSourceImages ?? 0))
   const current = models.find(item => item.alias === draft.alias)

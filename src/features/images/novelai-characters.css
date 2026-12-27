@@ -1,0 +1,33 @@
+.nai-actions, .nai-heading { display: flex; align-items: center; gap: 4px; }
+.nai-actions { flex-wrap: wrap; gap: 8px; }
+.nai-actions .arc-button { flex: 1 1 120px; padding-inline: 6px; }
+.nai-card { border: 1px solid var(--line); border-radius: var(--radius); }
+.nai-heading { padding: 4px; }
+.nai-heading button:first-child {
+  flex: 1; min-width: 0; padding: 4px; text-align: left; font: inherit; color: inherit;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center;
+  border: 0; background: transparent; cursor: pointer; min-height: 48px;
+}
+.nai-heading :is(strong,small) { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nai-heading svg { width: 18px; height: 18px; }
+.nai-heading .arc-icon-button { width: 44px; }
+.nai-heading b, .nai-map span {
+  display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  color: var(--ink); background: var(--line); font-weight: 600; font-size: 14px;
+}
+.nai-heading button[aria-expanded=true] b, .nai-map [data-active=true] {
+  background: var(--accent); color: var(--on-accent, #191711); z-index: 1;
+}
+.nai-edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 4px 12px 10px; }
+.nai-edit textarea { resize: vertical; line-height: 1.4; }
+.nai-positions .arc-field { min-width: 0; }
+.nai-positions .nai-map {
+  position: relative; justify-self: center; width: calc(100% - 28px); margin-block: 14px;
+  padding: 0; border: 0; cursor: crosshair; border-radius: var(--radius); box-shadow: 0 0 0 1px var(--line);
+  background-color: var(--deep);
+  background-image: linear-gradient(to right, var(--line) 1px, transparent 1px), linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+  background-size: 10% 10%;
+}
+.nai-positions .nai-map[data-grid=true] { background-size: 20% 20%; }
+.nai-map span { position: absolute; pointer-events: none; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px var(--surface); }
+.nai-positions > small[aria-live] { text-align: center; font-variant-numeric: tabular-nums; }

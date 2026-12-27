@@ -1,0 +1,160 @@
+import { assertTestResourceLimits } from './test-resource-policy.mjs'
+assertTestResourceLimits()
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
+
+const { p, db, book } = await persistenceTestEnvironment()
+const { generateNovelAiImage, novelAiImageModels, validateNovelAiImage } = await import('../src/features/images/novelai-image.ts')
+const { novelAiCaptions, characterCards, gridValue } = await import('../src/features/images/novelai-characters.ts')
+const { imageFavorite } = await import('../src/features/images/image-settings.ts')
+const { composeSpec, presentation } = await import('../src/features/images/art-direction.ts')
+const { changeInputs, withModel } = await import('../src/features/images/media-composer.ts')
+const { readCast, castText, studioData, updateStudio } = await import('../src/features/studio/studio-service.ts')
+const { loadMediaWorkspaceDraft, saveMediaWorkspaceDraft } = await import('../src/features/images/media-draft-storage.ts')
+const { enqueueImageJob, getImageJob, retryImageJob } = await import('../src/features/images/image-store.ts')
+const profiles = await import('../src/features/settings/settings-profiles.ts')
+const [v45, curated45, v5, curated5] = novelAiImageModels.map(model => imageFavorite(model, []))
+const other = imageFavorite({ provider: 'nanogpt', id: 'ink', name: 'Ink', source: 'fixture',
+  tasks: ['text-to-image', 'image-to-image'], maxSourceImages: 2, sizes: [v45.sizes[0]] }, [])
+const favorites = [v5, v45, other, curated45, curated5]
+const library = profiles.loadSettingsProfiles()
+profiles.saveSettingsProfile({ ...library.profiles.find(item => item.id === library.defaults.image),
+  media: { favorites, defaultAlias: v5.alias } })
+const settings = profiles.resolveProfileMediaSettings()
+const cards = [
+  { id: 'one', positive: 'girl, green scarf', negative: '', center: { x: 0.1, y: 0.5 } },
+  { id: 'two', positive: 'boy, black coat', negative: 'scarf', center: { x: 0.9, y: 0.3 } },
+]
+const draft = { task: 'text-to-image', alias: v5.alias, prompt: '2 people, side by side', size: '1024x1024', seedOverride: 0,
+  novelaiNegativePrompt: 'letters', novelaiCharacters: { custom: true, cards } }
+const compose = (input, text) => composeSpec(input, settings, [], undefined, 0, text)
+const send = (spec, fetcher) => generateNovelAiImage(spec, 'SIMULATED', new AbortController().signal, fetcher)
+
+test('exact NovelAI JSON uses aligned positive and negative captions on both generations of models', async () => {
+  for (const model of [v45, curated45, v5, curated5]) {
+    const newer = model === v5 || model === curated5
+    const spec = compose({ ...draft, alias: model.alias })
+    let requests = 0
+    await send(spec, async (url, init) => {
+      if (url === 'https://image.novelai.net/user/subscription') {
+        return Response.json({ active: true, tier: 3, usage: { percent: 60, isNegative: false } })
+      }
+      requests++
+      assert.equal(url, 'https://image.novelai.net/ai/generate-image')
+      assert.equal(init.method, 'POST')
+      const expected = {
+        v4_prompt: { use_coords: true, use_order: true, caption: { base_caption: draft.prompt, char_captions: [
+          { char_caption: 'girl, green scarf', centers: [{ x: 0.1, y: 0.5 }] },
+          { char_caption: 'boy, black coat', centers: [{ x: 0.9, y: 0.3 }] },
+        ] } },
+        v4_negative_prompt: { use_coords: true, use_order: true, caption: { base_caption: 'letters', char_captions: [
+          { char_caption: '', centers: [{ x: 0.1, y: 0.5 }] },
+          { char_caption: 'scarf', centers: [{ x: 0.9, y: 0.3 }] },
+        ] } },
+      }
+      assert.deepEqual(novelAiCaptions(spec), expected)
+      assert.deepEqual(JSON.parse(init.body), { action: 'generate', model: model.id, input: draft.prompt,
+        parameters: { params_version: newer ? 4 : 3, prompt: draft.prompt, n_samples: 1, width: 1024, height: 1024,
+          seed: 0, steps: newer ? 23 : 28, sampler: 'k_euler_ancestral', noise_schedule: 'karras', scale: newer ? 7 : 5,
+          negative_prompt: 'letters', ...expected } })
+      return Response.json({ images: [{ image: 'fixture' }] })
+    })
+    assert.equal(requests, 1)
+  }
+})
+
+test('automatic placement, model switches and reference conflicts preserve all writer inputs', () => {
+  const automatic = compose({ ...draft, novelaiCharacters: { custom: false, cards: [...cards].reverse() } })
+  const { v4_prompt, v4_negative_prompt } = novelAiCaptions(automatic)
+  assert.equal(v4_prompt.use_coords, false)
+  assert.deepEqual(v4_prompt.caption.char_captions[0], { char_caption: cards[1].positive, centers: [{ x: 0.5, y: 0.5 }] })
+  assert.equal(v4_negative_prompt.caption.char_captions[0].char_caption, 'scarf')
+  assert.deepEqual(novelAiCaptions(compose({ ...draft, novelaiCharacters: undefined })).v4_prompt.caption.char_captions, [])
+  const free = { ...draft, novelaiCharacters: { custom: true, cards: [{ ...cards[0], center: { x: 0.234, y: 0.83 } }] } }
+  const switched = withModel(free, v45)
+  assert.throws(() => compose(switched), /grid/)
+  assert.deepEqual(compose(withModel(switched, v5)).novelaiCharacters[0].center, { x: 0.234, y: 0.83 })
+  assert.deepEqual([0, 0.234, 0.5, 0.83, 1].map(gridValue), [0.1, 0.3, 0.5, 0.9, 0.9])
+  const generic = compose(withModel(free, other), ['Studio text'])
+  assert.equal(generic.novelaiCharacters, undefined)
+  assert.equal(generic.novelaiNegativePrompt, undefined)
+  assert.equal(generic.prompt, draft.prompt + '\n\nStudio text')
+  const sources = [{ id: 'picture', data: new Blob(['bytes'], { type: 'image/png' }) }]
+  const attached = changeInputs(draft, settings, 'image', sources)
+  for (const view of [presentation(attached, settings, []), presentation(draft, settings, sources)]) {
+    assert.equal(view.model.provider, 'novelai')
+    assert.equal(view.resolved.sources[0].id, 'picture')
+    assert.match(view.problem, /text only/)
+    assert.throws(() => compose(view.resolved), /unavailable/)
+  }
+  assert.deepEqual(compose(changeInputs(attached, settings, 'image', [])).novelaiCharacters, compose(draft).novelaiCharacters)
+})
+
+test('reject incompatible input before any fetch, including paid, batch, grid and model limits', async () => {
+  const spec = compose(draft)
+  const one = spec.novelaiCharacters[0]
+  for (const [model, limit] of [[v45, 6], [v5, 22]]) {
+    validateNovelAiImage({ ...spec, model: model.id, novelaiCharacters: Array(limit).fill(one) })
+    assert.throws(() => validateNovelAiImage({ ...spec, model: model.id, novelaiCharacters: Array(limit + 1).fill(one) }), /supports/)
+  }
+  let calls = 0
+  for (const patch of [{ model: 'nai-diffusion-3' }, { task: 'image-to-image' }, { sources: [{}] }, { batch: {} },
+    { video: {} }, { editMask: new Blob() }, { novelaiSampling: { steps: 29, scale: 5 } }, { prompt: 'sky | girl' },
+    { novelaiCharacters: [one, { ...one, center: undefined }] }, { novelaiCharacters: [{ ...one, positive: ' ' }] },
+    { novelaiCharacters: [{ ...one, negative: 'x'.repeat(32001) }] },
+    ...[Infinity, NaN, -1, 1.1].map(x => ({ novelaiCharacters: [{ ...one, center: { x, y: 0.5 } }] }))]) {
+    await assert.rejects(send({ ...spec, ...patch }, () => { calls++ }))
+  }
+  assert.equal(calls, 0)
+  await assert.rejects(enqueueImageJob(spec, {}, undefined, { id: 'batch-characters', count: 2 }), /individually/)
+  await assert.rejects(enqueueImageJob({ ...spec, novelaiSampling: { steps: 29, scale: 5 } }), /Anlas protection/)
+  await assert.rejects(send(spec, async url => {
+    assert.equal(url, 'https://image.novelai.net/user/subscription')
+    return Response.json({ tier: 3, active: true, usage: { percent: 0, isNegative: false } })
+  }), /Anlas protection/)
+})
+
+test('mixed Studio and manual cards restore, reject stale Looks, and retry frozen text without resolving again', async t => {
+  const { book: { id } } = await book(t)
+  const entry = await p.createCodexEntry(id, 'Mara')
+  const load = () => studioData(id, entry.id)
+  await updateStudio(await load(), { identity: { eyes: 'Amber', clothes: 'Linen' } })
+  const winter = { id: 'ice', name: 'Winter', changes: { clothes: 'Wool' }, references: [] }
+  await updateStudio(await load(), { wardrobe: { entryId: entry.id, looks: [winter] } })
+  const members = [{ entryId: entry.id, lookId: winter.id, guidance: {} }]
+  const text = castText(await readCast(db, id, members), [])
+  const studio = characterCards({ cast: members })[0]
+  const mixed = { ...draft, cast: members, novelaiCharacters: { custom: true, cards: [cards[1], { ...studio, negative: 'hat' }] } }
+  await saveMediaWorkspaceDraft({ draft: mixed, gallery: {} }, id)
+  const restored = (await loadMediaWorkspaceDraft(id)).draft
+  assert.deepEqual(restored.novelaiCharacters, mixed.novelaiCharacters)
+  const spec = compose(restored, text)
+  assert.equal(spec.prompt, draft.prompt)
+  assert.equal(spec.novelaiCharacters.length, 2)
+  assert.match(spec.novelaiCharacters[1].positive, /Winter[\s\S]*Amber[\s\S]*Wool/)
+  assert.doesNotMatch(JSON.stringify(spec), /Linen|sourceText|entryId/)
+  const edit = { ...studio, positive: 'edited', sourceText: text[0] }
+  const edited = { ...mixed, novelaiCharacters: { custom: false, cards: [edit] } }
+  assert.equal(compose(edited, text).novelaiCharacters[0].positive, 'edited')
+  assert.throws(() => compose(edited, ['Updated']), /changed in Studio/)
+  const check = { members, text }
+  const submit = () => enqueueImageJob(spec, { bookId: id }, undefined, undefined, check)
+  const job = await submit()
+  const approved = structuredClone(spec.novelaiCharacters)
+  spec.novelaiCharacters[0].center.x = 0.4
+  spec.novelaiCharacters[1].positive = 'edited after approval'
+  await updateStudio(await load(), { identity: { eyes: 'Blue' } })
+  await assert.rejects(submit(), /changed/)
+  await updateStudio(await load(), { wardrobe: { entryId: entry.id, looks: [] } })
+  await assert.rejects(submit(), /Look unavailable/)
+  assert.deepEqual((await getImageJob(job.id)).novelaiCharacters, approved)
+  await db.table('imageJobs').update(job.id, { status: 'interrupted' })
+  await retryImageJob(job.id)
+  const jobs = await db.table('imageJobs').where('bookId').equals(id).toArray()
+  assert.equal(jobs.length, 2)
+  const retry = jobs.find(row => row.id !== job.id)
+  assert.deepEqual(retry.novelaiCharacters, approved)
+  assert.equal(retry.novelaiNegativePrompt, 'letters')
+  assert.equal(retry.imageSeed, 0)
+})

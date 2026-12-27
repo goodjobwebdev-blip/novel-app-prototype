@@ -16,6 +16,10 @@ If another tab saved a different draft, keep this page open. **Keep both** saves
 
 See the [mobile walkthrough and audit](media-phase-4/README.md) for updated layouts and recovery examples.
 
+## NovelAI character prompts
+
+Select a NovelAI V4.5 or V5 favorite in Create. Put the scene in **Prompt**, then open **Character prompts** to add manual descriptions or choose text-only identities and Looks from Studio. Order the cards, edit what to include and avoid, and optionally position the cast. Check the [illustrated guide](media-phase-7a/README.md) for model limits, reference conflicts and the exact request preview.
+
 ## Create alternatives
 
 In **Create**, tap **Presets** below the prompt. Search by task or browse the categories, favorites and recent choices. Choose **Character portrait**, pick a name from the Book’s Codex or type a subject, then adjust the lighting, composition and instructions. **Apply preset** returns to Create without sending anything. Add a character sheet separately under **Codex**. Tap the active preset to adjust, remove or replace it. Your own prompt stays editable.

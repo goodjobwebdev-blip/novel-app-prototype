@@ -71,6 +71,7 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
   cast = cast && structuredClone(cast)
   spec = structuredClone(spec)
   origin = structuredClone(origin)
+  if (spec.provider === 'novelai') validateNovelAiImage(spec)
   approval = approval && { ...approval }
   if (approval && (origin.chatId || origin.messageId || origin.proposalId || origin.vnShot || origin.submissionId || spec.editMask ||
     ![2, 4, 8].includes(approval.count) || !/^batch-[a-zA-Z0-9-]{1,100}$/.test(approval.id))) throw new Error('Invalid standalone batch approval.')
@@ -81,6 +82,10 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
         seedLimit(clean.provider, clean.model, !!clean.video) === undefined) throw new Error('This model no longer supports a seed.')
     setSeed(clean, spec.seedOverride ?? undefined)
     seedFor(clean)
+  }
+  if (spec.novelaiCharacters !== undefined) {
+    if (clean.provider !== 'novelai') throw new Error('Character prompts require NovelAI.')
+    clean.novelaiCharacters = spec.novelaiCharacters
   }
   if (clean.provider === 'novelai' && spec.novelaiNegativePrompt !== undefined) clean.novelaiNegativePrompt = spec.novelaiNegativePrompt
   assertUnchangedMediaModel(spec, clean)
@@ -123,10 +128,12 @@ function assertGenerationSources(spec: ImageGenerationSpec) {
 }
 function immutableRequestSignature(spec: ImageGenerationSpec) {
   return JSON.stringify({
+    novelaiCharacters: spec.novelaiCharacters, novelaiNegativePrompt: spec.novelaiNegativePrompt,
     novelaiSampling: spec.provider === 'novelai' ? novelAiSampling(spec.model, spec.novelaiSampling) : undefined,
     prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model, size: spec.size, task: generationTask(spec), quality: spec.quality, moderation: spec.moderation, video: spec.video, leonardoOptions: spec.leonardoOptions, leonardoContractVersion: spec.leonardoContractVersion })
 }
 async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, directRetry?: ImageJob, verifySources = false, batch?: Approval, cast?: CastCheck): Promise<ImageJob> {
+  if (spec.provider !== 'novelai' && spec.novelaiCharacters !== undefined) throw new Error('Character prompts require NovelAI.')
   if (spec.provider === 'novelai' && (batch || origin.vnShot)) throw new Error('Generate NovelAI illustrations individually in Images.')
   const novelaiSampling = spec.provider === 'novelai' ? validateNovelAiImage(spec) : undefined
   // Validate frozen bytes without resolving the old alias against mutable favorites.
@@ -135,6 +142,8 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, ...origin
   // Copy only request fields: retries must not inherit old job lifecycle metadata or rebind aliases.
   const clean: ImageGenerationSpec = structuredClone({
     ...(novelaiSampling && { novelaiSampling }),
+    ...(spec.novelaiCharacters && { novelaiCharacters: spec.novelaiCharacters.map(({ positive, negative, center }) =>
+      ({ positive, negative, ...(center && { center: { x: center.x, y: center.y } }) })) }),
     ...(spec.novelaiNegativePrompt && { novelaiNegativePrompt: spec.novelaiNegativePrompt }),
     ...compositionBoundaries(spec), ...(spec.imageSeed !== undefined && { imageSeed: spec.imageSeed }), ...(spec.lineage && { lineage: spec.lineage }),
     prompt: spec.prompt, modelAlias: spec.modelAlias, provider: spec.provider, model: spec.model,

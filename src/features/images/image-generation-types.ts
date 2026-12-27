@@ -57,7 +57,12 @@ export type ImageSettings = {
   defaultAliases?: Partial<Record<GenerationTask, string>>
 }
 export type NovelAiSampling = { steps: number; scale: number }
+export type NovelAiCenter = { x: number; y: number }
+// Only approved text and positions belong to a request. Studio IDs and editable
+// overrides stay in the local draft.
+export type NovelAiCharacter = { positive: string; negative: string; center?: NovelAiCenter }
 export type ImageGenerationSpec = OpenAIImageOptions & {
+  novelaiCharacters?: NovelAiCharacter[]
   novelaiSampling?: NovelAiSampling
   novelaiNegativePrompt?: string
   imageSeed?: number

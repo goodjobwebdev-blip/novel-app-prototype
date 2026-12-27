@@ -63,7 +63,9 @@ export function CastControls({ bookId, draft, change, cast, suggested, settings 
     const sources = (draft.sources ?? []).filter(item => !member.linked?.includes(item.id))
     const preset = draft.preset && draft.studioSubject === draft.preset.subject && index === 0
       ? { ...draft.preset, subject: cast[1]?.entry?.title ?? '' } : draft.preset
-    change(changeInputs({ ...draft, cast: rest, preset, studioSubject: preset !== draft.preset ? preset?.subject : draft.studioSubject },
+    const prompts = draft.novelaiCharacters
+    const novelaiCharacters = prompts && { ...prompts, cards: prompts.cards.filter(card => card.entryId !== member.entryId) }
+    change(changeInputs({ ...draft, novelaiCharacters, cast: rest, preset, studioSubject: preset !== draft.preset ? preset?.subject : draft.studioSubject },
       settings, outputKind(draft), sources))
     if (!rest.length) show(false)
   }
