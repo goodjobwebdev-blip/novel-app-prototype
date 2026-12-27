@@ -1,8 +1,11 @@
 .novelai-billing {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
-  padding: 8px 12px 12px;
+  padding: 12px 14px 4px;
+  background: var(--surface);
+  line-height: 1.45;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   font-size: 13px;
@@ -10,11 +13,32 @@
   overflow-wrap: anywhere;
 }
 .novelai-billing-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
-.novelai-billing meter { display: block; width: 100%; height: 12px; margin: 3px 0 6px; }
+.novelai-price { display: grid; }
+.novelai-price strong { font-size: 18px; font-weight: 650; }
+.novelai-billing .arc-button { min-height: 44px; }
+.novelai-account { display: grid; gap: 4px; }
+.novelai-account dl { margin: 0; display: grid; gap: 4px; }
+.novelai-account dl > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; }
+.novelai-account dt { color: var(--soft); }
+.novelai-account dd { margin: 0; font-weight: 600; }
+.novelai-billing meter { display: block; width: 100%; height: 12px; }
+.novelai-billing meter::-webkit-meter-bar { background: var(--line); border: 0; }
+.novelai-billing meter::-webkit-meter-optimum-value { background: var(--accent); }
+.novelai-billing meter::-moz-meter-bar { background: var(--accent); }
+.novelai-reason[data-blocked=true] {
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+  border-inline-start: 2px solid var(--danger);
+  padding: 8px 10px;
+}
+.novelai-reason strong { color: var(--danger); }
+.novelai-guard { padding-bottom: 6px; }
+.novelai-billing details, .novelai-guard { border-top: 1px solid var(--line); }
+.novelai-billing summary { cursor: pointer; padding-block: 12px; min-height: 44px; font-weight: 550; }
+.novelai-billing summary span { color: var(--soft); margin-inline-start: 6px; font-weight: 400; }
+.novelai-breakdown { display: grid; gap: 6px; padding-bottom: 12px; }
 .novelai-billing small { color: var(--soft); font-size: 12px; }
 .novelai-billing p { margin: 4px 0; }
-.novelai-billing .novelai-protection { display: flex; gap: 8px; align-items: center; min-height: 36px; cursor: pointer; }
-.novelai-billing .novelai-protection input { flex: none; width: 18px; height: 18px; margin: 0; }
+.novelai-billing .novelai-protection { padding-inline: 0; align-items: center; color: var(--ink); font-weight: 600; }
 
 .novelai-sampling {
   display: grid;
