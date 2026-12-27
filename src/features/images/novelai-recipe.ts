@@ -1,0 +1,106 @@
+import type { GalleryImage, ImageJob, ImageSettings, NovelAiCharacter, NovelAiSampling } from './image-generation-types'
+import type { StandaloneDraft } from './media-composer'
+import { novelAiCapabilities, novelAiMaxSeed, novelAiSampling } from './novelai-capabilities.ts'
+import { validateCharacters } from './novelai-characters.ts'
+import { validPromptBoundaries } from './prompt-boundaries.ts'
+
+// Only the fields missing from Gallery. A kept still can outlive its Book,
+// Chat and retained request. The prompt, preset and dimensions stay on the still.
+export type NovelAiRecipe = {
+  submittedSeed: number
+  seedReturned: boolean // Gallery's existing seed holds the reply, or the submitted seed.
+  sampler: string
+  noiseSchedule: string
+  sampling: NovelAiSampling
+  negative: string
+  characters: NovelAiCharacter[]
+}
+
+export function validSeed(seed: unknown): seed is number {
+  return typeof seed === 'number' && Number.isInteger(seed) && seed >= 0 && seed <= novelAiMaxSeed
+}
+
+export function recipeCharacters(rows: NovelAiCharacter[]) {
+  return rows.map(({ positive, negative, center }) => ({
+    positive, negative, ...(center && { center: { x: center.x, y: center.y } }),
+  }))
+}
+
+// Project imported data onto a closed schema. Never replay a job or a provider response.
+export function checkedRecipe(asset: GalleryImage) {
+  const record = asset.novelaiRecipe
+  if (record === undefined) return
+  if (!record || asset.provider !== 'novelai' || !asset.model || asset.kind === 'video' ||
+      !validSeed(record.submittedSeed) || typeof record.seedReturned !== 'boolean' ||
+      !validSeed(asset.seed) || (!record.seedReturned && asset.seed !== record.submittedSeed) ||
+      ![record.sampler, record.noiseSchedule].every(value => typeof value === 'string' && /^[a-z0-9_-]{1,64}$/i.test(value)) ||
+      !record.sampling || typeof record.negative !== 'string' || record.negative.length > 32000 ||
+      !Array.isArray(record.characters)) throw new Error('Invalid NovelAI recipe.')
+  const { submittedSeed, seedReturned, sampler, noiseSchedule, negative, characters } = record
+  if (characters.length) validateCharacters({ provider: 'novelai', model: asset.model, prompt: asset.prompt,
+    novelaiNegativePrompt: negative, novelaiCharacters: characters })
+  return { submittedSeed, seedReturned, sampler, noiseSchedule, negative, characters: recipeCharacters(characters),
+    sampling: novelAiSampling(asset.model, record.sampling) }
+}
+
+export function savedRecipe(asset: GalleryImage, retained?: ImageJob) {
+  if (asset.provider !== 'novelai' || asset.kind === 'video' || !asset.kept || !validPromptBoundaries(asset)) {
+    throw new Error('No saved NovelAI recipe for this item.')
+  }
+  const job = retained?.provider === 'novelai' && retained.status === 'completed' && retained.decision === 'kept' &&
+    retained.assetId === asset.id && retained.bookId === asset.bookId && !retained.vnShot &&
+    retained.size?.value && retained.prompt === asset.prompt && (!asset.model || retained.model === asset.model) &&
+    (!asset.requestedSize || retained.size?.value === asset.requestedSize) ? retained : undefined
+  const record = checkedRecipe(asset)
+  const model = asset.model ?? job?.model
+  const capabilities = model && novelAiCapabilities(model)
+  const size = asset.requestedSize ?? job?.size.value
+  const submitted = record?.submittedSeed ?? job?.imageSeed
+  const seed = validSeed(submitted) ? submitted : validSeed(asset.seed) ? asset.seed : undefined
+  const returned = record?.seedReturned ? asset.seed : undefined
+  const sampling = record?.sampling ?? job?.novelaiSampling
+  const negative = record?.negative ?? job?.novelaiNegativePrompt
+  const characters = record?.characters ?? job?.novelaiCharacters
+  if (job && !record && capabilities) {
+    if (sampling !== undefined) novelAiSampling(job.model, sampling)
+    if (typeof negative !== 'string' && negative !== undefined) throw new Error('Invalid negative prompt.')
+    validateCharacters(job)
+  }
+  const preset = asset.preset ?? job?.preset
+  const boundaries = asset.basePromptLength === undefined && job && validPromptBoundaries(job) ? job : asset
+  const { basePromptLength, basePromptTail, novelaiStyle } = boundaries
+  const style = novelaiStyle && asset.prompt.slice(novelaiStyle.offset, novelaiStyle.offset + novelaiStyle.length)
+  const problem = !model || !size || !asset.prompt.trim() ? 'The original model, prompt or size is missing.'
+    : asset.task && asset.task !== 'text-to-image' ? 'Only text-to-image recipes are supported.'
+    : !capabilities || !capabilities.sizes.some(row => row.value === size) ? 'This model or size is no longer supported.'
+    : record && (record.sampler !== capabilities.sampler || record.noiseSchedule !== capabilities.noise_schedule)
+      ? 'The original sampler or noise schedule is no longer supported.' : ''
+  return { model, size, seed, returned, sampling, negative, characters, preset, style, problem,
+    sampler: record?.sampler, noiseSchedule: record?.noiseSchedule,
+    boundaries: { basePromptLength, basePromptTail, novelaiStyle }, prompt: asset.prompt }
+}
+
+export type SavedRecipe = ReturnType<typeof savedRecipe>
+
+export function restoreRecipe(recipe: SavedRecipe, settings: ImageSettings, parent?: string): StandaloneDraft {
+  const { model, size, seed, prompt, characters, sampling, negative, problem } = recipe
+  if (problem || !model || !size) throw new Error(problem)
+  const matches = settings.favorites.filter(item => item.provider === 'novelai' && item.id === model)
+  const favorite = matches.find(item => item.enabledSizes.includes(size)) ?? matches[0]
+  const notes = ['Saved recipe · Edit the full prompt, including any style and context.']
+  if (!sampling) notes.push('Steps and guidance were not recorded. Review model defaults.')
+  if (seed === undefined) notes.push('Seed unavailable. Starting with random.')
+  if (!characters || negative === undefined) notes.push('Only recorded captions and negatives were restored.')
+  return {
+    alias: favorite?.alias ?? model, task: 'text-to-image', size, sources: [], prompt,
+    recipe: { model, seed, boundaries: recipe.boundaries, preset: recipe.preset },
+    direction: 'skip', explicitFraming: true, reuseNotice: notes.join(' '),
+    novelaiSampling: sampling && novelAiSampling(model, sampling), seedOverride: seed ?? null,
+    novelaiNegativePrompt: negative,
+    ...(characters?.length && { novelaiCharacters: {
+      custom: characters[0].center !== undefined,
+      cards: recipeCharacters(characters).map(row => ({ ...row, id: crypto.randomUUID() })),
+    } }),
+    ...(parent && { derive: { action: 'recipe', parent } }),
+  }
+}

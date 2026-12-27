@@ -86,7 +86,13 @@ function MediaSurface({ initialCharacter, onStudioOpened, onOpenScene, onCreateS
   function consumeOverride(submitted: StandaloneDraft) {
     // The writer may have moved to Review while the queue transaction ran.
     const { state, onStateChange } = latest.current
-    if (submitted === state.draft) {
+    // Restored text already includes the original style. Keep Book defaults
+    // off for subsequent edits, but still consume explicit one-off changes.
+    if (submitted === state.draft && submitted.recipe) {
+      if (submitted.direction !== 'skip' || submitted.heldDirection || !submitted.explicitFraming) {
+        onStateChange({ ...state, draft: { ...submitted, count: undefined, direction: 'skip', heldDirection: undefined, explicitFraming: true } })
+      }
+    } else if (submitted === state.draft) {
       onStateChange({ ...state, draft: { ...submitted, count: undefined, direction: undefined, heldDirection: undefined, explicitFraming: undefined } })
     }
   }

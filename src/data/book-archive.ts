@@ -1,3 +1,4 @@
+import { checkedRecipe } from '../features/images/novelai-recipe.ts'
 import { validPromptBoundaries } from '../features/images/prompt-boundaries.ts'
 import { portableLooks, validateIdentities } from '../features/studio/portable.ts'
 import { builtins, cleanPreset } from '../features/images/generation-presets.ts'
@@ -248,7 +249,7 @@ type StoredImage = Omit<Illustration, 'image' | 'thumbnail'> & { imageSize: numb
 
 // Explicit connection schema plus credential aliases from historical adapters. Strip whole
 // connection objects, not just secrets: endpoint/account/fingerprint data is local-only too.
-const CONNECTION_FIELDS = new Set(['apikey', 'openaiapikey', 'baseurl', 'providerprofiles', 'keys', 'connections', 'connection', 'connectionid', 'connectionids', 'connectionconfig', 'endpoint', 'endpoints', 'account', 'accountid', 'accountname', 'accountfingerprint', 'connectionfingerprint', 'localconnectionfingerprint', 'credentialfingerprint', 'credentials', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'authorization', 'password', 'secret', 'token', 'owner', 'heartbeat', 'providerjobid'])
+const CONNECTION_FIELDS = new Set(['apikey', 'openaiapikey', 'baseurl', 'providerprofiles', 'keys', 'connections', 'connection', 'connectionid', 'connectionids', 'connectionconfig', 'endpoint', 'endpoints', 'account', 'accountid', 'accountname', 'accountfingerprint', 'connectionfingerprint', 'localconnectionfingerprint', 'credentialfingerprint', 'credentials', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'authorization', 'password', 'secret', 'token', 'owner', 'heartbeat', 'providerjobid', 'novelaisubmitted', 'novelairetryid'])
 function withoutKeys(value: unknown, depth = 0, path: string[] = []): any {
   if (depth > 80) throw new Error('This backup contains excessively nested data.')
   if (value instanceof Blob) return value
@@ -352,7 +353,11 @@ export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'le
   valid(data.entities.every(entity => entity.type !== 'world' && !entity.worldId))
   const images: StoredImage[] = data.illustrations.map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
   const mediaCatalog = archiveCatalog(data)
-  const gallery: StoredGalleryImage[] = portableVersions(data.galleryImages ?? [], data.illustrations).map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
+  const gallery: StoredGalleryImage[] = portableVersions(data.galleryImages ?? [], data.illustrations).map(row => {
+    const { image, thumbnail, ...rest } = row
+    if (rest.novelaiRecipe) rest.novelaiRecipe = checkedRecipe(row)
+    return { ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }
+  })
   const entities = data.entities.map((entity) => entity.type === 'settings' ? withoutKeys(entity.settingsType === 'ai' ? { ...entity, value: sanitizeProfileSettings(entity.value as Parameters<typeof sanitizeProfileSettings>[0]) } : entity) : entity.type === 'chatMessage' && Array.isArray(entity.imageGenerations) ? { ...entity, imageGenerations: entity.imageGenerations.map((proposal: any) => ({ ...proposal, ...(proposal.draft ? { draft: { ...proposal.draft, sources: [], promptHistory: undefined } } : {}) })) } : entity)
   const settingsProfiles = portableProfiles(entities, data.settingsProfiles)
   const references = hasVisualReferences(entities, data.visualReferences) ? (data.visualReferences ?? []).map(
@@ -378,7 +383,7 @@ export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'le
 function valid(condition: unknown): asserts condition {
   if (!condition) throw new Error('This book backup is incomplete or invalid. Nothing was imported.')
 }
-function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'basePromptTail' | 'baseSourceCount' | 'prompt' | 'batch' | 'preset'>) {
+function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'basePromptTail' | 'novelaiStyle' | 'baseSourceCount' | 'prompt' | 'batch' | 'preset'>) {
   if (row.batch !== undefined) {
     valid(row.batch && typeof row.batch.id === 'string' && /^batch-[a-zA-Z0-9-]{1,100}$/.test(row.batch.id))
     const { id, position, count } = row.batch
@@ -396,6 +401,7 @@ function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'baseP
     row.preset = { definition: { ...clean, id }, subject, lighting, composition }
   }
   valid(validPromptBoundaries(row))
+  if (row.novelaiStyle) row.novelaiStyle = { offset: row.novelaiStyle.offset, length: row.novelaiStyle.length }
   if (row.basePromptTail) row.basePromptTail = { offset: row.basePromptTail.offset, length: row.basePromptTail.length }
   if (row.baseSourceCount !== undefined) valid(Number.isSafeInteger(row.baseSourceCount) && row.baseSourceCount >= 0 && row.baseSourceCount <= 10)
 }
@@ -531,7 +537,9 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     if (kind === 'video') await assertArchivedVideo(image); else await assertImageFile(image)
     await assertImageFile(thumbnail)
     const { imageSize: _i, imageType: _it, thumbnailSize: _t, thumbnailType: _tt, ...details } = record
-    galleryImages.push({ ...details, image, thumbnail })
+    const asset = { ...details, image, thumbnail }
+    if (asset.novelaiRecipe !== undefined) asset.novelaiRecipe = checkedRecipe(asset)
+    galleryImages.push(asset)
   }
   const visualReferences: VisualReference[] = []
   for (const record of manifest.visualReferences ?? []) {

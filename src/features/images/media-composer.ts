@@ -4,6 +4,8 @@ import { selectedMediaPrompt } from './media-prompt'
 
 type Choices = Pick<MediaGenerationDraft, 'alias' | 'size' | 'resolution' | 'duration' | 'aspectRatio' | 'fps' | 'numFrames' | 'seed' | 'draftVideo'>
 export type StandaloneDraft = MediaGenerationDraft & {
+  // Provenance for text already in Prompt. Never activate these as composer inputs.
+  recipe?: { model: string; seed?: number; boundaries?: import('./prompt-boundaries').PromptBoundaries; preset?: import('./generation-presets').PresetInput }
   novelaiNegativePrompt?: string
   novelaiCharacters?: import('./novelai-characters').CharacterDraft
   studioSubject?: string
@@ -48,8 +50,10 @@ export function videoChoices(model: FavoriteImageModel, size: string) {
 }
 
 export function withModel(draft: StandaloneDraft, model: FavoriteImageModel): StandaloneDraft {
+  if (draft.recipe && model.provider === 'novelai' && model.id === draft.recipe.model) return { ...draft, alias: model.alias }
   const size = model.enabledSizes.includes(draft.size) ? draft.size : model.defaultSize
   const next = { ...draft, alias: model.alias, size,
+    ...(draft.recipe && { recipe: undefined, reuseNotice: undefined, derive: undefined }),
     ...(model.alias !== draft.alias && { seedOverride: undefined, novelaiSampling: undefined }) }
   if (outputKind(draft) !== 'video') return next
   const { durations, resolutions, formats } = videoChoices(model, size)
@@ -75,11 +79,12 @@ export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, ki
       source.codex?.entryId === member.entryId && member.linked?.includes(source.id)).map(source => source.id) })),
     seedOverride: draft.task === task ? draft.seedOverride : undefined,
     novelaiSampling: (draft.task ?? 'text-to-image') === task ? draft.novelaiSampling : undefined,
+    ...(kind === 'video' && draft.recipe && { recipe: undefined, reuseNotice: undefined }),
     derive: draft.derive && draft.task === task && sources[0]?.id === draft.derive.parent ? draft.derive : undefined }
   // Attaching a picture (including a Book style still) must not silently
   // transfer a NovelAI prompt to a different provider. Keep all inputs for review.
   if (kind === 'image' && outputKind(draft) === 'image' &&
-      settings.favorites.some(item => item.alias === draft.alias && item.provider === 'novelai')) {
+      (draft.recipe || settings.favorites.some(item => item.alias === draft.alias && item.provider === 'novelai'))) {
     return { ...next, ...options(draft), seedOverride: draft.seedOverride, novelaiSampling: draft.novelaiSampling }
   }
   const models = compatibleModels(settings, task)
@@ -102,6 +107,9 @@ export function resolveDraft(draft: StandaloneDraft, settings: ImageSettings) {
   const sources = draft.sources ?? []
   const task = taskFor(outputKind(draft), sources)
   const model = compatibleModels(settings, task).find(item => item.alias === draft.alias)
+  if (draft.recipe && (model?.provider !== 'novelai' || model.id !== draft.recipe.model)) {
+    throw new Error('Add ' + draft.recipe.model + ' to favorites or choose another model.')
+  }
   if (!model) throw new Error(draft.alias ? `“${draft.alias}” is unavailable. Choose a compatible model.` : 'Choose a compatible model.')
   if (sources.length > (model.maxSourceImages ?? 0)) throw new Error(`${model.alias} accepts up to ${model.maxSourceImages} reference${model.maxSourceImages === 1 ? '' : 's'}. Remove extras or change model.`)
   if (sources.some(item => !item.data?.size)) throw new Error('A reference is missing. Remove it or choose it again.')

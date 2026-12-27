@@ -66,6 +66,8 @@ export default function NovelAiCharacters({ bookId, model, size, draft, change, 
   const [open, show] = useState(false)
   const [expanded, expand] = useState<string>()
   const [studio, select] = useState<string>()
+  const [replace, setReplace] = useState<string>()
+  const [duplicate, setDuplicate] = useState(false)
   const [positions, place] = useState(false)
   const cards = characterCards(draft)
   const custom = draft.novelaiCharacters?.custom ?? false
@@ -151,6 +153,8 @@ export default function NovelAiCharacters({ bookId, model, size, draft, change, 
               </>}
             </div>
             {editing && <div className="nai-edit preset-fields" ref={element => { if (element && !card.positive && !card.entryId) element.scrollIntoView?.({ block: 'nearest' }) }}>
+              {bookId && !card.entryId && <Button onClick={() => { setDuplicate(false); setReplace(card.id); select('') }}>Replace from Studio</Button>}
+              {duplicate && !card.entryId && <small role="alert">That Studio character is already in this draft. Choose another.</small>}
               {card.entryId && <Button disabled={!member?.entry} onClick={() => select(card.entryId)}>Change Look or details</Button>}
               {member?.issue && <small role="alert">{member.issue}</small>}
               {source && card.positive !== undefined && <>
@@ -176,10 +180,16 @@ export default function NovelAiCharacters({ bookId, model, size, draft, change, 
         })}
         {positions && <Positions cards={cards} names={rows.map(row => row.name)} size={size} grid={grid} update={update} close={() => place(false)} />}
         {studio !== undefined && bookId && <CharacterStudio bookId={bookId} initial={studio || undefined} attach suggested={suggested} draft={draft}
-          close={() => select(undefined)} apply={next => {
+          close={() => { select(undefined); setReplace(undefined) }} apply={next => {
             const added = next.cast?.find(row => !draft.cast?.some(old => old.entryId === row.entryId))
             if (added) expand('studio:' + added.entryId)
-            change(next)
+            if (replace && added) {
+              const replacements = cards.map(card => card.id === replace
+                ? { id: 'studio:' + added.entryId, entryId: added.entryId, negative: card.negative, center: card.center } : card)
+              change({ ...next, novelaiCharacters: { custom, cards: replacements } })
+            } else if (!replace) change(next)
+            else setDuplicate(true)
+            setReplace(undefined)
             select(undefined)
           }} />}
       </div>

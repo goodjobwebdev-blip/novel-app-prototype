@@ -88,7 +88,7 @@ export type ImageGenerationSpec = OpenAIImageOptions & PromptBoundaries & {
 }
 export type MediaGenerationDraft = {
   novelaiSampling?: NovelAiSampling
-  derive?: { action: 'variation' | 'animate'; parent: string }
+  derive?: { action: 'variation' | 'animate' | 'recipe'; parent: string }
   promptHistory?: string[]
   enhancementGuidance?: string
   // Compatibility fields for drafts persisted before the single-prompt editor.
@@ -139,6 +139,7 @@ export function imageJobNeedsAttention(job: ImageJob) {
 }
 
 export type GalleryImage = PromptBoundaries & {
+  novelaiRecipe?: import('./novelai-recipe').NovelAiRecipe
   batch?: import('./media-batch').Batch
   preset?: import('./generation-presets').PresetInput
   fromStudio?: boolean

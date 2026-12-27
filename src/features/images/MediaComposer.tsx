@@ -30,6 +30,7 @@ import NovelAiBilling, { NovelAiSamplingFields, useNovelAiBilling } from './Nove
 import NovelAiCharacters from './NovelAiCharacters'
 import RequestPreview, { type ReviewPicture } from './RequestPreview'
 import { PromptLength } from './NovelAiReview'
+import { editedBoundaries } from './prompt-boundaries'
 import { selectedMediaPrompt } from './media-prompt'
 import './media-context.css'
 import './media-composer.css'
@@ -77,13 +78,13 @@ function Outputs({ model, draft, change }: {
   const defaults = withModel(draft, model)
   const maxSeed = model.provider === 'nanogpt' && !model.supportsSeed ? undefined : seedLimit(model.provider, model.id, video)
   const seed = draft.seedOverride === undefined ? model.leonardoOptions?.seed ?? draft.seed : draft.seedOverride
-  const invalid = defaults.size !== draft.size || (video && (
+  const invalid = !model.enabledSizes.includes(draft.size) || (video && (
     draft.duration != null && draft.duration !== defaults.duration ||
     draft.resolution && draft.resolution !== defaults.resolution ||
     draft.aspectRatio && draft.aspectRatio !== defaults.aspectRatio))
   return <>
     {invalid && <div role="alert">This profile no longer supports your saved options.
-      <Button onClick={() => change(defaults)}>Use compatible options</Button>
+      {!draft.recipe && <Button onClick={() => change(defaults)}>Use compatible options</Button>}
     </div>}
     {!video && <Select label="Size" value={draft.size} onChange={event => change({ ...draft, size: event.target.value })}>
       {!model.enabledSizes.includes(draft.size) && <option disabled value={draft.size}>{draft.size} unavailable</option>}
@@ -111,6 +112,11 @@ function Outputs({ model, draft, change }: {
         onChange={event => change({ ...draft, seedOverride: event.target.value === '' ? null : Number(event.target.value) })} />
       <small>Leave blank for random results. A fixed seed may help repeat a result. Each alternative uses the next seed.</small>
     </label>}
+    {draft.recipe && <div className="nai-actions">
+      {draft.recipe.seed !== undefined && <Button disabled={seed === draft.recipe.seed}
+        onClick={() => change({ ...draft, seedOverride: draft.recipe?.seed })}>Original seed · {draft.recipe.seed}</Button>}
+      <Button disabled={seed == null} onClick={() => change({ ...draft, seedOverride: null })}>Random seed</Button>
+    </div>}
     <small>{[imageProviderNames[model.provider], model.name, model.quality, model.moderation && 'Moderation ' + model.moderation].filter(Boolean).join(' · ')}</small>
   </>
 }
@@ -137,7 +143,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const billing = useNovelAiBilling(model, resolved.size, false, resolved.novelaiSampling)
   const fallback = billing?.canSwitch && models.find(item =>
     item.provider === 'novelai' && item.id === model?.id.replace('-5-', '-4-5-'))
-  const native = model?.provider === 'novelai'
+  const nativeModel = model?.provider === 'novelai' ? model.id : draft.recipe?.model
+  const native = !!nativeModel
   const styleConflict = native && !!(styleIds.length || direction?.missing)
   const task = resolved.task!
   const enhancementTask = native ? 'text-to-image' : task
@@ -257,7 +264,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       (row ? '' : styleRows.length || stills.error ? ' · unavailable' : ' · loading') })
   })
   for (let i = 0; i < (original?.missing ?? 0); i++) excluded.push({ id: 'missing:' + i, name: 'Missing style still' })
-  const count = model?.provider === 'novelai' ? 1 : draft.count ?? 1
+  const count = native ? 1 : draft.count ?? 1
   const [approval, setApproval] = useState<{ value: Approval; signature: string }>()
   const [acceptVideo, setAcceptVideo] = useState(false)
   const signature = count === 1 ? '' : JSON.stringify([bookId, target, spec, count, model?.cost])
@@ -313,7 +320,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     const resize = next.size !== draft.size || next.duration !== draft.duration || next.resolution !== draft.resolution || next.aspectRatio !== draft.aspectRatio
     if (switching && !window.confirm('Use ' + imageProviderNames[item.provider] + ' for ' + pictures +
       '? Review Final prompt before generating. Only Generate sends pictures.')) return
-    if (model && !switching && resize && !window.confirm('Some output options will change to match this model. Keep the references and use compatible settings?')) return
+    if (draft.recipe && !next.recipe && !window.confirm('Leave the saved recipe settings and use ' + item.alias + ' at ' + next.size + '? Review the new defaults before generating.')) return
+    if (!draft.recipe && model && !switching && resize && !window.confirm('Some output options will change to match this model. Keep the references and use compatible settings?')) return
     change(next)
     if (sheet === 'providers') setSheet('options')
   }
@@ -322,9 +330,15 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       <fieldset disabled={busy || reading} className="media-fields">
         <SegmentedControl label="Output" fullWidth value={kind} onChange={next => replace(sources, next)}
           options={[{ value: 'image', label: 'Image', icon: <Image /> }, { value: 'video', label: 'Video', icon: <Video /> }]} />
+        {draft.recipe && <small role="status">{draft.reuseNotice}</small>}
         {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
         <MediaPromptEditor nativePrompt={native} preset={resolveEnhancementPreset(model, settings.enhancementPresets, enhancementTask)} confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task: enhancementTask, alias: resolved.alias }} bookId={bookId}
-          onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={native ? 'Describe the scene, style and subject count…' : hints[task]}
+          onChange={next => {
+            const recipe = draft.recipe
+            const boundaries = editedBoundaries(draft.prompt, next.prompt, recipe?.boundaries)
+            change({ ...next, task: draft.task, alias: draft.alias, recipe: recipe && { ...recipe, boundaries,
+              preset: boundaries || draft.prompt === next.prompt ? recipe.preset : undefined } })
+          }} placeholder={native ? 'Describe the scene, style and subject count…' : hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'}>
         <div className="media-setup">
           <MediaPresets draft={draft} bookId={bookId} ratio={effective?.aspectRatio ?? (model && imageRatio(model.sizes.find(s => s.value === resolved.size) ?? model.sizes[0], model))}
@@ -333,20 +347,21 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
               const recent = preset ? [preset.definition.id, ...(draft.recent ?? []).filter(id => id !== preset.definition.id)].slice(0, 6) : draft.recent
               change({ ...next, preset, recent })
             }} />
-          <Select aria-label="Output count" disabled={model?.provider === 'novelai'} value={count} onChange={event => change({ ...draft, count: Number(event.target.value) as StandaloneDraft['count'] })}>
+          <Select aria-label="Output count" disabled={native} value={count} onChange={event => change({ ...draft, count: Number(event.target.value) as StandaloneDraft['count'] })}>
             {[1, 2, 4, 8].map(n => <option value={n} key={n}>{n} {n === 1 ? 'output' : 'outputs'}</option>)}
           </Select>
         </div>
         </MediaPromptEditor>
-        {native && <PromptLength model={model.id} prompt={spec?.prompt ?? selectedMediaPrompt(draft)}
+        {nativeModel && <PromptLength model={nativeModel} prompt={spec?.prompt ?? selectedMediaPrompt(draft)}
           characters={spec?.novelaiCharacters} partial={!spec} lettering={requestPreview?.composition?.lettering} />}
         <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings"
           aria-description={model ? [imageProviderNames[model.provider], model.alias, summary].join(' · ') : 'Choose model'} onClick={() => setSheet('options')}>
           <strong>{model?.alias || 'Choose model'}</strong>
           {model && <small>{imageProviderNames[model.provider]} · {summary}</small>}
         </Button>
-        {native && <div className="media-context-rows">
-          <NovelAiCharacters bookId={bookId} model={model.id} size={resolved.size} draft={draft}
+        {nativeModel && <div className="media-context-rows">
+          <NovelAiCharacters bookId={model ? bookId : undefined} model={nativeModel} size={resolved.size}
+            draft={draft.recipe && model ? { ...draft, alias: model.alias } : draft}
             change={change} cast={characters.cast} suggested={suggested} />
         </div>}
         {!native && !!draft.novelaiCharacters?.cards.length && <small role="status">
@@ -363,7 +378,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <strong>Book pictures stay local with NovelAI</strong>
           <StyleActions original={direction} draft={draft} change={change} chooseProvider={chooseForStyle} />
         </div> : native && !!sources.length && <Button onClick={chooseProvider}>Choose image-reference provider</Button>}
-        {billing && <NovelAiBilling billing={billing} onSamplingChange={changeSampling} switchModel={fallback ? () => change(withModel({ ...draft, task }, fallback)) : undefined} />}
+        {billing && <NovelAiBilling billing={billing} onSamplingChange={changeSampling} switchModel={fallback ? () => selectModel(fallback) : undefined} />}
         {skipStyleImages && !!direction?.stills.length && <small>Only a starting frame can be sent. Style images are excluded.</small>}
         {(!native || !!sources.length) && <div className="media-reference-tools">
           <strong>{video && sources.length === 1 ? 'First frame' : 'References'}
@@ -383,11 +398,12 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           {extra.length > 0 && <>{extra.length} style {extra.length === 1 ? 'still' : 'stills'}{sources.length ? ' last' : ''} · </>}{spec ? 'Sent in order only on Generate' : 'All pictures stay local until resolved'}
         </small>}
         {!native && !capacity && !resolved.sources.length && !settings.loading && <small>Choose {video ? 'a video' : 'an image'} model that accepts references.</small>}
-        {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'animate' ? 'Animation of' : 'Variation of'} reference 1</small>
+        {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'recipe' ? 'Save as a version · No image input'
+          : draft.derive.action === 'animate' ? 'Animation of reference 1' : 'Variation of reference 1'}</small>
           <Button variant="ghost" onClick={() => change({ ...draft, derive: undefined })}>Make independent</Button>
         </div>}
-        {draft.reuseNotice && <small role="status">{draft.reuseNotice}</small>}
-        {(!models.length || settings.error || (!native && !capacity && !resolved.sources.length)) && !settings.loading && setup}
+        {!draft.recipe && draft.reuseNotice && <small role="status">{draft.reuseNotice}</small>}
+        {(!models.length || settings.error || (draft.recipe && !model) || (!native && !capacity && !resolved.sources.length)) && !settings.loading && setup}
         {draftSwitcher}
       </fieldset>
       {children}

@@ -842,3 +842,37 @@ test('Create keeps independent wording, previews four alternatives and submits o
   await click('Cancel queued')
   await settle(() => document.querySelector('.activity-batch summary').textContent.includes('4 cancelled'))
 })
+
+test('Gallery recipe inspection and cancelled replacement leave the current work and queue alone', async t => {
+  await clearImageData()
+  const db = await p.database()
+  await db.table('galleryImages').put({ id: 'legacy-recipe', kept: true, provider: 'novelai',
+    model: 'nai-diffusion-5-full', requestedSize: '832x1216', seed: 0,
+    image: png, thumbnail: png, width: 1, height: 1, prompt: 'Pier', createdAt: 1 })
+  const state = createImageWorkspaceState()
+  state.draft = { ...state.draft, prompt: '', seedOverride: 0, novelaiNegativePrompt: 'mist' }
+  let result, accept = false
+  t.mock.method(window, 'confirm', () => accept)
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(ImageWorkspace, { state, onStateChange: next => { result = next } })))
+  await settle(() => button('View image · Pier'))
+  await click('View image · Pier')
+  await click('Recipe')
+  await settle(() => !button('Use saved recipe').disabled)
+  assert.match(document.body.textContent, /Not recorded/)
+  await click('Use saved recipe')
+  assert.ok(result?.tab !== 'generate')
+  await click('Close generation details')
+  await click('Recipe')
+  await settle(() => !button('Use saved recipe').disabled)
+  accept = true
+  await click('Use saved recipe')
+  await settle(() => result?.tab === 'generate')
+  assert.equal(result.parked[0].novelaiNegativePrompt, 'mist')
+  assert.equal(result.draft.seedOverride, 0)
+  assert.equal(result.draft.size, '832x1216')
+  assert.equal(result.draft.recipe.model, 'nai-diffusion-5-full')
+  assert.equal(result.draft.sources.length, 0)
+  assert.equal((await store.listImageJobs()).length, 0)
+})

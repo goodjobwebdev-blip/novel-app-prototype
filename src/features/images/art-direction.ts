@@ -58,7 +58,10 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
   // Keep the text-only choice visible alongside models that accept the
   // selected pictures. Never drop references to make that choice valid.
   if (task === 'image-to-image') models.push(...settings.favorites.filter(item => item.provider === 'novelai'))
-  const model = models.find(row => row.alias === resolved.alias)
+  const exact = draft.recipe && models.filter(row => row.provider === 'novelai' && row.id === draft.recipe?.model)
+  const model = (exact ?? models).find(row => row.alias === resolved.alias)
+    ?? exact?.find(row => row.enabledSizes.includes(draft.size)) ?? exact?.[0]
+  if (exact) resolved.alias = model?.alias ?? ''
   if (model?.provider === 'novelai' && sources.length) {
     return { resolved: { ...resolved, sources }, models, model, problem: draft.sources?.length
       ? 'NovelAI accepts text only. Remove explicit references or choose an image provider.'
@@ -97,7 +100,8 @@ export function composeRequest(resolved: StandaloneDraft, settings: ImageSetting
   const prompt = composition?.prompt ?? composePrompt(base, [...(args ? [presetText(...args)] : []), ...studioText, ...context], style)
   const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings)
   if (spec.provider === 'novelai') {
-    if (resolved.novelaiNegativePrompt?.trim()) spec.novelaiNegativePrompt = resolved.novelaiNegativePrompt.trim()
+    const negative = resolved.recipe ? resolved.novelaiNegativePrompt : resolved.novelaiNegativePrompt?.trim()
+    if (negative) spec.novelaiNegativePrompt = negative
     if (characters.length) spec.novelaiCharacters = characters
     validateNovelAiImage(spec)
   }
@@ -108,7 +112,13 @@ export function composeRequest(resolved: StandaloneDraft, settings: ImageSetting
   }
   if (resolved.cast?.length) spec.fromStudio = true
   if (resolved.preset) spec.preset = structuredClone(resolved.preset)
-  if (composition) Object.assign(spec, composition.boundaries)
+  if (composition && resolved.recipe && prompt === base && !resolved.preset) {
+    // The restored text already contains all approved contributions. Keep the
+    // author's original prefix and lettering for later prompt-only reuse.
+    const { basePromptLength, basePromptTail, novelaiStyle } = resolved.recipe.boundaries ?? {}
+    Object.assign(spec, { basePromptLength, basePromptTail, novelaiStyle })
+    if (resolved.recipe.preset) spec.preset = structuredClone(resolved.recipe.preset)
+  } else if (composition) Object.assign(spec, composition.boundaries)
   else if (base !== prompt) spec.basePromptLength = base.length
   if (explicitCount < (spec.sources?.length ?? 0)) spec.baseSourceCount = explicitCount
   return { spec, composition }

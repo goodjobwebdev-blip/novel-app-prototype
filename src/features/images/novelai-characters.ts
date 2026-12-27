@@ -53,7 +53,7 @@ export function onGrid({ x, y }: NovelAiCenter) {
   return gridValue(x) === x && gridValue(y) === y
 }
 
-export function validateCharacters(spec: ImageGenerationSpec) {
+export function validateCharacters(spec: Pick<ImageGenerationSpec, 'provider' | 'model' | 'prompt' | 'novelaiNegativePrompt' | 'novelaiCharacters'>) {
   const rows = spec.novelaiCharacters
   if (rows === undefined) return
   if (spec.provider !== 'novelai') throw new Error('Character prompts require NovelAI.')

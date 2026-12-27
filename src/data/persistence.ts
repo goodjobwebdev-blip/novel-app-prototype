@@ -2248,7 +2248,8 @@ export async function readBookArchiveMedia(db: Dexie, book: BookEntity, entries:
   if ([...referenced].some(id => !keptIds.has(id))) throw new Error('This book snapshot references unavailable media. Restore it before backing up.')
   const jobs = await db.table<ImageJob>('imageJobs').where('bookId').equals(book.id).toArray()
   const imageJobs = jobs.filter(j => !j.vnShot && j.status === 'completed' && j.decision === 'kept' && j.assetId && keptIds.has(j.assetId))
-    .map(({ sceneTarget: _target, providerJobId: _p, owner: _o, heartbeat: _h, sources: _sources, localConnectionFingerprint: _identity, ...job }) => job)
+    .map(({ sceneTarget: _target, providerJobId: _p, owner: _o, heartbeat: _h, sources: _sources, localConnectionFingerprint: _identity,
+      localAnlasAuthorization: _permission, novelAiSubmitted: _submitted, novelAiRetryId: _retry, ...job }) => job)
   const mediaCatalog = await readCatalog(db, book.id)
   return { ...(hasCatalog(mediaCatalog) ? { mediaCatalog } : {}), galleryImages, imageJobs, ...(visualReferences.length && { visualReferences }), ...(visualNovel && { visualNovel }) }
 }

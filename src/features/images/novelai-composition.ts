@@ -92,6 +92,7 @@ export function composeNovelAi(base: string, instructions: ReturnType<typeof pre
   const boundaries: PromptBoundaries = {}
   if (prompt !== base) {
     boundaries.basePromptLength = scene.length
+    if (style) boundaries.novelaiStyle = { offset: body.length - style.length, length: style.length }
     if (original) boundaries.basePromptTail = { offset: body.length + gap.length, length: original.length }
   }
   return { scene, preset, context, style, lettering, prompt, boundaries }

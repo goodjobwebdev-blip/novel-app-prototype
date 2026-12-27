@@ -4,8 +4,8 @@ import { generationTask, modelTasks, outputKind, type GenerationSource, type Ima
 import { assertImageFile, makeThumbnail } from './illustration-image'
 import { generateNovelAiImage } from './novelai-image.ts'
 import { generateLeonardo } from './leonardo-adapter'
-export type ImageOutput = { image: Blob; thumbnail: Blob; width: number; height: number; kind?: 'image' | 'video'; mediaDurationMs?: number; seed?: number; cost?: number; revisedPrompt?: string }
-export type ProviderResult = { image: Blob; kind?: 'image' | 'video'; seed?: number; cost?: number; revisedPrompt?: string }
+export type ImageOutput = ProviderResult & { thumbnail: Blob; width: number; height: number; mediaDurationMs?: number }
+export type ProviderResult = { novelaiRecipe?: import('./novelai-recipe').NovelAiRecipe; image: Blob; kind?: 'image' | 'video'; seed?: number; cost?: number; revisedPrompt?: string }
 export type ImageProviderCredentials = string | { key: string; gatewayUrl: string }
 const PRUNA = 'https://api.pruna.ai'
 const NANO = 'https://nano-gpt.com'
@@ -283,7 +283,7 @@ export async function generateProviderImage(job: ImageJob, credentials: ImagePro
   const kind = outputKind(job)
   if (job.provider === 'novelai') {
     const data = await generateNovelAiImage(job, key, signal, fetcher)
-    return decodeOutput(data, 'novelai', key, signal, fetcher, 'image')
+    return { ...await decodeOutput(data, 'novelai', key, signal, fetcher, 'image'), novelaiRecipe: data.novelaiRecipe }
   }
   if (job.provider === 'leonardo') {
     const url = await generateLeonardo(job, key, signal, onSubmitted, fetcher, pause)

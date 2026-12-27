@@ -63,12 +63,13 @@ function assertUnchangedMediaModel(displayed: ImageGenerationSpec, current: Imag
 // Record only boundaries into the immutable request. Reuse can strip Book
 // styling without retaining another copy of the passage or selected images.
 function compositionBoundaries(spec: ImageGenerationSpec) {
-  const { basePromptLength, basePromptTail, baseSourceCount } = spec
+  const { basePromptLength, basePromptTail, baseSourceCount, novelaiStyle } = spec
   if (!validPromptBoundaries(spec)
       || baseSourceCount !== undefined && (!Number.isSafeInteger(baseSourceCount) || baseSourceCount < 0 || baseSourceCount > (spec.sources?.length ?? 0))) {
     throw new Error('Review the final prompt and references again.')
   }
   return { ...(spec.fromStudio && { fromStudio: true }), ...(spec.preset && { preset: structuredClone(spec.preset) }),
+    ...(spec.provider === 'novelai' && novelaiStyle && { novelaiStyle: { offset: novelaiStyle.offset, length: novelaiStyle.length } }),
     ...(basePromptLength !== undefined && { basePromptLength }),
     ...(basePromptTail && { basePromptTail: { offset: basePromptTail.offset, length: basePromptTail.length } }),
     ...(baseSourceCount !== undefined && { baseSourceCount }) }
@@ -102,11 +103,17 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
   if (!origin.vnShot && !origin.chatId) Object.assign(clean, compositionBoundaries(spec))
   if (spec.editMask !== undefined) clean.editMask = spec.editMask
   const first = clean.sources?.[0]
-  const action = clean.editMask ? 'area' : derive?.parent === first?.id ? derive?.action : undefined
+  const action = clean.editMask ? 'area' : derive?.parent === first?.id && derive?.action !== 'recipe' ? derive?.action : undefined
   if (action && first && !origin.vnShot && (action === 'animate') === (outputKind(clean) === 'video')) {
     const parent = await savedStill(first.id)
     if (parent && parent.bookId === origin.bookId) {
       clean.lineage = { action, parent: parent.id, root: parent.lineage?.root ?? parent.id }
+    }
+  }
+  if (derive?.action === 'recipe' && !first && clean.provider === 'novelai' && !origin.vnShot && !origin.chatId) {
+    const parent = await savedStill(derive.parent)
+    if (parent?.provider === 'novelai' && parent.bookId === origin.bookId) {
+      clean.lineage = { action: 'variation', parent: parent.id, root: parent.lineage?.root ?? parent.id }
     }
   }
   return queueImageJob(clean, origin, undefined, undefined, !origin.vnShot, approval, cast)
