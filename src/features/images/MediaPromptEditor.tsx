@@ -24,7 +24,7 @@ const sceneGuidance = [
 ]
 const videoGuidance = ['Preserve character', 'Improve motion', 'Refine lighting'].map(label => [label, label])
 
-export default function MediaPromptEditor({ children, placeholder, value, onChange, capability, bookId, confirmDiscard, preset = standardPreset }: { preset?: EnhancementPreset; children?: ReactNode; confirmDiscard?: boolean; placeholder?: string; value: MediaGenerationDraft; onChange: (value: MediaGenerationDraft) => void; capability: string; bookId?: string }) {
+export default function MediaPromptEditor({ nativePrompt, children, placeholder, value, onChange, capability, bookId, confirmDiscard, preset = standardPreset }: { nativePrompt?: boolean; preset?: EnhancementPreset; children?: ReactNode; confirmDiscard?: boolean; placeholder?: string; value: MediaGenerationDraft; onChange: (value: MediaGenerationDraft) => void; capability: string; bookId?: string }) {
   const draft = normalizeMediaPromptDraft(value)
   const [busy, setBusy] = useState(false), [status, setStatus] = useState('')
   const [preview, setPreview] = useState<{ original: string; suggested: string; fingerprint: string }>()
@@ -184,7 +184,7 @@ export default function MediaPromptEditor({ children, placeholder, value, onChan
     } finally { if (owner.current === controller) { owner.current = null; setBusy(false) } }
   }
   return <section className="media-prompt-editor">
-    <label className="media-prompt-field"><span>Prompt</span><ExpandableTextInput confirmDiscard={confirmDiscard} maxLength={32000} value={draft.prompt} onChange={prompt => change({ prompt })} aria-label="Media prompt" dialogTitle="Media prompt" onOpenChange={open => { expandedEditorOpen.current = open }} placeholder={placeholder ?? "Describe your image or video…"} onDictate={dictatePrompt} dictationStatus={sttState.target === 'media-prompt' ? sttState.status : 'idle'} dictationError={sttState.target === 'media-prompt' ? sttState.error : undefined} dictationDisabled={busy} onStopDictation={() => { if (ownsDictation.current) stopSttSession() }} onCancelDictation={cancelPromptDictation} /></label>
+    <label className="media-prompt-field"><span>Prompt</span><ExpandableTextInput confirmDiscard={confirmDiscard} maxLength={nativePrompt ? undefined : 32000} value={draft.prompt} onChange={prompt => change({ prompt })} aria-label="Media prompt" dialogTitle="Media prompt" onOpenChange={open => { expandedEditorOpen.current = open }} placeholder={placeholder ?? "Describe your image or video…"} onDictate={dictatePrompt} dictationStatus={sttState.target === 'media-prompt' ? sttState.status : 'idle'} dictationError={sttState.target === 'media-prompt' ? sttState.error : undefined} dictationDisabled={busy} onStopDictation={() => { if (ownsDictation.current) stopSttSession() }} onCancelDictation={cancelPromptDictation} /></label>
     {children}
     <div className="media-prompt-tools">
       <Button variant="ghost" className="media-enhance-action" leadingIcon={busy ? <Square /> : <Sparkles />}
@@ -221,7 +221,7 @@ export default function MediaPromptEditor({ children, placeholder, value, onChan
           options={[{ value: 'original', label: 'Original' }, { value: 'suggested', label: 'Suggested' }]} />
         {notice && <p className="illustration-help" role="status">{notice}</p>}
         <textarea readOnly aria-label="Original prompt" hidden={side !== 'original'} value={preview.original} />
-        <textarea aria-label="Suggested prompt" hidden={side !== 'suggested'} maxLength={32000} value={preview.suggested}
+        <textarea aria-label="Suggested prompt" hidden={side !== 'suggested'} maxLength={nativePrompt ? undefined : 32000} value={preview.suggested}
           onChange={event => setPreview({ ...preview, suggested: event.target.value })} />
       </div>
     </IllustrationModal>}

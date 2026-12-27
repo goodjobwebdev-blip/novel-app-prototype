@@ -1,3 +1,4 @@
+import { editablePrompt } from './prompt-boundaries.ts'
 import type Dexie from 'dexie'
 import { outputKind, type ImageJob, type ImageGenerationSpec, type GenerationSource } from './image-generation-types.ts'
 import { novelAiMaxSeed } from './novelai-image.ts'
@@ -72,7 +73,7 @@ export async function releaseBatch(db: Dexie, job: ImageJob) {
 }
 
 export function batchTitle(job: ImageJob) {
-  const subject = (job.preset?.subject || job.prompt.slice(0, job.basePromptLength)).trim().replace(/\s+/g, ' ')
+  const subject = (job.preset?.subject || editablePrompt(job)).trim().replace(/\s+/g, ' ')
   const excerpt = subject.length > 36 ? subject.slice(0, 35) + '…' : subject
   return [job.preset?.definition.name ?? job.modelAlias, excerpt, job.bookTitle || 'Library'].filter(Boolean).join(' · ')
 }

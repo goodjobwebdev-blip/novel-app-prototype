@@ -158,3 +158,83 @@ test('mixed Studio and manual cards restore, reject stale Looks, and retry froze
   assert.equal(retry.novelaiNegativePrompt, 'letters')
   assert.equal(retry.imageSeed, 0)
 })
+
+test('text only and skip retain adjusted stills, explicit references and draft history across reload', async t => {
+  const { chooseStyle, requestStyle } = await import('../src/features/images/art-direction.ts')
+  const { book: { id } } = await book(t)
+  const defaults = { style: 'Ink', stills: ['saved'], ratio: '16:9' }
+  const adjusted = { style: 'Blue ink', stills: ['new'], missing: 1, ratio: '3:2' }
+  const input = { ...draft, promptHistory: ['Earlier'], direction: adjusted,
+    sources: [{ id: 'new', data: new Blob(['explicit']) }] }
+  for (const mode of ['text', 'skip']) {
+    const choice = chooseStyle(input, adjusted, mode)
+    await saveMediaWorkspaceDraft({ draft: choice, gallery: {} }, id)
+    const restored = (await loadMediaWorkspaceDraft(id)).draft
+    const { direction, original } = requestStyle(restored, defaults)
+    assert.deepEqual(direction, mode === 'skip' ? undefined : { style: 'Blue ink', stills: [] })
+    assert.deepEqual(original, adjusted)
+    assert.equal(await restored.sources[0].data.text(), 'explicit')
+    assert.deepEqual(restored.promptHistory, ['Earlier'])
+    assert.deepEqual(restored.novelaiCharacters, draft.novelaiCharacters)
+    const view = presentation(restored, settings, [], direction?.ratio)
+    assert.match(view.problem, /explicit references/)
+    assert.equal(view.model.provider, 'novelai')
+    const without = changeInputs(restored, settings, 'image', [])
+    const spec = composeSpec(without, settings, [], direction?.style, 0)
+    assert.equal(spec.prompt.includes('Blue ink'), mode === 'text')
+    assert.equal(spec.task, 'text-to-image')
+  }
+  assert.equal(input.direction.style, 'Blue ink')
+  assert.deepEqual(defaults, { style: 'Ink', stills: ['saved'], ratio: '16:9' })
+  const stale = presentation({ ...draft, alias: 'removed' }, settings, input.sources)
+  assert.equal(stale.model, undefined)
+  assert.equal(stale.resolved.alias, 'removed')
+})
+
+test('composed lettering, weighted tags, native captions and saved editable offsets agree with intercepted requests', async () => {
+  const { composeRequest } = await import('../src/features/images/art-direction.ts')
+  const { editablePrompt, validPromptBoundaries } = await import('../src/features/images/prompt-boundaries.ts')
+  const lettering = 'Text: У причала\n22:00\n\nLast Ferry!'
+  const prompt = '2people, gouache, {{mist, blue}}, [dusk], 1.3::red, green::, -1::hat::  \n' + lettering
+  const preset = { definition: { id: 'custom-pier', kind: 'image', instructions: 'Wide shot. Text: Pier 2' },
+    lighting: 'Amber light', subject: cards[0].positive }
+  const input = { ...draft, prompt, preset }
+  const { spec, composition } = composeRequest(input, settings,
+    ['Scene plan — Bell tower', 'Mira — ' + cards[0].positive], 'Gouache, soft edges, amber light', 0)
+  assert.equal(composition.prompt, spec.prompt)
+  assert.equal(composition.preset, 'Wide shot.\nLighting — Amber light')
+  assert.equal(composition.style, 'Art direction — soft edges')
+  assert.deepEqual(composition.context, ['Scene plan — Bell tower'])
+  assert.ok(spec.prompt.startsWith(prompt.slice(0, prompt.indexOf('Text:'))))
+  assert.ok(spec.prompt.endsWith(lettering + '\n\nPier 2'))
+  assert.equal(spec.prompt.includes(cards[0].positive), false)
+  assert.equal(editablePrompt(spec), prompt)
+  assert.equal(validPromptBoundaries(spec), true)
+  assert.equal(validPromptBoundaries({ ...spec, basePromptTail: { offset: 0, length: 1 } }), false)
+  assert.equal(validPromptBoundaries({ ...spec, basePromptTail: { offset: spec.prompt.length, length: 1 } }), false)
+  assert.equal(editablePrompt({ prompt: 'Pier\n\nOld style', basePromptLength: 4 }), 'Pier')
+  assert.equal(input.prompt, prompt)
+  await send(spec, async (url, init) => {
+    if (url.endsWith('/user/subscription')) return Response.json({ active: true, tier: 3, usage: { percent: 80, isNegative: false } })
+    const { input, parameters } = JSON.parse(init.body)
+    assert.equal(input, composition.prompt)
+    assert.equal(parameters.prompt, input)
+    const { v4_prompt, v4_negative_prompt } = parameters
+    assert.deepEqual({ v4_prompt, v4_negative_prompt }, novelAiCaptions(spec))
+    return Response.json({ images: [{ image: 'fixture' }] })
+  })
+})
+
+test('length guidance stays local and excess lettering remains intact even with no character cards', async () => {
+  const { characterCount, promptGuide, splitLettering } = await import('../src/features/images/novelai-composition.ts')
+  const { editablePrompt } = await import('../src/features/images/prompt-boundaries.ts')
+  assert.deepEqual([v45, curated45, v5, curated5].map(m => promptGuide(m.id).lettering), [118, 118, 750, 374])
+  assert.equal(characterCount('Я🌊\n '), 4)
+  assert.equal(splitLettering('1.2::sign Text: inside:: Text: outside').lettering, 'Text: outside')
+  const prompt = 'Text: ' + 'Ж'.repeat(800)
+  const spec = composeSpec({ ...draft, novelaiCharacters: undefined, prompt }, settings, ['Dusk'], 'Ink', 0)
+  assert.equal(editablePrompt(spec), prompt)
+  assert.ok(spec.prompt.endsWith(prompt))
+  assert.equal(novelAiCaptions(spec).v4_prompt.caption.char_captions.length, 0)
+  assert.throws(() => compose({ ...draft, prompt: 'а'.repeat(32001) }), /32,000/)
+})
