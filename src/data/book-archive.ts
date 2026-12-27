@@ -1,3 +1,4 @@
+import { validateArchivedVariation } from '../features/images/novelai-pricing.ts'
 import { checkedRecipe } from '../features/images/novelai-recipe.ts'
 import { validPromptBoundaries } from '../features/images/prompt-boundaries.ts'
 import { portableLooks, validateIdentities, type LookIds } from '../features/studio/portable.ts'
@@ -282,7 +283,7 @@ type StoredImage = Omit<Illustration, 'image' | 'thumbnail'> & { imageSize: numb
 
 // Explicit connection schema plus credential aliases from historical adapters. Strip whole
 // connection objects, not just secrets: endpoint/account/fingerprint data is local-only too.
-const CONNECTION_FIELDS = new Set(['apikey', 'openaiapikey', 'baseurl', 'providerprofiles', 'keys', 'connections', 'connection', 'connectionid', 'connectionids', 'connectionconfig', 'endpoint', 'endpoints', 'account', 'accountid', 'accountname', 'accountfingerprint', 'connectionfingerprint', 'localconnectionfingerprint', 'credentialfingerprint', 'credentials', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'authorization', 'password', 'secret', 'token', 'owner', 'heartbeat', 'providerjobid', 'novelaisubmitted', 'novelairetryid', 'novelaivibe', 'novelaireference', 'localreferenceapproval'])
+const CONNECTION_FIELDS = new Set(['apikey', 'openaiapikey', 'baseurl', 'providerprofiles', 'keys', 'connections', 'connection', 'connectionid', 'connectionids', 'connectionconfig', 'endpoint', 'endpoints', 'account', 'accountid', 'accountname', 'accountfingerprint', 'connectionfingerprint', 'localconnectionfingerprint', 'credentialfingerprint', 'credentials', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'authorization', 'password', 'secret', 'token', 'owner', 'heartbeat', 'providerjobid', 'novelaisubmitted', 'novelairetryid', 'novelaibase', 'novelaivibe', 'novelaireference', 'localreferenceapproval'])
 function withoutKeys(value: unknown, depth = 0, path: string[] = []): any {
   if (depth > 80) throw new Error('This backup contains excessively nested data.')
   if (value instanceof Blob) return value
@@ -587,16 +588,16 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     await assertImageFile(thumbnail)
     visualReferences.push({ ...details, image, thumbnail })
   }
-  const assetIds = new Set(galleryImages.filter(asset => asset.kept).map(asset => asset.id))
+  const keptAssets = new Map(galleryImages.filter(asset => asset.kept).map(asset => [asset.id, asset]))
   for (const id of referencedBookAssets(entities, manifest.snapshots)) {
-    if (!assetIds.has(id)) throw new Error('This book backup references unavailable media. Nothing was imported.')
+    if (!keptAssets.has(id)) throw new Error('This book backup references unavailable media. Nothing was imported.')
   }
   const savedBatches = new Map(galleryImages.filter(row => row.batch).map(row => [row.id, row.batch]))
   const batchResults = new Set<string>()
   const imageJobs: ImageJob[] = manifest.imageJobs ?? []
   valid(Array.isArray(imageJobs) && imageJobs.length <= 100000 && unique(imageJobs))
   for (const job of imageJobs) {
-    valid(job.bookId === book.id && job.status === 'completed' && job.decision === 'kept' && typeof job.assetId === 'string' && assetIds.has(job.assetId))
+    valid(job.bookId === book.id && job.status === 'completed' && job.decision === 'kept' && typeof job.assetId === 'string' && keptAssets.has(job.assetId))
     valid(typeof job.prompt === 'string' && typeof job.modelAlias === 'string' && typeof job.model === 'string' && ['openai', 'nanogpt', 'pruna', 'leonardo', 'novelai'].includes(job.provider) && typeof job.size?.value === 'string' && Number.isFinite(job.createdAt))
     validateComposition(job)
     if (job.batch) {
@@ -613,7 +614,10 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     if (job.messageId) valid(byId.get(job.messageId)?.type === 'chatMessage' && byId.get(job.messageId)?.parentId === job.chatId)
     valid(job.task === undefined || ['text-to-image', 'image-to-image', 'text-to-video', 'image-to-video'].includes(job.task))
     valid(job.sources === undefined)
-    if (job.provider === 'novelai') validateNovelAiImage(job)
+    if (job.provider === 'novelai') {
+      if (job.task === 'image-to-image') validateArchivedVariation(job, keptAssets.get(job.assetId))
+      else validateNovelAiImage(job)
+    }
     if (job.provider === 'leonardo') buildLeonardoRequest(job)
     delete job.providerJobId; delete job.owner; delete job.heartbeat; delete job.sources
   }

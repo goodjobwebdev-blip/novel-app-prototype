@@ -97,6 +97,9 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
     setSeed(clean, spec.seedOverride ?? undefined)
     seedFor(clean)
   }
+  if (spec.novelaiBase && spec.seedOverride === undefined && spec.imageSeed !== undefined) {
+    clean.imageSeed = spec.imageSeed
+  }
   if (spec.novelaiVibe !== undefined) {
     if (clean.provider !== 'novelai' || spec.provider !== 'novelai' || origin.chatId || origin.messageId || origin.vnShot || approval) {
       throw new Error('Use Vibe Transfer for one NovelAI image in Media.')

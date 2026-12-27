@@ -1,6 +1,6 @@
 import { checkedBase, checkedVariation, type Variation } from './novelai-base.ts'
 import { checkedVibe } from './novelai-vibe.ts'
-import type { ImageGenerationSpec, ImageJob, ImageSize, NovelAiSampling } from './image-generation-types'
+import type { GalleryImage, ImageGenerationSpec, ImageJob, ImageSize, NovelAiSampling } from './image-generation-types'
 import { matchesNovelAiSize, novelAiSampling, requireNovelAiModel, type NovelAiCapabilities } from './novelai-capabilities.ts'
 import { checkedReference, type PreparedReference } from './novelai-reference.ts'
 import { validateCharacters } from './novelai-characters.ts'
@@ -67,8 +67,25 @@ function validateRequest(spec: ImageGenerationSpec, model: NovelAiCapabilities) 
   validateCharacters(spec)
 }
 
+// A kept portable job is history only. Its validated Gallery recipe supplies
+// the variation settings. Never relax the live adapter's one-PNG requirement.
+export function validateArchivedVariation(job: ImageJob, asset?: GalleryImage) {
+  const model = requireNovelAiModel(job.model)
+  validateRequest(job, model)
+  const sampling = novelAiSampling(job.model, job.novelaiSampling)
+  const recipe = asset?.novelaiRecipe
+  if (job.status !== 'completed' || job.decision !== 'kept' || job.task !== 'image-to-image' ||
+      job.sources !== undefined || job.novelaiBase || job.novelaiReference || job.novelaiVibe ||
+      job.localReferenceApproval || job.localAnlasAuthorization || !recipe?.base ||
+      asset?.model !== job.model || asset.requestedSize !== job.size.value || asset.prompt !== job.prompt ||
+      !model.sizes.some(size => matchesNovelAiSize(size, job.size)) || recipe.submittedSeed !== job.imageSeed ||
+      sampling.steps !== recipe.sampling.steps || sampling.scale !== recipe.sampling.scale) {
+    throw new Error('Invalid saved NovelAI variation.')
+  }
+}
+
 // Paid prices are local estimates, not quotes from the image API.
-// https://github.com/RhNu/novelai-bridge/blob/main/docs/anlas-pricing.md
+// https://github.com/rhnu/novelai-bridge/blob/68dbfdb8aaf4f299c556cf3360409b7582ab0886/docs/anlas-pricing.md
 // https://docs.novelai.net/en/image/stepsguidance/ and /en/faq/
 export function priceNovelAi(settings: CheckedSettings, account?: NovelAiSubscription) {
   const { capabilities: model, size, sampling: { steps } } = settings

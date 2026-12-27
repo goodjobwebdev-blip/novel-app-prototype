@@ -69,8 +69,8 @@ export async function eligibleCovers(ids: string[], bookId?: string, charactersO
     (!row.worldId || !bookId || entityAvailableInBook(row, book))).map(row => 'codex:' + row.primaryImageId))
 }
 
-// Run under the same transaction as the queue insert. A provider retry owns
-// the approved bytes already and never re-resolves the current Codex.
+// Run under the queue transaction. NovelAI also checks the original artwork
+// before each paid submission, including an explicitly approved retry.
 export async function checkSelectedSources(db: Dexie, bookId: string | undefined,
   sources: Pick<GenerationSource, 'id' | 'name' | 'codex' | 'gallery'>[],
   inspectOriginal?: (image: Blob, entry?: CodexEntryEntity) => Promise<void>) {

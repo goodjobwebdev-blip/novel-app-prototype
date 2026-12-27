@@ -7,7 +7,7 @@ import { referencePng } from './novelai-png.mjs'
 
 const { book, db, p } = await persistenceTestEnvironment()
 const { baseApproval, prepareBase } = await import('../src/features/images/novelai-base.ts')
-const { baseLayout, referenceDigest } = await import('../src/features/images/novelai-fit.ts')
+const { baseLayout, inspectStill, referenceDigest } = await import('../src/features/images/novelai-fit.ts')
 const { generateNovelAiImage, novelAiImageModels } = await import('../src/features/images/novelai-image.ts')
 const { NOVELAI_ANLAS_PERMISSION } = await import('../src/features/images/novelai-usage.ts')
 const { evaluateNovelAiRequest, novelAiBlocked } = await import('../src/features/images/novelai-pricing.ts')
@@ -39,6 +39,11 @@ const send = (job, fetcher) => generateNovelAiImage(job, 'MOCK', new AbortContro
 test('fit the oriented source directly to the chosen output canvas with black padding', async t => {
   assert.deepEqual(baseLayout(160, 80, 832, 1216), { width: 832, height: 1216, drawWidth: 832, drawHeight: 416, pad: true, x: 0, y: 400 })
   assert.throws(() => baseLayout(10000, 5000, 1024, 1024), /megapixels/)
+  // Simulate oversized dimensions without allocating a 50 MP raster.
+  const oversized = new DataView(await original.arrayBuffer())
+  oversized.setUint32(16, 10000)
+  oversized.setUint32(20, 5000)
+  await assert.rejects(inspectStill(new Blob([oversized], { type: 'image/png' })), /megapixels/)
   const calls = []
   const globals = { createImageBitmap: globalThis.createImageBitmap, document: globalThis.document }
   t.after(() => {
@@ -149,11 +154,17 @@ test('draft retains original, portable recipe keeps lineage and controls but res
       sampler: 'k_euler_ancestral', noiseSchedule: 'karras', characters: spec.novelaiCharacters, base } }
   assert.throws(() => checkedRecipe({ ...asset, task: 'text-to-image' }))
   await db.table('galleryImages').bulkPut([parent, asset])
+  await db.table('imageJobs').add({ ...spec, id: crypto.randomUUID(), status: 'completed', decision: 'kept',
+    bookId: id, assetId: asset.id, createdAt: 10, localReferenceApproval: 'UNSAFE_APPROVAL', localAnlasAuthorization: true })
   const archive = encodeBookArchive(await p.readBookArchive(id))
   assert.doesNotMatch(await archive.text(), /UNSAFE_BYTES|localReferenceApproval|localAnlasAuthorization/)
   const copyId = await importBookArchiveBlob(archive)
   t.after(() => p.deleteEntityTree(copyId))
-  const copy = (await p.readBookArchive(copyId)).galleryImages
+  const imported = await p.readBookArchive(copyId)
+  assert.equal(imported.imageJobs[0].task, 'image-to-image')
+  assert.equal(imported.imageJobs[0].sources, undefined)
+  assert.equal(imported.imageJobs[0].novelaiBase, undefined)
+  const copy = imported.galleryImages
   const kept = copy.find(item => item.novelaiRecipe)
   const recipe = savedRecipe(kept)
   assert.equal(recipe.base.source.id, copy.find(item => !item.novelaiRecipe).id)

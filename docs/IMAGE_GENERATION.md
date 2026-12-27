@@ -16,6 +16,10 @@ If another tab saved a different draft, keep this page open. **Keep both** saves
 
 See the [mobile walkthrough and audit](media-phase-4/README.md) for updated layouts and recovery examples.
 
+## NovelAI variations
+
+Choose **Gallery → Make variation** or select one base image from **Gallery**, **Codex** or **Upload** in **Media → Create**. Use a V4.5 or V5 Full or Curated favorite. Tap the prepared PNG to inspect its framing. Higher **Strength** allows greater changes. Adjust **Noise** in **Advanced settings**. Every base image requires spending permission and approval, including on Opus. See the [illustrated walkthrough, pricing and provider evidence](media-phase-12a/README.md).
+
 ## NovelAI Vibe Transfer
 
 Choose one still in **Media → Create → Vibe Transfer** with V4.5 Full or Curated. Encode explicitly for 2 Anlas, then reuse its style at different strengths. Save a Book Vibe locally or remove a cached variant in Advanced Vibe settings. See the [walkthrough and provider evidence](media-phase-11/README.md).
@@ -28,11 +32,11 @@ In **Media → Create**, select a NovelAI V4.5 or V5 Full or Curated favorite. *
 
 Select a NovelAI V4.5 or V5 favorite in Create. Put the scene in **Prompt**, then open **Character prompts** to add manual descriptions or choose text-only identities and Looks from Studio. Order the cards, edit what to include and avoid, and optionally position the cast. Check the [illustrated guide](media-phase-7a/README.md) for model limits, reference conflicts and the exact request preview.
 
-For a style with saved pictures, choose **Use Book style text only**, **Skip Book style this time** or **Choose image-reference provider**. Regular image-to-image references stay attached and block NovelAI until resolved. Character Reference is a separate input. Check the [composition and Book styles walkthrough](media-phase-8c/README.md) for local length guidance, lettering, picture handling and the expandable review.
+For a style with saved pictures, choose **Use Book style text only**, **Skip Book style this time** or **Choose image-reference provider**. Choose just one image mode for NovelAI. A base image, Character Reference and Vibe Transfer are mutually exclusive. Check the [composition and Book styles walkthrough](media-phase-8c/README.md) for local length guidance, lettering, picture handling and the expandable review.
 
 ## Revisit a NovelAI illustration
 
-Open a kept image in **Gallery → Recipe**. Expand the prompt, character, style or sampling sections to inspect and copy the recorded values. **Use saved recipe** opens the full text, editable character cards and original output choices in Create. **Reuse prompt with current settings** starts with the author's wording and current Book defaults. Previous Character References appear as history only. Select the artwork again to send it. Both choices leave generation to you. See the [saved recipes walkthrough and screenshots](media-phase-9/README.md).
+Open a kept image in **Gallery → Recipe**. Expand the prompt, character, style or sampling sections to inspect and copy the recorded values. **Use saved recipe** opens the full text, editable character cards and original output choices in Create. **Reuse prompt with current settings** starts with the author's wording and current Book defaults. Base images, Character References and Vibes appear as history only. Select the artwork again to send it. Both choices leave generation to you. See the [saved recipes walkthrough and screenshots](media-phase-9/README.md).
 
 ## Create alternatives
 
@@ -78,7 +82,7 @@ Open a Book's **Gallery → Storyboard**. Expand chapters in Outline order, or t
 2. Expand **Add a favorite model**, then refresh models or load the curated Pruna catalog. Favorites record explicit T2I, I2I, T2V, and I2V capabilities, source limits, dimensions, video resolutions, and defaults. OpenAI GPT Image 2.5 favorites also support Low, Medium, High, Extra high, Maximum, and Auto quality.
 3. In **Create**, choose **Image** or **Video**. Without references, the app uses text-to-image or text-to-video. Choose **Codex** from a Book, **Gallery** or **Upload** to use image-to-image or image-to-video. Use the arrows to reorder references. The first still is the starting frame for a single-frame model. Open the model row to choose an available model, size or video options. If the model accepts fewer references, remove extras or change model. Check the destination and estimated cost before pressing **Generate image** or **Generate video**.
 4. Chat uses `propose_image_generation` with an optional `task`. Chat creates an editable proposal only; the user reviews the draft, selects source images if needed, and presses **Generate** to approve and queue it in one action. Approval and the queued request are saved together; a failed save leaves the proposal unapproved.
-5. Each approved output has its own immutable request with the prompt, task, model, options, source bytes, and source chat/book. In Create, wait for the button to become available again after a successful save before requesting another result. Check **Final prompt** beside Generate for the effective request. Changing or deleting a gallery source later does not alter the queued request.
+5. Each approved output has its own immutable request with the prompt, task, model, options, source bytes, and source chat/book. In Create, wait for the button to become available again after a successful save before requesting another result. Check **Final prompt** beside Generate for the effective request. Changing or deleting a Gallery source cannot replace the queued pixels. For NovelAI, a changed or deleted base image blocks dispatch.
 6. **Keep image/video** saves a result to the shared gallery. The viewer zooms still images, plays videos with native controls, shows provider metadata, and downloads the original MIME type.
 
 ### Try a different prompt

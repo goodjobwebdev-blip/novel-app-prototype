@@ -53,6 +53,12 @@ function invalid(): never {
 // Reject oversized rasters before decoding and reject animated PNG/WebP
 // by container chunks, not by searching arbitrary bytes in compressed pixels.
 export async function inspectStill(data: Blob) {
+  const dimensions = await stillDimensions(data)
+  validateSize(dimensions.width, dimensions.height)
+  return dimensions
+}
+
+async function stillDimensions(data: Blob) {
   if (!(data instanceof Blob)) invalid()
   const mime = await assertImageFile(data)
   if (data.type && data.type !== mime) invalid()
@@ -121,7 +127,6 @@ export function baseLayout(w: number, h: number, width: number, height: number) 
 
 export async function renderStill(original: Blob, layout: (w: number, h: number) => ReturnType<typeof referenceLayout>) {
   const source = await inspectStill(original)
-  validateSize(source.width, source.height)
   let bitmap: ImageBitmap
   try { bitmap = await createImageBitmap(original, { imageOrientation: 'from-image' }) } catch { invalid() }
   const canvas = document.createElement('canvas')

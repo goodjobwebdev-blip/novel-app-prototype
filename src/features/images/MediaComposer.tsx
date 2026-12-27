@@ -28,6 +28,7 @@ import { seedFor, seedLimit, type Approval } from './media-batch'
 import MediaPresets from './MediaPresets'
 import NovelAiBase, { BasePreview, usePreparedBase } from './NovelAiBase'
 import { baseSignature, defaultVariation } from './novelai-base'
+import { inspectStill } from './novelai-fit'
 import NovelAiVibe, { useVibe } from './NovelAiVibe'
 import NovelAiReference, { ReferencePreview, useReferenceIssue } from './NovelAiReference'
 import { referenceSignature } from './novelai-reference'
@@ -232,7 +233,11 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         if (!mounted.current) return
         if ('owner' in item) added.push(await codexSource(item))
         else if ('image' in item) added.push(await selectedGallerySource(item, item.displayName))
-        else added.push(await sourceFromBlob(item, 'upload:' + crypto.randomUUID(), item.name))
+        else {
+          // Reject animated and oversized uploads before the generic bitmap decode.
+          if (native) await inspectStill(item)
+          added.push(await sourceFromBlob(item, 'upload:' + crypto.randomUUID(), item.name))
+        }
       }
       if (!mounted.current) return
       const { draft, settings, onChange } = latest.current
@@ -337,7 +342,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const pictures = resolved.sources.length + (resolved.sources.length === 1 ? ' picture' : ' pictures')
   const providers = referenceModels.filter(item => item.provider !== 'novelai' && (item.maxSourceImages ?? 0) >= resolved.sources.length)
   function selectModel(item: FavoriteImageModel) {
-    const next = withModel({ ...draft, task }, item)
+    // A Book style alone never selects a base image when switching to NovelAI.
+    const styleOnly = item.provider === 'novelai' && !sources.length && extra.length && !draft.recipe
+    const next = withModel({ ...draft, task: styleOnly ? 'text-to-image' : task }, item)
     const switching = resolved.sources.length && item.provider !== 'novelai' && model?.provider !== item.provider
     const resize = next.size !== draft.size || next.duration !== draft.duration || next.resolution !== draft.resolution || next.aspectRatio !== draft.aspectRatio
     if (switching && !window.confirm('Use ' + imageProviderNames[item.provider] + ' for ' + pictures +
