@@ -1,7 +1,8 @@
 import { seedFor, seedLimit, setSeed } from './media-batch'
 import { resolveCharacters } from './novelai-characters'
 import { validateNovelAiImage } from './novelai-image'
-import { presetText } from './generation-presets'
+import { composeNovelAi } from './novelai-composition'
+import { presetParts, presetText } from './generation-presets'
 import { eligibleCovers } from './codex-media'
 import type { GalleryImage, GenerationSource, ImageGenerationSpec, ImageSettings } from './image-generation-types'
 import { outputKind } from './image-generation-types'
@@ -12,6 +13,17 @@ import { changeInputs, compatibleModels, resolveDraft, taskFor, videoChoices, ty
 import { selectedMediaPrompt } from './media-prompt'
 
 export const blankDirection: ArtDirection = { style: '', stills: [] }
+
+export function requestStyle(draft: StandaloneDraft, defaults?: ArtDirection) {
+  const skipped = draft.direction === 'skip'
+  const direction = draft.direction === 'skip' ? undefined : draft.direction ?? defaults
+  const original = draft.heldDirection ?? direction ?? defaults
+  return { direction, original, skipped, textOnly: !skipped && !!draft.heldDirection }
+}
+
+export function chooseStyle(draft: StandaloneDraft, original: ArtDirection, mode: 'text' | 'skip'): StandaloneDraft {
+  return { ...draft, heldDirection: original, direction: mode === 'text' ? { style: original.style, stills: [] } : 'skip' }
+}
 
 export async function styleStills(bookId: string, ids: string[]) {
   const assets = await Promise.all(ids.map(savedStill))
@@ -39,14 +51,18 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
   const sources = [...(draft.sources ?? []), ...extra]
   const kind = outputKind(draft)
   const task = taskFor(kind, sources)
-  const resolved = task === draft.task ? { ...draft, sources } : changeInputs(draft, settings, kind, sources)
+  // Resolving Book stills (including after a one-off override expires)
+  // must never pick another favorite behind the writer's back.
+  const resolved = draft.alias ? { ...draft, task, sources } : changeInputs(draft, settings, kind, sources)
   const models = compatibleModels(settings, task)
   // Keep the text-only choice visible alongside models that accept the
   // selected pictures. Never drop references to make that choice valid.
   if (task === 'image-to-image') models.push(...settings.favorites.filter(item => item.provider === 'novelai'))
   const model = models.find(row => row.alias === resolved.alias)
   if (model?.provider === 'novelai' && sources.length) {
-    return { resolved: { ...resolved, sources }, models, model, problem: 'NovelAI accepts text only. Remove references and style stills or choose another model.' }
+    return { resolved: { ...resolved, sources }, models, model, problem: draft.sources?.length
+      ? 'NovelAI accepts text only. Remove explicit references or choose an image provider.'
+      : 'NovelAI accepts text only. Choose how to use the Book style.' }
   }
   let problem = ''
   const suggestion = draft.preset?.definition.ratio
@@ -69,17 +85,19 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
   return { resolved: { ...resolved, sources }, models, model, problem }
 }
 
-export function composeSpec(resolved: StandaloneDraft, settings: ImageSettings, context: string[], style: string | undefined, explicitCount: number, studioText: string[] = []): ImageGenerationSpec {
+export function composeRequest(resolved: StandaloneDraft, settings: ImageSettings, context: string[], style: string | undefined, explicitCount: number, studioText: string[] = []) {
   const base = selectedMediaPrompt(resolved)
-  const preset = resolved.preset && presetText(resolved.preset, outputKind(resolved), explicitCount,
-    !resolved.cast?.length || resolved.studioSubject !== resolved.preset.subject)
-  if (!preset && !base.trim()) throw new Error('Enter a prompt to generate.')
+  if (!resolved.preset && !base.trim()) throw new Error('Enter a prompt to generate.')
   const native = settings.favorites.some(item => item.alias === resolved.alias && item.provider === 'novelai')
-  const prompt = composePrompt(base, [...(preset ? [preset] : []), ...(native ? [] : studioText), ...context], style)
+  const characters = native ? resolveCharacters(resolved, studioText) : []
+  const args: Parameters<typeof presetParts> | undefined = resolved.preset && [
+    resolved.preset, outputKind(resolved), explicitCount, !resolved.cast?.length || resolved.studioSubject !== resolved.preset.subject,
+  ]
+  const composition = native ? composeNovelAi(base, args ? presetParts(...args) : [], context, style, characters) : undefined
+  const prompt = composition?.prompt ?? composePrompt(base, [...(args ? [presetText(...args)] : []), ...studioText, ...context], style)
   const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings)
   if (spec.provider === 'novelai') {
     if (resolved.novelaiNegativePrompt?.trim()) spec.novelaiNegativePrompt = resolved.novelaiNegativePrompt.trim()
-    const characters = resolveCharacters(resolved, studioText)
     if (characters.length) spec.novelaiCharacters = characters
     validateNovelAiImage(spec)
   }
@@ -90,7 +108,12 @@ export function composeSpec(resolved: StandaloneDraft, settings: ImageSettings, 
   }
   if (resolved.cast?.length) spec.fromStudio = true
   if (resolved.preset) spec.preset = structuredClone(resolved.preset)
-  if (base !== prompt) spec.basePromptLength = base.length
+  if (composition) Object.assign(spec, composition.boundaries)
+  else if (base !== prompt) spec.basePromptLength = base.length
   if (explicitCount < (spec.sources?.length ?? 0)) spec.baseSourceCount = explicitCount
-  return spec
+  return { spec, composition }
+}
+
+export function composeSpec(...args: Parameters<typeof composeRequest>): ImageGenerationSpec {
+  return composeRequest(...args).spec
 }

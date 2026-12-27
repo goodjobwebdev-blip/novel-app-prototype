@@ -1,3 +1,4 @@
+import { characterCount } from './novelai-composition'
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Crosshair, Plus, UsersRound, X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
@@ -158,11 +159,12 @@ export default function NovelAiCharacters({ bookId, model, size, draft, change, 
               </>}
               {(!card.entryId || source) && <>
                 <label>Positive prompt
-                  <textarea rows={4} maxLength={32000} value={card.positive ?? source} placeholder="Short red hair, green scarf…"
+                  <textarea rows={4} value={card.positive ?? source} placeholder="Short red hair, green scarf…"
                     onChange={event => patch({ positive: event.target.value, sourceText: source })} />
                 </label>
+                <small>{characterCount(card.positive ?? source)} positive · {characterCount(card.negative)} negative chars</small>
                 <label>Negative prompt (optional)
-                  <textarea rows={2} maxLength={32000} value={card.negative} placeholder="What to leave out for this character"
+                  <textarea rows={2} value={card.negative} placeholder="What to leave out for this character"
                     onChange={event => patch({ negative: event.target.value })} />
                 </label>
               </>}

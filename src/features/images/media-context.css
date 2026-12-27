@@ -60,3 +60,40 @@
 @media (max-width: 374px) {
   .media-review-options .arc-button__icon { display: none; }
 }
+
+.media-style-actions, .media-style-conflict, .nai-length {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.media-style-conflict {
+  padding: 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--accent);
+  background: var(--surface);
+  font-size: 15px;
+}
+.media-style-actions .arc-button { min-height: 44px; white-space: normal; }
+.media-style-actions small, .nai-length small { color: var(--soft); font-size: 13px; line-height: 1.4; }
+.nai-length { gap: 3px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.nai-length > span { color: var(--accent-bright); font-weight: 600; }
+.nai-length .nai-warning { color: var(--danger); font-weight: 600; }
+.media-review-sections { border-block-start: 1px solid var(--line); }
+.media-review-section { border-block-end: 1px solid var(--line); }
+.media-review-section summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  list-style: none;
+  font-size: 14px;
+  font-weight: 600;
+}
+.media-review-section summary::-webkit-details-marker { display: none; }
+.media-review-section summary svg { flex: none; color: var(--accent-bright); }
+.media-review-section[open] summary svg { transform: rotate(90deg); }
+.media-review-section summary small { margin-inline-start: auto; max-width: 40%; text-align: end; font-weight: 400; }
+.media-review-section > div { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); padding-bottom: 12px; }
+.media-review-section p { font-size: 14px; }
+.media-review-section .nai-final { background: var(--deep); padding: 12px; border-radius: var(--radius); border-inline-start: 2px solid var(--accent); }
+.media-sheet-body .media-review-section blockquote { max-height: none; font: 12px/1.5 monospace; }

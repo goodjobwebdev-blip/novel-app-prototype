@@ -1,3 +1,4 @@
+import { editablePrompt } from './prompt-boundaries.ts'
 import { useEffect, useRef, useState } from 'react'
 import { Clapperboard, CopyPlus, Images, RotateCcw } from 'lucide-react'
 import Button from '../../shared/ui/Button'
@@ -67,7 +68,7 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
       const kind = reuse ? asset.kind ?? 'image' : append ? outputKind(draft) : intent === 'animate' ? 'video' : 'image'
       // Reuse is a fresh draft. The grid has no scene destination. Only an
       // explicit Storyboard action may attach its own scene and draft.
-      const base = reuse ? { preset: asset.fromStudio ? undefined : asset.preset, prompt: asset.prompt.slice(0, asset.basePromptLength), alias: '', size: '1024x1024' } : draft
+      const base = reuse ? { preset: asset.fromStudio ? undefined : asset.preset, prompt: editablePrompt(asset), alias: '', size: '1024x1024' } : draft
       let next = changeInputs(incompatible || switching ? { ...base, novelaiCharacters: undefined, cast: undefined, studioSubject: undefined, preset: undefined, count: undefined, sceneTarget: undefined, sceneContext: undefined } : base, current.settings, kind, sources)
       const models = compatibleModels(current.settings, next.task!)
       if (append && models.length && !models.some(model => (model.maxSourceImages ?? 0) >= sources.length)) {
