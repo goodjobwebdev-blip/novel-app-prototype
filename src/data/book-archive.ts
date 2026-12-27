@@ -35,6 +35,7 @@ import { validateArchiveChats } from './archive-chat.ts'
 import { independentEditorImage } from './archive-images.ts'
 import { portableProfileKinds, sanitizeProfileSettings, sanitizeSettingsProfile, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
 
+export const CURRENT_BOOK_MEDIA_FORMAT = 3
 const MAGIC = 'ARCBK001'
 const MAX_MANIFEST = 64 * 1024 * 1024
 const MAX_ARCHIVE = 2_000_000_000
@@ -383,8 +384,9 @@ export function portableWorldBookSnapshot(data: BookArchiveData, bookId: string)
   }
 }
 
-/** A versioned binary archive: JSON metadata followed by image blobs (no base64 overhead). */
-export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'legacy' | 'catalog' | 'presets' = 'current'): Blob {
+type BookEncoding = 'current' | 'legacy' | 'catalog' | 'presets'
+
+function bookArchiveParts(data: BookArchiveData) {
   data = portableBookData(data)
   valid(data.entities.every(entity => entity.type !== 'world' && !entity.worldId))
   const images: StoredImage[] = data.illustrations.map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
@@ -403,17 +405,61 @@ export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'le
   const jobs = (data.imageJobs ?? []).map(({ sceneTarget: _target, lineage: _lineage, sources: _sources, providerJobId: _providerJobId, owner: _owner, heartbeat: _heartbeat, ...job }) => job)
   // A validated alias map may have a story alias such as "secret". Its
   // typed values must survive the general settings credential filter.
-  const metadata = withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs,
-    ...(format === 'legacy' ? { mediaCatalog } : { mediaFormat: format === 'catalog' ? 1 : format === 'presets' ? 2 : 3, mediaCatalog: mediaCatalog ?? { labels: [], collections: [] } }),
-    visualReferences: references })
-  const manifest = new TextEncoder().encode(JSON.stringify({ ...metadata, visualNovel: data.visualNovel }))
+  const metadata = withoutKeys({ format: 'arc-book', version, entities, settingsProfiles, snapshots: data.snapshots, dependencies: data.dependencies, illustrations: images, galleryImages: gallery, imageJobs: jobs, mediaCatalog, visualReferences: references })
+  const blobs = [...data.illustrations, ...(data.galleryImages ?? []), ...(data.visualReferences ?? [])].flatMap(image => [image.image, image.thumbnail])
+  return { metadata, blobs, visualNovel: data.visualNovel }
+}
+
+function packBookArchive({ metadata, blobs, visualNovel }: ReturnType<typeof bookArchiveParts>, format: BookEncoding): Blob {
+  const { mediaCatalog, visualReferences, ...common } = metadata
+  const manifest = new TextEncoder().encode(JSON.stringify({ ...common,
+    ...(format === 'legacy' ? { mediaCatalog } : { mediaFormat: format === 'catalog' ? 1 : format === 'presets' ? 2 : CURRENT_BOOK_MEDIA_FORMAT, mediaCatalog: mediaCatalog ?? { labels: [], collections: [] } }),
+    visualReferences, visualNovel }))
   if (manifest.length > MAX_MANIFEST) throw new Error('Book metadata is too large for this archive version.')
   const header = new Uint8Array(12)
   header.set(new TextEncoder().encode(MAGIC))
   new DataView(header.buffer).setUint32(8, manifest.length)
-  const archive = new Blob([header, manifest, ...[...data.illustrations, ...(data.galleryImages ?? []), ...(data.visualReferences ?? [])].flatMap((image) => [image.image, image.thumbnail])], { type: 'application/octet-stream' })
+  const archive = new Blob([header, manifest, ...blobs], { type: 'application/octet-stream' })
   if (archive.size > MAX_ARCHIVE) throw new Error('This backup exceeds the current 2 GB archive limit.')
   return archive
+}
+
+/** A versioned binary archive: JSON metadata followed by image blobs (no base64 overhead). */
+export function encodeBookArchive(data: BookArchiveData, format: BookEncoding = 'current'): Blob {
+  return packBookArchive(bookArchiveParts(data), format)
+}
+
+/** Comparison only. Keep the full manuscript, media metadata and binary payload
+ * in every candidate. Yield one at a time so sync can stop on an exact match. */
+export function* previousBookArchives(data: BookArchiveData, marker?: number): Generator<Blob> {
+  if (marker !== undefined && marker >= CURRENT_BOOK_MEDIA_FORMAT) return
+  const parts = bookArchiveParts(data)
+  const formats: BookEncoding[] = marker === 2 ? ['presets'] : ['presets', 'legacy', 'catalog']
+  for (const format of formats) yield packBookArchive(parts, format)
+
+  // #618 predates two defaults added by profile normalization. Early format
+  // 3 writers also stored marker 2, first without either default, then with
+  // the output budget. A non-default value rules out the older layout.
+  type HistoricalProfile = { ui?: Partial<SettingsProfile['ui']>; settings: Partial<SettingsProfile['settings']> }
+  const profiles: HistoricalProfile[] | undefined = parts.metadata.settingsProfiles
+  if (!profiles?.length) return
+  for (const { ui } of profiles) {
+    if (!ui) continue
+    const scene = ui.sceneGeneration
+    if (!scene?.startOnNewLine || scene.trim !== 'off' || Object.keys(scene).length !== 2) return
+  }
+
+  // portableProfiles writes the same definitions twice. Work only on the
+  // private, sanitized copies, never the snapshot used for a PUT or lock check.
+  const selection = parts.metadata.entities.find((row: ArcEntity) => row.type === 'settings' && row.settingsType === 'profiles-book')
+  selection.definitions = profiles
+  for (const { ui } of profiles) if (ui) delete ui.sceneGeneration
+  yield packBookArchive(parts, 'current')
+
+  if (profiles.some(({ settings }) => settings.novelaiMaxTokens !== 1000)) return
+  for (const { settings } of profiles) delete settings.novelaiMaxTokens
+  for (const format of formats) yield packBookArchive(parts, format)
+  yield packBookArchive(parts, 'current')
 }
 
 function valid(condition: unknown): asserts condition {

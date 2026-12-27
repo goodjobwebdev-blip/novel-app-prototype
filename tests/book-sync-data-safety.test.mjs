@@ -31,7 +31,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 
 const p = await import('../src/data/persistence.ts')
 const mediaStore = await import('../src/features/images/image-store.ts')
-const { writeCatalog } = await import('../src/features/images/media-catalog.ts')
+const { readCatalog, writeCatalog } = await import('../src/features/images/media-catalog.ts')
 const archives = await import('../src/data/book-archive.ts')
 const control = await import('../src/features/sync/sync-persistence.ts')
 const service = await import('../src/features/sync/sync-service.ts')
@@ -587,7 +587,7 @@ for (const omitHash of [false, true]) {
     assert.equal((await service.forceOverwriteRemote(f.book.id, noPendingSave)).kind, 'uploaded')
     assert.equal(transport.writes.length, 1)
     assert.equal(await archiveContentHash(transport.stored), localHash)
-    assert.equal((await control.getBookSyncState(f.book.id)).status, 'synced')
+    await assertCurrentBaseline(f, transport)
   })
 }
 
@@ -602,6 +602,7 @@ test('BUG-02: re-enable identical existing cloud Book reconnects without creatin
   assert.equal(state.status, 'synced')
   assert.equal(state.remoteETag, '"rev-2"')
   assert.equal(state.localContentHash, f.hash)
+  assert.equal(state.localMediaFormat, 3)
 })
 
 test('first enable still creates and uploads a previously absent cloud Book after flushing edits', async t => {
@@ -614,6 +615,7 @@ test('first enable still creates and uploads a previously absent cloud Book afte
     await p.saveDocumentContent(f.scene.id, 'FLUSHED manuscript')
   })
   assert.equal(result.kind, 'uploaded')
+  await assertCurrentBaseline(f, transport)
   assert.equal(flushed, 1)
   assert.equal(transport.writes.length, 1)
   assert.equal((await archives.decodeBookArchive(transport.stored)).entities.find(row => row.id === f.scene.id).content, 'FLUSHED manuscript')
@@ -631,6 +633,7 @@ test('B7: cloud import pairs the downloaded ETag with its archive, not stale lis
   const state = await control.getBookSyncState(f.book.id)
   assert.equal(state.remoteETag, '"rev-2"')
   assert.equal(state.localContentHash, await archiveContentHash(await capture(f.book.id)))
+  assert.equal(state.localMediaFormat, 3)
   assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'unchanged')
   assert.equal(transport.writes.length, 0)
 })
@@ -868,7 +871,6 @@ test('a mismatched upload receipt cannot become the acknowledged Book baseline',
 for (const legacy of [true, false]) {
   test(legacy ? 'legacy connected pull preserves local media until explicit recovery' : 'marked empty catalog intentionally clears media', async t => {
     const f = await fixture(t)
-    const { writeCatalog, readCatalog } = await import('../src/features/images/media-catalog.ts')
     const db = await p.database()
     const local = { labels: [], collections: [{ id: 'list', name: 'Ferry', members: [] }], artDirection: { style: 'Fog', stills: [] } }
     await writeCatalog(db, f.book.id, local)
@@ -908,6 +910,8 @@ async function historicalFixture(t) {
   const baseline = new Blob([gunzipSync(readFileSync(new URL('./fixtures/book-618.arcbook.gz', import.meta.url)))])
   const data = await archives.decodeBookArchive(baseline)
   assert.equal(data.mediaFormat, 2)
+  assert.equal(data.mediaCatalog.labels[0].name, 'Harbor')
+  assert.deepEqual(data.mediaCatalog.presets.favorites, ['portrait'])
   const book = data.entities.find(row => row.type === 'book')
   const scene = data.entities.find(row => row.type === 'scene')
   registerBookCleanup(t, book)
@@ -935,6 +939,7 @@ function requests(transport) {
 async function assertCurrentBaseline(f, transport) {
   const state = await control.getBookSyncState(f.book.id)
   assert.equal(state.status, 'synced')
+  assert.ok(!state.unresolvedConflict)
   assert.equal(state.localMediaFormat, 3)
   assert.equal(state.localContentHash, await archiveContentHash(await capture(f.book.id)))
   assert.equal(state.remoteETag, `"rev-${transport.revision}"`)
@@ -962,13 +967,17 @@ for (const [edited, newer, expected] of [
     const local = await p.readBookArchive(f.book.id)
     const cloud = await archives.decodeBookArchive(transport.stored)
     const content = data => data.entities.find(row => row.id === f.scene.id).content
+    if (expected === 'uploaded') assert.equal(cloud.mediaFormat, 3)
+    else assert.equal(await archiveContentHash(transport.stored), await archiveContentHash(archive))
     assert.equal(content(local), edited ? 'LOCAL manuscript' : newer ? 'REMOTE manuscript' : 'BASELINE manuscript')
     assert.equal(content(cloud), newer ? 'REMOTE manuscript' : edited ? 'LOCAL manuscript' : 'BASELINE manuscript')
     const original = await archives.decodeBookArchive(f.baseline)
     for (const copy of [local, cloud]) {
       assert.deepEqual(copy.mediaCatalog, original.mediaCatalog)
       assert.deepEqual(copy.galleryImages[0].batch, original.galleryImages[0].batch)
-      assert.deepEqual(await copy.galleryImages[0].image.arrayBuffer(), await original.galleryImages[0].image.arrayBuffer())
+      for (const part of ['image', 'thumbnail']) {
+        assert.deepEqual(await copy.galleryImages[0][part].arrayBuffer(), await original.galleryImages[0][part].arrayBuffer())
+      }
     }
     if (expected === 'conflict') {
       const state = await control.getBookSyncState(f.book.id)
@@ -986,3 +995,117 @@ for (const [edited, newer, expected] of [
     }
   })
 }
+
+for (const [format, marker] of [['current', 2], ['presets', 2], ['catalog', 1], ['legacy', undefined]]) {
+  test(`#646 ${format} archive with marker ${marker} migrates without transferring the Book`, async t => {
+    const f = await fixture(t)
+    const archive = archives.encodeBookArchive(await p.readBookArchive(f.book.id), format)
+    await control.saveSyncConnection(f.link, { ...f.state, localMediaFormat: marker, localContentHash: await archiveContentHash(archive) })
+    const transport = await bookTransport(f, { archive, revision: 1 })
+    installTransport(t, transport)
+    assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'unchanged')
+    await assertCurrentBaseline(f, transport)
+    assert.equal((await control.getBookSyncState(f.book.id)).localContentHash, f.hash)
+    assert.deepEqual(requests(transport), ['metadata'])
+    // A subsequent revision can still be written by an older client.
+    transport.advanceRevision()
+    assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'pulled')
+    assert.equal((await p.getEntity(f.scene.id)).content, 'BASELINE manuscript')
+    await assertCurrentBaseline(f, transport)
+    assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'unchanged')
+    assert.deepEqual(requests(transport), ['metadata', 'metadata', 'GET', 'metadata'])
+  })
+}
+
+// SHA-256 of encodeBookArchive(await decodeBookArchive(fixture)) at the
+// indicated merges. Both wrote format 3 and saved marker 2, with different
+// profile defaults. The cloud has since moved on to a newer manuscript.
+for (const [release, localContentHash] of [
+  ['#619', '43dd511acc67bdab9727cbddffdf0af49277e6f24909ed84b4f5aabd8e2801e3'],
+  ['#637', '6192ecff93942d598b034bcf20bef3cc7478fb99502032c6d5d356fb6cc2fc4c'],
+]) {
+  test(`#646 unchanged format 3 Book from ${release} with marker 2 pulls safely`, async t => {
+    const f = await historicalFixture(t)
+    await control.saveSyncConnection(f.link, { ...f.state, localContentHash })
+    const transport = await bookTransport(f, { archive: await incomingArchive(f) })
+    installTransport(t, transport)
+    assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'pulled')
+    assert.equal((await p.getEntity(f.scene.id)).content, 'REMOTE manuscript')
+    assert.deepEqual(requests(transport), ['metadata', 'GET'])
+    await assertCurrentBaseline(f, transport)
+  })
+}
+
+test('#646 a local save while the legacy pull is pending keeps its text and history', async t => {
+  const f = await historicalFixture(t)
+  await control.saveSyncConnection(f.link, f.state)
+  let edit
+  const transport = await bookTransport(f, {
+    archive: await incomingArchive(f),
+    downloadGate: { async wait() { edit = await durableEdit(f, 'scene') } },
+  })
+  installTransport(t, transport)
+  const result = await service.syncBookNow(f.book.id, noPendingSave)
+  assert.deepEqual(requests(transport), ['metadata', 'GET'])
+  await assertPreserved(f, edit, result, transport)
+  assert.equal((await control.getBookSyncState(f.book.id)).localMediaFormat, 2)
+})
+
+for (const change of ['visual identity', 'scene generation', 'output budget']) {
+  test(`#646 a new ${change} setting alone is a real local edit`, async t => {
+    const f = await historicalFixture(t)
+    await control.saveSyncConnection(f.link, f.state)
+    const transport = await bookTransport(f, { archive: await incomingArchive(f) })
+    installTransport(t, transport)
+    if (change === 'visual identity') {
+      const entry = (await p.listEntitiesByBook(f.book.id)).find(row => row.type === 'codexEntry')
+      await (await p.database()).table('entities').update(entry.id, { visualIdentity: { eyes: 'Green' } })
+    } else {
+      const kind = change === 'scene generation' ? 'ui' : 'text'
+      const profile = profiles.loadSettingsProfiles().profiles.find(row => row.kind === kind)
+      if (profile.ui) profile.ui.sceneGeneration.trim = 'sentence'
+      else profile.settings.novelaiMaxTokens = 512
+      profiles.saveSettingsProfile(profile)
+    }
+    const edited = await archiveContentHash(await capture(f.book.id))
+    assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'conflict')
+    assert.deepEqual(requests(transport), ['metadata'])
+    assert.equal(await archiveContentHash(await capture(f.book.id)), edited)
+    assert.equal((await control.getBookSyncState(f.book.id)).localContentHash, f.hash)
+  })
+}
+
+test('#646 an older remote cannot drop Looks and visual identities during marker repair', async t => {
+  const f = await historicalFixture(t)
+  const db = await p.database()
+  const data = await p.readBookArchive(f.book.id)
+  const entry = data.entities.find(row => row.type === 'codexEntry')
+  const identity = { eyes: 'Green', hair: 'Brown' }
+  const look = { id: 'winter', name: 'Winter', changes: { clothes: 'Coat' }, references: [] }
+  await db.table('entities').update(entry.id, { visualIdentity: identity })
+  await writeCatalog(db, f.book.id, { ...data.mediaCatalog, wardrobes: [{ entryId: entry.id, looks: [look] }] })
+  const localContentHash = await archiveContentHash(await capture(f.book.id))
+  await control.saveSyncConnection(f.link, { ...f.state, localContentHash })
+  const transport = await bookTransport(f, { archive: f.baseline })
+  installTransport(t, transport)
+  const result = await service.syncBookNow(f.book.id, noPendingSave)
+  assert.equal(result.kind, 'conflict')
+  assert.match(result.message, /Character Looks, visual identities/)
+  const local = await p.readBookArchive(f.book.id)
+  assert.deepEqual(local.mediaCatalog.wardrobes[0].looks[0], look)
+  assert.deepEqual((await p.getEntity(entry.id)).visualIdentity, identity)
+  const state = await control.getBookSyncState(f.book.id)
+  assert.equal(state.localMediaFormat, 2)
+  assert.equal(state.localContentHash, localContentHash)
+  assert.equal(state.remoteETag, baselineETag)
+  assert.equal((await service.syncBookNow(f.book.id, noPendingSave)).kind, 'conflict')
+  assert.deepEqual(requests(transport), ['metadata', 'GET'])
+})
+
+test('#646 a partial visual identity in an older archive cannot erase a trait', () => {
+  const entry = visualIdentity => ({ id: 'mara', type: 'codexEntry', visualIdentity })
+  const local = { entities: [entry({ eyes: 'Green', hair: 'Brown' })] }
+  const incoming = visualIdentity => ({ mediaFormat: 2, entities: [entry(visualIdentity)] })
+  assert.match(control.mediaLossWarning(local, incoming({ eyes: 'Green' })), /visual identities/)
+  assert.equal(control.mediaLossWarning(local, incoming({ hair: 'Brown', eyes: 'Green' })), undefined)
+})

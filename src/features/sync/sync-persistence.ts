@@ -6,7 +6,7 @@ import type { BookArchiveData, BookEntity, DocumentSnapshot, ArcEntity } from '.
 import Dexie from 'dexie'
 import { guardChatReplacement } from '../../data/chat-replacement'
 import { database, finishBookSnapshot, listEntitiesByBook, listCodexDependencies, readBookArchive, readBookArchiveMedia } from '../../data/persistence.ts'
-import { encodeBookArchive, validateBookGameplay } from '../../data/book-archive.ts'
+import { CURRENT_BOOK_MEDIA_FORMAT, encodeBookArchive, validateBookGameplay } from '../../data/book-archive.ts'
 import { storedLoreTypes } from '../codex/lore-types'
 import { importSettingsProfilesReceipt, notifySettingsProfilesChanged, sanitizeSettingsProfile, settingsProfilesForSelections, type SettingsProfile, type BookProfileSelections } from '../settings/settings-profiles'
 import type { GalleryImage, ImageJob } from '../images/image-generation-types'
@@ -32,9 +32,10 @@ export type BookSyncState = {
   lastCheckedAt?: number
   lastSyncedAt?: number
   message?: string
-  /** Retries and metadata checks cannot authorize resolving divergent copies. */
+  /** Encoding of localContentHash, which may differ from the remote archive. */
   localMediaFormat?: number
   mediaWarning?: string
+  /** Retries and metadata checks cannot authorize resolving divergent copies. */
   unresolvedConflict?: boolean
   updatedAt: number
 }
@@ -170,7 +171,7 @@ async function acceptedArchiveState(db: any, book: BookEntity, state: BookSyncSt
   const { definitions: _portable, ...local } = selection
   await db.table('entities').put({ ...local, value: installed.selections })
   const localContentHash = await Dexie.waitFor(archiveContentHash(encodeBookArchive(await currentArchive(db, book, installed.definitions))))
-  return { ...state, localContentHash, localMediaFormat: 2 }
+  return { ...state, localContentHash, localMediaFormat: CURRENT_BOOK_MEDIA_FORMAT }
 }
 
 export async function writeConnectedBookArchive(data: BookArchiveData, link: SyncLink, state: BookSyncState): Promise<string> {
@@ -257,7 +258,13 @@ export function mediaLossWarning(local: BookArchiveData, incoming: BookArchiveDa
   }
   if ((incoming.mediaFormat ?? 0) < 3) {
     if (before?.wardrobes?.length && JSON.stringify(before.wardrobes) !== JSON.stringify(after?.wardrobes)) loss.add('Character Looks')
-    if (local.entities?.some(row => row.visualIdentity && !incoming.entities?.find(other => other.id === row.id)?.visualIdentity)) loss.add('visual identities')
+    const identities = new Map(incoming.entities?.filter(row => row.visualIdentity)
+      .map(row => [row.id, row.visualIdentity as Record<string, string>]))
+    for (const row of local.entities ?? []) {
+      if (!row.visualIdentity) continue
+      const next = identities.get(row.id)
+      if (!next || Object.entries(row.visualIdentity).some(([key, value]) => next[key] !== value)) loss.add('visual identities')
+    }
   }
   if (before?.presets && (incoming.mediaFormat ?? 0) < 2 && JSON.stringify(before.presets) !== JSON.stringify(after?.presets)) loss.add('Book presets')
   if ((incoming.mediaFormat ?? 0) < 2 && local.galleryImages?.some(item => item.batch || item.preset)) {
