@@ -324,5 +324,4 @@ test('World template messaging describes direct canonical saves', async t => {
   for (let i = 0; i < 100 && !document.body.textContent.includes('saved directly to the World'); i++) await React.act(async () => new Promise(resolve => setTimeout(resolve, 5)))
   assert.match(document.body.textContent, /saved directly to the World/)
   assert.doesNotMatch(document.body.textContent, /Save series changes|inheriting books/)
-
 })

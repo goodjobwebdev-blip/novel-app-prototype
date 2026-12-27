@@ -17,5 +17,4 @@ test('latest async intent invalidates earlier book navigation work', () => {
 test('book scope guards reject cross-book identity', () => {
   assert.equal(bookScopeMatches('book-a', 'book-a'), true)
   assert.equal(bookScopeMatches('book-a', 'book-b'), false)
-
 })
