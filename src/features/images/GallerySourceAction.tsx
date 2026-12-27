@@ -37,7 +37,8 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
     const incompatible = !!draft.preset && (intent === 'animate' || intent === 'variation') &&
       draft.preset.definition.kind !== (intent === 'animate' ? 'video' : 'image')
     const hasCharacters = !!draft.cast?.length || !!draft.novelaiCharacters?.cards.length || !!draft.novelaiVibe || !!draft.novelaiReference
-    const switching = hasCharacters && (intent === 'animate' || intent === 'variation')
+    const nativeVariation = intent === 'variation' && settings.favorites.some(item => item.alias === draft.alias && item.provider === 'novelai')
+    const switching = hasCharacters && (intent === 'animate' || intent === 'variation' && !nativeVariation)
     const park = switching || incompatible || reuse && Boolean(hasCharacters || draft.preset || existing.length || selectedMediaPrompt(draft) || draft.promptHistory?.length ||
       draft.enhancementGuidance || draft.direction || draft.sceneTarget || draft.explicitFraming)
     if (replacing || park) {
@@ -71,7 +72,13 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
       const base = reuse ? { preset: asset.fromStudio ? undefined : asset.preset, prompt: editablePrompt(asset), alias: '', size: '1024x1024' } : draft
       let next = changeInputs(incompatible || switching ? { ...base, novelaiCharacters: undefined, novelaiVibe: undefined, novelaiReference: undefined,
         cast: undefined, studioSubject: undefined, preset: undefined, count: undefined, sceneTarget: undefined, sceneContext: undefined } : base, current.settings, kind, sources)
+      if (nativeVariation && !selectedMediaPrompt(next).trim() && !next.preset && asset.prompt) {
+        next.prompt = editablePrompt(asset)
+      }
       const models = compatibleModels(current.settings, next.task!)
+      if (append && sources.length > 1 && models.some(item => item.alias === next.alias && item.provider === 'novelai')) {
+        throw new Error('NovelAI accepts one base image. Use Replace in Create.')
+      }
       if (append && models.length && !models.some(model => (model.maxSourceImages ?? 0) >= sources.length)) {
         throw new Error(`Available models accept up to ${Math.max(...models.map(model => model.maxSourceImages ?? 0))} references. Remove one first.`)
       }

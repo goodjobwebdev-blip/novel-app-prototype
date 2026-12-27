@@ -315,7 +315,9 @@ test('the four local NovelAI models share preview pricing and single-image trans
           return Response.json(v5 ? opus : { tier: 3, active: true })
         }
         assert.equal(url, 'https://image.novelai.net/ai/generate-image')
-        const { parameters, model: id } = JSON.parse(init.body)
+        const { parameters, model: id, action } = JSON.parse(init.body)
+        assert.equal(action, 'generate')
+        for (const field of ['image', 'strength', 'noise', 'extra_noise_seed']) assert.equal(parameters[field], undefined)
         assert.equal(id, model.id)
         assert.deepEqual([parameters.params_version, parameters.steps, parameters.scale, parameters.n_samples],
           v5 ? [4, 23, 7, 1] : [3, 28, 5, 1])
@@ -335,6 +337,11 @@ test('imported favorites can restrict sizes but cannot extend the NovelAI catalo
     favorites: [{ ...favorite, ...patch }] }).favorites[0]
   const clean = restore({ name: 'Imported', cost: 0, supportsSeed: false, localAnlasAuthorization: true,
     capabilities: { freeSteps: 50, characterLimit: 99 }, enabledSizes: [favorite.defaultSize] })
+  const legacy = restore({ tasks: ['text-to-image'], maxSourceImages: undefined, enabledSizes: [favorite.defaultSize] })
+  assert.deepEqual(legacy.tasks, ['text-to-image', 'image-to-image'])
+  assert.equal(legacy.maxSourceImages, 1)
+  assert.equal(legacy.alias, favorite.alias)
+  assert.deepEqual(legacy.enabledSizes, [favorite.defaultSize])
   assert.equal(clean.name, model.name)
   assert.equal(clean.supportsSeed, true)
   assert.deepEqual(clean.enabledSizes, [favorite.defaultSize])
@@ -344,7 +351,7 @@ test('imported favorites can restrict sizes but cannot extend the NovelAI catalo
   clean.sizes[0].width = 1
   assert.equal(restore({}).sizes[0].width, 1024)
   for (const patch of [
-    { id: 'nai-diffusion-5-unreleased' }, { maxSourceImages: 1 }, { tasks: ['text-to-image', 'image-to-image'] },
+    { id: 'nai-diffusion-5-unreleased' }, { maxSourceImages: 2 }, { tasks: ['text-to-image', 'image-to-video'] }, { tasks: ['image-to-image'] },
     { sizes: [{ ...model.sizes[0], width: 4096 }] }, { sizes: [...model.sizes, { value: '512x512', width: 512, height: 512 }] },
   ]) assert.throws(() => restore(patch), /supported NovelAI/)
 })

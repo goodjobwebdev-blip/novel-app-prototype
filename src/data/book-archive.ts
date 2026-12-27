@@ -123,9 +123,9 @@ function remapGallery(row: GalleryImage, remap: (row: GalleryImage) => GalleryIm
     }
     return copy
   }
-  if (row.novelaiRecipe?.reference === undefined) return copy
+  if (row.novelaiRecipe?.reference === undefined && row.novelaiRecipe?.base === undefined) return copy
   copy.novelaiRecipe = checkedRecipe(row)
-  const source = copy.novelaiRecipe?.reference?.source
+  const source = copy.novelaiRecipe?.reference?.source ?? copy.novelaiRecipe?.base?.source
   valid(source)
   const map = (id: string) => ids.get(id) ?? id
   if (source.kind !== 'upload') {

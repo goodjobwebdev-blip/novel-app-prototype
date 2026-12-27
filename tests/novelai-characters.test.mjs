@@ -82,12 +82,15 @@ test('automatic placement, model switches and reference conflicts preserve all w
   assert.equal(generic.prompt, draft.prompt + '\n\nStudio text')
   const sources = [{ id: 'picture', data: new Blob(['bytes'], { type: 'image/png' }) }]
   const attached = changeInputs(draft, settings, 'image', sources)
-  for (const view of [presentation(attached, settings, []), presentation(draft, settings, sources)]) {
-    assert.equal(view.model.provider, 'novelai')
-    assert.equal(view.resolved.sources[0].id, 'picture')
-    assert.match(view.problem, /text only/)
-    assert.throws(() => compose(view.resolved), /unavailable/)
-  }
+  const explicit = presentation(attached, settings, [])
+  assert.equal(explicit.model.provider, 'novelai')
+  assert.equal(explicit.resolved.sources[0].id, 'picture')
+  assert.equal(explicit.problem, '')
+  assert.throws(() => composeSpec(explicit.resolved, settings, [], undefined, 1), /Base image unavailable/)
+  const style = presentation(draft, settings, sources)
+  assert.equal(style.model.provider, 'novelai')
+  assert.match(style.problem, /text only/)
+  assert.throws(() => compose(style.resolved), /Book style pictures/)
   assert.deepEqual(compose(changeInputs(attached, settings, 'image', [])).novelaiCharacters, compose(draft).novelaiCharacters)
 })
 
@@ -177,7 +180,8 @@ test('text only and skip retain adjusted stills, explicit references and draft h
     assert.deepEqual(restored.promptHistory, ['Earlier'])
     assert.deepEqual(restored.novelaiCharacters, draft.novelaiCharacters)
     const view = presentation(restored, settings, [], direction?.ratio)
-    assert.match(view.problem, /explicit references/)
+    assert.equal(view.problem, '')
+    assert.throws(() => composeSpec(view.resolved, settings, [], direction?.style, 1), /Base image unavailable/)
     assert.equal(view.model.provider, 'novelai')
     const without = changeInputs(restored, settings, 'image', [])
     const spec = composeSpec(without, settings, [], direction?.style, 0)

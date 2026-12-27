@@ -37,7 +37,7 @@ export function checkedSource(source: ReferenceSource): ReferenceSource {
       (gallery !== undefined && (!gallery || !revision(gallery.createdAt) || (gallery.owner !== undefined && !label(gallery.owner)))) ||
       (look !== undefined && (!look || !label(look.entryId) || !label(look.lookId) || (!codex && !gallery))) ||
       (!codex && !gallery && !/^upload:[\w-]+$/.test(id))) {
-    throw new Error('Invalid Character Reference source. Replace or remove it.')
+    throw new Error('Invalid image source. Replace or remove it.')
   }
   return { id, name, digest,
     ...(codex && { codex: { entryId: codex.entryId, owner: codex.owner, updatedAt: codex.updatedAt,
@@ -84,11 +84,8 @@ export function referenceApproval(spec: ImageGenerationSpec) {
 
 export async function referenceParameters(model: string, ref: PreparedReference) {
   await verifyReferenceImage(model, ref)
-  const bytes = new Uint8Array(await ref.data.arrayBuffer())
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
   return {
-    director_reference_images: [btoa(binary)],
+    director_reference_images: [await pngBase64(ref.data)],
     director_reference_descriptions: [{
       caption: { base_caption: ref.preferSameOutfit ? 'character_mainoutfit' : 'character', char_captions: [] },
       legacy_uc: false,
@@ -97,4 +94,11 @@ export async function referenceParameters(model: string, ref: PreparedReference)
     director_reference_strength_values: [ref.strength],
     director_reference_secondary_strength_values: [ref.fidelity === undefined ? 0 : 1 - ref.fidelity],
   }
+}
+
+export async function pngBase64(data: Blob) {
+  const bytes = new Uint8Array(await data.arrayBuffer())
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
 }

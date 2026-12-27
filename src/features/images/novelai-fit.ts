@@ -23,7 +23,7 @@ export function isReferenceSize(model: string, width: number, height: number) {
 
 function validateSize(width: number, height: number) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width * height > MAX_IMAGE_PIXELS) {
-    throw new Error('Choose a character illustration up to 40 megapixels.')
+    throw new Error('Choose an illustration up to 40 megapixels.')
   }
 }
 
@@ -47,7 +47,7 @@ export function referenceLayout(model: string, w: number, h: number) {
 }
 
 function invalid(): never {
-  throw new Error('Choose a valid still PNG, JPEG or WebP character illustration.')
+  throw new Error('Choose a valid still PNG, JPEG or WebP illustration.')
 }
 
 // Reject oversized rasters before decoding and reject animated PNG/WebP
@@ -105,6 +105,21 @@ export async function inspectStill(data: Blob) {
 
 export async function prepareReferenceImage(model: string, original: Blob) {
   requireNovelAiModel(model)
+  return renderStill(original, (w, h) => referenceLayout(model, w, h))
+}
+
+// Both families use the selected output canvas for a base image. Keep the
+// entire source, including its edges, centered on opaque black.
+export function baseLayout(w: number, h: number, width: number, height: number) {
+  validateSize(w, h)
+  validateSize(width, height)
+  const drawWidth = Math.min(width, Math.max(1, Math.floor(w * height / h)))
+  const drawHeight = Math.min(height, Math.max(1, Math.floor(h * width / w)))
+  return { width, height, drawWidth, drawHeight, pad: true,
+    x: Math.floor((width - drawWidth) / 2), y: Math.floor((height - drawHeight) / 2) }
+}
+
+export async function renderStill(original: Blob, layout: (w: number, h: number) => ReturnType<typeof referenceLayout>) {
   const source = await inspectStill(original)
   validateSize(source.width, source.height)
   let bitmap: ImageBitmap
@@ -112,7 +127,7 @@ export async function prepareReferenceImage(model: string, original: Blob) {
   const canvas = document.createElement('canvas')
   try {
     if (bitmap.width * bitmap.height !== source.width * source.height) invalid()
-    const { width, height, drawWidth, drawHeight, x, y, pad } = referenceLayout(model, bitmap.width, bitmap.height)
+    const { width, height, drawWidth, drawHeight, x, y, pad } = layout(bitmap.width, bitmap.height)
     canvas.width = width
     canvas.height = height
     const ctx = canvas.getContext('2d')
@@ -125,7 +140,7 @@ export async function prepareReferenceImage(model: string, original: Blob) {
     ctx.drawImage(bitmap, x, y, drawWidth, drawHeight)
     // Always encode a clean PNG, even when the dimensions already match.
     const data = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob
-      ? resolve(blob) : reject(new Error('Could not prepare this character illustration.')), 'image/png'))
+      ? resolve(blob) : reject(new Error('Could not prepare this illustration.')), 'image/png'))
     return { data, width, height, digest: await referenceDigest(data) }
   } finally {
     bitmap.close()

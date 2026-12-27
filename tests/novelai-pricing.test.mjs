@@ -19,7 +19,8 @@ for (const family of ['4-5', '5']) for (const variant of ['full', 'curated']) {
   const v5 = family === '5'
   test(model + ' uses its own settings, character limits and Opus requirements', () => {
     const capabilities = novelAiCapabilities(model)
-    assert.deepEqual(capabilities.tasks, ['text-to-image'])
+    assert.deepEqual(capabilities.tasks, ['text-to-image', 'image-to-image'])
+    assert.equal(capabilities.maxSourceImages, 1)
     assert.deepEqual(capabilities.sizes.map(s => s.value), ['1024x1024', '832x1216', '1216x832'])
     assert.equal(capabilities.characterLimit, v5 ? 22 : 6)
     assert.equal(capabilities.positioning, v5 ? 'free' : 'grid-5x5')

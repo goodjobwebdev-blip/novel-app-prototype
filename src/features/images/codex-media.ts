@@ -1,3 +1,4 @@
+import { referenceDigest } from './novelai-fit.ts'
 import type Dexie from 'dexie'
 import { database, getIllustration, isCodexEntryArchived, listEntitiesByBook, type CodexEntryEntity } from '../../data/persistence.ts'
 import { entityAvailableInBook } from '../worlds/world-service.ts'
@@ -53,7 +54,7 @@ export async function codexSource(item: CodexStill): Promise<GenerationSource> {
   const pixels = await prepareIllustrationPixels(item.image)
   const { entryId, owner, slot, updatedAt } = item
   const mime = await assertImageFile(pixels.image)
-  return { id: item.id, name: item.name, mime, data: pixels.image,
+  return { id: item.id, name: item.name, mime, data: pixels.image, originalDigest: await referenceDigest(item.image),
     width: pixels.width, height: pixels.height, codex: { entryId, owner, slot, updatedAt } }
 }
 

@@ -1,3 +1,4 @@
+import { BasePreview } from './NovelAiBase'
 import { ReferencePreview } from './NovelAiReference'
 import NovelAiReview, { ReviewSection } from './NovelAiReview'
 import type { NovelAiComposition } from './novelai-composition'
@@ -41,10 +42,16 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
   const [open, setOpen] = useState(false)
   const video = spec?.video
   const sampling = spec?.provider === 'novelai' ? novelAiSampling(spec.model, spec.novelaiSampling) : undefined
-  const pictures = spec?.novelaiReference ? <ReviewSection title="Included and excluded images" open
+  const pictures = spec?.novelaiReference || spec?.novelaiBase ? <ReviewSection title="Included and excluded images" open
     summary={'1 to send · ' + excluded.length + ' local'}>
-    <strong>Character Reference</strong>
-    <ReferencePreview item={spec.novelaiReference} />
+    {spec.novelaiBase && spec.sources?.[0] && <>
+      <strong>Base image · Sent after approval</strong>
+      <BasePreview image={spec.sources[0]} settings={spec.novelaiBase} />
+    </>}
+    {spec.novelaiReference && <>
+      <strong>Character Reference</strong>
+      <ReferencePreview item={spec.novelaiReference} />
+    </>}
     {!!excluded.length && <ol className="media-final-sources">{excluded.map((item, index) =>
       <InputPreview key={item.id} item={item} number={index + 1} />)}</ol>}
   </ReviewSection> : <Pictures included={spec?.sources ?? []} excluded={excluded} blocked={!spec} />

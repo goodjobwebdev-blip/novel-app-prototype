@@ -51,24 +51,26 @@ export function composePrompt(prompt: string, context: string[], style?: string)
 export function presentation(draft: StandaloneDraft, settings: ImageSettings, extra: GenerationSource[], ratio?: string) {
   const sources = [...(draft.sources ?? []), ...extra]
   const kind = outputKind(draft)
-  const task = taskFor(kind, sources)
+  const detached = draft.task === 'image-to-image' && !sources.length &&
+    (draft.recipe || settings.favorites.some(row => row.alias === draft.alias && row.provider === 'novelai'))
+  const task = detached ? 'image-to-image' : taskFor(kind, sources)
   // Resolving Book stills (including after a one-off override expires)
   // must never pick another favorite behind the writer's back.
   const resolved = draft.alias ? { ...draft, task, sources } : changeInputs(draft, settings, kind, sources)
   const models = compatibleModels(settings, task)
-  // Keep the text-only choice visible alongside models that accept the
-  // selected pictures. Never drop references to make that choice valid.
-  if (task === 'image-to-image') models.push(...settings.favorites.filter(item => item.provider === 'novelai'))
   const exact = draft.recipe && models.filter(row => row.provider === 'novelai' && row.id === draft.recipe?.model)
   const model = (exact ?? models).find(row => row.alias === resolved.alias)
     ?? exact?.find(row => row.enabledSizes.includes(draft.size)) ?? exact?.[0]
   if (exact) resolved.alias = model?.alias ?? ''
-  if (model?.provider === 'novelai' && sources.length) {
-    return { resolved: { ...resolved, sources }, models, model, problem: draft.sources?.length
-      ? 'Remove explicit references for text only or use Character Reference.'
-      : 'Choose Book style text only or skip the Book style to use NovelAI.' }
-  }
   let problem = ''
+  if (model?.provider === 'novelai') {
+    if (extra.length) problem = 'Choose Book style text only or skip the Book style to use NovelAI.'
+    else if (sources.length > 1) problem = 'NovelAI accepts one base image. Remove extra pictures.'
+    else if (detached) problem = 'Choose a base image or switch to text only.'
+    else if (sources.length && (draft.novelaiReference || draft.novelaiVibe)) {
+      problem = 'Remove the base image or detach Character Reference and Vibe Transfer.'
+    }
+  }
   const suggestion = draft.preset?.definition.ratio
   if (!ratio && model && suggestion && !draft.explicitFraming) {
     const available = kind === 'video' && model.aspectRatios?.length
@@ -89,17 +91,18 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
   return { resolved: { ...resolved, sources }, models, model, problem }
 }
 
-export function composeRequest(resolved: StandaloneDraft, settings: ImageSettings, context: string[], style: string | undefined, explicitCount: number, studioText: string[] = []) {
+export function composeRequest(resolved: StandaloneDraft, settings: ImageSettings, context: string[], style: string | undefined, explicitCount: number, studioText: string[] = [], prepared?: import('./novelai-base').PreparedBase) {
   const base = selectedMediaPrompt(resolved)
   if (!resolved.preset && !base.trim()) throw new Error('Enter a prompt to generate.')
   const native = settings.favorites.some(item => item.alias === resolved.alias && item.provider === 'novelai')
+  if (native && (resolved.sources?.length ?? 0) !== explicitCount) throw new Error('Book style pictures cannot be used as a base image.')
   const characters = native ? resolveCharacters(resolved, studioText) : []
   const args: Parameters<typeof presetParts> | undefined = resolved.preset && [
     resolved.preset, outputKind(resolved), explicitCount, !resolved.cast?.length || resolved.studioSubject !== resolved.preset.subject,
   ]
   const composition = native ? composeNovelAi(base, args ? presetParts(...args) : [], context, style, characters) : undefined
   const prompt = composition?.prompt ?? composePrompt(base, [...(args ? [presetText(...args)] : []), ...studioText, ...context], style)
-  const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings)
+  const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings, prepared)
   if (spec.provider === 'novelai') {
     if (resolved.novelaiVibe) spec.novelaiVibe = checkedVibe(spec.model, resolved.novelaiVibe)
     if (resolved.novelaiReference !== undefined) spec.novelaiReference = resolved.novelaiReference

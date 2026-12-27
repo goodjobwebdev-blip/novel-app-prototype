@@ -11,7 +11,7 @@ import { referenceDigest, type ReferenceSource } from './novelai-reference.ts'
 type Still = CodexStill | (GalleryImage & { displayName?: string })
 export type ArtworkChoice<T extends Still | File = Still | File> = { item: T; look?: ReferenceSource['look']; name?: string }
 
-const unavailable = 'This illustration changed or is unavailable. Replace or remove the character reference.'
+const unavailable = 'This illustration changed or is unavailable. Replace or remove the selected image.'
 
 async function artworkDigest(image: Blob) {
   if (!(image instanceof Blob)) throw new Error(unavailable)
@@ -52,7 +52,7 @@ export async function lookArtwork(bookId: string, entryId: string, target?: Scen
 }
 
 // Check the full original during selection, approval and the pre-POST commit.
-export async function checkReferenceSource(db: Dexie, bookId: string | undefined, source: ReferenceSource, target?: SceneTarget, role: 'character' | 'vibe' = 'character') {
+export async function checkReferenceSource(db: Dexie, bookId: string | undefined, source: ReferenceSource, target?: SceneTarget, role: 'character' | 'vibe' | 'base' = 'character') {
   const { id, codex, gallery, look } = source
   if (!codex && !gallery) {
     if (!id.startsWith('upload:') || look) throw new Error(unavailable)
