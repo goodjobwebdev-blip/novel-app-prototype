@@ -10,9 +10,19 @@ import { loadAiSettings } from '../../shared/ai/ai-settings'
 import { defaultBookProfileSelections, resolveProfileSettings } from '../settings/settings-profiles'
 import { getBookAiSettings } from '../../data/persistence'
 import { cancelSttSession, getSttState, normalizeTranscriptForInsertion, startSttSession, stopSttSession, subscribeSttState } from '../speech/stt-service'
-import { standardPreset } from './enhancement-presets'
+import { novelAiReviewNotice, standardPreset } from './enhancement-presets'
 import type { EnhancementPreset, MediaGenerationDraft } from './image-generation-types'
 import { enhanceMediaPrompt, mediaEnhancementFingerprint, normalizeMediaPromptDraft, revisePrompt } from './media-prompt'
+
+const sceneGuidance = [
+  ['Portrait', 'Frame a portrait around the face, gaze and expression. Keep identifying features intact.'],
+  ['Full body', 'Show the full figure from head to feet, with a clear silhouette and room around the pose.'],
+  ['Emotion', 'Convey the emotion through expression, posture and distance between subjects. Keep it understated.'],
+  ['Environment', 'Emphasize the setting, depth and atmosphere. Keep empty spaces empty.'],
+  ['Cinematic', 'Stage a single cinematic shot with a clear focal point, depth and directional light.'],
+  ['Visual novel', 'Compose a visual novel illustration. Keep faces and key action clear of the lower dialogue area. Do not add UI.'],
+]
+const videoGuidance = ['Preserve character', 'Improve motion', 'Refine lighting'].map(label => [label, label])
 
 export default function MediaPromptEditor({ children, placeholder, value, onChange, capability, bookId, confirmDiscard, preset = standardPreset }: { preset?: EnhancementPreset; children?: ReactNode; confirmDiscard?: boolean; placeholder?: string; value: MediaGenerationDraft; onChange: (value: MediaGenerationDraft) => void; capability: string; bookId?: string }) {
   const draft = normalizeMediaPromptDraft(value)
@@ -22,6 +32,10 @@ export default function MediaPromptEditor({ children, placeholder, value, onChan
   const [historyOpen, setHistoryOpen] = useState(false)
   const [undo, setUndo] = useState<string>()
   const history = draft.promptHistory ?? []
+  const guidance = draft.enhancementGuidance ?? ''
+  const lines = guidance.split('\n')
+  const notice = preview && novelAiReviewNotice(preset, preview.original, preview.suggested)
+  const shortcuts = draft.task?.endsWith('video') ? videoGuidance : sceneGuidance
   const owner = useRef<AbortController | null>(null)
   const expandedEditorOpen = useRef(false)
   const [sttState, setSttState] = useState(getSttState)
@@ -29,6 +43,17 @@ export default function MediaPromptEditor({ children, placeholder, value, onChan
   const ownsDictation = useRef(false)
   const current = useRef({ value, onChange, capability, preset }); current.current = { value, onChange, capability, preset }
   useEffect(() => () => { owner.current?.abort(); owner.current = null }, [bookId])
+  // A round trip to another model must also retire the first request, even
+  // when the original fingerprint would match again by the time it finishes.
+  useEffect(() => {
+    if (owner.current) {
+      owner.current.abort()
+      owner.current = null
+      setBusy(false)
+      setStatus('The model or preset changed. Enhance again when ready.')
+    }
+    setPreview(undefined)
+  }, [draft.alias, draft.task, capability, preset.id, preset.instructions])
   useEffect(() => {
     function invalidate() {
       if (owner.current || preview) {
@@ -174,12 +199,16 @@ export default function MediaPromptEditor({ children, placeholder, value, onChan
       }}>Undo</Button>}
     </div>
     <Disclosure title="Guidance" description={`${preset.name} · Enhance sends text to your Support model.`}>
-      <div className="media-prompt-tools">
-        {['Preserve character', 'Improve motion', 'Refine lighting'].map(label =>
-          <Button key={label} onClick={() => change({ enhancementGuidance: [draft.enhancementGuidance, label].filter(Boolean).join('\n').slice(0, 32000) })}>{label}</Button>)}
+      <div className="media-prompt-tools guidance-shortcuts" role="group" aria-label="Guidance shortcuts">
+        {shortcuts.map(([label, instruction]) => {
+          const selected = lines.includes(instruction)
+          const next = selected ? lines.filter(line => line !== instruction).join('\n') : [guidance, instruction].filter(Boolean).join('\n')
+          return <Button key={label} aria-pressed={selected} disabled={next.length > 32000}
+            onClick={() => change({ enhancementGuidance: next })}>{label}</Button>
+        })}
       </div>
       <div className="media-guidance">
-        <label className="media-prompt-field"><span>Guidance (optional)</span><ExpandableTextInput confirmDiscard={confirmDiscard} maxLength={32000} aria-label="Enhancement guidance" dialogTitle="Enhancement guidance" onOpenChange={open => { expandedEditorOpen.current = open }} value={draft.enhancementGuidance ?? ''} onChange={enhancementGuidance => change({ enhancementGuidance })} placeholder="How should the prompt be improved?" /></label>
+        <label className="media-prompt-field"><span>Guidance (optional)</span><ExpandableTextInput confirmDiscard={confirmDiscard} maxLength={32000} aria-label="Enhancement guidance" dialogTitle="Enhancement guidance" onOpenChange={open => { expandedEditorOpen.current = open }} value={guidance} onChange={enhancementGuidance => change({ enhancementGuidance })} placeholder="How should the prompt be improved?" /></label>
       </div>
     </Disclosure>
     {status && <p role="status">{status}</p>}
@@ -190,6 +219,7 @@ export default function MediaPromptEditor({ children, placeholder, value, onChan
       <div className="prompt-comparison">
         <SegmentedControl fullWidth label="Compare prompts" value={side} onChange={setSide}
           options={[{ value: 'original', label: 'Original' }, { value: 'suggested', label: 'Suggested' }]} />
+        {notice && <p className="illustration-help" role="status">{notice}</p>}
         <textarea readOnly aria-label="Original prompt" hidden={side !== 'original'} value={preview.original} />
         <textarea aria-label="Suggested prompt" hidden={side !== 'suggested'} maxLength={32000} value={preview.suggested}
           onChange={event => setPreview({ ...preview, suggested: event.target.value })} />

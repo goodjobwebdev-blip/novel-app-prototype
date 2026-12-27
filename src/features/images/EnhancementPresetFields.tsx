@@ -25,7 +25,7 @@ export default function EnhancementPresetFields({ settings, index, onChange }: {
     const base = selected.name.slice(0, 68).trim() + ' copy'
     let name = base
     for (let i = 2; names.has(name.toLowerCase()); i++) name = `${base} ${i}`
-    const copy = { ...selected, id: crypto.randomUUID(), name }
+    const copy = { id: crypto.randomUUID(), name, instructions: selected.instructions }
     select(copy.id, [...presets, copy])
   }
   function edit(patch: Partial<Pick<EnhancementPreset, 'name' | 'instructions'>>) {
@@ -35,7 +35,7 @@ export default function EnhancementPresetFields({ settings, index, onChange }: {
   return <Disclosure className="enhancement-preset" title="Prompt enhancement"
     description={model.enhancementPresetId ? selected.name : `Automatic · ${selected.name}`}>
     <Select label="Enhancement preset" value={model.enhancementPresetId ?? ''} onChange={e => select(e.target.value || undefined)}
-      description="Used only when you choose Enhance. The Support model receives these instructions with your prompt and guidance.">
+      description="Automatic follows the image model. Only Enhance sends these instructions to your Support model.">
       <option value="">Automatic · {automatic.name}</option>
       {builtInPresets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       {!!presets.length && <optgroup label="This image profile">
@@ -48,7 +48,9 @@ export default function EnhancementPresetFields({ settings, index, onChange }: {
       <label className="media-prompt-field">Enhancement instructions
         <ExpandableTextInput aria-label="Enhancement instructions" dialogTitle="Enhancement instructions" maxLength={8000} value={custom.instructions} onChange={instructions => edit({ instructions })} />
       </label>
-    </> : <p className="image-help">{selected.instructions}</p>}
+    </> : <Disclosure title="View instructions" description={builtInPresets.find(item => item.id === selected.id)?.summary}>
+      <p className="image-help">{selected.instructions}</p>
+    </Disclosure>}
     <div className="enhancement-actions">
       <Button size="small" disabled={presets.length >= maxEnhancementPresets} onClick={duplicate}>Make editable copy</Button>
       {model.enhancementPresetId && <Button size="small" onClick={() => select()}>Reset to automatic</Button>}
