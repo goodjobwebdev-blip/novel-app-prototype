@@ -44,3 +44,22 @@
 .workspace-screen[data-focus-mode] .floating-controls > .save-state[role="alert"] {
   color: var(--danger);
 }
+
+/* Leave a small landmark where the instruction was, without reserving a row of controls. */
+.workspace-screen[data-focus-mode] .editor-block.editor-block-beat {
+  display: flex;
+  align-items: center;
+  height: 12px;
+  border: 0;
+  background: none;
+}
+.workspace-screen[data-focus-mode] .editor-block.editor-block-beat > * { display: none; }
+.workspace-screen[data-focus-mode] .editor-block-beat::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 3px;
+  transform: rotate(45deg);
+  background: var(--accent);
+  opacity: .65;
+}

@@ -12,7 +12,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 } })
 const storage = new Map()
 globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) }
-const { prepareAutomaticBeat, beatPassage, bindBeatPassage, passageMarkers, sceneBeats } = await import('../src/features/writing/scene-beats.ts')
+const { prepareAutomaticBeat, beatPassage, bindBeatPassage, passageMarkers, sceneBeats, beatStates, removeBeat } = await import('../src/features/writing/scene-beats.ts')
 const { proseText, encodeDocumentBlock, rangeTouchesProtected } = await import('../src/features/editor/document-projection.ts')
 const { prepareSceneBeatRequest } = await import('../src/features/writing/scene-beat-generation.ts')
 const db = await import('../src/data/persistence.ts')
@@ -117,5 +117,38 @@ test('binding a beat cannot split a private block, image, or image reference def
     const rebound = bindBeatPassage(source, 'plan', visible, visible + 7)
     assert.ok(rebound.includes(hidden))
     assert.doesNotMatch(proseText(rebound), /private/)
+  }
+})
+
+test('compact beat status distinguishes empty, linked and unsafe ranges without changing prose', () => {
+  const state = source => beatStates(source, sceneBeats(source), passageMarkers(source)).get('one')
+  const block = encodeDocumentBlock({ id: 'one', type: 'beat', text: 'Serve.' })
+  const beat = prepareAutomaticBeat('Before.', 7, 'Serve.', 'one')
+  const withText = text => beat.source.slice(0, beat.position) + text + beat.source.slice(beat.position)
+  assert.equal(state(block), 'pending')
+  assert.equal(state(beat.source), 'pending')
+  assert.equal(state(withText('  \n ')), 'pending')
+  assert.equal(state(withText('She served.')), 'linked')
+  assert.equal(state(withText('<!-- private -->')), 'broken')
+  assert.equal(state(beat.source.slice(0, beat.position)), 'broken')
+  assert.equal(state(block + beat.source), 'broken')
+  assert.throws(() => removeBeat(block + beat.source, 'one'), /identified safely/)
+  const next = prepareAutomaticBeat('', 0, 'Return.', 'two')
+  const source = withText('She served.') + '\n' + next.source
+  assert.equal(removeBeat(source, 'one'), 'Before.\nShe served.\n' + next.source)
+  assert.throws(() => bindBeatPassage(block + '  ', 'one', block.length, block.length + 2), /Select a prose passage/)
+})
+
+test('linking and relinking existing prose does not introduce blank lines or split paragraphs', () => {
+  const block = encodeDocumentBlock({ id: 'one', type: 'beat', text: 'Serve.' })
+  const source = block + '\nShe served. He missed.\n\nThe umpire called the point.'
+  let linked = source
+  for (const text of ['She served.', 'He missed.', 'The umpire called the point.']) {
+    const from = linked.indexOf(text)
+    linked = bindBeatPassage(linked, 'one', from, from + text.length)
+    const range = beatPassage(linked, 'one')
+    assert.equal(linked.slice(range.from, range.to), text)
+    assert.equal(proseText(linked), proseText(source))
+    assert.equal(removeBeat(linked, 'one'), proseText(source))
   }
 })
