@@ -1,4 +1,4 @@
-import { forTextRole } from '../settings/provider-profiles.ts'
+import { allowsAutocomplete, forTextRole } from '../settings/provider-profiles.ts'
 import { markdownLanguage } from '@codemirror/lang-markdown'
 import type { AiSettings } from '../../shared/ai/ai-settings'
 import { streamTextProviderCompletion, type TextProviderGenerationRequest } from '../../shared/ai/text-provider'
@@ -87,13 +87,11 @@ function canContinue(snapshot: EditorSelectionSnapshot) {
 }
 
 export function autocompleteIsConfigured(settings: AiSettings): boolean {
+  if (!allowsAutocomplete(settings)) return false
   settings = forTextRole(settings, 'autocomplete')
   const model = settings.autocomplete?.model.trim()
   if (!settings.autocomplete?.enabled || !model) return false
   if (settings.provider === 'fake') return model === 'fake/test'
-  if (settings.provider === 'novelai') return false
-  // Never start sending excerpts on a previously unsupported inherited connection after upgrade.
-  if (settings.provider !== 'nanogpt' && settings.provider !== 'litellm' && !settings.roleProviders?.autocomplete) return false
   return Boolean(settings.apiKey.trim() && (settings.provider === 'nanogpt' || settings.baseUrl.trim()))
 }
 

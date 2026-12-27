@@ -46,8 +46,10 @@ test('LiteLLM starts with the hosted default and preserves its URL, key, and mod
 test('legacy provider profiles clear the outgoing Chat choice', () => {
   const switched = switchProviderProfile({
     ...initialAiSettings, chatModel: 'assistant', chatModelContextLength: 64000,
-    providerProfiles: { openai: { apiKey: 'test', mainModel: 'legacy-writer' } },
+    apiKey: 'outgoing-key', providerProfiles: { openai: { mainModel: 'legacy-writer' } },
   }, 'openai')
+  assert.equal(switched.apiKey, '')
+  assert.equal(switched.baseUrl, 'https://api.openai.com/v1')
   assert.equal(switched.chatModel, '')
   assert.equal(switched.chatModelContextLength, undefined)
 })

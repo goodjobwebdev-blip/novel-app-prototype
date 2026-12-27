@@ -8,8 +8,10 @@ export function switchProviderProfile(current: AiSettings, provider: AiProvider)
   if (provider === current.provider) return current
   const { mainThinkingEffort, supportThinkingEffort, codexThinkingEffort, chatThinkingEffort, apiKey, baseUrl, mainModel, supportModel, chatModel, chatModelContextLength, codexModel, mainModelContextLength, supportModelContextLength, codexModelContextLength, mainEffectiveContextLimit, codexEffectiveContextLimit } = current
   const profiles = { ...current.providerProfiles, [current.provider]: { mainThinkingEffort, supportThinkingEffort, codexThinkingEffort, chatThinkingEffort, apiKey, baseUrl, mainModel, supportModel, chatModel, chatModelContextLength, codexModel, mainModelContextLength, supportModelContextLength, codexModelContextLength, mainEffectiveContextLimit, codexEffectiveContextLimit } }
-  const profile = profiles[provider] ?? { apiKey: '', baseUrl: endpoints[provider], mainModel: '', supportModel: '', codexModel: '', mainEffectiveContextLimit: '', codexEffectiveContextLimit: '' }
-  return { ...current, mainThinkingEffort: 'default', supportThinkingEffort: 'default', codexThinkingEffort: 'default', chatThinkingEffort: 'default', chatModel: '', chatModelContextLength: undefined, mainModelContextLength: undefined, supportModelContextLength: undefined, codexModelContextLength: undefined, ...profile, provider, providerProfiles: profiles }
+  const profile = profiles[provider] ?? { mainModel: '', supportModel: '', codexModel: '', mainEffectiveContextLimit: '', codexEffectiveContextLimit: '' }
+  // A partial legacy profile must never inherit the outgoing key or endpoint.
+  const connection = forTextProvider(current, provider)
+  return { ...current, mainThinkingEffort: 'default', supportThinkingEffort: 'default', codexThinkingEffort: 'default', chatThinkingEffort: 'default', chatModel: '', chatModelContextLength: undefined, mainModelContextLength: undefined, supportModelContextLength: undefined, codexModelContextLength: undefined, ...profile, provider, apiKey: connection.apiKey, baseUrl: connection.baseUrl, providerProfiles: profiles }
 }
 
 export const textProviders: Record<AiProvider, string> = {
@@ -40,6 +42,13 @@ export function normalizeRoleProviders(value: unknown): RoleProviders | undefine
 type Roles = Pick<AiSettings, 'roleProviders' | 'provider'>
 export function roleProvider(settings: Roles, role: TextRole): AiProvider {
   return settings.roleProviders?.[role] ?? settings.provider
+}
+
+// An upgrade must not start sending excerpts to a previously unsupported default.
+export function allowsAutocomplete(settings: Roles) {
+  const provider = roleProvider(settings, 'autocomplete')
+  return provider !== 'novelai' && (Boolean(settings.roleProviders?.autocomplete) ||
+    provider === 'fake' || provider === 'nanogpt' || provider === 'litellm')
 }
 
 // Use the current connection as authoritative, even if its key has been cleared.

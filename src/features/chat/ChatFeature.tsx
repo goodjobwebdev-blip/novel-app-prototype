@@ -1853,7 +1853,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       <section className="functional-chat-composer">
         <header><h2>Chat settings</h2><IconButton aria-label="Close chat settings" onClick={() => settingsDialog.current?.close()}><X /></IconButton></header>
         <div className="chat-config-row">
-          <ChatConnectionFields key={chat.id} chat={chat} pendingProvider={pendingProvider} disabled={generating}
+          <ChatConnectionFields key={`connection-${chat.id}`} chat={chat} pendingProvider={pendingProvider} disabled={generating}
             onProvider={setPendingProvider} onModel={(provider, model) => { void changeModel(provider, model) }} />
           <div className="chat-thinking-settings">
             <Checkbox className="chat-thinking-enabled" label="Customize thinking" checked={chat.thinking} onChange={event => { void setThinking(event.target.checked) }} />
@@ -2007,13 +2007,13 @@ function ChatConnectionFields({ chat, pendingProvider, disabled, onProvider, onM
       description={changing ? 'Select a model to switch this chat. Closing without a selection keeps the current provider.' : 'Only this chat uses this selection.'}>
       {Object.entries(textProviders).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
     </Select>
-    <ChatModelPicker key={provider} value={changing ? '' : chat.model} models={models} onChange={id => onModel(provider, models.find(model => model.id === id) ?? { id })} />
+    <ChatModelPicker key={provider} disabled={disabled} value={changing ? '' : chat.model} models={models} onChange={id => onModel(provider, models.find(model => model.id === id) ?? { id })} />
     {catalog?.provider === provider && catalog.status && <small className="chat-model-status">{catalog.status}</small>}
     {(provider === 'novelai' || (!changing && !chatSupportsTools(chatConnection(chat), chat.model))) && <small className="chat-model-status">Text only · Tools are unavailable for this model.</small>}
   </div>
 }
 
-function ChatModelPicker({ value, models, onChange }: { value: string; models: ChatModel[]; onChange: (modelId: string) => void }) {
+function ChatModelPicker({ value, models, disabled, onChange }: { value: string; models: ChatModel[]; disabled: boolean; onChange: (modelId: string) => void }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -2041,7 +2041,7 @@ function ChatModelPicker({ value, models, onChange }: { value: string; models: C
   }
 
   return <div className={`chat-model-picker ${open ? 'open' : ''}`} ref={rootRef}>
-    <button className="chat-model-selector" type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => {
+    <button className="chat-model-selector" type="button" disabled={disabled} aria-haspopup="listbox" aria-expanded={open} onClick={() => {
       setOpen((current) => !current)
       setQuery('')
     }}>
@@ -2050,7 +2050,7 @@ function ChatModelPicker({ value, models, onChange }: { value: string; models: C
     {open && <section className="chat-model-menu" aria-label="Choose chat model">
       <label className="chat-model-search"><Search aria-hidden="true" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
         if (event.key === 'Escape') { setOpen(false); setQuery(''); return }
-        if (event.key === 'Enter' && visible[0]) { event.preventDefault(); choose(visible[0].id) }
+        if (event.key === 'Enter' && (visible[0] || query.trim())) { event.preventDefault(); choose(visible[0]?.id ?? query.trim()) }
       }} placeholder="Search models by name or ID" aria-label="Search chat models" /></label>
       <div className="chat-model-options" role="listbox" aria-label="Available chat models">
         {value && !models.some((model) => model.id === value) && !normalized && <button type="button" className="selected" role="option" aria-selected="true" onClick={() => choose(value)}><span><strong>{value}</strong><small>Current model · not in loaded list</small></span><b>Current</b></button>}

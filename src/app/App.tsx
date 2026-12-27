@@ -1,5 +1,5 @@
 import { chatSupportsTools } from '../shared/ai/model-catalog'
-import { forTextProvider, roleProvider, textProviders, type TextRole } from '../features/settings/provider-profiles.ts'
+import { allowsAutocomplete, forTextProvider, roleProvider, textProviders, type TextRole } from '../features/settings/provider-profiles.ts'
 import { THINKING_EFFORT_OPTIONS, normalizeThinkingEffort } from '../shared/ai/thinking-effort'
 import TtsCacheSettings from '../features/speech/TtsCacheSettings'
 import { captureCharacterFrame, type CharacterFrame } from '../features/chat/character-chat'
@@ -750,7 +750,7 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
     }
   }
   const autocompleteProvider = roleProvider(settings, 'autocomplete')
-  const automaticNeedsOptIn = !settings.roleProviders?.autocomplete && ['openai', 'openrouter', 'compatible'].includes(autocompleteProvider)
+  const automaticNeedsOptIn = !allowsAutocomplete(settings)
   const autocompleteModels = kind === 'text' && !chatRoles ? modelsFor('autocomplete') : []
   const activePrompt = settings.promptCompositions[promptTab].systemPrompt
   const responseLengthScope = promptTab === 'lore' ? 'codex' : promptTab === 'summarize' ? 'summary' : promptTab === 'story' ? 'story' : null
@@ -851,8 +851,9 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
             {!chatRoles && <section className="model-role-setting" aria-labelledby="autocomplete-model-heading">
               <header><h3 id="autocomplete-model-heading">Autocomplete</h3><p>Suggest a short continuation after a pause while writing a scene.</p></header>
               {roleControls('autocomplete', 'Autocomplete')}
-              {autocompleteProvider === 'novelai' ? <p className="profile-help">NovelAI requires an explicit request. Select another provider for autocomplete.</p> : automaticNeedsOptIn ? <p className="profile-help">Select {textProviders[autocompleteProvider]} explicitly above to allow automatic requests on this connection.</p> : <>
-              <Checkbox label="Enable autocomplete" checked={settings.autocomplete.enabled} onChange={event => updateAutocomplete('enabled', event.target.checked)} />
+              {autocompleteProvider === 'novelai' ? <p className="profile-help">NovelAI requires an explicit request. Select another provider for autocomplete.</p> : <>
+              {automaticNeedsOptIn && <p className="profile-help">Select {textProviders[autocompleteProvider]} explicitly above to allow automatic requests on this connection.</p>}
+              <Checkbox label="Enable autocomplete" disabled={automaticNeedsOptIn} checked={!automaticNeedsOptIn && settings.autocomplete.enabled} onChange={event => updateAutocomplete('enabled', event.target.checked)} />
               <p className="profile-linked-warning" role="note">Opt in only if you agree to automatically send manuscript excerpts while typing to {settings.roleProviders?.autocomplete ? textProviders[autocompleteProvider] : 'the active global text connection'}. After Save, this applies to every book linked to this Text profile and may incur provider costs. Cancellation may still be billed. Unsaved changes send nothing; Save itself does not start a request.</p>
               <SearchableSelect
                 label="Catalog model"

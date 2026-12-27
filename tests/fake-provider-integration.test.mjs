@@ -3,6 +3,7 @@ assertTestResourceLimits()
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { isTextProvider, textProviders } from '../src/features/settings/provider-profiles.ts'
 
 const aiSettings = readFileSync(new URL('../src/shared/ai/ai-settings.ts', import.meta.url), 'utf8')
 const app = readFileSync(new URL('../src/app/App.tsx', import.meta.url), 'utf8')
@@ -16,7 +17,8 @@ const textProvider = readFileSync(new URL('../src/shared/ai/text-provider.ts', i
 
 test('Fake is a text-only provider and clears text connection credentials in normalized settings', () => {
   assert.match(aiSettings, /export type AiProvider = [^\n]*'fake'/)
-  assert.match(aiSettings, /function textProviderSupportsGeneration[^}]*provider === 'fake'/)
+  assert.match(aiSettings, /function textProviderSupportsGeneration[^}]*return isTextProvider\(provider\)/)
+  assert.equal(isTextProvider('fake'), true)
   assert.match(aiSettings, /export type SpeechProvider = 'nanogpt'/)
   assert.match(aiSettings, /apiKey: value\?\.provider === 'fake' \? ''/)
   assert.match(aiSettings, /baseUrl: value\?\.provider === 'fake' \? ''/)
@@ -24,9 +26,9 @@ test('Fake is a text-only provider and clears text connection credentials in nor
 })
 
 test('AI settings expose one local Fake model without credentials and retain local-only status and trace controls', () => {
-  assert.match(profiles, /fake: 'Fake \(testing\)'/)
+  assert.equal(textProviders.fake, 'Fake (testing)')
   assert.match(app, /settings\.provider === 'fake' \? \{ models: \[FAKE_PROVIDER_MODEL\] \}/)
-  assert.match(app, /if \(requestSettings\.provider === 'fake'\) \{[\s\S]*setModels\(\[FAKE_PROVIDER_MODEL\]\)[\s\S]*No network request was made/)
+  assert.match(app, /if \(requestSettings\.provider === 'fake'\) \{[\s\S]*publish\(\[FAKE_PROVIDER_MODEL\]\)[\s\S]*No network request was made/)
   assert.match(profiles, /\(editedProvider === 'compatible' \|\| editedProvider === 'litellm'\) && <Input[\s\S]*'Endpoint URL'/)
   assert.match(profiles, /editedProvider !== 'fake' && <Input label=\{`API key for \$\{providers\[editedProvider\]\}`\}/)
   assert.match(profiles, /editedProvider === 'fake' && <>[\s\S]*<div className="status success" role="note">[\s\S]*No text-AI network request is sent\./)
@@ -61,7 +63,11 @@ test('Chat loads Fake locally, skips key validation, and dispatches Fake before 
 })
 
 test('LiteLLM routes Story, Codex, and Summary through the shared OpenAI-compatible chat transport', () => {
-  assert.match(textProvider, /if \(request\.provider === 'litellm' \|\| request\.provider === 'novelai'\) \{[\s\S]*return streamChatCompletion\(\{/)
+  const branch = textProvider.match(/if \(([^{}]+)\) \{\s*return streamChatCompletion\(\{/m)
+  assert.ok(branch)
+  for (const provider of ['litellm', 'novelai', 'openai', 'openrouter', 'compatible']) {
+    assert.ok(branch[1].includes("request.provider === '" + provider + "'"), provider)
+  }
   assert.match(textProvider, /messages: textProviderMessages\(request\) as ChatCompletionMessage\[\]/)
   assert.match(workspace, /textProviderSupportsGeneration\(settings\.provider\)/)
 })

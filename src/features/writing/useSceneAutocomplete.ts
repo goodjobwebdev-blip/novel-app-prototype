@@ -19,7 +19,7 @@ type SceneAutocompleteOptions = {
 function configurationKey(scope: string, profileId: string, settings: AiSettings) {
   settings = forTextRole(settings, 'autocomplete')
   // Runtime-only identity. Never persist or log connection credentials.
-  return JSON.stringify([scope, profileId, settings.autocomplete, settings.provider, settings.apiKey, settings.baseUrl])
+  return JSON.stringify([scope, profileId, settings.autocomplete, settings.roleProviders?.autocomplete, settings.provider, settings.apiKey, settings.baseUrl])
 }
 
 export function useSceneAutocomplete(options: SceneAutocompleteOptions) {

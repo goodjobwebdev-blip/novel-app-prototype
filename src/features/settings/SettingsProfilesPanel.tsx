@@ -8,7 +8,7 @@ import { resolveEnhancementPreset } from '../images/enhancement-presets'
 import ImageSettingsPanel from '../images/ImageSettingsPanel'
 import { UiSettingsPanel, type AppearanceSection } from './UiSettingsPortal'
 import { defaultUiSettings } from './ui-settings'
-import { switchProviderProfile, textProviders as providers, roleProvider, effectiveProvider, forTextRole } from './provider-profiles'
+import { allowsAutocomplete, switchProviderProfile, textProviders as providers, roleProvider, effectiveProvider, forTextRole } from './provider-profiles'
 import Input from '../../shared/ui/Input'
 import Select from '../../shared/ui/Select'
 import Button from '../../shared/ui/Button'
@@ -95,7 +95,7 @@ function profileSummary(profile: SettingsProfile | undefined, provider?: AiProvi
     })
     if (active.provider === 'novelai' || Object.values(settings.roleProviders ?? {}).includes('novelai')) roles.push(`NovelAI limit · ${settings.novelaiMaxTokens.toLocaleString()} tokens`)
     const autocompleteProvider = roleProvider(active, 'autocomplete')
-    if (autocompleteProvider !== 'novelai') roles.push(`Autocomplete: ${autocomplete.enabled ? 'On' : 'Off'} · ${autocomplete.model || 'model not selected'} · ${providers[autocompleteProvider]}`)
+    if (autocompleteProvider !== 'novelai') roles.push(`Autocomplete: ${autocomplete.enabled && allowsAutocomplete(active) ? 'On' : 'Off'} · ${autocomplete.model || 'model not selected'} · ${providers[autocompleteProvider]}`)
     return roles.join(' / ')
   }
   if (profile.kind === 'visualNovel') {
@@ -427,7 +427,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
         }
         const linked = await listSettingsProfileUsage(draft.id)
         setUsage(linked)
-        const autocompleteWarning = draft.kind === 'text' && draft.settings.autocomplete.enabled && (draft.settings.roleProviders?.autocomplete ?? connection.provider) !== 'novelai' ? ` Autocomplete will automatically send manuscript excerpts from all linked books to ${draft.settings.roleProviders?.autocomplete ? providers[draft.settings.roleProviders.autocomplete] : 'the active global text connection'} while typing and may incur costs. Saving does not send a request itself.` : ''
+        const autocompleteWarning = draft.kind === 'text' && draft.settings.autocomplete.enabled && allowsAutocomplete({ provider: connection.provider, roleProviders: draft.settings.roleProviders }) ? ` Autocomplete will automatically send manuscript excerpts from all linked books to ${draft.settings.roleProviders?.autocomplete ? providers[draft.settings.roleProviders.autocomplete] : 'the active global text connection'} while typing and may incur costs. Saving does not send a request itself.` : ''
         if (linked.length && !window.confirm(`Save “${draft.name}”? This updates ${linked.length} linked book(s): ${linked.map(book => book.title).join(', ')}. Existing chats keep their snapshots.${autocompleteWarning}`)) return
       }
       const assertOtherChangesCurrent = () => {

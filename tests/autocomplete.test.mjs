@@ -400,4 +400,9 @@ test('autocomplete uses only its selected connection even when the global provid
   assert.equal(request.model, 'fast')
   assert.equal(autocompleteIsConfigured({ ...config, providerProfiles: {} }), false)
   assert.equal(autocompleteIsConfigured({ ...config, roleProviders: {} }), false)
+  for (const provider of ['openrouter', 'openai', 'compatible']) {
+    const inherited = { ...config, provider, roleProviders: {}, baseUrl: 'https://example.test/v1' }
+    assert.equal(autocompleteIsConfigured(inherited), false)
+    assert.equal(autocompleteIsConfigured({ ...inherited, roleProviders: { autocomplete: provider } }), true)
+  }
 })
