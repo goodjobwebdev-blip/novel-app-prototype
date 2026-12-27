@@ -34,7 +34,8 @@ export function GeneratedImageViewer({ asset, onClose, actions }: { asset: Galle
     <div className="image-viewer-actions">
       {url && <MediaDownload asset={asset} url={url} />}
       {kind === 'image' && <AreaEditButton bookId={asset.bookId}
-        source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height }} />}
+        source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height,
+          gallery: asset.kept ? { owner: asset.bookId, createdAt: asset.createdAt } : undefined }} />}
       {actions}
     </div>
     <MediaDetails asset={asset} />

@@ -64,6 +64,7 @@ export type NovelAiCenter = { x: number; y: number }
 // overrides stay in the local draft.
 export type NovelAiCharacter = { positive: string; negative: string; center?: NovelAiCenter }
 export type ImageGenerationSpec = OpenAIImageOptions & PromptBoundaries & {
+  novelaiInpaint?: import('./novelai-inpaint').NovelAiInpaint
   novelaiBase?: import('./novelai-base').NovelAiBase
   novelaiVibe?: import('./novelai-vibe').Vibe
   novelaiReference?: import('./novelai-reference').PreparedReference

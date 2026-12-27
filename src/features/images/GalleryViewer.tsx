@@ -149,7 +149,8 @@ function GalleryActions({ inspect, group, assets, showBatch, catalog, asset, url
       <MediaDetails asset={asset} />
       {url && <MediaDownload asset={asset} url={url} />}
       {kind === 'image' && <>
-        <AreaEditButton bookId={bookId} disabled={busy} source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height }} />
+        <AreaEditButton bookId={bookId} disabled={busy} source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height,
+          name: catalog.labels.get(asset.id)?.name, gallery: asset.kept ? { owner: asset.bookId, createdAt: asset.createdAt } : undefined }} />
         {bookId && asset.bookId === bookId && !asset.entryId && asset.kept && <SaveToLook bookId={bookId} asset={asset} done={onDone} />}
         {bookId && <Button disabled={busy} onClick={() => setCodex(true)}>Use in Codex</Button>}
         {bookId && codex && <SaveToCodex bookId={bookId} asset={asset} name={catalog.labels.get(asset.id)?.name}

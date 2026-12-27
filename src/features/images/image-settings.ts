@@ -163,7 +163,7 @@ export function resolvePrunaGatewayUrl(ai: AiSettings = loadAiSettings()) {
     return `${url.origin}/pruna`
   } catch { return '' }
 }
-export function resolveImageSpec(prompt: string, alias?: string, size?: string, ratio?: string, settings = loadImageSettings(), task: GenerationTask = 'text-to-image', sources: GenerationSource[] = [], video: VideoGenerationOptions = {}, sampling?: NovelAiSampling, base?: ImageGenerationSpec['novelaiBase']): ImageGenerationSpec {
+export function resolveImageSpec(prompt: string, alias?: string, size?: string, ratio?: string, settings = loadImageSettings(), task: GenerationTask = 'text-to-image', sources: GenerationSource[] = [], video: VideoGenerationOptions = {}, sampling?: NovelAiSampling, base?: ImageGenerationSpec['novelaiBase'], inpaint?: ImageGenerationSpec['novelaiInpaint']): ImageGenerationSpec {
   if (!prompt?.trim() || prompt.length > 32000) throw new Error('Enter a generation prompt of 1–32,000 characters.')
   const selected = alias || settings.defaultAliases?.[task] || settings.defaultAlias
   const model = settings.favorites.find((favorite) => favorite.alias.toLowerCase() === selected.toLowerCase())
@@ -190,7 +190,8 @@ export function resolveImageSpec(prompt: string, alias?: string, size?: string, 
   } : undefined
   const spec: ImageGenerationSpec = { prompt, modelAlias: model.alias, provider: model.provider, model: model.id, size: { ...chosen }, task, sources: sources.map((source) => ({ ...source })), ...(cleanVideo ? { video: cleanVideo } : {}), ...(model.provider === 'leonardo' ? { leonardoOptions: structuredClone(model.leonardoOptions ?? leonardoDefaults(model.id)), leonardoContractVersion: LEONARDO_CONTRACT_VERSION } : {}), ...(model.provider === 'openai' ? { quality: model.quality ?? (/^gpt-image-2\.5-/.test(model.id) ? 'auto' : 'low'), moderation: model.moderation ?? 'low' } : {}) }
   if (model.provider === 'novelai') {
-    if (task === 'image-to-image' && !base) throw new Error('Prepare and approve a NovelAI base image in Media → Create.')
+    if (task === 'image-to-image' && !base && !inpaint) throw new Error('Prepare and approve a NovelAI base image in Media → Create.')
+    if (inpaint) spec.novelaiInpaint = inpaint
     if (base) spec.novelaiBase = base
     spec.novelaiSampling = validateNovelAiImage({ ...spec, novelaiSampling: sampling })
   }

@@ -39,7 +39,7 @@ after(() => rmSync(directory, { recursive: true, force: true }))
 transpileSourceTree(directory)
 const stub = (name, body) => writeFileSync(`${directory}/${name}.mjs`, body)
 stub('data/persistence', 'export const getBookAiSettings = () => ({})')
-stub('shared/ai/ai-settings', 'export const loadAiSettings = () => ({})')
+stub('shared/ai/ai-settings', 'export const loadAiSettings = () => ({}), AI_SETTINGS_EVENT = "ai", AI_SETTINGS_STORAGE_KEY = "settings"')
 stub('features/settings/settings-profiles', `
   export const SETTINGS_PROFILES_EVENT = 'profiles-changed'
   export function defaultBookProfileSelections() {}
@@ -63,6 +63,7 @@ stub('features/images/book-image-settings', `
 `)
 stub('features/images/image-store', `
   export const IMAGE_STORE_CHANGED = 'images-changed'
+  export const savedStill = async () => undefined
   export const jobs = []
   export async function enqueueImageJob(spec, origin) {
     const id = 'edit-' + jobs.length

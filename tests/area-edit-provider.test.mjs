@@ -54,6 +54,8 @@ test('unsupported and invalid masks never reach a provider or fall back to whole
   let calls = 0
   for (const patch of [
     { provider: 'nanogpt' },
+    { provider: 'novelai', model: 'nai-diffusion-4-5-full' },
+    { novelaiInpaint: {} },
     { model: 'unsupported' },
     { sources: [source, source] },
     { editMask: png(twoByOne) },

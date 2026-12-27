@@ -1,8 +1,9 @@
+import { inpaintStrength } from './novelai-inpaint.ts'
 import { checkedVariation, type Variation } from './novelai-base.ts'
 import { checkedVibe, type Vibe } from './novelai-vibe.ts'
 import type { GalleryImage, ImageJob, ImageSettings, NovelAiCharacter, NovelAiSampling } from './image-generation-types'
 import type { StandaloneDraft } from './media-composer'
-import { novelAiCapabilities, novelAiMaxSeed, novelAiSampling } from './novelai-capabilities.ts'
+import { inpaintModel, novelAiCapabilities, novelAiMaxSeed, novelAiSampling } from './novelai-capabilities.ts'
 import { validateCharacters } from './novelai-characters.ts'
 import { checkedSource, referenceRecord, type ReferenceRecord, type ReferenceSource } from './novelai-reference.ts'
 import { validPromptBoundaries } from './prompt-boundaries.ts'
@@ -55,6 +56,16 @@ function checkedRecipeBase(base: RecipeBase, seed: number): RecipeBase {
   return { ...checkedVariation(base), source: recipeSource(restoredSource(base.source)), extraNoiseSeed: seed }
 }
 
+function checkedRecipeEdit(asset: GalleryImage, edit: RecipeBase & { model: string }, seed: number) {
+  const model = inpaintModel(asset.model ?? '')
+  if (!model || edit?.model !== model || edit.extraNoiseSeed !== seed || edit.noise !== 0 ||
+      edit.source?.kind !== 'gallery' || edit.source.look || asset.novelaiRecipe?.characters.length) {
+    throw new Error('Invalid NovelAI inpainting history.')
+  }
+  return { model, source: recipeSource(restoredSource(edit.source)), strength: inpaintStrength(edit.strength),
+    noise: 0, extraNoiseSeed: seed }
+}
+
 // Only the fields missing from Gallery. A kept still can outlive its Book,
 // Chat and retained request. The prompt, preset and dimensions stay on the still.
 export type NovelAiRecipe = {
@@ -65,6 +76,7 @@ export type NovelAiRecipe = {
   sampling: NovelAiSampling
   negative: string
   characters: NovelAiCharacter[]
+  inpaint?: RecipeBase & { model: string }
   base?: RecipeBase
   vibe?: Vibe
   reference?: RecipeReference
@@ -90,12 +102,13 @@ export function checkedRecipe(asset: GalleryImage) {
       ![record.sampler, record.noiseSchedule].every(value => typeof value === 'string' && /^[a-z0-9_-]{1,64}$/i.test(value)) ||
       !record.sampling || typeof record.negative !== 'string' || record.negative.length > 32000 ||
       !Array.isArray(record.characters)) throw new Error('Invalid NovelAI recipe.')
-  if ((record.base !== undefined) !== (asset.task === 'image-to-image')) throw new Error('Invalid NovelAI variation history.')
-  if ([record.vibe, record.reference, record.base].filter(item => item !== undefined).length > 1) throw new Error('Conflicting NovelAI references.')
+  if ((record.base !== undefined || record.inpaint !== undefined) !== (asset.task === 'image-to-image')) throw new Error('Invalid NovelAI variation history.')
+  if ([record.vibe, record.reference, record.base, record.inpaint].filter(item => item !== undefined).length > 1) throw new Error('Conflicting NovelAI references.')
   const { submittedSeed, seedReturned, sampler, noiseSchedule, negative, characters } = record
   if (characters.length) validateCharacters({ provider: 'novelai', model: asset.model, prompt: asset.prompt,
     novelaiNegativePrompt: negative, novelaiCharacters: characters })
   return { submittedSeed, seedReturned, sampler, noiseSchedule, negative, characters: recipeCharacters(characters),
+    ...(record.inpaint !== undefined && { inpaint: checkedRecipeEdit(asset, record.inpaint, submittedSeed) }),
     ...(record.base !== undefined && { base: checkedRecipeBase(record.base, submittedSeed) }),
     ...(record.vibe !== undefined && { vibe: checkedVibe(asset.model, record.vibe) }),
     ...(record.reference !== undefined && { reference: recipeReference(asset.model, { ...record.reference, source: restoredSource(record.reference.source) }) }),
@@ -130,12 +143,12 @@ export function savedRecipe(asset: GalleryImage, retained?: ImageJob) {
   const { basePromptLength, basePromptTail, novelaiStyle } = boundaries
   const style = novelaiStyle && asset.prompt.slice(novelaiStyle.offset, novelaiStyle.offset + novelaiStyle.length)
   const problem = !model || !size || !asset.prompt.trim() ? 'The original model, prompt or size is missing.'
-    : asset.task && asset.task !== 'text-to-image' && !record?.base ? 'The original image settings are unavailable.'
+    : asset.task && asset.task !== 'text-to-image' && !record?.base && !record?.inpaint ? 'The original image settings are unavailable.'
     : !capabilities || !capabilities.sizes.some(row => row.value === size) ? 'This model or size is no longer supported.'
     : record && (record.sampler !== capabilities.sampler || record.noiseSchedule !== capabilities.noise_schedule)
       ? 'The original sampler or noise schedule is no longer supported.' : ''
   return { model, size, seed, returned, sampling, negative, characters, preset, style, problem,
-    base: record?.base, vibe: record?.vibe, reference: record?.reference,
+    inpaint: record?.inpaint, base: record?.base, vibe: record?.vibe, reference: record?.reference,
     sampler: record?.sampler, noiseSchedule: record?.noiseSchedule,
     boundaries: { basePromptLength, basePromptTail, novelaiStyle }, prompt: asset.prompt }
 }
@@ -148,6 +161,7 @@ export function restoreRecipe(recipe: SavedRecipe, settings: ImageSettings, pare
   const matches = settings.favorites.filter(item => item.provider === 'novelai' && item.id === model)
   const favorite = matches.find(item => item.enabledSizes.includes(size)) ?? matches[0]
   const notes = ['Saved recipe · Edit the full prompt, including any style and context.']
+  if (recipe.inpaint) notes.push('Restored as text only. To inpaint again, open the original and choose Edit area.')
   if (recipe.base) notes.push('Base image detached. Choose a still or switch to text only.')
   if (recipe.vibe) notes.push('Choose the original Vibe image to reuse its settings.')
   if (!sampling) notes.push('Steps and guidance were not recorded. Review model defaults.')

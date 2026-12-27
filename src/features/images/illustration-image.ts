@@ -17,7 +17,7 @@ export function cropRectangle(width: number, height: number, x: number, y: numbe
   return { x: (width - size) * Math.max(0, Math.min(100, x)) / 100, y: (height - size) * Math.max(0, Math.min(100, y)) / 100, size }
 }
 
-export async function assertImageFile(file: Blob) {
+export async function assertImageFile(file: Blob): Promise<'image/png' | 'image/jpeg' | 'image/webp'> {
   if (!file.size || file.size > MAX_UPLOAD_BYTES) throw new Error('Choose a PNG, JPEG, or WebP image up to 20 MB.')
   const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer())
   const png = bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71 && bytes[4] === 13 && bytes[5] === 10 && bytes[6] === 26 && bytes[7] === 10

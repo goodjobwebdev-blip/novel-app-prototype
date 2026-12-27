@@ -1,11 +1,13 @@
+import { inpaintModel } from './novelai-capabilities.ts'
 import type { GenerationSource, ImageGenerationSpec } from './image-generation-types'
 import { MAX_IMAGE_PIXELS } from './illustration-image'
 
-export type AreaSource = Pick<GenerationSource, 'id' | 'data' | 'width' | 'height'>
+export type AreaSource = Pick<GenerationSource, 'id' | 'data' | 'width' | 'height' | 'name' | 'gallery'>
 
 // Only models with the image-edits mask contract. Ordinary image-to-image
 // support alone does not mean that a provider will respect a mask.
 export function supportsInpainting(provider: string, model: string) {
+  if (provider === 'novelai') return !!inpaintModel(model)
   return provider === 'openai' && /^gpt-image-(?:1(?:-mini|\.5)?|2(?:\.5-(?:sunburst|flare))?)(?:-\d{4}-\d{2}-\d{2})?$/.test(model)
 }
 
@@ -25,7 +27,7 @@ async function checkPng(blob: Blob, width: number, height: number, mask: boolean
 
 export async function assertAreaEdit(spec: ImageGenerationSpec) {
   if (spec.editMask === undefined) return
-  if (spec.task !== 'image-to-image' || !supportsInpainting(spec.provider, spec.model)) {
+  if (spec.provider !== 'openai' || spec.task !== 'image-to-image' || !supportsInpainting(spec.provider, spec.model)) {
     throw new Error('This model does not support inpainting with an edit mask.')
   }
   const source = spec.sources?.[0]

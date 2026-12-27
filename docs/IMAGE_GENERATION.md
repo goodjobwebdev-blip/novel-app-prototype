@@ -16,6 +16,10 @@ If another tab saved a different draft, keep this page open. **Keep both** saves
 
 See the [mobile walkthrough and audit](media-phase-4/README.md) for updated layouts and recovery examples.
 
+## NovelAI inpainting
+
+Open a saved still in **Gallery → Edit area**. Choose a V4.5 Full, V4.5 Curated or V5 Full favorite, paint what should change and describe the result. Raise **Inpainting Strength** for a bigger change. Review the selection and estimated Anlas charge before approving. Hold the edited image to see the original. **Keep** saves a new version at the original dimensions. See the [illustrated walkthrough and provider evidence](media-phase-12b/README.md).
+
 ## NovelAI variations
 
 Choose **Gallery → Make variation** or select one base image from **Gallery**, **Codex** or **Upload** in **Media → Create**. Use a V4.5 or V5 Full or Curated favorite. Tap the prepared PNG to inspect its framing. Higher **Strength** allows greater changes. Adjust **Noise** in **Advanced settings**. Every base image requires spending permission and approval, including on Opus. See the [illustrated walkthrough, pricing and provider evidence](media-phase-12a/README.md).

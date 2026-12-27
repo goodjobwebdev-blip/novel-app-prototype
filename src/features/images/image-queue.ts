@@ -1,3 +1,4 @@
+import { compositeInpaint } from './novelai-inpaint'
 import { NOVELAI_IMAGE } from '../../shared/ai/novelai'
 import { maySpendAnlas } from './novelai-usage'
 import { compositeArea } from './area-pixels'
@@ -59,7 +60,10 @@ async function runClaimedImageJob(job: ImageJob, owner: string, deps: ImageQueue
     controller.signal.throwIfAborted()
     // Models may redraw unselected pixels. Restore them before saving either
     // the full-resolution result or its thumbnail.
-    if (job.editMask) {
+    if (job.novelaiInpaint) {
+      output.image = await compositeInpaint(job, output.image)
+      controller.signal.throwIfAborted()
+    } else if (job.editMask) {
       output.image = await compositeArea(job.sources![0], job.editMask, output.image)
       controller.signal.throwIfAborted()
     }

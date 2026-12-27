@@ -1,3 +1,4 @@
+import { InpaintPreview } from './NovelAiArea'
 import { useRef, useState } from 'react'
 import Button from '../../shared/ui/Button'
 import IllustrationModal from './IllustrationModal'
@@ -5,7 +6,7 @@ import type { QueueRequest } from './image-request-numbers'
 import type { ImageJob } from './image-generation-types'
 import { BasePreview } from './NovelAiBase'
 import { baseSignature } from './novelai-base'
-import { evaluateNovelAiRequest } from './novelai-pricing'
+import { evaluateNovelAiRequest, inpaintSignature } from './novelai-pricing'
 import { ReferencePreview } from './NovelAiReference'
 import { referenceSignature } from './novelai-reference'
 import { ReferenceCost } from './NovelAiBilling'
@@ -28,14 +29,14 @@ export default function NovelAiRetry({ job, close }: { job: ImageJob; close: () 
   const model = novelAiImageModels.find(item => item.id === job.model)
   const { requestNumber: _display, ...request } = job as QueueRequest
   const estimate = evaluateNovelAiRequest(request)
-  const paid = !!(job.novelaiReference || job.novelaiBase)
+  const paid = !!(job.novelaiInpaint || job.novelaiReference || job.novelaiBase)
   const sampling = estimate.kind === 'unsupported' ? undefined : estimate.settings.sampling
   const confirm = async () => {
     if (pending.current) return
     pending.current = true
     setBusy(true)
     try {
-      await retryImageJob(job.id, { job, allowed, base: job.novelaiBase && baseSignature(job), reference: job.novelaiReference && referenceSignature(job) })
+      await retryImageJob(job.id, { job, allowed, inpaint: job.novelaiInpaint && inpaintSignature(request), base: job.novelaiBase && baseSignature(job), reference: job.novelaiReference && referenceSignature(job) })
       close()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not queue this generation.')
@@ -51,8 +52,12 @@ export default function NovelAiRetry({ job, close }: { job: ImageJob; close: () 
     <div className={paid ? 'media-sheet-body nai-paid-review' : 'media-sheet-body'}>
       <strong>{model?.name ?? 'NovelAI'} · {job.model}</strong>
       {sampling
-        ? <small>{job.size.value} · {sampling.steps} steps · Prompt guidance {sampling.scale} · Seed {job.imageSeed ?? 'random'}</small>
+        ? !job.novelaiInpaint && <small>{job.size.value} · {sampling.steps} steps · Prompt guidance {sampling.scale} · Seed {job.imageSeed ?? 'random'}</small>
         : <p role="alert">{estimate.reason}</p>}
+      {job.novelaiInpaint && sampling && <>
+        <InpaintPreview spec={job} />
+        <strong>{allowed ? 'Approve this selection for one more edit?' : 'Spending protection blocks inpainting.'}</strong>
+      </>}
       {job.novelaiBase && job.sources?.[0] && sampling && <>
         <BasePreview image={job.sources[0]} settings={job.novelaiBase} />
         <strong>{allowed ? 'Send this base image again for one variation?' : 'Spending protection blocks base images.'}</strong>

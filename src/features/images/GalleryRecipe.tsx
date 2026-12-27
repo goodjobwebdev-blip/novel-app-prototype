@@ -73,6 +73,15 @@ export default function GalleryRecipe({ asset, draft, bookId, onUse, close }: Pr
           <dt>Prompt guidance</dt><dd>{data.sampling?.scale ?? unknown}</dd>
         </dl>
         <div className="media-review-sections">
+          {data.inpaint && <ReviewSection title="Inpainting" open summary={data.inpaint.source.name}>
+            <strong>{data.inpaint.model}</strong>
+            <dl>
+              <dt>Strength</dt><dd>{data.inpaint.strength}</dd>
+              <dt>Noise</dt><dd>{data.inpaint.noise}</dd>
+              <dt>Noise seed</dt><dd>{data.inpaint.extraNoiseSeed}</dd>
+            </dl>
+            <small>Restoring starts with text only. Open the original and choose Edit area to paint a new selection.</small>
+          </ReviewSection>}
           {data.base && <ReviewSection title="Base image" open
             summary={{ gallery: 'Gallery', codex: 'Codex', upload: 'Upload' }[data.base.source.kind]}>
             <strong>{data.base.source.name}</strong>
