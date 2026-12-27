@@ -56,7 +56,9 @@ export type ImageSettings = {
   defaultAlias: string
   defaultAliases?: Partial<Record<GenerationTask, string>>
 }
+export type NovelAiSampling = { steps: number; scale: number }
 export type ImageGenerationSpec = OpenAIImageOptions & {
+  novelaiSampling?: NovelAiSampling
   novelaiNegativePrompt?: string
   imageSeed?: number
   seedOverride?: number | null
@@ -80,6 +82,7 @@ export type ImageGenerationSpec = OpenAIImageOptions & {
   video?: VideoGenerationOptions
 }
 export type MediaGenerationDraft = {
+  novelaiSampling?: NovelAiSampling
   derive?: { action: 'variation' | 'animate'; parent: string }
   promptHistory?: string[]
   enhancementGuidance?: string

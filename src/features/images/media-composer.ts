@@ -47,7 +47,7 @@ export function videoChoices(model: FavoriteImageModel, size: string) {
 export function withModel(draft: StandaloneDraft, model: FavoriteImageModel): StandaloneDraft {
   const size = model.enabledSizes.includes(draft.size) ? draft.size : model.defaultSize
   const next = { ...draft, alias: model.alias, size,
-    ...(model.alias !== draft.alias && { seedOverride: undefined }) }
+    ...(model.alias !== draft.alias && { seedOverride: undefined, novelaiSampling: undefined }) }
   if (outputKind(draft) !== 'video') return next
   const { durations, resolutions, formats } = videoChoices(model, size)
   return {
@@ -71,6 +71,7 @@ export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, ki
     cast: draft.cast?.map(member => ({ ...member, linked: sources.filter(source =>
       source.codex?.entryId === member.entryId && member.linked?.includes(source.id)).map(source => source.id) })),
     seedOverride: draft.task === task ? draft.seedOverride : undefined,
+    novelaiSampling: (draft.task ?? 'text-to-image') === task ? draft.novelaiSampling : undefined,
     derive: draft.derive && draft.task === task && sources[0]?.id === draft.derive.parent ? draft.derive : undefined }
   const models = compatibleModels(settings, task)
   const preferred = models.filter(item => sources.length <= (item.maxSourceImages ?? 0))
@@ -99,5 +100,5 @@ export function resolveDraft(draft: StandaloneDraft, settings: ImageSettings) {
   }
   if (!selectedMediaPrompt(draft).trim()) throw new Error('Enter a prompt to generate.')
   return resolveImageSpec(selectedMediaPrompt(draft), model.alias, draft.size, undefined, settings, task, sources,
-    { resolution, duration, aspectRatio, fps, numFrames, seed, draft: draftVideo })
+    { resolution, duration, aspectRatio, fps, numFrames, seed, draft: draftVideo }, draft.novelaiSampling)
 }

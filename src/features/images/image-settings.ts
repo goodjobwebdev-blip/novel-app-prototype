@@ -2,7 +2,7 @@ import { builtInPresets, validateEnhancementPresets } from './enhancement-preset
 import { novelAiImageModels, validateNovelAiImage } from './novelai-image.ts'
 import { loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
 import { buildLeonardoRequest, leonardoModels, leonardoDefaults, validateLeonardoOptions, validateLeonardoSize, LEONARDO_CONTRACT_VERSION } from './leonardo-contracts'
-import { generationTask, isImageRatio, modelTasks, type FavoriteImageModel, type GenerationSource, type GenerationTask, type ImageGenerationSpec, type ImageModel, type ImageProvider, type ImageSettings, type ImageSize, type VideoGenerationOptions } from './image-generation-types'
+import { generationTask, isImageRatio, modelTasks, type FavoriteImageModel, type GenerationSource, type GenerationTask, type ImageGenerationSpec, type ImageModel, type ImageProvider, type ImageSettings, type ImageSize, type VideoGenerationOptions, type NovelAiSampling } from './image-generation-types'
 export const IMAGE_SETTINGS_KEY = 'arc-image-settings-v1'
 export const IMAGE_SETTINGS_CHANGED = 'arc-image-settings-changed'
 export const IMAGE_PROVIDERS: ImageProvider[] = ['nanogpt', 'pruna', 'openai', 'leonardo', 'novelai']
@@ -156,7 +156,7 @@ export function resolvePrunaGatewayUrl(ai: AiSettings = loadAiSettings()) {
     return `${url.origin}/pruna`
   } catch { return '' }
 }
-export function resolveImageSpec(prompt: string, alias?: string, size?: string, ratio?: string, settings = loadImageSettings(), task: GenerationTask = 'text-to-image', sources: GenerationSource[] = [], video: VideoGenerationOptions = {}): ImageGenerationSpec {
+export function resolveImageSpec(prompt: string, alias?: string, size?: string, ratio?: string, settings = loadImageSettings(), task: GenerationTask = 'text-to-image', sources: GenerationSource[] = [], video: VideoGenerationOptions = {}, sampling?: NovelAiSampling): ImageGenerationSpec {
   if (!prompt?.trim() || prompt.length > 32000) throw new Error('Enter a generation prompt of 1–32,000 characters.')
   const selected = alias || settings.defaultAliases?.[task] || settings.defaultAlias
   const model = settings.favorites.find((favorite) => favorite.alias.toLowerCase() === selected.toLowerCase())
@@ -181,8 +181,10 @@ export function resolveImageSpec(prompt: string, alias?: string, size?: string, 
     ...(Number.isFinite(video.seed) ? { seed: Math.round(video.seed!) } : {}),
     ...(video.draft !== undefined ? { draft: Boolean(video.draft) } : {}),
   } : undefined
-  const spec = { prompt, modelAlias: model.alias, provider: model.provider, model: model.id, size: { ...chosen }, task, sources: sources.map((source) => ({ ...source })), ...(cleanVideo ? { video: cleanVideo } : {}), ...(model.provider === 'leonardo' ? { leonardoOptions: structuredClone(model.leonardoOptions ?? leonardoDefaults(model.id)), leonardoContractVersion: LEONARDO_CONTRACT_VERSION } : {}), ...(model.provider === 'openai' ? { quality: model.quality ?? (/^gpt-image-2\.5-/.test(model.id) ? 'auto' : 'low'), moderation: model.moderation ?? 'low' } : {}) }
-  if (model.provider === 'novelai') validateNovelAiImage(spec)
+  const spec: ImageGenerationSpec = { prompt, modelAlias: model.alias, provider: model.provider, model: model.id, size: { ...chosen }, task, sources: sources.map((source) => ({ ...source })), ...(cleanVideo ? { video: cleanVideo } : {}), ...(model.provider === 'leonardo' ? { leonardoOptions: structuredClone(model.leonardoOptions ?? leonardoDefaults(model.id)), leonardoContractVersion: LEONARDO_CONTRACT_VERSION } : {}), ...(model.provider === 'openai' ? { quality: model.quality ?? (/^gpt-image-2\.5-/.test(model.id) ? 'auto' : 'low'), moderation: model.moderation ?? 'low' } : {}) }
+  if (model.provider === 'novelai') {
+    spec.novelaiSampling = validateNovelAiImage({ ...spec, novelaiSampling: sampling })
+  }
   if (model.provider === 'leonardo') buildLeonardoRequest(spec)
   return spec
 }

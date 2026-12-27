@@ -15,3 +15,28 @@
 .novelai-billing p { margin: 4px 0; }
 .novelai-billing .novelai-protection { display: flex; gap: 8px; align-items: center; min-height: 36px; cursor: pointer; }
 .novelai-billing .novelai-protection input { flex: none; width: 18px; height: 18px; margin: 0; }
+
+.novelai-sampling {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  align-items: end;
+  gap: 4px 16px;
+  font-size: 13px;
+}
+.novelai-sampling > .novelai-billing-row { grid-column: 1 / -1; }
+.novelai-sampling-field { display: grid; grid-template-columns: 1fr 5.5rem; align-items: center; gap: 2px 8px; min-width: 0; }
+.novelai-sampling-field label.arc-field { display: block; margin: 0; font-weight: 600; }
+.novelai-sampling-field input[type=number] { width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
+.novelai-sampling-field input[aria-invalid=true] { outline: 1px solid var(--danger); }
+.novelai-sampling-field input[type=range] {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
