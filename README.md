@@ -94,7 +94,7 @@ The shared profile/preset library, default selections, global Connections, model
 
 Open **Global Settings > UI > Editor > Scene generation**, choose the UI profile your book uses and **Save profile**. These options apply to scene **Generate** and **Regenerate** across text providers.
 
-- **Start generation on a new line** defaults to on and keeps a blank line around the passage where needed. Turn it off to continue directly at the cursor. Inline generation sends the Arc instruction without adding a beat block. Regenerate and Alternatives keep the original placement.
+- **Start generation on a new line** defaults to on. The passage starts on the next line, reusing an existing line break if present. Extra line breaks from the model are removed at the edges of the passage. Turn it off to continue directly at the cursor. Inline generation sends the Arc instruction without adding a beat block. Regenerate and Alternatives keep the original placement.
 - **Trim generated prose** defaults to **Off**. **By sentence** keeps text through the last sentence ending. **By paragraph** drops the whole final paragraph if it ends mid-sentence. A single or blank line can separate paragraphs. A final sentence ending in punctuation counts as complete even at the NovelAI output cap.
 
 Trimming applies only to generated prose when the response finishes. If nothing complete remains, the editor keeps the previous prose. Stop and connection errors leave streamed text available for manual editing.

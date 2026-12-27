@@ -7,7 +7,7 @@ import { installTypewriterScroll } from './typewriter-scroll'
 import type { TypewriterSettings } from '../settings/ui-settings'
 import { installBlankSpaceFocus } from './editor-blank-space-focus'
 import { editorBlockPreview } from './EditorBlockPreview'
-import { rangeTouchesProtected, protectedRanges, type LocatedBlock } from './document-projection.ts'
+import { rangeTouchesProtected, protectedRanges, sceneLineSeparators, type LocatedBlock } from './document-projection.ts'
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { defaultKeymap, history, historyKeymap, invertedEffects, isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
@@ -103,7 +103,7 @@ export type MarkdownEditorHandle = {
 }
 
 export type GenerationStatus = 'complete' | 'cancelled' | 'error'
-type GenerationPlacement = 'append' | 'inline' | 'replace'
+type GenerationPlacement = 'append' | 'line' | 'inline' | 'replace'
 
 export type GenerationContext = {
   sceneText: string
@@ -436,6 +436,7 @@ function restoreDictationSelection(view: EditorView, session: ActiveDictation) {
 
 function generationSeparators(document: string, position: number, placement: GenerationPlacement) {
   if (placement === 'inline') return { beforeSeparator: '', afterSeparator: '' }
+  if (placement === 'line') return sceneLineSeparators(document, position)
   const before = document.slice(0, position)
   const after = document.slice(position)
   const beforeSeparator = !before ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
@@ -508,7 +509,12 @@ function appendGenerationChunk(view: EditorView, session: ActiveGeneration, text
   const continuedLineBreak = session.trailingCarriageReturn && text.startsWith('\n')
   session.trailingCarriageReturn = text.endsWith('\r')
   text = (continuedLineBreak ? text.slice(1) : text).replace(/\r\n?/g, '\n')
-  if (session.placement === 'inline' && !session.generatedText) text = text.replace(/^(?:[ \t]*\n)+/, '')
+  // A provider may stream its own blank lines before the first word. Wait for
+  // prose before inserting the editor's separator or replacing an alternative.
+  if (!session.generatedText && (session.placement === 'line' || session.placement === 'inline')) {
+    text = text.replace(/^(?:[ \t]*\n)+/, '')
+    if (session.placement === 'line' && !text.trim()) return true
+  }
   if (!text) return true
 
   const annotations = [
@@ -885,7 +891,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
         }
       }
       if (session.placement !== 'replace') {
-        const kept = status === 'complete' ? trimGeneratedProse(session.generatedText, trim) : session.generatedText
+        let kept = status === 'complete' ? trimGeneratedProse(session.generatedText, trim) : session.generatedText
+        if (status === 'complete' && session.placement === 'line') kept = kept.replace(/\n\s*$/, '')
         if (kept !== session.generatedText) {
           // Join the cut to the streamed edit so Undo/Redo never expose its tail.
           const annotations = [Transaction.time.of(session.historyTime), Transaction.userEvent.of('input.type.generate')]

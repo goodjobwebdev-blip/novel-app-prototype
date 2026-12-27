@@ -51,7 +51,7 @@ import { sceneBeats, prepareAutomaticBeat, beatPassage, bindBeatPassage, passage
 import { generateSceneBeat } from '../features/writing/scene-beat-generation'
 import ProseRewriteDialog from '../features/writing/ProseRewriteDialog'
 import type { EditorSelectionSnapshot } from '../features/editor/MarkdownEditor'
-import type { LocatedBlock } from '../features/editor/document-projection.ts'
+import { sceneLineSeparators, type LocatedBlock } from '../features/editor/document-projection.ts'
 import EditorBlocks, { type BlockEditRequest } from '../features/editor/EditorBlocks'
 import SceneWritingSettings from '../features/writing/SceneWritingSettings'
 import MoveSceneDialog from '../features/writing/MoveSceneDialog'
@@ -2828,7 +2828,7 @@ export default function Workspace() {
     const { sceneGeneration, saveArcAsBeat } = getActiveUiSettings()
     const inline = !isCodex && !sceneGeneration.startOnNewLine
     const trim = isCodex ? 'off' : sceneGeneration.trim
-    // A new beat wraps its passage in blank lines and would split an inline continuation.
+    // A new beat starts its own line and would split an inline continuation.
     if (!isCodex && !inline && mode === 'generate' && saveArcAsBeat !== false && arcPrompt.trim() && editor) {
       const snapshot = editor.captureSelection()
       if (!snapshot) return
@@ -2840,7 +2840,7 @@ export default function Workspace() {
         }
       } catch (e) { showToast(e instanceof Error ? e.message : 'Could not save this beat.'); return }
     }
-    const context = editor?.beginGeneration(mode, inline ? 'inline' : 'append')
+    const context = editor?.beginGeneration(mode, isCodex ? 'append' : inline ? 'inline' : 'line')
     if (!editor || !context) {
       showToast(mode === 'regenerate'
         ? 'Regenerate is available only while the latest generated passage is unchanged.'
@@ -3589,7 +3589,11 @@ export default function Workspace() {
           close={() => setQuickTool(null)} />}
       {quickTool?.tool.kind === 'synonyms' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <SynonymsDialog key={`${quickTool.capture.document.id}-${quickTool.capture.snapshot.revision}`} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
       {quickTool?.tool.kind === 'rewrite' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <QuickRewriteDialog key={`${quickTool.tool.id}-${quickTool.capture.snapshot.revision}`} tool={quickTool.tool} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
-      {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title="Regenerate scene beat" original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ alternateDraft: drafts.alternate, bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => Boolean(editorRef.current?.replaceRange(beatRewrite.snapshot, `\n\n${text.trim()}\n\n`, false, 'ai'))} close={() => setBeatRewrite(null)} />}
+      {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title="Regenerate scene beat" original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ alternateDraft: drafts.alternate, bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => {
+        const { snapshot } = beatRewrite
+        const { beforeSeparator, afterSeparator } = sceneLineSeparators(snapshot.document, snapshot.from, snapshot.to)
+        return Boolean(editorRef.current?.replaceRange(snapshot, beforeSeparator + text.trim() + afterSeparator, false, 'ai'))
+      }} close={() => setBeatRewrite(null)} />}
 
       {origin === 'editor' && currentBook?.type === 'book' && activeDocument?.type === 'scene' && playable ?
         <section className="vn-workspace" aria-label="Visual Novel" inert={leftOpen || rightOpen || Boolean(drafts.sheet)}>

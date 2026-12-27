@@ -299,7 +299,7 @@ test('an alternate supplies its own Story context and autosaves without entering
   await overwrite(alternate)
   await waitFor(() => document.querySelector('.save-state.saved'), 'Autosaves the alternate before generation')
   assert.equal((await stored()).find(item => item.name === 'Docks').content, alternate)
-  const completed = alternate + '\n\n' + replies[0]
+  const completed = alternate + '\n' + replies[0]
   await generate(completed)
   assert.equal(requests.length, 1)
   assert.ok(requests[0].includes(alternate))
@@ -458,7 +458,7 @@ test('Story preview and generation both exclude main summaries on an alternate w
   await position(manuscript.length, 0)
   const alternate = await inspectStory()
   assert.doesNotMatch(alternate, /Main-only ending/)
-  await generate(manuscript + '\n\n' + replies[0])
+  await generate(manuscript + '\n' + replies[0])
   assert.equal(requests.length, 1)
   assert.equal(requests[0], alternate)
 })

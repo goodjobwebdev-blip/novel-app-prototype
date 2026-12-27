@@ -13,7 +13,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 const storage = new Map()
 globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) }
 const { prepareAutomaticBeat, beatPassage, bindBeatPassage, passageMarkers, sceneBeats } = await import('../src/features/writing/scene-beats.ts')
-const { proseText, encodeDocumentBlock } = await import('../src/features/editor/document-projection.ts')
+const { proseText, encodeDocumentBlock, rangeTouchesProtected } = await import('../src/features/editor/document-projection.ts')
 const { prepareSceneBeatRequest } = await import('../src/features/writing/scene-beat-generation.ts')
 const db = await import('../src/data/persistence.ts')
 const ai = await import('../src/shared/ai/ai-settings.ts')
@@ -27,6 +27,19 @@ const { assembleChatGenerationRequest, defaultChatPromptComposition } = await im
 const { copyBookArchive } = await import('../src/data/book-archive.ts')
 const bookValues = { title: 'Test', series: '', seriesOrder: '', overview: '', genre: '', style: '', pov: '', tense: '', language: '' }
 function call(name, args) { return { id: crypto.randomUUID(), type: 'function', function: { name, arguments: JSON.stringify(args) } } }
+
+test('automatic beats keep one line break between passages without adding marker-only lines', () => {
+  for (const before of ['', 'Before.', 'Before.\n']) {
+    const beat = prepareAutomaticBeat(before + 'After.', before.length, 'First beat', 'one')
+    assert.equal(rangeTouchesProtected(beat.source, beat.position), false)
+    assert.equal(rangeTouchesProtected(beat.source, beat.position - 1), true)
+    assert.equal(rangeTouchesProtected(beat.source, beat.position + 1), true)
+    const source = beat.source.slice(0, beat.position) + 'One.' + beat.source.slice(beat.position)
+    const next = prepareAutomaticBeat(source, beat.position + 4, 'Next beat', 'two')
+    const completed = next.source.slice(0, next.position) + 'Two.' + next.source.slice(next.position)
+    assert.equal(proseText(completed), (before ? 'Before.\n' : '') + 'One.\nTwo.\nAfter.')
+  }
+})
 
 test('beat capture retries without duplication; stable markers track edits and reject damaged or overlapping ranges', () => {
   assert.equal(prepareAutomaticBeat('Story.', 6, '  ', 'unused'), null)
