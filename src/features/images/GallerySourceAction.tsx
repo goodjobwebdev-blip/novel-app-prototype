@@ -36,7 +36,7 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
     const replacing = !append && existing.length && (reuse || existing.length > 1 || existing[0].id !== asset.id)
     const incompatible = !!draft.preset && (intent === 'animate' || intent === 'variation') &&
       draft.preset.definition.kind !== (intent === 'animate' ? 'video' : 'image')
-    const hasCharacters = !!draft.cast?.length || !!draft.novelaiCharacters?.cards.length
+    const hasCharacters = !!draft.cast?.length || !!draft.novelaiCharacters?.cards.length || !!draft.novelaiReference
     const switching = hasCharacters && (intent === 'animate' || intent === 'variation')
     const park = switching || incompatible || reuse && Boolean(hasCharacters || draft.preset || existing.length || selectedMediaPrompt(draft) || draft.promptHistory?.length ||
       draft.enhancementGuidance || draft.direction || draft.sceneTarget || draft.explicitFraming)
@@ -69,7 +69,8 @@ export default function GallerySourceAction({ asset, displayName, bookId, draft,
       // Reuse is a fresh draft. The grid has no scene destination. Only an
       // explicit Storyboard action may attach its own scene and draft.
       const base = reuse ? { preset: asset.fromStudio ? undefined : asset.preset, prompt: editablePrompt(asset), alias: '', size: '1024x1024' } : draft
-      let next = changeInputs(incompatible || switching ? { ...base, novelaiCharacters: undefined, cast: undefined, studioSubject: undefined, preset: undefined, count: undefined, sceneTarget: undefined, sceneContext: undefined } : base, current.settings, kind, sources)
+      let next = changeInputs(incompatible || switching ? { ...base, novelaiCharacters: undefined, novelaiReference: undefined,
+        cast: undefined, studioSubject: undefined, preset: undefined, count: undefined, sceneTarget: undefined, sceneContext: undefined } : base, current.settings, kind, sources)
       const models = compatibleModels(current.settings, next.task!)
       if (append && models.length && !models.some(model => (model.maxSourceImages ?? 0) >= sources.length)) {
         throw new Error(`Available models accept up to ${Math.max(...models.map(model => model.maxSourceImages ?? 0))} references. Remove one first.`)

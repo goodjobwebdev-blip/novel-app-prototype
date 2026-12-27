@@ -58,8 +58,10 @@ The precise mappings, fit heuristics, V5 buckets and outfit caption rely on inte
 
 Chromium walkthrough with disposable Book data, a drawn fixture and intercepted subscription and generation requests. All other external requests were blocked.
 
-- At 390 and 430 px, chose a Studio Look, replaced it from a Codex slot, switched families, selected from Gallery and uploaded a local file. Inspected Final prompt and submitted simulated V4.5 Full and V5 Curated generations.
+- At 390 and 430 px, chose a Studio Look, replaced it from a Codex slot, switched families, selected from Gallery and uploaded a local file. Inspected Final prompt and submitted simulated generations on all four models, including V4.5 Curated with adjusted Fidelity and V5 Full at Strength 5.
 - At 320 px, inspected the protected state, cancellation and one-image approval. Removed a reference, re-enabled protection and inspected a text-only submission without director fields.
 - Kept the images, inspected a recipe at 1366 × 900 and restored it without artwork. Explicitly chose the local file again. Reloaded the draft and confirmed that its next approved upload matched the previous PNG.
+- Approved the same draft concurrently in two tabs and observed one intercepted POST. After a simulated 503 response, only explicit retry approval produced a second request with the same payload. Deleting the selected Gallery source during approval invalidated the preview and blocked submission.
+- Exported and imported the disposable Book. The reference names survived without copying prepared PNGs or spending permissions into the recipes.
 
-The guarded regressions cover the remaining variants, exact serialization, stale inputs, retries, duplicate claims, draft persistence and Book copy behavior. No authenticated or paid experiment was performed. Manual verification would still be needed for live acceptance of the four model payloads, browser CORS, actual billing, image quality, V5 cropping and outfit behavior. Physical phone file pickers and keyboards remain unverified.
+The guarded regressions cover model-specific settings, exact serialization, stale inputs, retries, duplicate claims, draft persistence and Book copy behavior. No authenticated or paid experiment was performed. Manual verification would still be needed for live acceptance of the four model payloads, browser CORS, actual billing, image quality, V5 cropping and outfit behavior. Physical phone file pickers and keyboards remain unverified.

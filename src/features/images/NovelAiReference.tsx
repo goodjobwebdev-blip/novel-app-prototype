@@ -20,12 +20,13 @@ export function useReferenceIssue(bookId: string | undefined, model: string | un
     if (!model || !ref) return
     try {
       checkedReference(model, ref)
-      await verifyReferenceImage(model, ref)
+      // Subscribe to source changes before leaving Dexie's context for PNG verification.
       if (ref.source.codex || ref.source.gallery) {
         const db = await database()
         await db.transaction('r', ['entities', 'meta', 'galleryImages', 'illustrations', 'visualReferences'],
           async () => await checkReferenceSource(db, bookId, ref.source, target))
       }
+      await verifyReferenceImage(model, ref)
       return { ref, model, issue: '' }
     } catch (e) {
       return { ref, model, issue: e instanceof Error ? e.message : 'Replace or remove the Character Reference.' }

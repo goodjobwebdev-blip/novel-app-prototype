@@ -134,9 +134,9 @@ export function ReferenceCost({ estimate }: { estimate: ReturnType<typeof novelA
   if (estimate.kind === 'unsupported' || !estimate.charges.recurring) return null
   const { base, recurring, total } = estimate.charges
   return <dl className="nai-cost">
-    <div><dt>Base generation</dt><dd>{base === undefined ? 'Unknown' : base + ' Anlas'}</dd></div>
+    <div><dt>Base generation</dt><dd>{base ?? '0 or ≈' + (estimate.paid - recurring)} Anlas</dd></div>
     <div><dt>Character Reference</dt><dd>+{recurring} Anlas</dd></div>
-    <div><dt>Estimated total</dt><dd>{total === undefined ? 'Unknown' : total + ' Anlas'}</dd></div>
+    <div><dt>Estimated total</dt><dd>{total ?? recurring + ' or ≈' + estimate.paid} Anlas</dd></div>
   </dl>
 }
 
