@@ -141,3 +141,32 @@ test('actual Chat context settings save character references, preview them, and 
    assert.match(payload, /green lantern/)
  } finally { await act(async () => root.unmount()) }
 })
+
+test('character Chat warns on failed draft writes and retries on focus without sending', async t => {
+  const f = await fixture(1)
+  const { draftKey } = await moduleAt('features/chat/chat-drafts')
+  const key = draftKey(f.book.id, f.chat.id)
+  const root = createTestRoot(t)
+  const calls = api.calls.length
+  await act(async () => root.render(view(f)))
+  const field = () => document.querySelector('textarea[aria-label="Chat message"]')
+  await settle(() => Boolean(field()))
+  const original = window.Storage.prototype.setItem
+  let blocked = true
+  t.mock.method(window.Storage.prototype, 'setItem', function (name, value) {
+    if (blocked && name === key) throw new DOMException('Denied', 'SecurityError')
+    original.call(this, name, value)
+  })
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(field(), 'Where is Mara?')
+    field().dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+  assert.match(document.body.textContent, /Only in this tab/)
+  assert.ok(button('Retry') && button('Copy'))
+  assert.equal(field().value, 'Where is Mara?')
+  blocked = false
+  await act(async () => window.dispatchEvent(new window.Event('focus')))
+  assert.ok(!button('Retry'))
+  assert.equal(JSON.parse(localStorage.getItem(key)).text, 'Where is Mara?')
+  assert.equal(api.calls.length, calls)
+})

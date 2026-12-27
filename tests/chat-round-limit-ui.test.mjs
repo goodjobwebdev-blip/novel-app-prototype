@@ -274,6 +274,52 @@ for (const interrupted of [false, true]) {
   })
 }
 
+test('a failed save during Send keeps the next draft editable, copyable and retryable', async t => {
+  const f = await fixture(1)
+  const { draftKey, readDraft, setDraftPassage } = await moduleAt('features/chat/chat-drafts')
+  const key = draftKey(f.book.id, f.chat.id)
+  setDraftPassage(key, { bookId: f.book.id, sceneId: 'original', text: 'The tide turned.', wordCount: 3 })
+  const gate = Promise.withResolvers()
+  api.configure('complete')
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { gate.resolve(false); await act(async () => root.unmount()) })
+  await act(async () => root.render(React.cloneElement(view(f), { onBeforeGeneration: () => gate.promise })))
+  await send()
+  const original = window.Storage.prototype.setItem
+  let full = true
+  t.mock.method(window.Storage.prototype, 'setItem', function (name, value) {
+    if (full && this === localStorage && name === key) throw new DOMException('Full', 'QuotaExceededError')
+    original.call(this, name, value)
+  })
+  await typeDraft('Next question')
+  assert.match(document.body.textContent, /Only in this tab/)
+  assert.equal(JSON.parse(localStorage.getItem(key)).text, 'Please help')
+  await act(async () => { gate.resolve(true) })
+  await settle(() => api.calls.length === 1 && Boolean(button('Send')))
+  assert.equal(localStorage.getItem(key), null)
+  assert.equal(readDraft(key).discussion, undefined)
+  assert.equal(composer().value, 'Next question')
+  const revision = readDraft(key).revision
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  t.after(() => {
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous)
+    else delete navigator.clipboard
+  })
+  let copied
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { async writeText(text) { copied = text } } })
+  const recovery = () => document.querySelector('.chat-draft-recovery')
+  await act(async () => recovery().querySelector('button').click())
+  assert.equal(copied, 'Next question')
+  await click('Retry')
+  assert.ok(recovery())
+  full = false
+  await click('Retry')
+  assert.ok(!recovery())
+  assert.equal(JSON.parse(localStorage.getItem(key)).revision, revision)
+  assert.equal(api.calls.length, 1)
+  assert.doesNotMatch(JSON.stringify(api.calls), /Next question/)
+})
+
 test('sending does not discard newer edits during preflight or leak them to later model rounds', async t => {
   const f = await fixture(2)
   const { draftKey, readDraft, setDraftPassage } = await moduleAt('features/chat/chat-drafts')
