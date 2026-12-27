@@ -19,11 +19,12 @@ export function identityLoss(local: ArcEntity[], incoming: ArcEntity[]) {
 }
 
 type Data = Pick<BookArchiveData, 'entities' | 'illustrations' | 'visualReferences' | 'galleryImages'>
+export type LookIds = Map<string, Map<string, string>>
 
 // Keep IDs local to their namespace. In particular a draft ID is scoped to its
 // scene, and a slot variation must belong to this character, even on restore.
 export function portableLooks(rows: Wardrobe[], data: Data, drafts: Map<string, Set<string>>,
-  ids?: Map<string,string>, referenceIds?: Map<string,string>, newId?: () => string): Wardrobe[] {
+  ids?: Map<string,string>, referenceIds?: Map<string,string>, newId?: () => string, lookIds?: LookIds): Wardrobe[] {
   if (!Array.isArray(rows) || rows.length > 20000) throw new Error('Invalid Character Studio catalog.')
   const entries = new Map(data.entities.filter(row => row.type === 'codexEntry' && !row.hiddenInBook &&
     !row.vnDiscovery && !row.vnProgressed).map(row => [row.id, row]))
@@ -40,9 +41,14 @@ export function portableLooks(rows: Wardrobe[], data: Data, drafts: Map<string, 
     seen.add(row.entryId)
     if (!entries.has(row.entryId)) return []
     const result: Wardrobe = { entryId: remap(row.entryId), looks: [] }
+    if (lookIds) lookIds.set(row.entryId, new Map())
     for (const look of row.looks) {
       const preferred = row.preferred === look.id
-      if (newId) look.id = 'look-' + newId()
+      if (newId) {
+        const next = 'look-' + newId()
+        lookIds?.get(row.entryId)?.set(look.id, next)
+        look.id = next
+      }
       if (preferred) result.preferred = look.id
       look.references = look.references.filter(id => owner.get(id) === row.entryId).map(ref)
       if (look.artwork) look.artwork = look.artwork.filter(id => kept.has(id)).map(remap)

@@ -4,6 +4,7 @@ import Dexie from 'dexie'
 import { guardChatReplacement } from './chat-replacement'
 import { database, type ArcEntity, type BookEntity, type WorldEntity, type DocumentSnapshot, type CodexDependencyEdge, type Illustration } from './persistence'
 import type { GalleryImage, ImageJob } from '../features/images/image-generation-types'
+import { checkedRecipe } from '../features/images/novelai-recipe.ts'
 import { documentBlocks } from '../features/editor/document-projection'
 import { assertImageFile, checkStorageHeadroom } from '../features/images/illustration-image'
 import { deleteWorld, setBookWorld, entityAvailableInBook } from '../features/worlds/world-service'
@@ -50,11 +51,14 @@ function portable(value: any, path: string[] = [], depth = 0): any {
   if (value instanceof Blob) return value
   if (Array.isArray(value)) return value.map(item => portable(item, path, depth + 1))
   if (value && typeof value === 'object') {
+    if (path.length === 1 && path[0] === 'galleryImages' && value.novelaiRecipe?.reference !== undefined) {
+      value = { ...value, novelaiRecipe: checkedRecipe(value) }
+    }
     const participant = path.at(-2) === 'character' && path.at(-1) === 'participants' && typeof value.entryId === 'string' && typeof value.label === 'string'
     return Object.fromEntries(Object.entries(value).filter(([name]) => {
       if (name === 'token' && participant) return true
       const normalized = name.toLowerCase().replace(/[_-]/g, '')
-      return !/(apikey|credential|connection|endpoint|account|baseurl|secret|password|authorization)/i.test(name) && !['token', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'keys', 'providerprofiles', 'owner', 'heartbeat', 'providerjobid', 'sources'].includes(normalized)
+      return !/(apikey|credential|connection|endpoint|account|baseurl|secret|password|authorization)/i.test(name) && !['token', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'keys', 'providerprofiles', 'owner', 'heartbeat', 'providerjobid', 'sources', 'novelaisubmitted', 'novelairetryid', 'novelaireference', 'localreferenceapproval'].includes(normalized)
     }).map(([name, item]) => [name, portable(item, [...path, name], depth + 1)]))
   }
   return value

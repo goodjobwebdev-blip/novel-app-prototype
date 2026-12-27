@@ -64,8 +64,8 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
   if (exact) resolved.alias = model?.alias ?? ''
   if (model?.provider === 'novelai' && sources.length) {
     return { resolved: { ...resolved, sources }, models, model, problem: draft.sources?.length
-      ? 'NovelAI accepts text only. Remove explicit references or choose an image provider.'
-      : 'NovelAI accepts text only. Choose how to use the Book style.' }
+      ? 'Remove explicit references for text only or use Character Reference.'
+      : 'Choose Book style text only or skip the Book style to use NovelAI.' }
   }
   let problem = ''
   const suggestion = draft.preset?.definition.ratio
@@ -100,6 +100,7 @@ export function composeRequest(resolved: StandaloneDraft, settings: ImageSetting
   const prompt = composition?.prompt ?? composePrompt(base, [...(args ? [presetText(...args)] : []), ...studioText, ...context], style)
   const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings)
   if (spec.provider === 'novelai') {
+    if (resolved.novelaiReference !== undefined) spec.novelaiReference = resolved.novelaiReference
     const negative = resolved.recipe ? resolved.novelaiNegativePrompt : resolved.novelaiNegativePrompt?.trim()
     if (negative) spec.novelaiNegativePrompt = negative
     if (characters.length) spec.novelaiCharacters = characters

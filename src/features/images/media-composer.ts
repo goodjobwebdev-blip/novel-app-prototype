@@ -4,8 +4,9 @@ import { selectedMediaPrompt } from './media-prompt'
 
 type Choices = Pick<MediaGenerationDraft, 'alias' | 'size' | 'resolution' | 'duration' | 'aspectRatio' | 'fps' | 'numFrames' | 'seed' | 'draftVideo'>
 export type StandaloneDraft = MediaGenerationDraft & {
+  novelaiReference?: import('./novelai-reference').PreparedReference
   // Provenance for text already in Prompt. Never activate these as composer inputs.
-  recipe?: { model: string; seed?: number; boundaries?: import('./prompt-boundaries').PromptBoundaries; preset?: import('./generation-presets').PresetInput }
+  recipe?: { model: string; reference?: import('./novelai-recipe').RecipeReference; seed?: number; boundaries?: import('./prompt-boundaries').PromptBoundaries; preset?: import('./generation-presets').PresetInput }
   novelaiNegativePrompt?: string
   novelaiCharacters?: import('./novelai-characters').CharacterDraft
   studioSubject?: string

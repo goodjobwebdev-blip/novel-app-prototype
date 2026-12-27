@@ -63,6 +63,7 @@ export type NovelAiCenter = { x: number; y: number }
 // overrides stay in the local draft.
 export type NovelAiCharacter = { positive: string; negative: string; center?: NovelAiCenter }
 export type ImageGenerationSpec = OpenAIImageOptions & PromptBoundaries & {
+  novelaiReference?: import('./novelai-reference').PreparedReference
   novelaiCharacters?: NovelAiCharacter[]
   novelaiSampling?: NovelAiSampling
   novelaiNegativePrompt?: string
@@ -129,6 +130,7 @@ export type ImageJob = ImageGenerationSpec & {
   localConnectionFingerprint?: string
   // Snapshot at enqueue only. Excluded from exports, drafts and profile settings.
   localAnlasAuthorization?: true
+  localReferenceApproval?: string
   // False until the one-way, pre-POST commit. Missing on legacy requests.
   novelAiSubmitted?: boolean
   novelAiRetryId?: string

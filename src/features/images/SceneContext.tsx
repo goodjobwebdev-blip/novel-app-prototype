@@ -20,9 +20,10 @@ export function DraftSwitcher({ state, onStateChange, bookId }: Pick<ImageWorksp
         <small>Stored on this device for {bookId ? 'this Book' : 'the Library'}. Switching keeps your current draft here.</small>
         {others.map((draft, index) => {
           const rest = others.filter(item => item !== draft)
+          const count = (draft.sources?.length ?? 0) + (draft.novelaiReference ? 1 : 0)
           return <div className="media-draft-choice" key={index}>
             <p>{selectedMediaPrompt(draft) || 'Untitled draft'}</p>
-            <small>{[draft.alias, (draft.sources?.length ?? 0) + (draft.sources?.length === 1 ? ' reference' : ' references')].filter(Boolean).join(' · ')}</small>
+            <small>{[draft.alias, count + (count === 1 ? ' reference' : ' references')].filter(Boolean).join(' · ')}</small>
             <Button onClick={() => {
               onStateChange({ ...state, draft, parked: parkDraft(state.draft, rest) })
               setOpen(false)

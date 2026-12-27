@@ -270,3 +270,113 @@ test('a retry cannot approve a different seed or captions behind the review dial
   await api.run()
   assert.equal(api.posts.length, 0)
 })
+
+const { referenceSignature, referenceDigest } = await import('../src/features/images/novelai-reference.ts')
+const { referencePng } = await import('./novelai-png.mjs')
+const { evaluateNovelAiRequest } = await import('../src/features/images/novelai-pricing.ts')
+const data = referencePng(1024, 1536)
+const digest = await referenceDigest(data)
+const reference = { role: 'character', strength: 0.8, fidelity: 0.75, digest, data, width: 1024, height: 1536,
+  source: { id: 'upload:mara', name: 'Mara', digest } }
+const precise = { ...spec, imageSeed: 0, novelaiReference: reference }
+const approveReference = (input = precise) => ({ novelAiReview: { fingerprint, allowed: true, reference: referenceSignature(input) } })
+
+test('a zero-cost Opus base still requires separate approval for this exact reference and a paid connection', async () => {
+  const api = provider()
+  const estimate = evaluateNovelAiRequest(precise, { opus: true })
+  assert.equal(estimate.kind, 'estimated-paid')
+  assert.deepEqual(estimate.charges, { base: 0, recurring: 5, encoding: 0, generation: 5, total: 5 })
+  assert.equal(evaluateNovelAiRequest(precise, { opus: false }).cost, evaluateNovelAiRequest(spec, { opus: false }).cost + 5)
+  await assert.rejects(store.enqueueImageJob(precise), /protection/)
+  localStorage.setItem(NOVELAI_ANLAS_PERMISSION, fingerprint)
+  await assert.rejects(store.enqueueImageJob(precise, { novelAiReview: { fingerprint, allowed: true } }), /Approve/)
+  for (const patch of [{ strength: 0 }, { fidelity: 0 }, { source: { ...reference.source, id: 'upload:other' } }]) {
+    await assert.rejects(store.enqueueImageJob({ ...precise, novelaiReference: { ...reference, ...patch } }, approveReference()), /Approve/)
+  }
+  const job = await store.enqueueImageJob(precise, approveReference())
+  localStorage.removeItem(NOVELAI_ANLAS_PERMISSION)
+  await api.run()
+  assert.equal(api.posts.length, 0)
+  assert.equal(api.reads.length, 0)
+  assert.equal((await jobs.get(job.id)).novelAiSubmitted, false)
+})
+
+test('duplicate paid approvals across tabs and workers send exactly one frozen PNG with separate captions', async () => {
+  localStorage.setItem(NOVELAI_ANLAS_PERMISSION, fingerprint)
+  const request = structuredClone(precise)
+  const approve = () => store.enqueueImageJob(request, approveReference(request))
+  const results = await Promise.allSettled([approve(), approve()])
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1)
+  request.novelaiReference.data = referencePng(1, 1)
+  request.novelaiReference.strength = 0
+  const api = provider()
+  await Promise.all([api.run(), api.run()])
+  assert.equal(api.posts.length, 1)
+  assert.equal(api.reads.length, 0)
+  const base = { caption: { base_caption: 'Ships', char_captions: [{ char_caption: 'sailor', centers: [{ x: 0.1, y: 0.5 }] }] },
+    use_coords: true, use_order: true }
+  assert.deepEqual(api.posts[0].request, { action: 'generate', model: model.id, input: 'Ships', parameters: {
+    params_version: 3, prompt: 'Ships', n_samples: 1, width: 832, height: 1216, seed: 0, steps: 19, scale: 0,
+    sampler: 'k_euler_ancestral', noise_schedule: 'karras', negative_prompt: 'haze', v4_prompt: base,
+    v4_negative_prompt: { ...base, caption: { base_caption: 'haze', char_captions: [{ char_caption: 'hat', centers: [{ x: 0.1, y: 0.5 }] }] } },
+    director_reference_images: [Buffer.from(await data.arrayBuffer()).toString('base64')],
+    director_reference_descriptions: [{ caption: { base_caption: 'character', char_captions: [] }, legacy_uc: false }],
+    director_reference_information_extracted: [1], director_reference_strength_values: [0.8],
+    director_reference_secondary_strength_values: [0.25],
+  } })
+  const [done] = await jobs.toArray()
+  assert.equal(done.novelaiReference, undefined)
+  const image = await store.getGalleryImage(done.assetId)
+  assert.equal(image.novelaiRecipe.reference.source.id, 'upload:mara')
+  assert.equal(image.novelaiRecipe.reference.data, undefined)
+})
+
+test('interruption never sends a reference again without an unchanged review and a fresh paid click', async () => {
+  localStorage.setItem(NOVELAI_ANLAS_PERMISSION, fingerprint)
+  const job = await store.enqueueImageJob(precise, approveReference())
+  await store.claimImageJob('novelai', 'lost-tab')
+  await store.recoverImageJobs('novelai')
+  const api = provider({ post: () => new Response('', { status: 503 }) })
+  await api.run()
+  assert.equal(api.posts.length, 0)
+  const waiting = await jobs.get(job.id)
+  assert.equal(waiting.status, 'awaiting-confirmation')
+  assert.equal(waiting.localAnlasAuthorization, undefined)
+  const retry = () => store.retryImageJob(job.id, { job: waiting, allowed: true, reference: referenceSignature(waiting) })
+  await assert.rejects(store.retryImageJob(job.id, { job: waiting, allowed: true }), /Approve/)
+  await jobs.update(job.id, { novelaiReference: { ...reference, strength: 0.1 } })
+  await assert.rejects(retry(), /changed/)
+  await jobs.update(job.id, { novelaiReference: reference })
+  const retries = await Promise.allSettled([retry(), retry()])
+  assert.equal(retries.filter(row => row.status === 'fulfilled').length, 1)
+  await api.run()
+  await store.recoverImageJobs('novelai')
+  await api.run()
+  assert.equal(api.posts.length, 1)
+  const failed = await jobs.get((await jobs.get(job.id)).novelAiRetryId)
+  assert.equal(failed.novelAiSubmitted, true)
+  assert.equal(failed.status, 'failed')
+  await jobs.update(failed.id, { novelaiReference: { ...reference, data: referencePng(2, 3) } })
+  await assert.rejects(store.retryImageJob(failed.id, { job: failed, allowed: true, reference: referenceSignature(failed) }))
+})
+
+test('a replaced Gallery image cannot be sent after approval or reused on retry', async () => {
+  localStorage.setItem(NOVELAI_ANLAS_PERMISSION, fingerprint)
+  const gallery = db.table('galleryImages')
+  const still = { id: 'mara', kept: true, createdAt: 24, image: data }
+  await gallery.put(still)
+  const input = { ...precise, novelaiReference: { ...reference, source: {
+    id: still.id, digest, name: 'Mara', gallery: { createdAt: 24 },
+  } } }
+  const job = await store.enqueueImageJob(input, approveReference(input))
+  await gallery.update(still.id, { image: referencePng(120, 140) })
+  const api = provider()
+  await api.run()
+  assert.equal(api.posts.length, 0)
+  const failed = await jobs.get(job.id)
+  assert.equal(failed.novelAiSubmitted, false)
+  await gallery.delete(still.id)
+  await assert.rejects(store.retryImageJob(job.id, { job: failed, allowed: true, reference: referenceSignature(failed) }), /unavailable/)
+  await api.run()
+  assert.equal(api.posts.length, 0)
+})

@@ -23,7 +23,7 @@ function GalleryChoice({ asset, name, favorite, selected, disabled, previewOnly,
 
 type GalleryPickerProps = {
   bookId?: string
-  generation?: { bookId?: string }
+  generation?: { bookId?: string; characterCoversOnly?: boolean }
   includeVideos?: boolean
   excludeEntryId?: string
   attachedIds?: string[]
@@ -39,14 +39,14 @@ export async function savedMediaChoices({ bookId, generation, excludeEntryId, in
   const media = (await listGalleryImages(bookId)).filter(asset =>
     (includeVideos || asset.kind !== 'video') && (!excludeEntryId || asset.entryId !== excludeEntryId))
   if (!generation) return media
-  const covers = await eligibleCovers(media.flatMap(asset => asset.entryId ? [asset.entryId] : []), generation.bookId)
+  const covers = await eligibleCovers(media.flatMap(asset => asset.entryId ? [asset.entryId] : []), generation.bookId, generation.characterCoversOnly)
   return media.filter(asset => !asset.entryId || covers.has(asset.id))
 }
 
 export default function GalleryPicker({ bookId, generation, includeVideos, excludeEntryId, attachedIds = [], capacity, confirmLabel, busy = false, error, onClose, onConfirm }: GalleryPickerProps) {
   const { data: images, error: loadError } = useImageQuery<GalleryImage[] | undefined>(
     () => savedMediaChoices({ bookId, generation, excludeEntryId, includeVideos }),
-    [bookId, excludeEntryId, !!generation, generation?.bookId, includeVideos], undefined, true,
+    [bookId, excludeEntryId, !!generation, generation?.bookId, generation?.characterCoversOnly, includeVideos], undefined, true,
   )
   const noun = includeVideos ? 'media' : 'images'
   const [ids, setIds] = useState<string[]>([])
