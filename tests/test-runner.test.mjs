@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { transpileSourceTree } from './transpile-source-tree.mjs'
 import { resolve } from 'node:path'
 import v8 from 'node:v8'
 
@@ -57,4 +58,24 @@ test('all test entrypoints include the mandatory guard and all public runners us
   assert.equal(JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')).scripts.test, 'python3 scripts/run-tests.py')
   assert.match(readFileSync(resolve(root, '.github/workflows/tests.yml'), 'utf8'), /run: npm test/)
   assert.match(readFileSync(resolve(root, 'AGENTS.md'), 'utf8'), /Never invoke `node --test`/)
+})
+
+test('one compiled tree supplies independent writable test directories', t => {
+  const run = process.env.ARC_TEST_RUN_DIRECTORY
+  const scratch = mkdtempSync(resolve(run, 'isolation-'))
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+  const first = resolve(scratch, 'first')
+  const second = resolve(scratch, 'second')
+  const module = 'app/navigation-save-guard.mjs'
+  transpileSourceTree(first)
+  const original = readFileSync(resolve(first, module), 'utf8')
+  const cached = resolve(run, 'compiled', module)
+  const before = statSync(cached, { bigint: true })
+  writeFileSync(resolve(first, module), 'export const stub = true')
+  transpileSourceTree(second)
+  assert.equal(readFileSync(resolve(second, module), 'utf8'), original)
+  assert.equal(readFileSync(cached, 'utf8'), original)
+  const after = statSync(cached, { bigint: true })
+  assert.equal(after.ino, before.ino)
+  assert.equal(after.mtimeNs, before.mtimeNs)
 })
