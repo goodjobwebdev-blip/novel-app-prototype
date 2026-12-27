@@ -1,3 +1,4 @@
+import { novelAiCaptions } from './novelai-characters'
 import { novelAiSampling } from './novelai-usage'
 import { role } from '../studio/character'
 import { seedFor } from './media-batch'
@@ -36,8 +37,22 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
           {video && !!spec.sources?.length && <strong>Starting frame</strong>}
           {spec.sources?.length ? <ol className="media-final-sources">{spec.sources.map((item, index) =>
             <InputPreview key={item.id} item={item} number={index + 1} />)}</ol> : <small>No pictures selected</small>}
+          {spec.novelaiCharacters && <strong>Base prompt</strong>}
           <blockquote>{spec.prompt}</blockquote>
           {spec.novelaiNegativePrompt && <><strong>Negative prompt</strong><blockquote>{spec.novelaiNegativePrompt}</blockquote></>}
+          {spec.novelaiCharacters && <>
+            <strong>Characters · {spec.novelaiCharacters[0].center ? 'Custom positions' : 'Auto placement'}</strong>
+            {spec.novelaiCharacters.map(({ positive, negative, center }, index) =>
+              <div key={index} className="media-sheet-body">
+                <strong>Character {index + 1}{center && ' · X ' + center.x + ' · Y ' + center.y}</strong>
+                <blockquote>{positive}</blockquote>
+                <small>{negative ? 'Negative prompt' : 'Negative prompt empty'}</small>
+                {negative && <blockquote>{negative}</blockquote>}
+              </div>)}
+            <details><summary>Exact NovelAI prompt JSON</summary>
+              <blockquote>{JSON.stringify(novelAiCaptions(spec), null, 2)}</blockquote>
+            </details>
+          </>}
           <small>Only Generate submits this request.</small>
         </>}
       </div>

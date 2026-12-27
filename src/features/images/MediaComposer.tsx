@@ -27,6 +27,7 @@ import { SceneContext } from './SceneContext'
 import { seedFor, seedLimit, type Approval } from './media-batch'
 import MediaPresets from './MediaPresets'
 import NovelAiBilling, { NovelAiSamplingFields, useNovelAiBilling } from './NovelAiBilling'
+import NovelAiCharacters from './NovelAiCharacters'
 import RequestPreview from './RequestPreview'
 import './media-context.css'
 import './media-composer.css'
@@ -131,6 +132,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const billing = useNovelAiBilling(model, resolved.size, false, resolved.novelaiSampling)
   const fallback = billing?.canSwitch && models.find(item =>
     item.provider === 'novelai' && item.id === model?.id.replace('-5-', '-4-5-'))
+  const native = model?.provider === 'novelai'
   const task = resolved.task!
   const target = draft.sceneTarget
   const selection = draft.sceneContext?.selection
@@ -139,6 +141,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     ? { key: sceneKey, info: await sceneSuggestions(bookId, target, selection) } : undefined,
     [sceneKey], undefined, true)
   const info = scene.data?.key === sceneKey ? scene.data.info : undefined
+  const suggested = info?.items.map(item => item.id) ?? []
   const [entry, setEntry] = useState<CodexEntryEntity>()
   const [replacement, setReplacement] = useState<number>()
   const referenceModels = compatibleModels(settings, kind === 'image' ? 'image-to-image' : 'image-to-video')
@@ -223,8 +226,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     try {
       const chosen = draft.sceneContext && { ...draft.sceneContext,
         included: draft.sceneContext.included?.filter(item => !draft.cast?.some(member => member.entryId === item.id)) }
-      const context = [...castText(characters.cast, resolved.sources), ...selectedContext(chosen, info)]
-      spec = composeSpec(resolved, settings, context, direction?.style, sources.length)
+      spec = composeSpec(resolved, settings, selectedContext(chosen, info), direction?.style, sources.length,
+        castText(characters.cast, resolved.sources))
     }
     catch (e) { reason = e instanceof Error ? e.message : 'Check generation settings.' }
   }
@@ -280,7 +283,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           options={[{ value: 'image', label: 'Image', icon: <Image /> }, { value: 'video', label: 'Video', icon: <Video /> }]} />
         {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
         <MediaPromptEditor preset={resolveEnhancementPreset(model, settings.enhancementPresets, task)} confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
-          onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={hints[task]}
+          onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={native ? 'Describe the scene, style and subject count…' : hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'}>
         <div className="media-setup">
           <MediaPresets draft={draft} bookId={bookId} ratio={effective?.aspectRatio ?? (model && imageRatio(model.sizes.find(s => s.value === resolved.size) ?? model.sizes[0], model))}
@@ -299,37 +302,44 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <strong>{model?.alias || 'Choose model'}</strong>
           {model && <small>{imageProviderNames[model.provider]} · {summary}</small>}
         </Button>
+        {native && <div className="media-context-rows">
+          <NovelAiCharacters bookId={bookId} model={model.id} size={resolved.size} draft={draft}
+            change={change} cast={characters.cast} suggested={suggested} />
+        </div>}
+        {!native && !!draft.novelaiCharacters?.cards.length && <small role="status">
+          NovelAI character edits and positions are saved but inactive. Only Studio descriptions apply to this model.
+        </small>}
         {billing && <NovelAiBilling billing={billing} onSamplingChange={changeSampling} switchModel={fallback ? () => change(withModel({ ...draft, task }, fallback)) : undefined} />}
         {bookId && <div className="media-context-rows">
           {target && <SceneContext title={bookTitle ?? 'This Book'} info={info} error={scene.error} draft={draft} change={change}
             capacity={capacity} pick={row => { setError(''); setEntry(row); setSheet('codex') }} />}
-          <CastControls bookId={bookId} settings={settings} draft={draft} change={change} cast={characters.cast} suggested={info?.items.map(item => item.id) ?? []} />
+          {!native && <CastControls bookId={bookId} settings={settings} draft={draft} change={change} cast={characters.cast} suggested={suggested} />}
           <BookArtDirection title={bookTitle ?? 'This Book'} bookId={bookId} defaults={catalog.data?.artDirection} draft={draft} onChange={change} />
         </div>}
         {skipStyleImages && !!direction?.stills.length && <small>Only a starting frame can be sent. Style images are excluded.</small>}
-        <div className="media-reference-tools">
+        {(!native || !!sources.length) && <div className="media-reference-tools">
           <strong>{video && sources.length === 1 ? 'First frame' : 'References'}
-            {model && !!resolved.sources.length && <small> · {resolved.sources.length} / {model.maxSourceImages}</small>}
+            {model && !native && !!resolved.sources.length && <small> · {resolved.sources.length} / {model.maxSourceImages}</small>}
           </strong>
           {bookId && <Button size="large" variant="ghost" leadingIcon={<BookOpen />} disabled={!capacity} onClick={() => { setError(''); setEntry(undefined); setSheet('codex') }}>Codex</Button>}
           <Button size="large" variant="ghost" leadingIcon={<Images />} aria-label="Choose from gallery" disabled={!capacity} onClick={() => { setError(''); setSheet('gallery') }}>Gallery</Button>
           <Button size="large" variant="ghost" leadingIcon={<Upload />} disabled={!capacity} onClick={() => { setReplacement(undefined); upload.current?.click() }}>Upload</Button>
           <input ref={upload} hidden aria-label="Upload references" type="file" accept="image/png,image/jpeg,image/webp" multiple={capacity > 1}
             onChange={event => { void add(Array.from(event.target.files ?? [])); event.target.value = '' }} />
-        </div>
+        </div>}
         {!!sources.length && <ol className="media-references" aria-label="Ordered references">
           {sources.map((source, index) => <Reference hidden={characters.unavailable.has(source.id)} replace={() => { setError(''); setReplacement(index); setSheet('replace') }} key={source.id} source={source} index={index} count={sources.length}
             move={by => move(index, by)} remove={() => replace(sources.filter(item => item !== source))} />)}
         </ol>}
         {!!resolved.sources.length && <small className="media-source-notice">
-          {extra.length > 0 && <>{extra.length} style {extra.length === 1 ? 'still' : 'stills'}{sources.length ? ' last' : ''} · </>}Sent in order only on Generate
+          {extra.length > 0 && <>{extra.length} style {extra.length === 1 ? 'still' : 'stills'}{sources.length ? ' last' : ''} · </>}{native ? 'Remove before using NovelAI' : 'Sent in order only on Generate'}
         </small>}
-        {!capacity && !resolved.sources.length && !settings.loading && <small>Choose {video ? 'a video' : 'an image'} model that accepts references.</small>}
+        {!native && !capacity && !resolved.sources.length && !settings.loading && <small>Choose {video ? 'a video' : 'an image'} model that accepts references.</small>}
         {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'animate' ? 'Animation of' : 'Variation of'} reference 1</small>
           <Button variant="ghost" onClick={() => change({ ...draft, derive: undefined })}>Make independent</Button>
         </div>}
         {draft.reuseNotice && <small role="status">{draft.reuseNotice}</small>}
-        {(!models.length || settings.error || (!capacity && !resolved.sources.length)) && !settings.loading && setup}
+        {(!models.length || settings.error || (!native && !capacity && !resolved.sources.length)) && !settings.loading && setup}
         {draftSwitcher}
       </fieldset>
       {children}

@@ -1,6 +1,7 @@
 import { NOVELAI_IMAGE, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import { generationTask, type ImageGenerationSpec, type ImageModel, type ImageJob } from './image-generation-types.ts'
 import { maySpendAnlas, novelAiDefaults, novelAiEstimate, novelAiSampling, novelAiFreeSteps, NOVELAI_USAGE_CHANGED, readNovelAiSubscription } from './novelai-usage.ts'
+import { novelAiCaptions, validateCharacters } from './novelai-characters.ts'
 
 export const novelAiImageModels: ImageModel[] = ['4-5', '5'].flatMap(version =>
   ['full', 'curated'].map((variant): ImageModel => {
@@ -37,6 +38,7 @@ export function validateNovelAiImage(spec: ImageGenerationSpec) {
   if (negative !== undefined && (typeof negative !== 'string' || negative.length > 32000)) {
     throw new Error('Enter a NovelAI negative prompt of up to 32,000 characters.')
   }
+  validateCharacters(spec)
   return novelAiSampling(spec.model, spec.novelaiSampling)
 }
 
@@ -55,13 +57,12 @@ export async function generateNovelAiImage(spec: ImageJob, key: string, signal: 
   signal.throwIfAborted()
   const seed = spec.imageSeed ?? crypto.getRandomValues(new Uint32Array(1))[0]
   const negative = spec.novelaiNegativePrompt ?? ''
-  const caption = (text: string) => ({ caption: { base_caption: text, char_captions: [] }, use_coords: false, use_order: true })
   const body = {
     action: 'generate', model: spec.model, input: spec.prompt,
     parameters: {
       params_version, prompt: spec.prompt, n_samples: 1, width: spec.size.width, height: spec.size.height,
       seed, steps, sampler: 'k_euler_ancestral', noise_schedule: 'karras', scale,
-      negative_prompt: negative, v4_prompt: caption(spec.prompt), v4_negative_prompt: caption(negative),
+      negative_prompt: negative, ...novelAiCaptions(spec),
     },
   }
   // Request the JSON variant explicitly. A ZIP response must never trigger a second paid request.

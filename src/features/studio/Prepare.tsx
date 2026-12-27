@@ -29,6 +29,13 @@ export function Prepare({ record, look, art, action, draft, styleIds, close, app
   const kind = preset?.kind ?? outputKind(draft)
   const video = kind === 'video'
   const task = video ? 'animate' : preset?.id ?? draft.preset?.definition.id ?? 'scene'
+  const textModels = compatibleModels(settings, 'text-to-image')
+  const activeModel = settings.favorites.find(item => item.alias === draft.alias)
+  const defaultText = textModels.find(item => item.alias === settings.defaultAliases?.['text-to-image']) ?? textModels[0]
+  const [shortcutModel, chooseShortcut] = useState<string>()
+  const selected = preset && shortcutModel !== undefined ? textModels.find(item => item.alias === shortcutModel)
+    : activeModel ?? (!draft.alias || preset ? defaultText : undefined)
+  const textOnly = !video && selected?.provider === 'novelai'
   const old = !preset && draft.cast?.find(item => item.entryId === entry.id)
   const [guidance, guide] = useState<Guidance>(old ? old.guidance
     : task === 'expression' ? { ...configurations['Preserve identity'], expression: 'change', style: 'preserve' }
@@ -49,12 +56,12 @@ export function Prepare({ record, look, art, action, draft, styleIds, close, app
   const room = Math.max(0, max - new Set([...attached, ...(video ? [] : styleIds)]).size)
   const previous = old && old.lookId === (look?.id ?? '') && draft.sources?.flatMap(source =>
     old.linked?.includes(source.id) && available.some(item => item.id === source.id) ? [source.id] : [])
-  const chosen = picked ?? (previous || proposed.slice(0, room).map(item => item.id))
+  const chosen = textOnly ? [] : picked ?? (previous || proposed.slice(0, room).map(item => item.id))
   const values = { ...entry.visualIdentity, ...look?.changes }
   const problem = chosen.length > room ? 'Remove a picture or choose a model with more capacity in Create.' : ''
   async function prepare() {
     if (busy || problem) return
-    if (old && old.linked?.some(id => !chosen.includes(id)) &&
+    if (!textOnly && old && old.linked?.some(id => !chosen.includes(id)) &&
       !window.confirm('Replace this character’s previous references with the selected set? Other inputs will stay.')) return
     setBusy(true); fail('')
     try {
@@ -67,17 +74,19 @@ export function Prepare({ record, look, art, action, draft, styleIds, close, app
       }
       if (!active.current) return
       // Refill only this character’s positions. Manual inputs retain their relative order.
-      const sources = old ? (draft.sources ?? []).flatMap(source =>
+      const sources = textOnly ? [...(preset ? [] : draft.sources ?? [])] : old ? (draft.sources ?? []).flatMap(source =>
         old.linked?.includes(source.id) ? prepared.splice(0, 1) : [source]) : [...kept]
       sources.push(...prepared)
-      const member = { entryId: entry.id, lookId: look?.id ?? '', guidance, omit, linked: chosen }
+      const member = { entryId: entry.id, lookId: look?.id ?? '', guidance, omit, linked: textOnly && old ? old.linked : chosen }
       const base: StandaloneDraft = preset ? {
-        prompt: '', alias: '', size: '1024x1024', studioSubject: entry.title.slice(0,500), preset: { definition: preset, subject: entry.title.slice(0,500) },
+        prompt: '', alias: textOnly ? selected.alias : '', size: textOnly ? selected.defaultSize : '1024x1024', studioSubject: entry.title.slice(0,500), preset: { definition: preset, subject: entry.title.slice(0,500) },
         sceneTarget: target, sceneContext: target ? {} : undefined, recent: [preset.id, ...(draft.recent ?? []).filter(id => id !== preset.id)].slice(0,6),
       } : draft
       const cast = old ? draft.cast!.map(row => row === old ? member : row) : [...(base.cast ?? []), member]
       const sceneContext = base.sceneContext && { ...base.sceneContext, included: base.sceneContext.included?.filter(row => row.id !== entry.id) }
-      apply(changeInputs({ ...base, cast, sceneContext }, settings, kind, sources), !!preset)
+      const next = { ...base, cast, sceneContext }
+      apply(textOnly ? { ...next, alias: selected.alias, task: sources.length ? 'image-to-image' : 'text-to-image', sources }
+        : changeInputs(next, settings, kind, sources), !!preset)
     } catch (e) { fail(e instanceof Error ? e.message : 'Could not prepare images. Try again.') }
     finally { if (active.current) setBusy(false) }
   }
@@ -86,6 +95,12 @@ export function Prepare({ record, look, art, action, draft, styleIds, close, app
       <Button variant="primary" loading={busy} disabled={!!problem || settings.loading} onClick={() => void prepare()}>{preset ? 'Open in Create' : 'Apply to draft'}</Button></>}>
     <fieldset className="studio media-sheet-body" disabled={busy}>
       <strong>{entry.title} · {look?.name ?? 'Base identity'}</strong>
+      {preset && !video && textModels.some(item => item.provider === 'novelai') &&
+        <Select label="Character input" value={textOnly ? selected.alias : ''} onChange={e => chooseShortcut(e.target.value)}>
+          <option value="">Studio references</option>
+          {textModels.filter(item => item.provider === 'novelai').map(item =>
+            <option key={item.alias} value={item.alias}>{item.alias} · text only</option>)}
+        </Select>}
       <Select label="Consistency" value={configurationName(guidance)} onChange={e => guide(configurations[e.target.value])}>
         {Object.keys(configurations).map(key => <option key={key}>{key}</option>)}
         <option disabled>Custom</option>
@@ -104,6 +119,14 @@ export function Prepare({ record, look, art, action, draft, styleIds, close, app
           onChange={() => exclude(omit.includes(key) ? omit.filter(value => key !== value) : [...omit, key])} />)}
         {!Object.values(values).some(Boolean) && <small>No physical traits defined.</small>}
       </details>
+      {textOnly ? <>
+        <strong>NovelAI · Text only</strong>
+        <small>Use the identity and selected Look as an editable character prompt. Saved artwork stays in Studio.</small>
+        {(!preset && !!draft.sources?.length || !!styleIds.length) && <small role="alert">
+          Existing pictures stay in the draft or Book style. Remove them or skip the style in Create before generating.
+        </small>}
+        {preset?.reference === 'required' && <small role="alert">This preset needs an image. Choose another preset for NovelAI.</small>}
+      </> : <>
       <strong>{video ? 'Starting frame' : 'Character references'} · {chosen.length} / {room}</strong>
       {video && !!styleIds.length && <small>Only the starting frame is sent. Book style text still applies.</small>}
       {!room && <small>There’s no room for more pictures. Change the model, remove other inputs or skip style stills in Create.</small>}
@@ -125,9 +148,10 @@ export function Prepare({ record, look, art, action, draft, styleIds, close, app
         </div>
       })}
       {!available.length && <small>Add pictures from Codex or Gallery in Create.</small>}
+      </>}
       {draft.sceneContext?.included?.some(row => row.id === entry.id) && !preset && <small>Visual details replace this character’s selected Codex description.</small>}
       {(problem || error) && <p role="alert">{problem || error}</p>}
-      <small>Review the final prompt and image order in Create. Only Generate sends them.</small>
+      <small>{textOnly ? 'Review the character prompt in Create. Only Generate submits it.' : 'Review the final prompt and image order in Create. Only Generate sends them.'}</small>
     </fieldset>
     {inspect && <Inspector item={inspect} close={() => view(undefined)} />}
   </IllustrationModal>

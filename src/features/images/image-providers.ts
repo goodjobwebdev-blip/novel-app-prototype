@@ -278,6 +278,7 @@ export async function generateProviderImage(job: ImageJob, credentials: ImagePro
   const gatewayUrl = typeof credentials === 'string' ? '' : credentials.gatewayUrl
   if (!key.trim()) throw new Error(`Add a ${job.provider === 'pruna' ? 'LiteLLM' : job.provider} media key or configure its AI-settings key first.`)
   signal.throwIfAborted()
+  if (job.provider !== 'novelai' && job.novelaiCharacters !== undefined) throw new Error('Character prompts require NovelAI.')
   if (job.editMask !== undefined) await assertAreaEdit(job)
   const kind = outputKind(job)
   if (job.provider === 'novelai') {

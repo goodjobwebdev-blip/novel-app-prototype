@@ -1,4 +1,6 @@
 import { seedFor, seedLimit, setSeed } from './media-batch'
+import { resolveCharacters } from './novelai-characters'
+import { validateNovelAiImage } from './novelai-image'
 import { presetText } from './generation-presets'
 import { eligibleCovers } from './codex-media'
 import type { GalleryImage, GenerationSource, ImageGenerationSpec, ImageSettings } from './image-generation-types'
@@ -39,7 +41,13 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
   const task = taskFor(kind, sources)
   const resolved = task === draft.task ? { ...draft, sources } : changeInputs(draft, settings, kind, sources)
   const models = compatibleModels(settings, task)
+  // Keep the text-only choice visible alongside models that accept the
+  // selected pictures. Never drop references to make that choice valid.
+  if (task === 'image-to-image') models.push(...settings.favorites.filter(item => item.provider === 'novelai'))
   const model = models.find(row => row.alias === resolved.alias)
+  if (model?.provider === 'novelai' && sources.length) {
+    return { resolved: { ...resolved, sources }, models, model, problem: 'NovelAI accepts text only. Remove references and style stills or choose another model.' }
+  }
   let problem = ''
   const suggestion = draft.preset?.definition.ratio
   if (!ratio && model && suggestion && !draft.explicitFraming) {
@@ -61,15 +69,19 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
   return { resolved: { ...resolved, sources }, models, model, problem }
 }
 
-export function composeSpec(resolved: StandaloneDraft, settings: ImageSettings, context: string[], style: string | undefined, explicitCount: number): ImageGenerationSpec {
+export function composeSpec(resolved: StandaloneDraft, settings: ImageSettings, context: string[], style: string | undefined, explicitCount: number, studioText: string[] = []): ImageGenerationSpec {
   const base = selectedMediaPrompt(resolved)
   const preset = resolved.preset && presetText(resolved.preset, outputKind(resolved), explicitCount,
     !resolved.cast?.length || resolved.studioSubject !== resolved.preset.subject)
   if (!preset && !base.trim()) throw new Error('Enter a prompt to generate.')
-  const prompt = composePrompt(base, preset ? [preset, ...context] : context, style)
+  const native = settings.favorites.some(item => item.alias === resolved.alias && item.provider === 'novelai')
+  const prompt = composePrompt(base, [...(preset ? [preset] : []), ...(native ? [] : studioText), ...context], style)
   const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings)
-  if (spec.provider === 'novelai' && resolved.novelaiNegativePrompt?.trim()) {
-    spec.novelaiNegativePrompt = resolved.novelaiNegativePrompt.trim()
+  if (spec.provider === 'novelai') {
+    if (resolved.novelaiNegativePrompt?.trim()) spec.novelaiNegativePrompt = resolved.novelaiNegativePrompt.trim()
+    const characters = resolveCharacters(resolved, studioText)
+    if (characters.length) spec.novelaiCharacters = characters
+    validateNovelAiImage(spec)
   }
   if (resolved.seedOverride !== undefined && seedLimit(spec.provider, spec.model, !!spec.video) !== undefined) {
     spec.seedOverride = resolved.seedOverride
