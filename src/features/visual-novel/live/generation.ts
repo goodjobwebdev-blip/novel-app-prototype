@@ -1,6 +1,7 @@
 import { textProviders } from '../../settings/provider-profiles.ts'
 import type { AiSettings } from '../../../shared/ai/ai-settings'
 import { FAKE_PROVIDER_MODEL } from '../../../shared/ai/fake-provider'
+import { novelAiOutputTokens } from '../../../shared/ai/novelai.ts'
 import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../../../shared/ai/thinking-effort'
 import type { NovelTextOptions, VisualNovelModels } from '../../settings/visual-novel-profile-schema'
 
@@ -41,8 +42,9 @@ export function resolveGeneration(settings: AiSettings, visual: VisualNovelModel
   const fromMain = visual.contextLimit === undefined
   // Only public generation settings enter the approval. A changed effort,
   // auxiliary model or budget invalidates the previously displayed choice.
-  const approval = JSON.stringify({ provider, turn, summary, suggestions, showTurnDetails, fromMain })
-  return { provider, turn, summary, suggestions, showTurnDetails, fromMain, approval }
+  const outputLimit = novelAiOutputTokens(settings)
+  const approval = JSON.stringify({ provider, turn, summary, suggestions, showTurnDetails, fromMain, outputLimit })
+  return { provider, turn, summary, suggestions, showTurnDetails, fromMain, outputLimit, approval }
 }
 
 export function generationLabels(plan: ReturnType<typeof resolveGeneration>) {

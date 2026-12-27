@@ -105,7 +105,8 @@ async function requestJson(
   if ((provider === 'fake') !== (model === FAKE_PROVIDER_MODEL.id)) {
     throw new Error('Choose a Visual Novel model that matches the active text connection.')
   }
-  const { fits, maxTokens } = measure(role, ordered)
+  const { fits, maxTokens: reserve } = measure(role, ordered)
+  const maxTokens = Math.min(reserve, plan.outputLimit ?? reserve)
   if (!fits) {
     throw new Error('The turn exceeds the selected text model’s context budget. Choose a larger context or start a new scene.')
   }

@@ -4,6 +4,17 @@ import type { AiProvider, AiSettings } from '../../shared/ai/ai-settings'
 export type ProviderProfile = Pick<AiSettings, 'apiKey' | 'baseUrl' | 'mainThinkingEffort' | 'supportThinkingEffort' | 'codexThinkingEffort' | 'chatThinkingEffort' | 'mainModel' | 'supportModel' | 'chatModel' | 'chatModelContextLength' | 'codexModel' | 'mainModelContextLength' | 'supportModelContextLength' | 'codexModelContextLength' | 'mainEffectiveContextLimit' | 'codexEffectiveContextLimit'>
 export const DEFAULT_LITELLM_BASE_URL = 'https://webdev.serveblog.net:9447/v1'
 const endpoints: Record<AiProvider, string> = { novelai: NOVELAI_TEXT, nanogpt: 'https://api.nano-gpt.com/api/v1', openrouter: 'https://openrouter.ai/api/v1', openai: 'https://api.openai.com/v1', litellm: DEFAULT_LITELLM_BASE_URL, compatible: '', fake: '' }
+
+// Catalogs and completions must agree even when a legacy connection has no URL.
+export function textProviderBaseUrl(provider: AiProvider, configured?: string): string {
+  if (!isTextProvider(provider)) throw new Error('Unknown text provider. Select a connection in AI settings.')
+  if (typeof configured === 'string') {
+    if (provider === 'compatible' || provider === 'litellm') return configured
+    if (provider === 'nanogpt' && configured.trim() && configured.trim().replace(/\/+$/, '') !== 'https://nano-gpt.com/api/v1') return configured
+  }
+  return endpoints[provider]
+}
+
 export function switchProviderProfile(current: AiSettings, provider: AiProvider): AiSettings {
   if (provider === current.provider) return current
   const { mainThinkingEffort, supportThinkingEffort, codexThinkingEffort, chatThinkingEffort, apiKey, baseUrl, mainModel, supportModel, chatModel, chatModelContextLength, codexModel, mainModelContextLength, supportModelContextLength, codexModelContextLength, mainEffectiveContextLimit, codexEffectiveContextLimit } = current
@@ -54,11 +65,10 @@ export function allowsAutocomplete(settings: Roles) {
 // Use the current connection as authoritative, even if its key has been cleared.
 // A saved inactive connection supplies only credentials, never its legacy models.
 export function forTextProvider(settings: AiSettings, provider: AiProvider): AiSettings {
-  if (!isTextProvider(provider)) throw new Error('Unknown text provider. Select a connection in AI settings.')
-  if (provider === settings.provider) return settings
-  const saved = settings.providerProfiles?.[provider]
-  const apiKey = provider === 'fake' ? '' : saved?.apiKey ?? ''
-  const baseUrl = provider === 'compatible' || provider === 'litellm' ? saved?.baseUrl ?? endpoints[provider] : endpoints[provider]
+  const saved = provider === settings.provider ? settings : settings.providerProfiles?.[provider]
+  const baseUrl = textProviderBaseUrl(provider, saved?.baseUrl)
+  const apiKey = provider !== 'fake' && typeof saved?.apiKey === 'string' ? saved.apiKey : ''
+  if (saved === settings && baseUrl === settings.baseUrl && apiKey === settings.apiKey) return settings
   return { ...settings, provider, apiKey, baseUrl }
 }
 

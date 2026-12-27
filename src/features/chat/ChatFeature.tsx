@@ -848,8 +848,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       throw new Error(error instanceof Error ? error.message : 'This book’s AI and media settings could not be loaded.')
     }
     assertGenerationOwnerCurrent(owner, activeChat)
-    if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error(`Add a ${textProviders[settings.provider]} key in AI → Connections before chatting.`)
-    if (!activeChat.model.trim()) throw new Error('Choose a chat model before sending.')
+    assertChatConnection(settings, activeChat.model)
     const templateError = [activeChat.promptComposition.systemPrompt, ...activeChat.promptComposition.predefinedMessages.filter((message) => message.enabled).map((message) => message.template)]
       .flatMap((template) => promptTemplateDiagnostics(template, 'assistant'))
       .find((diagnostic) => diagnostic.severity === 'error')
@@ -1333,6 +1332,15 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     try {
       await withChatGenerationLock(sourceChat, async () => {
         assertGenerationOwnerCurrent(owner, sourceChat)
+        // Claiming consumes Continue. Leave it available if the user needs to
+        // restore the connection or choose a model that can replay tool rounds.
+        const connection = chatConnection(sourceChat)
+        assertChatConnection(connection, sourceChat.model)
+        const saved = message.continuation
+        if ((saved?.baseRequest?.providerTools.length || saved?.runtimeParts.some(part => part.role === 'tool')) &&
+            !chatSupportsTools(connection, sourceChat.model)) {
+          throw new Error('Choose a tool-capable model in Chat settings to continue this response, or send a new message.')
+        }
         const captured = await claimChatContinuation(sourceChat.bookId, sourceChat.id, message.id)
         assertGenerationOwnerCurrent(owner, sourceChat)
         await runAssistantGeneration(sourceChat, captured.history, owner, undefined, captured.continuation)
@@ -1860,7 +1868,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             <Select label="Thinking effort" value={normalizeThinkingEffort(chat.thinkingEffort)} disabled={!chat.thinking} onChange={event => { void setThinking(true, normalizeThinkingEffort(event.target.value)) }} description="Higher effort may take longer and use more tokens. Supported levels depend on the model.">{THINKING_EFFORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>
           </div>
           {!chat.character && <ChatSkillsPicker key={chat.id} chat={chat} onChange={updated => applyIfCurrentChat(chat, () => setChat(updated))} />}
-          <MemorySettings auto={Boolean(chat.autoCompressHistory)} onAuto={memoryControls.onAuto} disabled={generating}
+          <MemorySettings auto={Boolean(chat.autoCompressHistory)} manualOnly={chat.provider === 'novelai'} onAuto={memoryControls.onAuto} disabled={generating}
             canCompress={memoryControls.canCompress} onCompress={memoryControls.onCompress} onView={memoryControls.onView} />
           <ChatImageReferences chat={chat} disabled={generating} onChange={updated => applyIfCurrentChat(chat, () => setChat(updated))} />
           <Select className="chat-round-limit" label="Max model rounds per response" value={normalizeChatRoundLimit(chat.maxModelRounds)} onChange={event => { const captured = chat; void updateChat(captured.id, { maxModelRounds: Number(event.target.value) }).then(updated => applyIfCurrentChat(captured, () => setChat(updated))).catch(error => onToast(error.message)) }} description="One model request is one round, even with several tool calls.">{Array.from({ length: 32 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</Select>
@@ -1982,6 +1990,12 @@ export function MarkdownMessage({ content, mentions, onMention, onArticleLink, p
 function chatConnection(chat: ChatEntity) {
   const defaults = loadAiSettings()
   return forTextProvider(defaults, chat.provider ?? defaults.provider)
+}
+
+function assertChatConnection(settings: ReturnType<typeof chatConnection>, model: string) {
+  if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error(`Add a ${textProviders[settings.provider]} key in AI → Connections before chatting.`)
+  if (settings.provider !== 'fake' && !settings.baseUrl.trim()) throw new Error(`Set the ${textProviders[settings.provider]} endpoint in AI → Connections before chatting.`)
+  if (!model.trim()) throw new Error('Choose a chat model before sending.')
 }
 
 function ChatConnectionFields({ chat, pendingProvider, disabled, onProvider, onModel }: {

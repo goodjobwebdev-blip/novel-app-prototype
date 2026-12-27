@@ -73,3 +73,21 @@ test('compression rejects foreign messages and aborted requests, and propagates 
   assert.equal(getFakeProviderTrace().length, 0)
   await assert.rejects(generateChatMemory(chat, [{ ...user, content: '[REQUEST_FAIL]' }], undefined, t.signal), /request failure/)
 })
+
+test('manual compression uses the saved chat connection and respects the NovelAI output limit', async t => {
+  const { chat, user } = await fixture(t)
+  const selections = await p.getBookProfileSelections(chat.bookId)
+  const text = profiles.loadSettingsProfiles().profiles.find(row => row.id === selections.text)
+  profiles.saveSettingsProfile({ ...text, settings: { ...text.settings, novelaiMaxTokens: 256 } })
+  ai.saveAiSettings({ ...ai.loadAiSettings(), providerProfiles: { novelai: { apiKey: 'chat-key' } } })
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    new Response('data: {"choices":[{"delta":{"content":"A dark island."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'))
+  const memory = await generateChatMemory({ ...chat, provider: 'novelai', model: 'glm-4-6' }, [user], undefined, t.signal)
+  assert.equal(memory, 'A dark island.')
+  assert.equal(fetch.mock.callCount(), 1)
+  const [url, init] = fetch.mock.calls[0].arguments
+  assert.equal(url, 'https://text.novelai.net/oa/v1/chat/completions')
+  assert.equal(init.headers.Authorization, 'Bearer chat-key')
+  assert.equal(JSON.parse(init.body).max_tokens, 256)
+  assert.equal(getFakeProviderTrace().length, 0)
+})

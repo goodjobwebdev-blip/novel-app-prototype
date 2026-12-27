@@ -497,9 +497,10 @@ test('a NovelAI writing connection can use a tool-capable OpenRouter chat and in
     providerProfiles: { openrouter: { apiKey: 'ROUTER_MOCK' } } }
   const support = forTextRole(settings, 'support')
   const chat = forTextRole(settings, 'chat')
-  saveModelCatalog(chat, [{ id: 'assistant', supported_parameters: ['tools'] }, { id: 'no-tools', supports_tools: false }])
+  saveModelCatalog(chat, [{ id: 'assistant', supported_parameters: ['tools'] }, { id: 'no-tools', supports_tools: false }, { id: 'empty', supported_parameters: [] }])
   assert.equal(chatSupportsTools(chat, chat.chatModel), true)
   assert.equal(chatSupportsTools(chat, 'no-tools'), false)
+  assert.equal(chatSupportsTools(chat, 'empty'), false)
   assert.equal(chatSupportsTools(forTextRole(settings, 'main'), 'glm-4-6'), false)
   assert.equal(novelAiOutputTokens(support), undefined)
   const calls = []
@@ -516,4 +517,24 @@ test('a NovelAI writing connection can use a tool-capable OpenRouter chat and in
   assert.equal(calls[0][2].model, 'helper')
   assert.equal(calls[0][2].max_tokens, undefined)
   assert.doesNotMatch(JSON.stringify(calls), /NOVELAI_TEST_ONLY/)
+})
+
+test('legacy defaults and role overrides resolve the same catalog and completion endpoints', async t => {
+  const { forTextProvider } = await import('../src/features/settings/provider-profiles.ts')
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    new Response('data: {"choices":[{"delta":{"content":"Done."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'))
+  for (const [provider, endpoint] of [['openai', 'https://api.openai.com/v1'], ['openrouter', 'https://openrouter.ai/api/v1']]) {
+    const active = ai.normalizeAiSettings({ provider, apiKey: 'own-key' })
+    const override = forTextProvider({ ...ai.initialAiSettings, providerProfiles: { [provider]: { apiKey: 'own-key' } } }, provider)
+    assert.equal(active.baseUrl, endpoint)
+    assert.equal(override.baseUrl, active.baseUrl)
+    assert.equal(providerModelEndpoint(active), endpoint + '/models')
+    await streamTextProviderCompletion({ ...text, provider, apiKey: active.apiKey, baseUrl: active.baseUrl }, () => {}, t.signal)
+    assert.equal(fetch.mock.calls.at(-1).arguments[0], endpoint + '/chat/completions')
+  }
+  const custom = ai.normalizeAiSettings({ provider: 'compatible', apiKey: 'custom-key' })
+  assert.equal(custom.baseUrl, '')
+  await assert.rejects(streamTextProviderCompletion({ ...text, provider: custom.provider,
+    apiKey: custom.apiKey, baseUrl: custom.baseUrl }, () => {}, t.signal), /endpoint/)
+  assert.equal(fetch.mock.callCount(), 2)
 })

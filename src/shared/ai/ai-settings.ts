@@ -1,7 +1,7 @@
-import { NOVELAI_DEFAULT_OUTPUT, NOVELAI_TEXT, normalizeNovelAiOutput } from './novelai.ts'
+import { NOVELAI_DEFAULT_OUTPUT, normalizeNovelAiOutput } from './novelai.ts'
 import { normalizeThinkingEffort, type ThinkingEffort } from './thinking-effort'
 import { normalizeChatRoundLimit } from '../../features/chat/chat-round-limit'
-import { isTextProvider, normalizeRoleProviders, type RoleProviders, type ProviderProfile } from '../../features/settings/provider-profiles.ts'
+import { isTextProvider, normalizeRoleProviders, textProviderBaseUrl, type RoleProviders, type ProviderProfile } from '../../features/settings/provider-profiles.ts'
 import { PROMPT_COMPOSITION_SCHEMA_VERSION, clonePromptComposition, compositionsFromLegacyPrompts, legacyPromptMirror, normalizePromptCompositions, withSystemPrompt, type PromptComposition, type PromptCompositions, type PromptCompositionScope } from './prompt-composition'
 import { defaultStoryPromptComposition, upgradeDefaultStoryPromptComposition } from '../../features/writing/story-request'
 import { defaultChatPromptComposition } from '../../features/chat/chat-default-composition'
@@ -491,7 +491,7 @@ export function normalizeAiSettings(value?: StoredAiSettings): AiSettings {
     ...storedValue,
     roleProviders: normalizeRoleProviders(value?.roleProviders),
     apiKey: value?.provider === 'fake' ? '' : typeof value?.apiKey === 'string' ? value.apiKey : initialAiSettings.apiKey,
-    baseUrl: value?.provider === 'fake' ? '' : value?.provider === 'novelai' ? NOVELAI_TEXT : value?.provider === 'nanogpt' && typeof value.baseUrl === 'string' && value.baseUrl.trim().replace(/\/+$/, '') === 'https://nano-gpt.com/api/v1' ? initialAiSettings.baseUrl : typeof value?.baseUrl === 'string' ? value.baseUrl : initialAiSettings.baseUrl,
+    baseUrl: value?.provider === 'fake' ? '' : textProviderBaseUrl(value?.provider ?? initialAiSettings.provider, value?.baseUrl),
     responseLengths,
     speech: normalizeSpeechSettings(value?.speech),
     promptCompositionVersion: PROMPT_COMPOSITION_SCHEMA_VERSION,

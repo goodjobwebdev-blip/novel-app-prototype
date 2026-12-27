@@ -1,4 +1,5 @@
 import { generationContextDiagnostics } from '../../shared/context/context-service'
+import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { proseText } from '../editor/document-projection'
 import { captureCharacterFrame } from './character-chat'
 import { streamChatCompletion, type ChatCompletionMessage } from './chat-api'
@@ -47,7 +48,7 @@ export async function generateChatMemory(chat: ChatEntity, messages: ChatMessage
     chat.model, chat.modelContextLength, chat.effectiveContextLimit, JSON.stringify(input))
   const budget = diagnostics([])
   if (!budget.limitValid) throw new Error(budget.limitError)
-  const maxTokens = Math.min(1536, Math.floor(budget.usableInputTokens / 6))
+  const maxTokens = Math.min(1536, Math.floor(budget.usableInputTokens / 6), novelAiOutputTokens(settings) ?? Infinity)
   let memory = prior ? proseText(prior) : undefined
   const request = (transcript: Turn[]): ChatCompletionMessage[] => [
     { role: 'system', content: instructions + ' Aim for at most ' + Math.floor(maxTokens / 2) + ' words.' },

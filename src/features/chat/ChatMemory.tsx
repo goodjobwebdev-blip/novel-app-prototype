@@ -7,6 +7,7 @@ import './chat-memory.css'
 
 type MemorySettingsProps = {
   auto: boolean
+  manualOnly: boolean
   onAuto: (enabled: boolean) => void
   disabled: boolean
   onCompress: () => void
@@ -14,16 +15,16 @@ type MemorySettingsProps = {
   canCompress: boolean
 }
 
-export function MemorySettings({ auto, onAuto, disabled, onCompress, onView, canCompress }: MemorySettingsProps) {
+export function MemorySettings({ auto, manualOnly, onAuto, disabled, onCompress, onView, canCompress }: MemorySettingsProps) {
   return <section className="chat-memory-settings" aria-label="Chat memory">
     <div>
       <Button disabled={disabled || !canCompress} onClick={onCompress}>Compress history</Button>
       {onView && <Button disabled={disabled} onClick={onView}>View memory</Button>}
     </div>
     {!canCompress && <small>Keep chatting to build up more history. Recent messages stay in full.</small>}
-    <Checkbox label="Automatically compress history" aria-label="Automatically compress history"
+    {manualOnly ? <small>NovelAI requires manual history compression.</small> : <Checkbox label="Automatically compress history" aria-label="Automatically compress history"
       description="At 85% of the usable context, let the model summarize earlier messages without asking for approval. Generating summaries uses model tokens and may cost extra."
-      checked={auto} disabled={disabled} onChange={event => onAuto(event.target.checked)} />
+      checked={auto} disabled={disabled} onChange={event => onAuto(event.target.checked)} />}
   </section>
 }
 

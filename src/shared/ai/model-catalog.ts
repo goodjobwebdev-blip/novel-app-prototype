@@ -1,4 +1,4 @@
-import { NOVELAI_TEXT } from './novelai.ts'
+import { textProviderBaseUrl } from '../../features/settings/provider-profiles.ts'
 import type { AiProvider, AiSettings } from './ai-settings'
 
 export type ProviderModel = {
@@ -27,11 +27,7 @@ const MODEL_CATALOG_STORAGE_KEY = 'arc-provider-model-catalog-v1'
 const MAX_CATALOGS = 8
 
 function normalizeBaseUrl(settings: Pick<AiSettings, 'provider' | 'baseUrl'>) {
-  if (settings.provider === 'novelai') return NOVELAI_TEXT
-  if (settings.provider === 'openrouter') return 'https://openrouter.ai/api/v1'
-  if (settings.provider === 'openai') return 'https://api.openai.com/v1'
-  if (settings.provider === 'nanogpt') return 'https://api.nano-gpt.com/api/v1'
-  return settings.baseUrl.trim().replace(/\/+$/, '')
+  return textProviderBaseUrl(settings.provider, settings.baseUrl).trim().replace(/\/+$/, '')
 }
 
 function hashConnection(value: string) {
@@ -96,7 +92,7 @@ function normalizeModels(models: ProviderModel[]) {
         : undefined,
       supports_tools: typeof model.supports_tools === 'boolean' ? model.supports_tools
         : typeof model.capabilities?.tools === 'boolean' ? model.capabilities.tools
-        : Array.isArray(model.supported_parameters) && model.supported_parameters.length
+        : Array.isArray(model.supported_parameters)
           ? model.supported_parameters.includes('tools') : undefined,
       supports_vision: typeof model.supports_vision === 'boolean' ? model.supports_vision
         : typeof model.capabilities?.vision === 'boolean' ? model.capabilities.vision : undefined,
