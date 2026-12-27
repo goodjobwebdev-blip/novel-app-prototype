@@ -48,14 +48,17 @@ export function useSceneDrafts({ scene, bookId, disabled, queue, flush, capture,
   const current = active(scene)
   const alternate = Boolean(current && !current.main)
   const editorKey = scene && current && current.id !== 'original' ? scene.id + '/draft/' + current.id : scene?.id
+  function captureTarget(epoch = scope.current) {
+    const sameEditor = capture()
+    return () => scope.current === epoch && sameEditor()
+  }
   async function run(task: (valid: () => boolean) => Promise<void>) {
     if (pending.current) return
     if (disabled) { report('Finish the current edit before managing drafts.'); return }
     pending.current = true
     setBusy(true)
     const epoch = scope.current
-    const sameEditor = capture()
-    const valid = () => scope.current === epoch && sameEditor()
+    const valid = captureTarget(epoch)
     try {
       if (!await flush()) throw new Error('Save the current draft before continuing.')
       if (valid()) await task(valid)
@@ -97,8 +100,11 @@ export function useSceneDrafts({ scene, bookId, disabled, queue, flush, capture,
       onUpdate(updated, editing && !retained, visible.content)
       if (action.type === 'create') await choose(updated, next[next.length - 1].id)
       else {
+        // Deleting the open draft intentionally switches editors in onUpdate.
+        // Guard the sheet refresh against changes after that switch.
+        const stillCurrent = captureTarget()
         const versions = await capturePlayVersions(updated)
-        if (valid()) setSheet({ scene: updated, versions })
+        if (stillCurrent()) setSheet({ scene: updated, versions })
       }
     })
   }
