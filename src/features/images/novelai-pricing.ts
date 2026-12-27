@@ -1,3 +1,4 @@
+import { checkedVibe } from './novelai-vibe.ts'
 import type { ImageGenerationSpec, ImageJob, ImageSize, NovelAiSampling } from './image-generation-types'
 import { matchesNovelAiSize, novelAiSampling, requireNovelAiModel, type NovelAiCapabilities } from './novelai-capabilities.ts'
 import { checkedReference, type PreparedReference } from './novelai-reference.ts'
@@ -27,6 +28,7 @@ type CheckedSettings = {
   capabilities: NovelAiCapabilities
   size: { value: string; width: number; height: number }
   sampling: NovelAiSampling
+  hasVibe?: boolean
   hasReference: boolean
 }
 
@@ -34,7 +36,7 @@ type CheckedSettings = {
 // options may hitch a ride on an imported request. Keep local job metadata inert.
 const allowedFields = new Set<string>([
   'provider', 'model', 'modelAlias', 'prompt', 'task', 'size', 'sources', 'imageSeed', 'seedOverride',
-  'novelaiReference', 'localReferenceApproval', 'novelaiSampling', 'novelaiCharacters', 'novelaiNegativePrompt',
+  'novelaiVibe', 'novelaiReference', 'localReferenceApproval', 'novelaiSampling', 'novelaiCharacters', 'novelaiNegativePrompt',
   'preset', 'fromStudio', 'basePromptLength', 'basePromptTail', 'novelaiStyle', 'baseSourceCount', 'lineage', 'sceneTarget',
   'id', 'bookId', 'bookTitle', 'chatId', 'messageId', 'directUserMessageId', 'proposalId', 'submissionId',
   'status', 'createdAt', 'startedAt', 'completedAt', 'error', 'assetId', 'decision', 'hiddenInChat', 'hiddenInQueue',
@@ -96,7 +98,7 @@ export function priceNovelAi(settings: CheckedSettings, account?: NovelAiSubscri
       reason = 'V5 allowance exhausted. Wait for a refill or choose another model.'
     }
   }
-  const charges = novelAiCharges(cost, { preciseReferences: settings.hasReference ? 1 : 0, vibes: 0, newEncodings: 0 })
+  const charges = novelAiCharges(cost, { preciseReferences: settings.hasReference ? 1 : 0, vibes: settings.hasVibe ? 1 : 0, newEncodings: 0 })
   const kind = charges.total === undefined ? 'unknown' : charges.total === 0 ? 'expected-zero' : 'estimated-paid'
   return { kind, cost: charges.total, paid: paid + charges.recurring, charges, reason,
     label: charges.total === undefined ? 'Cost unknown' : `Est. ${charges.total} Anlas` } as const
@@ -113,7 +115,11 @@ function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: Im
     if (spec) validateRequest(spec, capabilities)
     const hasReference = selection.novelaiReference !== undefined
     if (hasReference) checkedReference(selection.model, selection.novelaiReference!)
-    const settings = { capabilities, size, sampling, hasReference }
+    if (spec?.novelaiVibe !== undefined) {
+      if (hasReference) throw new Error('Choose Vibe Transfer or Precise Reference. They cannot be combined.')
+      checkedVibe(selection.model, spec.novelaiVibe)
+    }
+    const settings = { capabilities, size, sampling, hasReference, ...(spec?.novelaiVibe && { hasVibe: true }) }
     return { ...priceNovelAi(settings, account), settings }
   } catch (error) {
     return { kind: 'unsupported', cost: undefined, paid: undefined, label: 'Check settings',

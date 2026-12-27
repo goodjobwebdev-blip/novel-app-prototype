@@ -3,6 +3,8 @@ import { ChevronRight, Palette, X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import Select from '../../shared/ui/Select'
 import ExpandableTextInput from '../../shared/ui/ExpandableTextInput'
+import { database } from '../../data/persistence'
+import { useBookVibe } from './NovelAiVibe'
 import GalleryPicker from './GalleryPicker'
 import IllustrationModal from './IllustrationModal'
 import { useImageQuery, useImageUrl } from './image-hooks'
@@ -26,6 +28,7 @@ function StyleImage({ image, remove, index }: { image?: Blob; remove?: () => voi
 }
 
 function DirectionSheet({ bookId, title, defaults, draft, onChange, chooseProvider, close }: Props & { close: () => void }) {
+  const saved = useBookVibe(bookId)
   const [mode, setMode] = useState<'book' | 'adjust'>()
   const { original, textOnly, skipped } = requestStyle(draft, defaults)
   const [value, setValue] = useState<ArtDirection>(original ?? blankDirection)
@@ -63,6 +66,13 @@ function DirectionSheet({ bookId, title, defaults, draft, onChange, chooseProvid
       <strong>{title}</strong>
       {!mode ? <>
         <small>{skipped && draft.recipe ? 'Book defaults are off. Remove old style text in Prompt before adding a new style.' : skipped ? 'Skipped this time. Saved style below.' : textOnly ? 'Text only this time. Saved style below.' : draft.direction ? 'Next generation only' : 'Book defaults'}</small>
+        {saved && <div className="nai-reference">
+          <strong>Book Vibe · {saved.vibe.source.name}</strong>
+          <small>This device only. Select it in Vibe Transfer on V4.5 to use it.</small>
+          <Button onClick={() => void database().then(db => db.table('meta').delete(saved.key))
+            .catch(() => setProblem('Could not remove the Book Vibe.'))}>Forget Book Vibe</Button>
+          {problem && <small role="alert">{problem}</small>}
+        </div>}
         <p>{value.style || 'No style instructions'}</p>
         <small>{value.ratio || 'Model framing'} · {value.stills.length} style {value.stills.length === 1 ? 'still' : 'stills'}</small>
       </> : <>

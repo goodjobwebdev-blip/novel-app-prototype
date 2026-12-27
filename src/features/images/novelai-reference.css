@@ -46,3 +46,5 @@
 .nai-paid-review .nai-reference-preview strong { align-self: end; }
 .nai-paid-review .nai-reference-preview small { align-self: start; }
 .nai-paid-review .nai-cost { padding-block: 4px; }
+.nai-reference details > small { display: block; margin-bottom: 6px; }
+.nai-ref-selection img.nai-vibe-thumb { width: 28%; max-width: 96px; height: 84px; border-radius: var(--radius); background: var(--deep); }

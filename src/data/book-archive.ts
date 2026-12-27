@@ -114,6 +114,15 @@ function archiveCatalog(data: Pick<BookArchiveData, 'entities' | 'galleryImages'
 function remapGallery(row: GalleryImage, remap: (row: GalleryImage) => GalleryImage,
   ids: Map<string, string>, referenceIds: Map<string, string>, lookIds?: LookIds) {
   const copy = remap(row)
+  if (row.novelaiRecipe?.vibe) {
+    copy.novelaiRecipe = checkedRecipe(row)
+    const source = copy.novelaiRecipe?.vibe?.source
+    if (source?.gallery) {
+      source.id = ids.get(source.id) ?? source.id
+      if (source.gallery.owner) source.gallery.owner = ids.get(source.gallery.owner) ?? source.gallery.owner
+    }
+    return copy
+  }
   if (row.novelaiRecipe?.reference === undefined) return copy
   copy.novelaiRecipe = checkedRecipe(row)
   const source = copy.novelaiRecipe?.reference?.source
@@ -273,7 +282,7 @@ type StoredImage = Omit<Illustration, 'image' | 'thumbnail'> & { imageSize: numb
 
 // Explicit connection schema plus credential aliases from historical adapters. Strip whole
 // connection objects, not just secrets: endpoint/account/fingerprint data is local-only too.
-const CONNECTION_FIELDS = new Set(['apikey', 'openaiapikey', 'baseurl', 'providerprofiles', 'keys', 'connections', 'connection', 'connectionid', 'connectionids', 'connectionconfig', 'endpoint', 'endpoints', 'account', 'accountid', 'accountname', 'accountfingerprint', 'connectionfingerprint', 'localconnectionfingerprint', 'credentialfingerprint', 'credentials', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'authorization', 'password', 'secret', 'token', 'owner', 'heartbeat', 'providerjobid', 'novelaisubmitted', 'novelairetryid', 'novelaireference', 'localreferenceapproval'])
+const CONNECTION_FIELDS = new Set(['apikey', 'openaiapikey', 'baseurl', 'providerprofiles', 'keys', 'connections', 'connection', 'connectionid', 'connectionids', 'connectionconfig', 'endpoint', 'endpoints', 'account', 'accountid', 'accountname', 'accountfingerprint', 'connectionfingerprint', 'localconnectionfingerprint', 'credentialfingerprint', 'credentials', 'accesstoken', 'refreshtoken', 'apitoken', 'authtoken', 'bearertoken', 'sessiontoken', 'privatekey', 'clientid', 'authorization', 'password', 'secret', 'token', 'owner', 'heartbeat', 'providerjobid', 'novelaisubmitted', 'novelairetryid', 'novelaivibe', 'novelaireference', 'localreferenceapproval'])
 function withoutKeys(value: unknown, depth = 0, path: string[] = []): any {
   if (depth > 80) throw new Error('This backup contains excessively nested data.')
   if (value instanceof Blob) return value

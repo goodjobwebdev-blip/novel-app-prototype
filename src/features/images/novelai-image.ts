@@ -1,3 +1,4 @@
+import { checkedVibe, vibeParameters } from './novelai-vibe.ts'
 import { NOVELAI_IMAGE, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import type { ImageGenerationSpec, ImageJob } from './image-generation-types'
 import { maySpendAnlas, NOVELAI_USAGE_CHANGED, readNovelAiSubscription } from './novelai-usage.ts'
@@ -43,6 +44,11 @@ export async function generateNovelAiImage(spec: ImageJob, key: string, signal: 
     Object.assign(body.parameters, await referenceParameters(body.model, reference))
     if (!maySpendAnlas(spec.localConnectionFingerprint)) throw new Error('Anlas spending permission changed.')
   } else if (spec.localReferenceApproval) throw new Error('The approved Character Reference is missing.')
+  const vibe = spec.novelaiVibe && checkedVibe(body.model, spec.novelaiVibe)
+  if (vibe) {
+    const { database } = await import('../../data/persistence.ts')
+    Object.assign(body.parameters, await vibeParameters(await database(), body.model, vibe, spec.localConnectionFingerprint))
+  }
   const current = !allowed && estimate.kind === 'unknown'
     ? priceNovelAi(estimate.settings, await readNovelAiSubscription(key, signal, fetcher))
     : estimate
@@ -67,5 +73,6 @@ export async function generateNovelAiImage(spec: ImageJob, key: string, signal: 
   return { b64_json: item.image, seed: seedReturned ? item.seed : seed,
     novelaiRecipe: { submittedSeed: seed, seedReturned, sampler, noiseSchedule: noise_schedule,
       sampling, negative: body.parameters.negative_prompt, characters,
+      ...(vibe && { vibe }),
       ...(reference && { reference: recipeReference(body.model, reference) }) } }
 }

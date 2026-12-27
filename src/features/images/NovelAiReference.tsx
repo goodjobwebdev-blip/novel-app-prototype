@@ -52,7 +52,7 @@ export function ReferencePreview({ item }: { item: PreparedReference }) {
   </div>
 }
 
-function Slider({ label, value, max, change }: { label: string; value: number; max: number; change: (n: number) => void }) {
+export function Slider({ label, value, max, change }: { label: string; value: number; max: number; change: (n: number) => void }) {
   return <label className="nai-ref-slider">
     <span>{label}</span><output>{value.toFixed(2)}</output>
     <input type="range" min={0} max={max} step={0.05} value={value} aria-label={label}

@@ -41,6 +41,7 @@ export function loadMediaWorkspaceDraft(bookId?: string, cursor?: DraftCursor): 
       return {
         tab: 'gallery' as const,
         draft: { ...saved.value, sources: sources.value,
+          ...(saved.value.novelaiVibe && { novelaiVibe: { ...saved.value.novelaiVibe, data: sources.vibe } }),
           ...(saved.value.novelaiReference && { novelaiReference: { ...saved.value.novelaiReference, data: sources.reference } }) },
         ...(parked?.value?.length && { parked: parked.value }),
         gallery: { query: '', limit: 40, ...browser?.value,
@@ -55,15 +56,17 @@ export function loadMediaWorkspaceDraft(bookId?: string, cursor?: DraftCursor): 
 // earlier writes. Browsing and prompt edits must not rewrite multi-MB Blobs.
 export function saveMediaWorkspaceDraft(value: ImageWorkspaceState, bookId?: string, previous?: ImageWorkspaceState, cursor?: DraftCursor) {
   const [key, sourcesKey, browserKey, parkedKey] = mediaDraftKeys(bookId)
-  const { sources = [], novelaiReference, ...fields } = value.draft
-  const draft = { ...fields, ...(novelaiReference && { novelaiReference: { ...novelaiReference, data: undefined } }) }
+  const { sources = [], novelaiReference, novelaiVibe, ...fields } = value.draft
+  const draft = { ...fields, ...(novelaiVibe && { novelaiVibe: { ...novelaiVibe, data: undefined } }),
+    ...(novelaiReference && { novelaiReference: { ...novelaiReference, data: undefined } }) }
   const rows = []
   if (value.parked !== previous?.parked) rows.push({ key: parkedKey, value: value.parked ?? [] })
   const changed = value.draft !== previous?.draft || value.parked !== previous?.parked
   const revision = changed ? crypto.randomUUID() : undefined
   if (changed) rows.push({ key, value: draft, revision })
-  if (!previous || value.draft.sources !== previous.draft.sources || novelaiReference?.data !== previous.draft.novelaiReference?.data) {
-    rows.push({ key: sourcesKey, value: sources, reference: novelaiReference?.data })
+  if (!previous || value.draft.sources !== previous.draft.sources ||
+      novelaiVibe?.data !== previous.draft.novelaiVibe?.data || novelaiReference?.data !== previous.draft.novelaiReference?.data) {
+    rows.push({ key: sourcesKey, value: sources, vibe: novelaiVibe?.data, reference: novelaiReference?.data })
   }
   if (value.gallery !== previous?.gallery) rows.push({ key: browserKey, value: value.gallery })
   const snapshot = structuredClone(rows)

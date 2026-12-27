@@ -63,6 +63,7 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
             video?.duration && video.duration + ' s', video?.aspectRatio, video?.resolution,
             video?.fps && video.fps + ' fps', video?.numFrames && video.numFrames + ' frames',
             seedFor(spec) != null && 'Seeds ' + Array.from({ length: count }, (_, i) => seedFor(spec, i)).join(', '), video?.draft && 'Draft'].filter(Boolean).join(' · ')}</small>
+          {spec.novelaiVibe && <small>Encoded Vibe · {spec.novelaiVibe.source.name} · Strength {spec.novelaiVibe.strength} · Information Extracted {spec.novelaiVibe.extraction}</small>}
           {spec.leonardoOptions && <small>{Object.entries(spec.leonardoOptions).map(([key, value]) => key + ' ' + value).join(' · ')}</small>}
           {spec.provider === 'novelai'
             ? <NovelAiReview parts={composition} spec={spec} styleMode={styleMode}>{pictures}</NovelAiReview>

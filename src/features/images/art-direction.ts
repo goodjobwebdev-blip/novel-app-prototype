@@ -1,3 +1,4 @@
+import { checkedVibe } from './novelai-vibe.ts'
 import { seedFor, seedLimit, setSeed } from './media-batch'
 import { resolveCharacters } from './novelai-characters'
 import { validateNovelAiImage } from './novelai-image'
@@ -100,6 +101,7 @@ export function composeRequest(resolved: StandaloneDraft, settings: ImageSetting
   const prompt = composition?.prompt ?? composePrompt(base, [...(args ? [presetText(...args)] : []), ...studioText, ...context], style)
   const spec = resolveDraft({ ...resolved, prompt, promptSelection: 'original' }, settings)
   if (spec.provider === 'novelai') {
+    if (resolved.novelaiVibe) spec.novelaiVibe = checkedVibe(spec.model, resolved.novelaiVibe)
     if (resolved.novelaiReference !== undefined) spec.novelaiReference = resolved.novelaiReference
     const negative = resolved.recipe ? resolved.novelaiNegativePrompt : resolved.novelaiNegativePrompt?.trim()
     if (negative) spec.novelaiNegativePrompt = negative

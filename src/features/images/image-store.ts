@@ -1,3 +1,4 @@
+import { cachedVibe, checkedVibe, vibeKey } from './novelai-vibe.ts'
 import { assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals, renewNovelAiApprovals } from './novelai-approval'
 import { checkReferenceSource } from './novelai-artwork'
 import { checkedReference, referenceApproval, referenceSignature } from './novelai-reference'
@@ -93,6 +94,12 @@ export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJo
     setSeed(clean, spec.seedOverride ?? undefined)
     seedFor(clean)
   }
+  if (spec.novelaiVibe !== undefined) {
+    if (clean.provider !== 'novelai' || spec.provider !== 'novelai' || origin.chatId || origin.messageId || origin.vnShot || approval) {
+      throw new Error('Use Vibe Transfer for one NovelAI image in Media.')
+    }
+    clean.novelaiVibe = checkedVibe(clean.model, spec.novelaiVibe)
+  }
   if (spec.novelaiReference !== undefined) {
     if (clean.provider !== 'novelai' || spec.provider !== 'novelai' || origin.chatId || origin.messageId || origin.vnShot || approval) {
       throw new Error('Use Character Reference for one NovelAI image in Media.')
@@ -151,6 +158,7 @@ function assertGenerationSources(spec: ImageGenerationSpec) {
 }
 function immutableRequestSignature(spec: ImageGenerationSpec) {
   return JSON.stringify({
+    vibe: spec.novelaiVibe,
     reference: spec.novelaiReference && referenceSignature(spec),
     imageSeed: spec.imageSeed, novelaiCharacters: spec.novelaiCharacters, novelaiNegativePrompt: spec.novelaiNegativePrompt,
     novelaiSampling: spec.provider === 'novelai' ? novelAiSampling(spec.model, spec.novelaiSampling) : undefined,
@@ -165,6 +173,7 @@ function sameNovelAiAttempt(a: ImageJob, b: ImageJob) {
 }
 
 async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiReview, ...origin }: ImageJobOrigin, approvedDraft?: MediaGenerationDraft, retry?: ImageJob, verifySources = false, batch?: Approval, cast?: CastCheck): Promise<ImageJob> {
+  if (spec.novelaiVibe !== undefined && (spec.provider !== 'novelai' || origin.chatId || origin.messageId)) throw new Error('Use Vibe Transfer in Media.')
   if (spec.novelaiReference !== undefined && (spec.provider !== 'novelai' || origin.chatId || origin.messageId)) {
     throw new Error('Character Reference requires NovelAI in Media.')
   }
@@ -178,6 +187,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
   // Copy only request fields: retries must not inherit old job lifecycle metadata or rebind aliases.
   const clean: ImageGenerationSpec = structuredClone({
     ...(novelaiSampling && { novelaiSampling }),
+    ...(spec.novelaiVibe && { novelaiVibe: checkedVibe(spec.model, spec.novelaiVibe) }),
     ...(spec.novelaiReference && { novelaiReference: checkedReference(spec.model, spec.novelaiReference) }),
     ...(spec.novelaiCharacters && { novelaiCharacters: spec.novelaiCharacters.map(({ positive, negative, center }) =>
       ({ positive, negative, ...(center && { center: { x: center.x, y: center.y } }) })) }),
@@ -215,7 +225,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
   const approvalOwner = novelAi ? await novelAiApprovalOwner() : undefined
   const db = await database()
   const shot = origin.vnShot
-  const verify = !!reference || verifySources && clean.sources?.some(item => item.codex || item.gallery)
+  const verify = !!clean.novelaiVibe || !!reference || verifySources && clean.sources?.some(item => item.codex || item.gallery)
   const job = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), ...(shot ? shotTables(db) : []), ...(replaceShot || verify ? [db.table('galleryImages')] : []),
     ...(verify ? [db.table('illustrations'), db.table('visualReferences')] : []), async () => {
     if (batch) {
@@ -224,6 +234,10 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
         if (first.batch?.id !== batch.id || first.batch.count !== batch.count || first.bookId !== origin.bookId) throw new Error('This approval was already used.')
         return first
       }
+    }
+    if (clean.novelaiVibe) {
+      await checkReferenceSource(db, origin.bookId, clean.novelaiVibe.source, undefined, 'vibe')
+      if (!await cachedVibe(db, vibeKey(clean.model, clean.novelaiVibe, localConnectionFingerprint))) throw new Error('Missing Vibe encoding.')
     }
     if (reference) await checkReferenceSource(db, origin.bookId, reference.source, origin.sceneTarget)
     if (cast) await verifyCast(db, origin.bookId!, cast, origin.sceneTarget, clean.sources!)
@@ -354,12 +368,16 @@ export async function claimImageJob(provider: ImageProvider, owner: string): Pro
 // browser cannot know whether the server processed this POST. Never replay it.
 export async function markNovelAiSubmission(job: ImageJob, owner: string) {
   const db = await database()
-  const artwork = job.novelaiReference ? ['meta', 'galleryImages', 'illustrations', 'visualReferences'].map(name => db.table(name)) : []
+  const artwork = job.novelaiReference || job.novelaiVibe ? ['meta', 'galleryImages', 'illustrations', 'visualReferences'].map(name => db.table(name)) : []
   await db.transaction('rw', db.table('imageJobs'), db.table('entities'), ...artwork, async () => {
     const current: ImageJob | undefined = await db.table('imageJobs').get(job.id)
     if (!current || current.status !== 'running' || current.owner !== owner || current.novelAiSubmitted !== false ||
         !current.localConnectionFingerprint || current.localAnlasAuthorization !== job.localAnlasAuthorization ||
         !sameNovelAiAttempt(current, job)) throw new Error('This generation was stopped, changed or already submitted.')
+    if (current.novelaiVibe) {
+      await checkReferenceSource(db, current.bookId, current.novelaiVibe.source, undefined, 'vibe')
+      if (!await cachedVibe(db, vibeKey(current.model, current.novelaiVibe, current.localConnectionFingerprint))) throw new Error('Missing Vibe encoding.')
+    }
     if (current.novelaiReference) {
       if (!current.localAnlasAuthorization || !current.localReferenceApproval) throw new Error('Character Reference approval is missing.')
       await checkReferenceSource(db, current.bookId, current.novelaiReference.source, current.sceneTarget)

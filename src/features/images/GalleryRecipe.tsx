@@ -48,7 +48,7 @@ export default function GalleryRecipe({ asset, draft, bookId, onUse, close }: Pr
     if (!data) return
     const park = Boolean(selectedMediaPrompt(draft) || draft.sources?.length || draft.preset || draft.enhancementGuidance ||
       draft.promptHistory?.length || draft.direction || draft.sceneTarget || draft.explicitFraming || draft.cast?.length ||
-      draft.novelaiReference || draft.novelaiCharacters?.cards.length || draft.novelaiNegativePrompt || draft.novelaiSampling ||
+      draft.novelaiVibe || draft.novelaiReference || draft.novelaiCharacters?.cards.length || draft.novelaiNegativePrompt || draft.novelaiSampling ||
       draft.seedOverride !== undefined || draft.count || draft.choices || draft.task && draft.task !== 'text-to-image' ||
       draft.alias && (draft.alias !== (settings.defaultAliases?.['text-to-image'] ?? settings.defaultAlias) ||
         settings.favorites.find(row => row.alias === draft.alias)?.defaultSize !== draft.size))
@@ -73,6 +73,11 @@ export default function GalleryRecipe({ asset, draft, bookId, onUse, close }: Pr
           <dt>Prompt guidance</dt><dd>{data.sampling?.scale ?? unknown}</dd>
         </dl>
         <div className="media-review-sections">
+          {data.vibe && <ReviewSection title="Vibe Transfer" open>
+            <strong>{data.vibe.source.name}</strong>
+            <p>Strength {data.vibe.strength} · Information Extracted {data.vibe.extraction}</p>
+            <small>Restores without artwork. Choose the still again to reuse a local encoding.</small>
+          </ReviewSection>}
           {reference && <ReviewSection title="Character Reference" open
             summary={reference.source.look ? 'Studio Look' : { gallery: 'Gallery', codex: 'Codex', upload: 'Upload' }[reference.source.kind]}>
             <p dir="auto">{reference.source.name}</p>
