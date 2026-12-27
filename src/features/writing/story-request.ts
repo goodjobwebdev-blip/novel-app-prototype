@@ -154,6 +154,7 @@ export type StoryRequestInput = {
   insertionPosition: number
   scenePov?: string
   sceneOverrides?: SceneWritingOverrides
+  inline?: boolean
   context: PreparedContextValues
   instruction?: string
 }
@@ -229,7 +230,16 @@ export function assembleStoryGenerationRequest(input: StoryRequestInput): Normal
       'context.additional': additional,
     },
     dynamicSourceDedupe: dedupe,
-    after: [normalizeAppManagedPart({
+    // Leave the current instruction last so Regenerate can replace just that
+    // message and retain the original placement and surrounding context.
+    after: [...(input.inline ? [normalizeAppManagedPart({
+      id: 'story-inline',
+      role: 'user',
+      sourceKind: 'app-managed',
+      name: 'Inline continuation',
+      ownership: 'app-managed',
+      content: 'Continue directly at the generation point, even mid-word or mid-sentence. Begin without a line break. Include any necessary joining space or punctuation. Do not repeat text on either side.',
+    })] : []), normalizeAppManagedPart({
       id: 'story-current-instruction',
       role: 'user',
       sourceKind: 'current-turn',

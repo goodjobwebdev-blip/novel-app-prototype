@@ -2825,7 +2825,11 @@ export default function Workspace() {
     }
 
     const editor = editorRef.current
-    if (!isCodex && mode === 'generate' && getActiveUiSettings().saveArcAsBeat !== false && arcPrompt.trim() && editor) {
+    const { sceneGeneration, saveArcAsBeat } = getActiveUiSettings()
+    const inline = !isCodex && !sceneGeneration.startOnNewLine
+    const trim = isCodex ? 'off' : sceneGeneration.trim
+    // A new beat wraps its passage in blank lines and would split an inline continuation.
+    if (!isCodex && !inline && mode === 'generate' && saveArcAsBeat !== false && arcPrompt.trim() && editor) {
       const snapshot = editor.captureSelection()
       if (!snapshot) return
       try {
@@ -2836,7 +2840,7 @@ export default function Workspace() {
         }
       } catch (e) { showToast(e instanceof Error ? e.message : 'Could not save this beat.'); return }
     }
-    const context = editor?.beginGeneration(mode, 'append')
+    const context = editor?.beginGeneration(mode, inline ? 'inline' : 'append')
     if (!editor || !context) {
       showToast(mode === 'regenerate'
         ? 'Regenerate is available only while the latest generated passage is unchanged.'
@@ -2915,6 +2919,7 @@ export default function Workspace() {
             })
           : assembleStoryGenerationRequest({
               composition: settings.promptCompositions.story,
+              inline,
               book: promptBook,
               responseLength,
               sceneText: context.sceneText,
@@ -3032,7 +3037,10 @@ export default function Workspace() {
     } finally {
       let result: GenerationResult | null = null
       try {
-        result = editor.finishGeneration(status)
+        result = editor.finishGeneration(status, trim)
+        if (!result && status === 'complete' && trim !== 'off') {
+          showToast('No complete ' + trim + ' to insert. Try a higher output cap or change trimming in UI → Editor.')
+        }
         if (result?.status === 'error' && status !== 'error') {
           status = 'error'
           showToast('The scene changed while generation was in progress. Your current edits have been kept.')

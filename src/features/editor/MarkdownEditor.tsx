@@ -1,4 +1,5 @@
 import type { EditOrigin } from './writing-session'
+import { trimGeneratedProse, type GenerationTrim } from '../writing/generation-trim'
 import { createEditorStateWithHistory } from './editor-history-bridge'
 import { scenePosition } from './scene-position'
 import { locateDiscussionPassage, type DiscussionPassage } from '../chat/discussion-passage'
@@ -89,9 +90,9 @@ export type MarkdownEditorHandle = {
   replaceRange: (snapshot: EditorSelectionSnapshot, insert: string, allowProtected?: boolean, origin?: 'writer' | 'ai') => boolean
   applyPlaceholderBatch: (snapshot: EditorSelectionSnapshot, batch: PlaceholderBatch) => boolean
   captureGenerationContext: () => GenerationContext | null
-  beginGeneration: (mode?: 'generate' | 'regenerate', placement?: 'append' | 'replace') => GenerationContext | null
+  beginGeneration: (mode?: 'generate' | 'regenerate', placement?: GenerationPlacement) => GenerationContext | null
   appendGenerationChunk: (text: string) => boolean
-  finishGeneration: (status: GenerationStatus) => GenerationResult | null
+  finishGeneration: (status: GenerationStatus, trim?: GenerationTrim) => GenerationResult | null
   switchContinuation: (expected: GenerationResult, text: string) => GenerationResult | null
   beginDictation: () => string | null
   updateDictation: (sessionId: string, transcript: string) => boolean
@@ -102,6 +103,7 @@ export type MarkdownEditorHandle = {
 }
 
 export type GenerationStatus = 'complete' | 'cancelled' | 'error'
+type GenerationPlacement = 'append' | 'inline' | 'replace'
 
 export type GenerationContext = {
   sceneText: string
@@ -116,7 +118,7 @@ export type GenerationResult = GenerationContext & {
 
 type GenerationRecord = GenerationResult & {
   preDocument: string
-  placement: 'append' | 'replace'
+  placement: GenerationPlacement
 }
 
 type ActiveGeneration = {
@@ -128,7 +130,7 @@ type ActiveGeneration = {
   generatedFrom: number
   generatedTo: number
   resultDocument: string
-  placement: 'append' | 'replace'
+  placement: GenerationPlacement
   trailingCarriageReturn: boolean
 }
 
@@ -432,7 +434,8 @@ function restoreDictationSelection(view: EditorView, session: ActiveDictation) {
   })
 }
 
-function generationSeparators(document: string, position: number) {
+function generationSeparators(document: string, position: number, placement: GenerationPlacement) {
+  if (placement === 'inline') return { beforeSeparator: '', afterSeparator: '' }
   const before = document.slice(0, position)
   const after = document.slice(position)
   const beforeSeparator = !before ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
@@ -444,8 +447,8 @@ function generationSeparators(document: string, position: number) {
 // passage. Searching for the generated words could select an identical paragraph.
 function continuationRange(latest: GenerationRecord, current: string) {
   const { preDocument, insertionPosition, generatedText } = latest
-  if (latest.placement !== 'append' || latest.status !== 'complete' || current !== latest.resultDocument) return null
-  const { beforeSeparator, afterSeparator } = generationSeparators(preDocument, insertionPosition)
+  if (latest.placement === 'replace' || latest.status !== 'complete' || current !== latest.resultDocument) return null
+  const { beforeSeparator, afterSeparator } = generationSeparators(preDocument, insertionPosition, latest.placement)
   const from = insertionPosition + beforeSeparator.length
   const to = from + generatedText.length
   if (current.slice(0, from) !== preDocument.slice(0, insertionPosition) + beforeSeparator
@@ -459,12 +462,12 @@ function beginGeneration(
   view: EditorView,
   mode: 'generate' | 'regenerate',
   latest: GenerationRecord | null,
-  placement: 'append' | 'replace',
+  placement: GenerationPlacement,
 ): ActiveGeneration | null {
   const current = view.state.doc.toString()
   if (mode === 'regenerate') {
-    if (!latest || current !== latest.resultDocument) return null
-    const target = placement === 'append' ? continuationRange(latest, current) : { from: 0, to: current.length }
+    if (!latest || current !== latest.resultDocument || (placement === 'replace') !== (latest.placement === 'replace')) return null
+    const target = placement === 'replace' ? { from: 0, to: current.length } : continuationRange(latest, current)
     if (!target) return null
     return {
       mode,
@@ -475,7 +478,7 @@ function beginGeneration(
       generatedFrom: target.from,
       generatedTo: target.to,
       resultDocument: current,
-      placement,
+      placement: latest.placement,
       trailingCarriageReturn: false,
     }
   }
@@ -505,6 +508,7 @@ function appendGenerationChunk(view: EditorView, session: ActiveGeneration, text
   const continuedLineBreak = session.trailingCarriageReturn && text.startsWith('\n')
   session.trailingCarriageReturn = text.endsWith('\r')
   text = (continuedLineBreak ? text.slice(1) : text).replace(/\r\n?/g, '\n')
+  if (session.placement === 'inline' && !session.generatedText) text = text.replace(/^(?:[ \t]*\n)+/, '')
   if (!text) return true
 
   const annotations = [
@@ -525,7 +529,7 @@ function appendGenerationChunk(view: EditorView, session: ActiveGeneration, text
       session.resultDocument = view.state.doc.toString()
       return true
     }
-    const { beforeSeparator, afterSeparator } = generationSeparators(session.preDocument, session.insertionPosition)
+    const { beforeSeparator, afterSeparator } = generationSeparators(session.preDocument, session.insertionPosition, session.placement)
     const insertion = `${beforeSeparator}${text}${afterSeparator}`
     const generatedFrom = session.insertionPosition + beforeSeparator.length
     const generatedTo = generatedFrom + text.length
@@ -851,7 +855,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       const session = activeGenerationRef.current
       return Boolean(view && session && appendGenerationChunk(view, session, text))
     },
-    finishGeneration: (status) => {
+    finishGeneration: (status, trim = 'off') => {
       const session = activeGenerationRef.current
       activeGenerationRef.current = null
       if (!session?.generatedText) return null
@@ -880,11 +884,37 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
           session.resultDocument = session.preDocument
         }
       }
-      if (session.placement === 'append') view.dispatch({
+      if (session.placement !== 'replace') {
+        const kept = status === 'complete' ? trimGeneratedProse(session.generatedText, trim) : session.generatedText
+        if (kept !== session.generatedText) {
+          // Join the cut to the streamed edit so Undo/Redo never expose its tail.
+          const annotations = [Transaction.time.of(session.historyTime), Transaction.userEvent.of('input.type.generate')]
+          if (!kept) {
+            // Drop separators too, or restore the previous alternative in place.
+            const previous = session.mode === 'regenerate' ? latestGenerationRef.current : null
+            const from = previous ? session.generatedFrom : session.insertionPosition
+            const to = previous ? session.generatedTo : from + current.length - session.preDocument.length
+            const insert = previous?.generatedText ?? ''
+            view.dispatch({
+              changes: { from, to, insert },
+              selection: { anchor: from + insert.length },
+              effects: setGenerationHighlight.of(previous ? { from, to: from + insert.length, active: false } : null),
+              annotations: [...annotations, isolateHistory.of('after')],
+            })
+            return null
+          }
+          const end = session.generatedFrom + kept.length
+          view.dispatch({ changes: { from: end, to: session.generatedTo }, annotations })
+          session.generatedText = kept
+          session.generatedTo = end
+          session.resultDocument = view.state.doc.toString()
+        }
+        view.dispatch({
           selection: { anchor: session.generatedTo },
           effects: setGenerationHighlight.of({ from: session.generatedFrom, to: session.generatedTo, active: false }),
           annotations: isolateHistory.of('before'),
         })
+      }
       const result: GenerationRecord = {
         preDocument: session.preDocument,
         placement: session.placement,

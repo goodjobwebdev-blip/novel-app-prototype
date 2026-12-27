@@ -93,7 +93,7 @@ import '../features/settings/settings-save-recovery.css'
 import SettingsProfilesPanel, { BookProfilesPanel, bookProfileKinds, type SettingsProfilesPanelRef, type ProfileEditorProps, type GlobalSettingsSection } from '../features/settings/SettingsProfilesPanel'
 import { SETTINGS_PROFILES_EVENT, loadSettingsProfiles, resolveProfileSettings, resolveProfileUiSettings, type SettingsProfileLibrary, type BookProfileSelections } from '../features/settings/settings-profiles'
 import { getBookProfileSelections, saveBookProfileSelections } from '../data/persistence'
-import { setActiveUiSettings } from '../features/settings/ui-settings'
+import { getActiveUiSettings, setActiveUiSettings } from '../features/settings/ui-settings'
 import { loadBookImageSettings } from '../features/images/book-image-settings'
 import type { ImageSettings } from '../features/images/image-generation-types'
 
@@ -1136,6 +1136,7 @@ function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookP
   if (preview && type === 'scene' && !visualNovelDraftId && !previewPromptErrors.length) {
     storyNormalizedRequest = assembleStoryGenerationRequest({
       composition: settings.promptCompositions.story,
+      inline: !getActiveUiSettings().sceneGeneration.startOnNewLine,
       book: metadata,
       sceneText: currentDocumentText ?? String(currentDocument?.content ?? preview.currentSceneText),
       insertionPosition: insertionPosition ?? (currentDocumentText ?? String(currentDocument?.content ?? preview.currentSceneText)).length,

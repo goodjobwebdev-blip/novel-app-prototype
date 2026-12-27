@@ -105,6 +105,42 @@ test('Generate streams into the real scene editor and becomes ready again', asyn
   } finally { await act(async () => root.unmount()) }
 })
 
+test('NovelAI output cap trims only the generated inline prose before saving, with no beat or retry', async t => {
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push({ url, body: JSON.parse(init.body) })
+    const last = { choices: [{ delta: { content: ' Next the' }, finish_reason: 'length' }] }
+    const response = new Response(event({ content: ' The bell rang.' }) + 'data: ' + JSON.stringify(last) + '\n\ndata: [DONE]\n\n')
+    t.after(async () => { if (!response.body.locked) await response.body.cancel() })
+    return response
+  })
+  const novel = { ...settings(), provider: 'novelai', mainModel: 'glm-4-6', novelaiMaxTokens: 256 }
+  const { scene } = await openWorkspace(t, novel, async book => {
+    const selection = await p.getBookProfileSelections(book.id)
+    const profile = profiles.loadSettingsProfiles().profiles.find(item => item.id === selection.ui)
+    profiles.saveSettingsProfile({ ...profile, ui: { ...profile.ui, saveArcAsBeat: true, sceneGeneration: { startOnNewLine: false, trim: 'sentence' } } })
+  })
+  const input = document.querySelector('textarea[aria-label="generation prompt"]')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(input, 'Ring the bell.')
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+  await click(generateButton())
+  await settle(() => requests.length && !stopButton())
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].url, 'https://text.novelai.net/oa/v1/chat/completions')
+  assert.equal(requests[0].body.max_tokens, 256)
+  assert.equal(requests[0].body.messages.at(-1).content, 'Ring the bell.')
+  assert.match(requests[0].body.messages.at(-2).content, /Continue directly/)
+  const expected = 'Original scene. The bell rang.'
+  assert.equal(view().state.doc.toString(), expected)
+  await waitSaved(scene.id, expected)
+  await act(async () => { undo(view()) })
+  assert.equal(view().state.doc.toString(), 'Original scene.')
+  await act(async () => { redo(view()) })
+  assert.equal(view().state.doc.toString(), expected)
+})
+
 test('Story retains its request snapshot when profiles and the global connection change during catalog lookup', async t => {
   const original = ai.withPromptSystemPrompt({
     ...settings(), mainModel: 'original-story-model', mainModelContextLength: undefined,

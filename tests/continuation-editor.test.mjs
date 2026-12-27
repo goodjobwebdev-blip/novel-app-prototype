@@ -61,6 +61,57 @@ function generate(editor, text, mode = 'generate', placement = 'append') {
   return result
 }
 
+test('inline generation trims across chunks and retains its exact range for undo and alternatives', async t => {
+  const { editor } = await mount(t, 'She turn and waited.', 8)
+  await act(async () => {
+    assert.ok(editor.beginGeneration('generate', 'inline'))
+    for (const chunk of ['\r', '\ned. ', '“Why?', '” She', ' looked']) editor.appendGenerationChunk(chunk)
+    const first = editor.finishGeneration('complete', 'sentence')
+    assert.equal(first.generatedText, 'ed. “Why?”')
+    assert.equal(first.resultDocument, 'She turned. “Why?” and waited.')
+    assert.equal(editor.captureSelection().from, 'She turned. “Why?”'.length)
+    assert.ok(editor.undo())
+    assert.equal(editor.captureSelection().document, 'She turn and waited.')
+    assert.ok(editor.redo())
+    assert.equal(editor.captureSelection().document, first.resultDocument)
+    const next = generate(editor, 'ed around', 'regenerate')
+    assert.equal(next.resultDocument, 'She turned around and waited.')
+    assert.equal(editor.switchContinuation(next, first.generatedText)?.resultDocument, first.resultDocument)
+  })
+})
+
+test('paragraph trimming removes the entire unfinished paragraph and preserves surrounding lines', async t => {
+  const { editor } = await mount(t, 'Before.\nAfter.', 8)
+  await act(async () => {
+    assert.ok(editor.beginGeneration())
+    for (const chunk of ['One.\r', '\n\r', '\nTwo. Three', ' more']) editor.appendGenerationChunk(chunk)
+    const result = editor.finishGeneration('complete', 'paragraph')
+    assert.equal(result.generatedText, 'One.')
+    assert.equal(result.resultDocument, 'Before.\n\nOne.\n\nAfter.')
+    assert.ok(editor.undo())
+    assert.equal(editor.captureSelection().document, 'Before.\nAfter.')
+    assert.ok(editor.redo())
+    assert.equal(editor.captureSelection().document, result.resultDocument)
+    assert.ok(editor.beginGeneration('regenerate'))
+    editor.appendGenerationChunk('No complete paragraph')
+    assert.equal(editor.finishGeneration('complete', 'paragraph'), null)
+    assert.equal(editor.captureSelection().document, result.resultDocument)
+    assert.equal(editor.switchContinuation(result, 'Other.')?.resultDocument, 'Before.\n\nOther.\n\nAfter.')
+  })
+})
+
+test('an entirely trimmed generation leaves neither separators nor an empty alternative', async t => {
+  const { editor } = await mount(t, 'LeftRight', 4)
+  await act(async () => {
+    assert.ok(editor.beginGeneration())
+    editor.appendGenerationChunk('Nothing finished')
+    assert.equal(editor.finishGeneration('complete', 'sentence'), null)
+    assert.equal(editor.captureSelection().document, 'LeftRight')
+    assert.equal(editor.captureSelection().from, 4)
+    assert.equal(editor.beginGeneration('regenerate'), null)
+  })
+})
+
 test('repeated prose inside an automatic beat switches and regenerates only the generated range', async t => {
   const beat = prepareAutomaticBeat('Echo.\n\nEcho.', 5, 'Let the voice repeat.', 'beat')
   const { editor, ranges, changes } = await mount(t, beat.source, beat.position)

@@ -1,4 +1,5 @@
 import { readableForeground } from './appearance-utils.ts'
+import type { GenerationTrim } from '../writing/generation-trim.ts'
 
 export type UiTypography = {
   fontFamily: string
@@ -60,9 +61,22 @@ export function readTypewriter(value: Partial<TypewriterSettings> = {}): Typewri
   return { mode, position }
 }
 
+export type SceneGenerationSettings = {
+  startOnNewLine: boolean
+  trim: GenerationTrim
+}
+
+export function readSceneGeneration(value: Partial<SceneGenerationSettings> = {}): SceneGenerationSettings | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const { startOnNewLine = true, trim = 'off' } = value
+  if (typeof startOnNewLine !== 'boolean' || (trim !== 'off' && trim !== 'sentence' && trim !== 'paragraph')) return
+  return { startOnNewLine, trim }
+}
+
 export type UiSettings = {
   typewriter: TypewriterSettings
   focusMode: FocusModeSettings
+  sceneGeneration: SceneGenerationSettings
   showSessionWordCount?: boolean
   includeAIWords?: boolean
   highlightDialogue?: boolean
@@ -196,6 +210,7 @@ export const initialNovelTypography: UiTypography = {
 export const defaultUiSettings: UiSettings = {
   typewriter: readTypewriter()!,
   focusMode: readFocusMode()!,
+  sceneGeneration: readSceneGeneration()!,
   showSessionWordCount: true,
   includeAIWords: false,
   highlightDialogue: false,
@@ -283,6 +298,7 @@ export function loadUiSettings(): UiSettings {
     return {
       typewriter: readTypewriter(stored.typewriter) ?? defaultUiSettings.typewriter,
       focusMode: readFocusMode(stored.focusMode) ?? defaultUiSettings.focusMode,
+      sceneGeneration: readSceneGeneration(stored.sceneGeneration) ?? defaultUiSettings.sceneGeneration,
       showSessionWordCount: stored.showSessionWordCount !== false,
       includeAIWords: stored.includeAIWords === true,
       highlightDialogue: stored.highlightDialogue === true,
@@ -319,6 +335,7 @@ export function saveUiSettings(settings: UiSettings) {
   const next: UiSettings = {
     typewriter: readTypewriter(settings.typewriter) ?? defaultUiSettings.typewriter,
     focusMode: readFocusMode(settings.focusMode) ?? defaultUiSettings.focusMode,
+    sceneGeneration: readSceneGeneration(settings.sceneGeneration) ?? defaultUiSettings.sceneGeneration,
     showSessionWordCount: settings.showSessionWordCount !== false,
     includeAIWords: settings.includeAIWords === true,
     highlightDialogue: settings.highlightDialogue === true,
