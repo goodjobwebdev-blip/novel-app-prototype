@@ -1,18 +1,38 @@
+import { NOVELAI_IMAGE } from '../../shared/ai/novelai'
+import { maySpendAnlas } from './novelai-usage'
 import { compositeArea } from './area-pixels'
 import { checkStorageHeadroom } from './illustration-image'
 import { IMAGE_PROVIDERS } from './image-settings'
 import { assertImageJobConnection, captureImageCredentials, imageConnectionFingerprint } from './image-connection'
-import { claimImageJob, completeImageJob, getEntity, IMAGE_STORE_CHANGED, listImageJobs, notifyImageStore, patchOwnedImageJob, recoverImageJobs } from './image-store'
+import { claimImageJob, completeImageJob, getEntity, IMAGE_STORE_CHANGED, listImageJobs, markNovelAiSubmission, notifyImageStore, patchOwnedImageJob, recoverImageJobs } from './image-store'
 import { generateProviderImage, prepareGeneratedImage, safeImageError } from './image-providers'
 import { IMAGE_QUEUE_CONCURRENCY, generationTask, type ImageJob, type ImageProvider } from './image-generation-types'
 
 const active = new Map<string, AbortController>()
 let stopQueue: (() => void) | undefined
-export type ImageQueueDependencies = { generate: typeof generateProviderImage; prepare: typeof prepareGeneratedImage; key: (job: ImageJob) => Promise<string | { key: string; gatewayUrl: string }> }
+export type ImageQueueDependencies = { fetcher?: typeof fetch; generate: typeof generateProviderImage; prepare: typeof prepareGeneratedImage; key: (job: ImageJob) => Promise<string | { key: string; gatewayUrl: string }> }
 const dependencies: ImageQueueDependencies = {
   generate: generateProviderImage, prepare: prepareGeneratedImage,
   key: async (job) => captureImageCredentials(job.provider),
 }
+// Use the adapter's transport seam so subscription GETs stay on the safe
+// side of the submission marker. Only the generation POST consumes approval.
+function novelAiTransport(job: ImageJob, owner: string, key: string, deps: ImageQueueDependencies): typeof fetch {
+  return async (input, init) => {
+    if (init?.method === 'POST') {
+      if (input !== NOVELAI_IMAGE) throw new Error('Unexpected NovelAI endpoint.')
+      init.signal?.throwIfAborted()
+      const current = await deps.key(job)
+      if (current !== key) throw new Error('The NovelAI connection changed. Restore the original connection before retrying.')
+      if (job.localAnlasAuthorization && !maySpendAnlas(job.localConnectionFingerprint)) throw new Error('Anlas spending permission changed. Check your settings before retrying.')
+      await markNovelAiSubmission(job, owner)
+      init.signal?.throwIfAborted()
+      if (job.localAnlasAuthorization && !maySpendAnlas(job.localConnectionFingerprint)) throw new Error('Anlas spending permission changed. Check your settings before retrying.')
+    }
+    return (deps.fetcher ?? fetch)(input, init)
+  }
+}
+
 async function runClaimedImageJob(job: ImageJob, owner: string, deps: ImageQueueDependencies) {
   const controller = new AbortController()
   active.set(job.id, controller)
@@ -32,7 +52,7 @@ async function runClaimedImageJob(job: ImageJob, owner: string, deps: ImageQueue
     if (!await patchOwnedImageJob(job.id, owner, { localConnectionFingerprint: fingerprint })) throw new Error('The job was cancelled before generation started.')
     const output = await deps.generate(job, credentials, AbortSignal.any([controller.signal, AbortSignal.timeout((video ? 20 : 10) * 60_000)]), async (id) => {
       if (!await patchOwnedImageJob(job.id, owner, { providerJobId: id, localConnectionFingerprint: fingerprint })) throw new Error('The job was cancelled before its provider ID could be saved.')
-    })
+    }, job.provider === 'novelai' ? novelAiTransport(job, owner, key, deps) : deps.fetcher)
     controller.signal.throwIfAborted()
     // Models may redraw unselected pixels. Restore them before saving either
     // the full-resolution result or its thumbnail.
@@ -84,8 +104,9 @@ export function startImageQueue() {
   const busy = new Set<ImageProvider>()
   const kick = () => {
     if (stopped) return
+    const observed = [...active]
     void listImageJobs().then((jobs) => {
-      for (const [id, controller] of active) if (!jobs.some((j) => j.id === id && j.status === 'running')) controller.abort()
+      for (const [id, controller] of observed) if (!jobs.some((j) => j.id === id && j.status === 'running')) controller.abort()
       for (const provider of IMAGE_PROVIDERS) {
         if (busy.has(provider) || !jobs.some((j) => j.provider === provider && ['queued', 'running'].includes(j.status))) continue
         busy.add(provider)

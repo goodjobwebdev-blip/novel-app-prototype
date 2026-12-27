@@ -30,15 +30,16 @@ function SourcePreview({ source, onRemove }: { source: GenerationSource; onRemov
   const url = useImageUrl(source.data)
   return <li>{url && <img src={url} alt="" />}<span>{source.name || 'Source image'}</span><IconButton type="button" onClick={onRemove} aria-label={`Remove ${source.name || 'source image'}`}><X size={16} /></IconButton></li>
 }
-export default function ImageGenerationControls({ value, onChange, disabled = false, galleryBookId, bookId }: { bookId?: string; value: ImageDraft; onChange: (value: ImageDraft) => void; disabled?: boolean; galleryBookId?: string }) {
+export default function ImageGenerationControls({ value, onChange, disabled = false, galleryBookId, bookId, novelAiOnly, review }: { novelAiOnly?: boolean; review?: ReturnType<typeof useNovelAiBilling>; bookId?: string; value: ImageDraft; onChange: (value: ImageDraft) => void; disabled?: boolean; galleryBookId?: string }) {
   const settings = useImageSettings(bookId)
   const [galleryRevision, setGalleryRevision] = useState<number | null>(null)
   const [readingGallery, setReadingGallery] = useState(false)
   const [sourceError, setSourceError] = useState('')
   const task = generationTask(value)
-  const compatible = settings.favorites.filter((model) => modelTasks(model).includes(task))
+  const compatible = settings.favorites.filter((model) => (!novelAiOnly || model.provider === 'novelai') && modelTasks(model).includes(task))
   const favorite = compatible.find((model) => model.alias === value.alias)
-  const billing = useNovelAiBilling(favorite, value.size, true, value.novelaiSampling)
+  const localBilling = useNovelAiBilling(review ? undefined : favorite, value.size, true, value.novelaiSampling)
+  const billing = review ?? localBilling
   const needsSource = task === 'image-to-image' || task === 'image-to-video'
   const isVideo = task.endsWith('video')
   const sources = value.sources ?? []
@@ -105,7 +106,7 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
     }
   }
   return <fieldset className="image-generation-controls" disabled={disabled}>
-    <Tabs label="Generation type" value={task} items={(Object.keys(generationTaskNames) as GenerationTask[]).map(option => ({
+    {!novelAiOnly && <Tabs label="Generation type" value={task} items={(Object.keys(generationTaskNames) as GenerationTask[]).map(option => ({
       value: option,
       label: generationTaskNames[option],
       icon: <span className="image-generation-task-icon" aria-hidden="true" title={generationTaskNames[option]}>
@@ -113,7 +114,7 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
         <ArrowRight size={14} />
         {option.endsWith('video') ? <Video size={18} /> : <Image size={18} />}
       </span>,
-    }))} onChange={selectTask} className="image-generation-task-control" />
+    }))} onChange={selectTask} className="image-generation-task-control" />}
     <MediaPromptEditor preset={resolveEnhancementPreset(favorite, settings.enhancementPresets, task)} key={bookId ?? 'global'} value={value} onChange={onChange} bookId={bookId} capability={favorite ? `${favorite.name}: ${favorite.description ?? ''}. Tasks: ${modelTasks(favorite).join(', ')}.` : 'No media model selected'} />
     <div className="image-generation-pickers">
       <ImageModelPicker value={value.alias} models={compatible} onChange={chooseModel} disabled={disabled} />

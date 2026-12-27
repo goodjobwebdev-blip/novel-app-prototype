@@ -147,6 +147,10 @@ export type ChatDocumentEditProposal = ProposalDraft & {
   createdAt: number
   appliedAt?: number
 }
+type DirectImageClaim = { messageId: string; callId: string } & (
+  | { jobId: string; proposalId?: never }
+  | { proposalId: string; userMessageId: string; jobId?: never }
+)
 export type ChatMessageEntity = ArcEntity & {
   type: 'chatMessage'
   /** Only branch heads share a set. Every inactive row names its parked head. */
@@ -172,8 +176,8 @@ export type ChatMessageEntity = ArcEntity & {
   continuedAt?: number
   characterBoundary?: CharacterBoundary
   hasChatAttachments?: boolean
-  directImageRequest?: { jobId: string; messageId: string; callId: string }
-  directImageClaim?: { jobId: string; messageId: string; callId: string }
+  directImageRequest?: DirectImageClaim
+  directImageClaim?: DirectImageClaim
   imageGenerations?: ChatImageProposal[]
   brainstorms?: ChatBrainstorm[]
   documentEdits?: ChatDocumentEditProposal[]
@@ -813,9 +817,13 @@ export async function forkChat(selected: ChatEntity, throughOrder: number): Prom
 
     // Retain a spent claim even if its paid request was cleared or not copied.
     // Empty links cannot authorize a retry or resolve to another conversation.
-    const remapClaim = (claim: ChatMessageEntity['directImageClaim']) => claim && ({
-      callId: claim.callId, messageId: messageIds.get(claim.messageId) ?? '', jobId: jobIds.get(claim.jobId) ?? '',
-    })
+    const remapClaim = (claim?: DirectImageClaim): DirectImageClaim | undefined => {
+      if (!claim) return
+      const messageId = messageIds.get(claim.messageId) ?? ''
+      return claim.proposalId !== undefined
+        ? { ...claim, messageId, userMessageId: messageIds.get(claim.userMessageId) ?? '' }
+        : { callId: claim.callId, messageId, jobId: jobIds.get(claim.jobId) ?? '' }
+    }
     for (const message of messages) {
       const messageId = messageIds.get(message.id)!
       await entities.add({

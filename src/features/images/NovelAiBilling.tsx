@@ -82,7 +82,7 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
     } catch { setPermissionError('Could not save this change. Check your browser storage.') }
   }
   return {
-    account, allowed, permit, loading, error, permissionError, estimate, steps, scale, defaults,
+    fingerprint, account, allowed, permit, loading, error, permissionError, estimate, steps, scale, defaults,
     refresh: () => { setRequested(true); refresh() },
     blocked: !fingerprint || !!loading || estimate.paid === undefined || (!allowed && estimate.cost !== 0),
     canSwitch: defaults.v5 && account?.opus && steps <= novelAiFreeSteps && estimate.paid !== undefined && estimate.cost !== 0,

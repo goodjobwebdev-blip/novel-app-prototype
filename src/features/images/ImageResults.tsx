@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Download, Expand, Trash2 } from 'lucide-react'
+import NovelAiRetry, { novelAiOutcome } from './NovelAiRetry'
 import Button from '../../shared/ui/Button'
 import IllustrationModal from './IllustrationModal'
 import AreaEditButton from './AreaEditor'
@@ -68,6 +69,7 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
     return next
   })
   const [now, setNow] = useState(Date.now()), [actionError, setActionError] = useState('')
+  const [review, setReview] = useState<ImageJob>()
   const [viewer, setViewer] = useState<{ asset: GalleryImage; jobId: string }>()
   const closeViewer = () => setViewer(undefined)
   // Imported and forked chat history may have arrived without a local number.
@@ -126,16 +128,21 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
   }
   const jobCard = (job: QueueRequest) => {
     const pending = job.status === 'queued' || job.status === 'running'
+    const novelAi = job.provider === 'novelai'
+    const retryable = ['failed', 'interrupted', 'cancelled', 'awaiting-confirmation'].includes(job.status) && !job.novelAiRetryId
+    const status = job.novelAiRetryId ? 'Retried' : job.status === 'awaiting-confirmation' ? 'Needs confirmation'
+      : novelAi && retryable && job.novelAiSubmitted !== false ? job.status + ' · Possible charge'
+      : novelAi && job.status === 'running' && job.novelAiSubmitted === false ? 'Checking request' : undefined
     const prompt = job.prompt.trim()
     const excerpt = prompt.length > 90 ? prompt.slice(0, 89) + '…' : prompt
     const expanded = expandedJobs.has(job.id)
     const bodyId = `${idPrefix}-${job.id}`
     const size = job.size.kind ? job.size.value : `${job.size.width} × ${job.size.height}`
-    return <article className="image-job" data-attention={['failed', 'interrupted'].includes(job.status)} key={job.id}>
+    return <article className="image-job" data-attention={retryable && job.status !== 'cancelled'} key={job.id}>
       <header><button type="button" className="image-job-toggle" aria-expanded={expanded} aria-controls={bodyId} onClick={() => toggleJob(job.id)}>
         {expanded ? <ChevronDown aria-hidden="true" size={18} /> : <ChevronRight aria-hidden="true" size={18} />}
         <span className="image-job-heading"><strong>{job.batch && 'Output ' + job.batch.position + ' · '}#{job.requestNumber ?? '…'} {excerpt}</strong><small>{job.modelAlias} · {job.task?.endsWith('video') ? `${job.video?.resolution ?? size}${job.video?.duration ? ` · ${job.video.duration} s` : ''}` : size}{!chat ? ` · ${job.bookTitle || 'Library'}` : ''}</small></span>
-        <span className="image-job-status">{job.status === 'running' ? `Generating · ${Math.max(0, Math.floor((now - (job.startedAt ?? now)) / 1000))} s` : job.status === 'queued' ? `Queued · position ${jobs.filter((item) => item.provider === job.provider && item.status === 'queued').findIndex((item) => item.id === job.id) + 1}` : job.decision === 'kept' ? 'Saved' : job.status}</span>
+        <span className="image-job-status">{status ?? (job.status === 'running' ? `Generating · ${Math.max(0, Math.floor((now - (job.startedAt ?? now)) / 1000))} s` : job.status === 'queued' ? `Queued · position ${jobs.filter((item) => item.provider === job.provider && item.status === 'queued').findIndex((item) => item.id === job.id) + 1}` : job.decision === 'kept' ? 'Saved' : job.status)}</span>
       </button></header>
       {expanded && <div id={bodyId} className="image-job-body">
         {(showPrompt || !chat) && <p className="image-prompt-preview">{job.prompt}</p>}
@@ -146,14 +153,16 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
           {job.status === 'running' && <small>Stopping does not guarantee the provider cancels its charge.</small>}
         </div></div>}
         {job.status === 'completed' && <JobResult job={job} chat={chat} onAttach={onAttach} />}
-        {['failed', 'interrupted', 'cancelled'].includes(job.status) && <p className="image-help">{job.providerJobId
+        {retryable && <p className="image-help">{novelAi ? novelAiOutcome(job) : job.providerJobId
           ? 'Check the existing provider request without submitting another.'
           : 'Retrying creates a new generation and may charge you again. Check the provider first.'}</p>}
         <div className="image-actions">
           {pending && <button type="button" onClick={() => action(() => cancelImageJob(job.id))}>{job.status === 'running' ? 'Stop waiting' : 'Cancel queued image'}</button>}
-          {['failed', 'interrupted', 'cancelled'].includes(job.status) && <button type="button" onClick={() => {
+          {retryable && (novelAi ? !job.hiddenInQueue && <button type="button" onClick={() => setReview(job)}>
+            {job.status === 'awaiting-confirmation' ? 'Review and confirm' : 'Review retry'}
+          </button> : <button type="button" onClick={() => {
             if (job.providerJobId || window.confirm('Start a new generation? You may be charged again.')) action(() => retryImageJob(job.id))
-          }}>{job.providerJobId ? 'Check existing result' : 'Retry as new generation'}</button>}
+          }}>{job.providerJobId ? 'Check existing result' : 'Retry as new generation'}</button>)}
           {!chat && !pending && (job.status !== 'completed' || job.decision || !job.assetId) && <button type="button" disabled={clearing} onClick={() => action(() => clearImageQueue([job.id]))}>Remove from queue</button>}
         </div>
       </div>}
@@ -208,6 +217,7 @@ export default function ImageJobs({ proposalId, messageId, direct = false, showP
         </details> : cleanup}
       </>}
     </div>}
+    {review && <NovelAiRetry job={review} close={() => setReview(undefined)} />}
     {batch && <MediaReview batch={batch} onClose={() => setBatch(undefined)} />}
     {viewer && <GeneratedImageViewer asset={viewer.asset} onClose={closeViewer} actions={chat && onAttach &&
       <ChatImageActions asset={viewer.asset} jobId={viewer.jobId} onAttach={onAttach} onClose={closeViewer} />} />}

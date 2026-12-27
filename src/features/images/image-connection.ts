@@ -24,6 +24,9 @@ export function assertImageJobConnection(job: ImageJob, fingerprint: string) {
     const resumable = job.provider === 'pruna' || job.provider === 'leonardo' || (job.provider === 'nanogpt' && generationTask(job).endsWith('video'))
     if (!resumable || !job.localConnectionFingerprint) throw new Error('This provider ticket has no verified local connection. Review the provider history before restarting a new paid generation.')
   }
+  if (job.provider === 'novelai' && job.localConnectionFingerprint !== fingerprint) {
+    throw new Error('The NovelAI connection changed. Restore the original connection or create a new request in Media.')
+  }
   // Only legacy jobs without a ticket may acquire their first connection at execution.
   if (job.localConnectionFingerprint && job.localConnectionFingerprint !== fingerprint) throw new Error(job.providerJobId
     ? 'The provider endpoint or account changed since this ticket was submitted. Restore the original connection to retry, or review the provider history before restarting a new paid generation.'

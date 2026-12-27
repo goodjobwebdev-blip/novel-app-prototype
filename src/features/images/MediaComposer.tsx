@@ -250,7 +250,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     setStatus('')
     setError('')
     try {
-      await enqueueImageJob(spec, { bookId, sceneTarget: target }, draft.derive, approval?.value,
+      await enqueueImageJob(spec, { bookId, sceneTarget: target,
+        novelAiReview: billing && { fingerprint: billing.fingerprint, allowed: billing.allowed } }, draft.derive, approval?.value,
         draft.cast?.length ? { members: draft.cast, text: castText(characters.cast, resolved.sources) } : undefined)
       if (count > 1 || draft.direction !== undefined || draft.explicitFraming) onQueued?.(draft)
       if (mounted.current) {

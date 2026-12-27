@@ -15,7 +15,7 @@ export function explicitlyRequestsImage(text: string) {
   if (/\b(?:do not|don't|don’t|never|without|no)\b.{0,60}\b(?:image|picture|photo|portrait|illustration|selfie)s?\b/.test(input)) return false
   return /^(?:(?:please|can you|could you|would you|will you|i'd like you to|i’d like you to)\s+)*(?:generate|create|draw|paint|render|make|show|send|give)\b.{0,100}\b(?:image|picture|photo|portrait|illustration|selfie)\b/s.test(input) || /^i (?:want|would like|need) (?:an?|the) (?:image|picture|photo|portrait|illustration|selfie)\b/.test(input)
 }
-export const directImageTools: ChatToolDefinition[] = [{ type: 'function', function: { name: 'generate_requested_image', description: 'Generate one still image for the current explicit user image request, especially a character/roleplay photo. Uses only the configured still-image model/size and the user-selected reference images. Queues directly without a proposal; one job per user turn. Never use for an unsolicited suggestion or invent a model/size. No automatic paid retries.', parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Visual prompt using only allowed context and the current request.' } }, required: ['prompt'], additionalProperties: false } } }]
+export const directImageTools: ChatToolDefinition[] = [{ type: 'function', function: { name: 'generate_requested_image', description: 'Generate one still image for the current explicit user image request, especially a character/roleplay photo. Uses only the configured still-image model/size and the user-selected reference images. NovelAI creates an editable proposal requiring Generate. Other providers queue directly. One request per user turn. Never use for an unsolicited suggestion or invent a model/size. No automatic paid retries.', parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'Visual prompt using only allowed context and the current request.' } }, required: ['prompt'], additionalProperties: false } } }]
 export async function queueRequestedImage(input: { chat: ChatEntity; userMessageId: string; userText: string; responseId: string; roundNumber: number; callId: string; prompt: string; mediaSettings: ImageSettings; boundary?: CharacterBoundary; signal?: AbortSignal; expectedHistory?: ChatMessageEntity[] }) {
   if (!explicitlyRequestsImage(input.userText)) throw new Error('Direct image generation requires an explicit image request in the current user turn.')
   if (!input.prompt.trim() || input.prompt.length > 16000) throw new Error('Provide a visual prompt of at most 16,000 characters.')
@@ -37,7 +37,7 @@ export async function queueRequestedImage(input: { chat: ChatEntity; userMessage
     return { id: asset.id, mime, data: asset.image, width: asset.width, height: asset.height }
   })
   const spec = resolveImageSpec(input.prompt, undefined, undefined, undefined, mediaSettings, sources.length ? 'image-to-image' : 'text-to-image', sources)
-  const localConnectionFingerprint = await imageConnectionFingerprint(spec.provider, captureImageCredentials(spec.provider))
+  const localConnectionFingerprint = spec.provider === 'novelai' ? undefined : await imageConnectionFingerprint(spec.provider, captureImageCredentials(spec.provider))
   const result = await db.transaction('rw', db.table('entities'), db.table('imageJobs'), db.table('meta'), async () => {
     input.signal?.throwIfAborted()
     const chat = await db.table('entities').get(input.chat.id) as ChatEntity | undefined, book = await db.table('entities').get(input.chat.bookId)
@@ -50,15 +50,23 @@ export async function queueRequestedImage(input: { chat: ChatEntity; userMessage
     // The latest user can remain unchanged while the selected answer changes
     // during reference loading. Only queue a new job on the captured branch.
     if (input.expectedHistory) assertChatAppendHistory(input.expectedHistory, messages, chat.bookId)
-    const now = Date.now(), messageId = imageId('chat-image-message'), jobId = imageId('image-job')
-    const claim = { jobId, messageId, callId: input.callId }
+    const now = Date.now(), messageId = imageId('chat-image-message')
+    const claim: NonNullable<ChatMessageEntity['directImageClaim']> = spec.provider === 'novelai'
+      ? { proposalId: imageId('image-proposal'), userMessageId: user.id, messageId, callId: input.callId }
+      : { jobId: imageId('image-job'), messageId, callId: input.callId }
     const message: ChatMessageEntity = { id: messageId, type: 'chatMessage', bookId: chat.bookId, parentId: chat.id, order: Math.max(-1, ...messages.map(message => Number(message.order ?? -1))) + 1, role: 'assistant', generationModel: input.chat.model, content: '', status: 'complete', responseId: input.responseId, roundNumber: input.roundNumber, toolActivity: ['generate_requested_image'], directImageRequest: claim, characterBoundary: input.boundary, createdAt: now, updatedAt: now }
-    const job: ImageJob = { ...spec, localConnectionFingerprint, id: jobId, bookId: chat.bookId, bookTitle: book.title, chatId: chat.id, messageId, directUserMessageId: user.id, submissionId: `direct-${user.id}`, status: 'queued', createdAt: now }
+    if (claim.proposalId !== undefined) {
+      message.imageGenerations = [{ id: claim.proposalId, prompt: spec.prompt, modelAlias: spec.modelAlias,
+        size: spec.size.value, task: spec.task, status: 'proposed', createdAt: now }]
+    }
     input.signal?.throwIfAborted()
     await db.table('entities').add(message)
     await db.table('entities').update(user.id, { directImageClaim: claim })
-    await db.table('imageJobs').add(job)
-    await assignImageRequestNumbers([job.id])
+    if (claim.jobId) {
+      const job: ImageJob = { ...spec, localConnectionFingerprint, id: claim.jobId, bookId: chat.bookId, bookTitle: book.title, chatId: chat.id, messageId, directUserMessageId: user.id, submissionId: `direct-${user.id}`, status: 'queued', createdAt: now }
+      await db.table('imageJobs').add(job)
+      await assignImageRequestNumbers([job.id])
+    }
     return { ...claim, reused: false }
   })
   notifyImageStore()

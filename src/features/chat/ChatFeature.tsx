@@ -1185,7 +1185,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
                 const image = (await listChatMessages(sourceBookId, activeChat.id)).find(message => message.id === result.messageId)
                 if (image && !result.reused) committed.push(image)
                 commitVisibleRound(image ?? null, false)
-                content = JSON.stringify({ ok: true, ...result, message: result.reused ? 'This turn already has one image request. No new job was queued.' : 'One image queued; its status and Keep/Discard controls appear in this answer.' })
+                content = JSON.stringify({ ok: true, ...result, message: result.reused ? 'This turn already has one image request. No new job was queued.' : result.proposalId ? 'NovelAI proposal ready. The user must review it and press Generate. No image queued.' : 'One image queued; its status and Keep/Discard controls appear in this answer.' })
               } catch (error) {
                 if (error instanceof ChatHistoryChangedError) {
                   historyInvalidated = true
@@ -1775,7 +1775,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             </Disclosure>)}</div> : null}
             {(message.brainstorms ?? []).map(brainstorm => <BrainstormCard key={brainstorm.id} message={message} brainstorm={brainstorm} disabled={generating} onSaved={reloadMessages} onSend={text => isCurrentChat({ id: message.parentId, bookId: message.bookId }) ? send(text) : Promise.resolve(false)} />)}
             {renderWorkspaceCards(message)}
-            {message.directImageRequest && <section className="chat-media-card image-ui"><strong>Requested image</strong><ImageJobs messageId={message.id} direct onAttach={attachFromChat} /></section>}
+            {message.directImageRequest?.jobId && <section className="chat-media-card image-ui"><strong>Requested image</strong><ImageJobs messageId={message.id} direct onAttach={attachFromChat} /></section>}
             {(message.imageGenerations ?? []).map(proposal => <ImageProposalCard key={proposal.id} message={message} proposal={proposal} onAttach={attachFromChat} onResolved={() => { void reloadAndContinueAfterProposal(message) }} />)}
           </section>
         })}
