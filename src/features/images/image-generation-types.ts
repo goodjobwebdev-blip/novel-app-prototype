@@ -15,6 +15,7 @@ export type ImageSize =
   | { value: string; kind: 'ratio' | 'preset'; width?: never; height?: never }
 export const isImageRatio = (value: string) => /^[1-9]\d{0,4}(?:\.\d{1,4})?:[1-9]\d{0,4}(?:\.\d{1,4})?$/.test(value)
 export type GenerationSource = {
+  originalDigest?: string // Codex draft pixels may differ from the stored artwork.
   codex?: { entryId: string; owner: string; slot?: string; updatedAt: number }
   gallery?: { owner?: string; createdAt: number }
   id: string
@@ -63,6 +64,7 @@ export type NovelAiCenter = { x: number; y: number }
 // overrides stay in the local draft.
 export type NovelAiCharacter = { positive: string; negative: string; center?: NovelAiCenter }
 export type ImageGenerationSpec = OpenAIImageOptions & PromptBoundaries & {
+  novelaiBase?: import('./novelai-base').NovelAiBase
   novelaiVibe?: import('./novelai-vibe').Vibe
   novelaiReference?: import('./novelai-reference').PreparedReference
   novelaiCharacters?: NovelAiCharacter[]

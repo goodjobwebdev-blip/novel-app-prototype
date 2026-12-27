@@ -1,3 +1,4 @@
+import { referenceDigest } from './novelai-fit.ts'
 import type Dexie from 'dexie'
 import { database, getIllustration, isCodexEntryArchived, listEntitiesByBook, type CodexEntryEntity } from '../../data/persistence.ts'
 import { entityAvailableInBook } from '../worlds/world-service.ts'
@@ -53,7 +54,7 @@ export async function codexSource(item: CodexStill): Promise<GenerationSource> {
   const pixels = await prepareIllustrationPixels(item.image)
   const { entryId, owner, slot, updatedAt } = item
   const mime = await assertImageFile(pixels.image)
-  return { id: item.id, name: item.name, mime, data: pixels.image,
+  return { id: item.id, name: item.name, mime, data: pixels.image, originalDigest: await referenceDigest(item.image),
     width: pixels.width, height: pixels.height, codex: { entryId, owner, slot, updatedAt } }
 }
 
@@ -68,8 +69,8 @@ export async function eligibleCovers(ids: string[], bookId?: string, charactersO
     (!row.worldId || !bookId || entityAvailableInBook(row, book))).map(row => 'codex:' + row.primaryImageId))
 }
 
-// Run under the same transaction as the queue insert. A provider retry owns
-// the approved bytes already and never re-resolves the current Codex.
+// Run under the queue transaction. NovelAI also checks the original artwork
+// before each paid submission, including an explicitly approved retry.
 export async function checkSelectedSources(db: Dexie, bookId: string | undefined,
   sources: Pick<GenerationSource, 'id' | 'name' | 'codex' | 'gallery'>[],
   inspectOriginal?: (image: Blob, entry?: CodexEntryEntity) => Promise<void>) {

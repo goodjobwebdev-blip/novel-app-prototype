@@ -36,7 +36,7 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
   const [readingGallery, setReadingGallery] = useState(false)
   const [sourceError, setSourceError] = useState('')
   const task = generationTask(value)
-  const compatible = settings.favorites.filter((model) => (!novelAiOnly || model.provider === 'novelai') && modelTasks(model).includes(task))
+  const compatible = settings.favorites.filter((model) => (!novelAiOnly || model.provider === 'novelai') && (model.provider !== 'novelai' || task === 'text-to-image') && modelTasks(model).includes(task))
   const favorite = compatible.find((model) => model.alias === value.alias)
   const localBilling = useNovelAiBilling(review ? undefined : favorite, value.size, true, value.novelaiSampling)
   const billing = review ?? localBilling
@@ -66,7 +66,7 @@ export default function ImageGenerationControls({ value, onChange, disabled = fa
   }
   const selectTask = (nextTask: GenerationTask) => {
     const nextAlias = settings.defaultAliases?.[nextTask] ?? settings.defaultAlias
-    const nextModel = settings.favorites.find((model) => model.alias === nextAlias && modelTasks(model).includes(nextTask))
+    const nextModel = settings.favorites.find((model) => model.alias === nextAlias && (model.provider !== 'novelai' || nextTask === 'text-to-image') && modelTasks(model).includes(nextTask))
     onChange({ ...value, task: nextTask, novelaiSampling: undefined, alias: nextModel?.alias ?? '', size: nextModel?.defaultSize ?? value.size, sources: nextTask.startsWith('image-to-') ? sources.slice(0, nextModel?.maxSourceImages ?? 1) : [], resolution: nextModel?.videoResolutions?.[0], duration: nextModel?.videoDurations?.[0] ?? 5, aspectRatio: nextModel?.aspectRatios?.[0] })
   }
   const chooseModel = (model: FavoriteImageModel) => onChange({ ...value, alias: model.alias, novelaiSampling: model.alias === value.alias ? value.novelaiSampling : undefined, size: model.enabledSizes.includes(value.size) ? value.size : model.defaultSize, sources: sources.slice(0, model.maxSourceImages ?? 0), resolution: model.videoResolutions?.includes(value.resolution ?? '') ? value.resolution : model.videoResolutions?.[0], duration: model.videoDurations?.includes(value.duration ?? -1) ? value.duration : model.videoDurations?.[0] ?? value.duration, aspectRatio: model.aspectRatios?.includes(value.aspectRatio ?? '') ? value.aspectRatio : model.aspectRatios?.[0] })

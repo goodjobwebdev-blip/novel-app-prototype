@@ -1,9 +1,10 @@
+import { baseApproval, baseParameters, checkedBase } from './novelai-base.ts'
 import { checkedVibe, vibeParameters } from './novelai-vibe.ts'
 import { NOVELAI_IMAGE, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import type { ImageGenerationSpec, ImageJob } from './image-generation-types'
 import { maySpendAnlas, NOVELAI_USAGE_CHANGED, readNovelAiSubscription } from './novelai-usage.ts'
 import { checkedReference, referenceApproval, referenceParameters } from './novelai-reference.ts'
-import { recipeCharacters, recipeReference, validSeed } from './novelai-recipe.ts'
+import { recipeCharacters, recipeReference, recipeSource, validSeed } from './novelai-recipe.ts'
 import { novelAiCaptions } from './novelai-characters.ts'
 import { evaluateNovelAiRequest, novelAiBlocked, priceNovelAi } from './novelai-pricing.ts'
 export { novelAiImageModels, novelAiMaxSeed } from './novelai-capabilities.ts'
@@ -16,6 +17,7 @@ export function validateNovelAiImage(spec: ImageGenerationSpec) {
 
 export async function generateNovelAiImage(spec: ImageJob, key: string, signal: AbortSignal, fetcher: typeof fetch) {
   signal.throwIfAborted()
+  if (spec.novelaiBase) spec = structuredClone(spec)
   const estimate = evaluateNovelAiRequest(spec)
   if (estimate.kind === 'unsupported') throw new Error(estimate.reason)
   const { capabilities, size, sampling } = estimate.settings
@@ -23,10 +25,12 @@ export async function generateNovelAiImage(spec: ImageJob, key: string, signal: 
   const seed = spec.imageSeed ?? crypto.getRandomValues(new Uint32Array(1))[0]
   // Snapshot the validated payload before awaiting usage. Never reread mutable
   // job settings after checking a different size, model or set of prompts.
+  const base = spec.novelaiBase && checkedBase(spec)
   const body = {
-    action: 'generate', model: spec.model, input: spec.prompt,
+    action: base ? 'img2img' : 'generate', model: spec.model, input: spec.prompt,
     parameters: {
-      params_version, prompt: spec.prompt, n_samples: samples, width: size.width, height: size.height,
+      // The pinned bridge uses wire version 4 for both Image2Image families.
+      params_version: base ? 4 : params_version, prompt: spec.prompt, n_samples: samples, width: size.width, height: size.height,
       seed, ...sampling, sampler, noise_schedule,
       negative_prompt: spec.novelaiNegativePrompt ?? '', ...novelAiCaptions(spec),
     },
@@ -36,7 +40,15 @@ export async function generateNovelAiImage(spec: ImageJob, key: string, signal: 
   // requests use fresh usage only, and skip even the GET for known paid settings.
   const allowed = spec.localAnlasAuthorization === true && maySpendAnlas(spec.localConnectionFingerprint)
   const reference = spec.novelaiReference && checkedReference(body.model, spec.novelaiReference)
-  if (reference) {
+  if (base) {
+    if (!allowed) throw new Error('Anlas protection blocked this base image.')
+    if (!spec.localReferenceApproval || spec.localReferenceApproval !== await baseApproval(spec)) {
+      throw new Error('Review and approve the base image charge again.')
+    }
+    Object.assign(body.parameters, await baseParameters(spec, seed),
+      capabilities.allowance === 'opus-v5' ? { legacy_uc: false } : {})
+    if (!maySpendAnlas(spec.localConnectionFingerprint)) throw new Error('Anlas spending permission changed.')
+  } else if (reference) {
     if (!allowed) throw new Error('Anlas protection blocked the paid Character Reference.')
     if (!spec.localReferenceApproval || spec.localReferenceApproval !== await referenceApproval(spec)) {
       throw new Error('Review and approve the Character Reference charge again.')
@@ -73,6 +85,7 @@ export async function generateNovelAiImage(spec: ImageJob, key: string, signal: 
   return { b64_json: item.image, seed: seedReturned ? item.seed : seed,
     novelaiRecipe: { submittedSeed: seed, seedReturned, sampler, noiseSchedule: noise_schedule,
       sampling, negative: body.parameters.negative_prompt, characters,
+      ...(base && { base: { ...base.settings, source: recipeSource(base.source), extraNoiseSeed: seed } }),
       ...(vibe && { vibe }),
       ...(reference && { reference: recipeReference(body.model, reference) }) } }
 }

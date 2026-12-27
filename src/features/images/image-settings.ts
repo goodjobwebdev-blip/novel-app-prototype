@@ -100,9 +100,14 @@ export function validateImageSettings(input: ImageSettings): ImageSettings {
     const tasks = normalizedTasks(favorite)
     if (favorite.provider === 'novelai') {
       const model = novelAiCatalogModel(favorite.id)
-      if (!tasks.length || tasks.some(task => !model.tasks.includes(task)) || favorite.maxSourceImages ||
+      // Upgrade the exact text-only shape saved before Phase 12A. Preserve user choices.
+      const legacy = tasks.length === 1 && tasks[0] === 'text-to-image' &&
+        (favorite.maxSourceImages === undefined || favorite.maxSourceImages === 0)
+      const current = tasks.length === model.tasks.length && model.tasks.every(task => tasks.includes(task)) &&
+        favorite.maxSourceImages === model.maxSourceImages
+      if ((!legacy && !current) ||
           favorite.sizes.some(size => !model.sizes.some(option => matchesNovelAiSize(option, size)))) {
-        throw new Error('Choose a supported NovelAI text-to-image model and size.')
+        throw new Error('Choose a supported NovelAI image model and size.')
       }
       return { ...model, alias, enabledSizes: enabled, defaultSize: favorite.defaultSize, ...(enhancementPresetId ? { enhancementPresetId } : {}) }
     }
@@ -158,7 +163,7 @@ export function resolvePrunaGatewayUrl(ai: AiSettings = loadAiSettings()) {
     return `${url.origin}/pruna`
   } catch { return '' }
 }
-export function resolveImageSpec(prompt: string, alias?: string, size?: string, ratio?: string, settings = loadImageSettings(), task: GenerationTask = 'text-to-image', sources: GenerationSource[] = [], video: VideoGenerationOptions = {}, sampling?: NovelAiSampling): ImageGenerationSpec {
+export function resolveImageSpec(prompt: string, alias?: string, size?: string, ratio?: string, settings = loadImageSettings(), task: GenerationTask = 'text-to-image', sources: GenerationSource[] = [], video: VideoGenerationOptions = {}, sampling?: NovelAiSampling, base?: ImageGenerationSpec['novelaiBase']): ImageGenerationSpec {
   if (!prompt?.trim() || prompt.length > 32000) throw new Error('Enter a generation prompt of 1–32,000 characters.')
   const selected = alias || settings.defaultAliases?.[task] || settings.defaultAlias
   const model = settings.favorites.find((favorite) => favorite.alias.toLowerCase() === selected.toLowerCase())
@@ -185,6 +190,8 @@ export function resolveImageSpec(prompt: string, alias?: string, size?: string, 
   } : undefined
   const spec: ImageGenerationSpec = { prompt, modelAlias: model.alias, provider: model.provider, model: model.id, size: { ...chosen }, task, sources: sources.map((source) => ({ ...source })), ...(cleanVideo ? { video: cleanVideo } : {}), ...(model.provider === 'leonardo' ? { leonardoOptions: structuredClone(model.leonardoOptions ?? leonardoDefaults(model.id)), leonardoContractVersion: LEONARDO_CONTRACT_VERSION } : {}), ...(model.provider === 'openai' ? { quality: model.quality ?? (/^gpt-image-2\.5-/.test(model.id) ? 'auto' : 'low'), moderation: model.moderation ?? 'low' } : {}) }
   if (model.provider === 'novelai') {
+    if (task === 'image-to-image' && !base) throw new Error('Prepare and approve a NovelAI base image in Media → Create.')
+    if (base) spec.novelaiBase = base
     spec.novelaiSampling = validateNovelAiImage({ ...spec, novelaiSampling: sampling })
   }
   if (model.provider === 'leonardo') buildLeonardoRequest(spec)
@@ -198,6 +205,6 @@ export function imageFavorite(model: ImageModel, used: FavoriteImageModel[]): Fa
   return { ...model, tasks: normalizedTasks(model), alias, enabledSizes: model.sizes.map((size) => size.value), defaultSize, ...(model.provider === 'leonardo' ? { leonardoOptions: leonardoDefaults(model.id) } : {}), ...(model.provider === 'openai' ? { quality: /^gpt-image-2\.5-/.test(model.id) ? 'auto' : 'low', moderation: 'low' } : {}) }
 }
 export function imageModelInstructions(settings: ImageSettings = loadImageSettings()) {
-  return `\n\nVisual generation proposals never contact a provider or incur a charge. The user must press Generate to approve the shown draft and queue a request. Use only configured favorite aliases and supported tasks. If none exist, ask the user to configure Image and Video profiles in global Settings. Favorites: ${JSON.stringify(settings.favorites.map((favorite) => ({ alias: favorite.alias, tasks: modelTasks(favorite), maxSourceImages: favorite.maxSourceImages ?? 0, sizes: favorite.sizes.filter((size) => favorite.enabledSizes.includes(size.value)).map((size) => ({ size: size.value, ratio: imageRatio(size, favorite) })), defaultSize: favorite.defaultSize })))} `
+  return `\n\nVisual generation proposals never contact a provider or incur a charge. The user must press Generate to approve the shown draft and queue a request. Use only configured favorite aliases and supported tasks. If none exist, ask the user to configure Image and Video profiles in global Settings. Favorites: ${JSON.stringify(settings.favorites.map((favorite) => ({ alias: favorite.alias, tasks: favorite.provider === 'novelai' ? ['text-to-image'] : modelTasks(favorite), maxSourceImages: favorite.provider === 'novelai' ? 0 : favorite.maxSourceImages ?? 0, sizes: favorite.sizes.filter((size) => favorite.enabledSizes.includes(size.value)).map((size) => ({ size: size.value, ratio: imageRatio(size, favorite) })), defaultSize: favorite.defaultSize })))} `
 }
 export { generationTask }

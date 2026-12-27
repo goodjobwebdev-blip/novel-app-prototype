@@ -16,7 +16,7 @@ import './novelai-billing.css'
 
 type Snapshot = { fingerprint?: string; account?: NovelAiSubscription; error?: string; loading?: boolean }
 
-export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: string, manual = false, sampling?: NovelAiSampling, reference?: PreparedReference) {
+export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: string, manual = false, sampling?: NovelAiSampling, reference?: PreparedReference, variation?: import('./novelai-base').Variation) {
   const defaults = model?.provider === 'novelai' ? novelAiCapabilities(model.id) : undefined
   const enabled = !!defaults
   const [snapshot, setSnapshot] = useState<Snapshot>({})
@@ -77,7 +77,7 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
   const allowed = maySpendAnlas(fingerprint)
   const selection = !model.enabledSizes || model.enabledSizes.includes(size)
     ? model.sizes?.find(s => s.value === size) : undefined
-  const estimate = novelAiEstimate(model.id, selection, account, sampling, reference)
+  const estimate = novelAiEstimate(model.id, selection, account, sampling, reference, variation)
   const values = sampling === undefined ? defaults : sampling
   function permit(allow: boolean) {
     if (!fingerprint) return
@@ -91,7 +91,7 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
     steps: values?.steps ?? NaN, scale: values?.scale ?? NaN,
     refresh: () => { setRequested(true); refresh() },
     blocked: !fingerprint || !!loading || novelAiBlocked(estimate, allowed),
-    canSwitch: !reference && estimate.kind !== 'unsupported' && defaults?.allowance === 'opus-v5' && account?.opus &&
+    canSwitch: !variation && !reference && estimate.kind !== 'unsupported' && defaults?.allowance === 'opus-v5' && account?.opus &&
       estimate.settings.sampling.steps <= defaults.freeSteps && estimate.kind !== 'expected-zero',
     canToggle: !!fingerprint,
   }
@@ -206,7 +206,7 @@ export default function NovelAiBilling({ billing, onSamplingChange, switchModel,
         <span>Subscription Anlas · {account?.included?.toLocaleString() ?? 'Unknown'}</span>
         <span>Purchased Anlas · {account?.purchased?.toLocaleString() ?? 'Unknown'}</span>
         {!!minutes && usage && usage.percent < 100 && <span>V5 refill · About 1% every {minutes} min</span>}
-        {billing.defaults && <small>Opus covers one image at a supported size with up to {billing.defaults.freeSteps} steps.
+        {billing.defaults && <small>Without a base image, Opus covers one image at a supported size with up to {billing.defaults.freeSteps} steps.
           {' '}V5 also needs remaining allowance or a boost.</small>}
       </div>
     </details>

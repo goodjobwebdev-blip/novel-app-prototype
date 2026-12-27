@@ -1,5 +1,6 @@
+import { checkedBase, checkedVariation, type Variation } from './novelai-base.ts'
 import { checkedVibe } from './novelai-vibe.ts'
-import type { ImageGenerationSpec, ImageJob, ImageSize, NovelAiSampling } from './image-generation-types'
+import type { GalleryImage, ImageGenerationSpec, ImageJob, ImageSize, NovelAiSampling } from './image-generation-types'
 import { matchesNovelAiSize, novelAiSampling, requireNovelAiModel, type NovelAiCapabilities } from './novelai-capabilities.ts'
 import { checkedReference, type PreparedReference } from './novelai-reference.ts'
 import { validateCharacters } from './novelai-characters.ts'
@@ -28,6 +29,7 @@ type CheckedSettings = {
   capabilities: NovelAiCapabilities
   size: { value: string; width: number; height: number }
   sampling: NovelAiSampling
+  variation?: Variation
   hasVibe?: boolean
   hasReference: boolean
 }
@@ -36,7 +38,7 @@ type CheckedSettings = {
 // options may hitch a ride on an imported request. Keep local job metadata inert.
 const allowedFields = new Set<string>([
   'provider', 'model', 'modelAlias', 'prompt', 'task', 'size', 'sources', 'imageSeed', 'seedOverride',
-  'novelaiVibe', 'novelaiReference', 'localReferenceApproval', 'novelaiSampling', 'novelaiCharacters', 'novelaiNegativePrompt',
+  'novelaiBase', 'novelaiVibe', 'novelaiReference', 'localReferenceApproval', 'novelaiSampling', 'novelaiCharacters', 'novelaiNegativePrompt',
   'preset', 'fromStudio', 'basePromptLength', 'basePromptTail', 'novelaiStyle', 'baseSourceCount', 'lineage', 'sceneTarget',
   'id', 'bookId', 'bookTitle', 'chatId', 'messageId', 'directUserMessageId', 'proposalId', 'submissionId',
   'status', 'createdAt', 'startedAt', 'completedAt', 'error', 'assetId', 'decision', 'hiddenInChat', 'hiddenInQueue',
@@ -45,9 +47,10 @@ const allowedFields = new Set<string>([
 
 function validateRequest(spec: ImageGenerationSpec, model: NovelAiCapabilities) {
   if (spec.provider !== 'novelai' || !model.tasks.includes(spec.task === undefined ? 'text-to-image' : spec.task) ||
-      (spec.sources !== undefined && (!Array.isArray(spec.sources) || spec.sources.length)) ||
+      (spec.task !== 'image-to-image' && (spec.novelaiBase !== undefined ||
+        (spec.sources !== undefined && (!Array.isArray(spec.sources) || spec.sources.length)))) ||
       Object.entries(spec).some(([key, value]) => value !== undefined && !allowedFields.has(key))) {
-    throw new Error('Use text only or one Character Reference. Remove unsupported NovelAI options.')
+    throw new Error('Use text only or one supported NovelAI image input. Remove unsupported options.')
   }
   for (const seed of [spec.imageSeed, spec.seedOverride ?? undefined]) {
     if (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > model.maxSeed)) {
@@ -64,17 +67,39 @@ function validateRequest(spec: ImageGenerationSpec, model: NovelAiCapabilities) 
   validateCharacters(spec)
 }
 
+// A kept portable job is history only. Its validated Gallery recipe supplies
+// the variation settings. Never relax the live adapter's one-PNG requirement.
+export function validateArchivedVariation(job: ImageJob, asset?: GalleryImage) {
+  const model = requireNovelAiModel(job.model)
+  validateRequest(job, model)
+  const sampling = novelAiSampling(job.model, job.novelaiSampling)
+  const recipe = asset?.novelaiRecipe
+  if (job.status !== 'completed' || job.decision !== 'kept' || job.task !== 'image-to-image' ||
+      job.sources !== undefined || job.novelaiBase || job.novelaiReference || job.novelaiVibe ||
+      job.localReferenceApproval || job.localAnlasAuthorization || !recipe?.base ||
+      asset?.model !== job.model || asset.requestedSize !== job.size.value || asset.prompt !== job.prompt ||
+      !model.sizes.some(size => matchesNovelAiSize(size, job.size)) || recipe.submittedSeed !== job.imageSeed ||
+      sampling.steps !== recipe.sampling.steps || sampling.scale !== recipe.sampling.scale) {
+    throw new Error('Invalid saved NovelAI variation.')
+  }
+}
+
 // Paid prices are local estimates, not quotes from the image API.
-// https://github.com/RhNu/novelai-bridge/blob/main/docs/anlas-pricing.md
+// https://github.com/rhnu/novelai-bridge/blob/68dbfdb8aaf4f299c556cf3360409b7582ab0886/docs/anlas-pricing.md
 // https://docs.novelai.net/en/image/stepsguidance/ and /en/faq/
 export function priceNovelAi(settings: CheckedSettings, account?: NovelAiSubscription) {
   const { capabilities: model, size, sampling: { steps } } = settings
   const pixels = size.width * size.height
   const base = Math.ceil(pixels * (2.951823174884865e-6 + 5.753298233447344e-7 * steps))
-  const paid = Math.max(2, Math.ceil(base * model.priceMultiplier))
+  const paid = Math.max(2, Math.ceil(base * model.priceMultiplier * (settings.variation?.strength ?? 1)))
   let cost: number | undefined = 0
   let reason = ''
-  if (steps > model.freeSteps) {
+  // The bridge's general Opus discount conflicts with the official exclusion
+  // for base images. Use only its paid formula. See /en/subscription/ (Opus).
+  if (settings.variation) {
+    cost = paid
+    reason = 'Base images are outside the Opus free benefit. The estimate depends on Strength.'
+  } else if (steps > model.freeSteps) {
     cost = paid
     reason = `Above ${model.freeSteps} steps, expect an Anlas charge even on Opus.`
   } else if (pixels > model.freePixels) {
@@ -104,7 +129,7 @@ export function priceNovelAi(settings: CheckedSettings, account?: NovelAiSubscri
     label: charges.total === undefined ? 'Cost unknown' : `Est. ${charges.total} Anlas` } as const
 }
 
-type Selection = { model: string; novelaiReference?: PreparedReference; size?: ImageSize; novelaiSampling?: NovelAiSampling }
+type Selection = { model: string; variation?: Variation; novelaiReference?: PreparedReference; size?: ImageSize; novelaiSampling?: NovelAiSampling }
 
 function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: ImageGenerationSpec) {
   try {
@@ -119,7 +144,10 @@ function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: Im
       if (hasReference) throw new Error('Choose Vibe Transfer or Precise Reference. They cannot be combined.')
       checkedVibe(selection.model, spec.novelaiVibe)
     }
-    const settings = { capabilities, size, sampling, hasReference, ...(spec?.novelaiVibe && { hasVibe: true }) }
+    const variation = spec?.task === 'image-to-image' ? checkedBase(spec).settings
+      : selection.variation !== undefined ? checkedVariation(selection.variation) : undefined
+    if (variation && hasReference) throw new Error('Choose a base image or a Character Reference.')
+    const settings = { capabilities, size, sampling, hasReference, ...(variation && { variation }), ...(spec?.novelaiVibe && { hasVibe: true }) }
     return { ...priceNovelAi(settings, account), settings }
   } catch (error) {
     return { kind: 'unsupported', cost: undefined, paid: undefined, label: 'Check settings',
@@ -127,8 +155,8 @@ function evaluate(selection: Selection, account?: NovelAiSubscription, spec?: Im
   }
 }
 
-export function novelAiEstimate(model: string, size: ImageSize | undefined, account?: NovelAiSubscription, sampling?: NovelAiSampling, novelaiReference?: PreparedReference) {
-  return evaluate({ model, size, novelaiSampling: sampling, novelaiReference }, account)
+export function novelAiEstimate(model: string, size: ImageSize | undefined, account?: NovelAiSubscription, sampling?: NovelAiSampling, novelaiReference?: PreparedReference, variation?: Variation) {
+  return evaluate({ model, size, novelaiSampling: sampling, novelaiReference, variation }, account)
 }
 
 export function evaluateNovelAiRequest(spec: ImageGenerationSpec, account?: NovelAiSubscription) {

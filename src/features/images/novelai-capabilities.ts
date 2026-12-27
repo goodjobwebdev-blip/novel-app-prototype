@@ -13,9 +13,9 @@ const sizes = Object.freeze([[1024, 1024], [832, 1216], [1216, 832]].map(([width
   Object.freeze({ value: width + 'x' + height, width, height })))
 // Only operations explicitly enabled here are available in Arc. Precise Character
 // Reference conditions text-to-image. It never enables image-to-image.
-const tasks: readonly GenerationTask[] = Object.freeze(['text-to-image'])
+const tasks: readonly GenerationTask[] = Object.freeze(['text-to-image', 'image-to-image'])
 const common = {
-  tasks, sizes, samples: 1, sampler: 'k_euler_ancestral', noise_schedule: 'karras',
+  tasks, sizes, maxSourceImages: 1, samples: 1, sampler: 'k_euler_ancestral', noise_schedule: 'karras',
   maxSeed: novelAiMaxSeed, freeSteps: novelAiFreeSteps, freePixels: 1024 * 1024,
 } as const
 const v45 = {
@@ -53,10 +53,10 @@ export function novelAiCatalogModel(id: string) {
   const model = requireNovelAiModel(id)
   const allowance = model.allowance === 'opus-v5' ? 'Uses the V5 allowance on Opus.' : 'Eligible for unlimited images on Opus.'
   return {
-    provider: 'novelai', id, name: model.name, tasks: [...model.tasks], supportsSeed: true,
+    provider: 'novelai', id, name: model.name, tasks: [...model.tasks], maxSourceImages: model.maxSourceImages, supportsSeed: true,
     sizes: model.sizes.map(size => ({ ...size })),
     source: 'https://docs.novelai.net/en/image/models/',
-    description: `Defaults to ${model.steps} steps and guidance ${model.scale}. ${allowance} Above ${model.freeSteps} steps or on other plans, expect an Anlas charge.`,
+    description: `Defaults to ${model.steps} steps and guidance ${model.scale}. Text only · ${allowance} Base images cost Anlas. Above ${model.freeSteps} steps or on other plans, expect an Anlas charge.`,
   } satisfies ImageModel
 }
 

@@ -73,6 +73,16 @@ export default function GalleryRecipe({ asset, draft, bookId, onUse, close }: Pr
           <dt>Prompt guidance</dt><dd>{data.sampling?.scale ?? unknown}</dd>
         </dl>
         <div className="media-review-sections">
+          {data.base && <ReviewSection title="Base image" open
+            summary={{ gallery: 'Gallery', codex: 'Codex', upload: 'Upload' }[data.base.source.kind]}>
+            <strong>{data.base.source.name}</strong>
+            <dl>
+              <dt>Strength</dt><dd>{data.base.strength}</dd>
+              <dt>Noise</dt><dd>{data.base.noise}</dd>
+              <dt>Noise seed</dt><dd>{data.base.extraNoiseSeed}</dd>
+            </dl>
+            <small>Restoring leaves the image detached. Select a base in Create and approve the charge to make a variation.</small>
+          </ReviewSection>}
           {data.vibe && <ReviewSection title="Vibe Transfer" open>
             <strong>{data.vibe.source.name}</strong>
             <p>Strength {data.vibe.strength} · Information Extracted {data.vibe.extraction}</p>

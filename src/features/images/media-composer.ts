@@ -1,9 +1,11 @@
+import { defaultVariation, type PreparedBase, type Variation } from './novelai-base'
 import { modelTasks, outputKind, type FavoriteImageModel, type GenerationSource, type GenerationTask, type ImageSettings, type MediaGenerationDraft, type MediaKind } from './image-generation-types'
 import { imageRatio, resolveImageSpec } from './image-settings'
 import { selectedMediaPrompt } from './media-prompt'
 
 type Choices = Pick<MediaGenerationDraft, 'alias' | 'size' | 'resolution' | 'duration' | 'aspectRatio' | 'fps' | 'numFrames' | 'seed' | 'draftVideo'>
 export type StandaloneDraft = MediaGenerationDraft & {
+  novelaiVariation?: Variation
   novelaiVibe?: import('./novelai-vibe').VibeDraft
   novelaiReference?: import('./novelai-reference').PreparedReference
   // Provenance for text already in Prompt. Never activate these as composer inputs.
@@ -82,7 +84,8 @@ export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, ki
     seedOverride: draft.task === task ? draft.seedOverride : undefined,
     novelaiSampling: (draft.task ?? 'text-to-image') === task ? draft.novelaiSampling : undefined,
     ...(kind === 'video' && draft.recipe && { recipe: undefined, reuseNotice: undefined }),
-    derive: draft.derive && draft.task === task && sources[0]?.id === draft.derive.parent ? draft.derive : undefined }
+    derive: draft.derive?.action === 'recipe' && kind === 'image' ? draft.derive
+      : draft.derive && draft.task === task && sources[0]?.id === draft.derive.parent ? draft.derive : undefined }
   // Attaching a picture (including a Book style still) must not silently
   // transfer a NovelAI prompt to a different provider. Keep all inputs for review.
   if (kind === 'image' && outputKind(draft) === 'image' &&
@@ -105,8 +108,8 @@ export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, ki
   return model ? withModel(next, model) : { ...next, alias: '' }
 }
 
-export function resolveDraft(draft: StandaloneDraft, settings: ImageSettings) {
-  const sources = draft.sources ?? []
+export function resolveDraft(draft: StandaloneDraft, settings: ImageSettings, prepared?: PreparedBase) {
+  let sources = draft.sources ?? []
   const task = taskFor(outputKind(draft), sources)
   const model = compatibleModels(settings, task).find(item => item.alias === draft.alias)
   if (draft.recipe && (model?.provider !== 'novelai' || model.id !== draft.recipe.model)) {
@@ -123,7 +126,17 @@ export function resolveDraft(draft: StandaloneDraft, settings: ImageSettings) {
       throw new Error('Saved video settings unavailable. Review output options.')
     }
   }
+  let base
+  if (model.provider === 'novelai') {
+    if (draft.task === 'image-to-image' && !sources.length) throw new Error('Choose a base image or switch to text only.')
+    if (sources.length) {
+      if (!prepared || prepared.image.id !== sources[0].id) throw new Error('Base image unavailable. Review the prepared image.')
+      sources = [prepared.image]
+      const { strength, noise } = draft.novelaiVariation ?? defaultVariation
+      base = { strength, noise, digest: prepared.digest, originalDigest: prepared.originalDigest }
+    }
+  }
   if (!selectedMediaPrompt(draft).trim()) throw new Error('Enter a prompt to generate.')
   return resolveImageSpec(selectedMediaPrompt(draft), model.alias, draft.size, undefined, settings, task, sources,
-    { resolution, duration, aspectRatio, fps, numFrames, seed, draft: draftVideo }, draft.novelaiSampling)
+    { resolution, duration, aspectRatio, fps, numFrames, seed, draft: draftVideo }, draft.novelaiSampling, base)
 }

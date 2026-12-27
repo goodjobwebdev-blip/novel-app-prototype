@@ -380,3 +380,94 @@ test('a replaced Gallery image cannot be sent after approval or reused on retry'
   await api.run()
   assert.equal(api.posts.length, 0)
 })
+
+const { baseSignature } = await import('../src/features/images/novelai-base.ts')
+const basePixels = referencePng(832, 1216)
+const baseDigest = await referenceDigest(basePixels)
+const variation = {
+  ...spec, task: 'image-to-image', imageSeed: 0,
+  sources: [{ id: 'upload:harbor', name: 'Harbor', data: basePixels, mime: 'image/png', width: 832, height: 1216 }],
+  novelaiBase: { originalDigest: digest, digest: baseDigest, strength: 0.6, noise: 0.15 },
+}
+const approveBase = input => ({ novelAiReview: { fingerprint, allowed: true, base: baseSignature(input) } })
+
+test('base image approval binds settings, prepared PNG, original identity, connection and permission', async () => {
+  await assert.rejects(store.enqueueImageJob(variation), /protection/)
+  localStorage.setItem(NOVELAI_ANLAS_PERMISSION, fingerprint)
+  await assert.rejects(store.enqueueImageJob(variation), /Approve/)
+  const reviewed = approveBase(variation)
+  for (const patch of [{ noise: 0 }, { strength: 0.9 }, { originalDigest: baseDigest }]) {
+    const changed = { ...variation, novelaiBase: { ...variation.novelaiBase, ...patch } }
+    await assert.rejects(store.enqueueImageJob(changed, reviewed), /Approve/)
+  }
+  const altered = { ...variation, sources: [{ ...variation.sources[0], data: referencePng(32, 32) }] }
+  await assert.rejects(store.enqueueImageJob(altered, approveBase(altered)), /changed/)
+  for (const mode of ['permission', 'key', 'bytes']) {
+    connect(token)
+    localStorage.setItem(NOVELAI_ANLAS_PERMISSION, fingerprint)
+    const input = { ...variation, prompt: 'Harbor ' + mode }
+    const queued = await store.enqueueImageJob(input, approveBase(input))
+    if (mode === 'permission') localStorage.removeItem(NOVELAI_ANLAS_PERMISSION)
+    if (mode === 'key') connect('DIFFERENT')
+    if (mode === 'bytes') await jobs.update(queued.id, { sources: altered.sources })
+    const api = provider()
+    await api.run()
+    assert.equal(api.posts.length, 0)
+    assert.equal((await jobs.get(queued.id)).novelAiSubmitted, false)
+  }
+})
+
+test('random variation deduplicates approvals, never replays a 503 and freezes both seeds on explicit retry', async () => {
+  localStorage.setItem(NOVELAI_ANLAS_PERMISSION, fingerprint)
+  const input = { ...variation, imageSeed: undefined, seedOverride: null }
+  const approve = () => store.enqueueImageJob(input, approveBase(input))
+  const results = await Promise.allSettled([approve(), approve()])
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1)
+  const api = provider({ post: () => new Response('', { status: 503 }) })
+  await api.run()
+  await api.run()
+  assert.equal(api.posts.length, 1)
+  assert.equal(api.reads.length, 0)
+  const failed = await jobs.toCollection().first()
+  assert.equal(failed.status, 'failed')
+  assert.equal(api.posts[0].request.parameters.extra_noise_seed, failed.imageSeed)
+  await assert.rejects(store.retryImageJob(failed.id, { job: failed, allowed: true }), /Approve/)
+  const retry = () => store.retryImageJob(failed.id, { job: failed, allowed: true, base: baseSignature(failed) })
+  const outcomes = await Promise.allSettled([retry(), retry()])
+  assert.equal(outcomes.filter(r => r.status === 'fulfilled').length, 1)
+  const next = provider()
+  await next.run()
+  assert.equal(next.posts.length, 1)
+  assert.deepEqual(next.posts[0].request, api.posts[0].request)
+})
+
+test('Gallery base must still be present and byte-identical at enqueue, dispatch and retry', async t => {
+  const { book: { id: bookId } } = await book(t)
+  const gallery = db.table('galleryImages')
+  const still = { id: crypto.randomUUID(), bookId, image: data, thumbnail: data, kept: true, createdAt: 12,
+    prompt: 'Sea', width: 1024, height: 1536 }
+  const source = { ...variation.sources[0], id: still.id, gallery: { owner: bookId, createdAt: still.createdAt } }
+  const input = { ...variation, sources: [source] }
+  const origin = { ...approveBase(input), bookId }
+  const derive = { parent: still.id, action: 'variation' }
+  localStorage.setItem(NOVELAI_ANLAS_PERMISSION, fingerprint)
+  await assert.rejects(store.enqueueImageJob(input, origin, derive), /unavailable/)
+  await gallery.put(still)
+  const queued = await store.enqueueImageJob(input, origin, derive)
+  assert.deepEqual(queued.lineage, { ...derive, root: still.id })
+  await gallery.update(still.id, { image: basePixels })
+  const api = provider()
+  await api.run()
+  assert.equal(api.posts.length, 0)
+  const failed = await jobs.get(queued.id)
+  assert.equal(failed.novelAiSubmitted, false)
+  await gallery.delete(still.id)
+  await assert.rejects(store.retryImageJob(failed.id, { job: failed, allowed: true, base: baseSignature(failed) }), /unavailable/)
+  await gallery.put(still)
+  const independent = { ...input, prompt: 'Separate work' }
+  const next = await store.enqueueImageJob(independent, { ...approveBase(independent), bookId })
+  assert.equal(next.lineage, undefined)
+  await gallery.delete(still.id)
+  await api.run()
+  assert.equal(api.posts.length, 0)
+})
