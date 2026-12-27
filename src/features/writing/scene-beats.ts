@@ -10,14 +10,50 @@ export function passageMarkers(source: string) {
   }
   return result
 }
-export function beatPassage(source: string, beatId: string): BeatPassage | null {
-  const beats = sceneBeats(source).filter((item) => item.block.id === beatId)
-  const markers = passageMarkers(source).filter((marker) => marker.beatId === beatId)
+type PassageMarker = ReturnType<typeof passageMarkers>[number]
+function resolvePassage(source: string, beats: LocatedBlock[], markers: PassageMarker[]): BeatPassage | null {
   const start = markers.find((marker) => marker.edge === 'start'), end = markers.find((marker) => marker.edge === 'end')
   if (beats.length !== 1 || markers.length !== 2 || !start || !end || start.to > end.from || beats[0].to > start.from) return null
   // Never guess through another block, image or an overlapping passage anchor.
   if (protectedRanges(source.slice(start.to, end.from)).length) return null
   return { beat: beats[0], from: start.to, to: end.from, startFrom: start.from, endTo: end.to }
+}
+export function beatPassage(source: string, beatId: string): BeatPassage | null {
+  return resolvePassage(source, sceneBeats(source).filter((item) => item.block.id === beatId),
+    passageMarkers(source).filter((marker) => marker.beatId === beatId))
+}
+
+export type BeatState = 'pending' | 'linked' | 'broken'
+
+/** The editor rebuilds on every keystroke. Group its already parsed blocks and anchors once. */
+export function beatStates(source: string, blocks: LocatedBlock[], markers: PassageMarker[]) {
+  const groups = new Map<string, { beats: LocatedBlock[]; markers: PassageMarker[] }>()
+  for (const item of blocks) {
+    if (item.block.type !== 'beat') continue
+    const id = item.block.id
+    if (!groups.has(id)) groups.set(id, { beats: [], markers: [] })
+    groups.get(id)!.beats.push(item)
+  }
+  for (const marker of markers) groups.get(marker.beatId)?.markers.push(marker)
+  const states = new Map<string, BeatState>()
+  for (const [id, group] of groups) {
+    const passage = resolvePassage(source, group.beats, group.markers)
+    // Automatic capture creates an empty pair before the first prose arrives.
+    if (passage) states.set(id, source.slice(passage.from, passage.to).trim() ? 'linked' : 'pending')
+    else states.set(id, group.markers.length || group.beats.length !== 1 ? 'broken' : 'pending')
+  }
+  return states
+}
+
+/** Drop only the planning block and its anchors. The prose stays exactly where it was. */
+export function removeBeat(source: string, beatId: string) {
+  const beats = sceneBeats(source).filter(item => item.block.id === beatId)
+  if (beats.length !== 1) throw new Error('This beat cannot be identified safely.')
+  const ranges = [...beats, ...passageMarkers(source).filter(marker => marker.beatId === beatId)]
+  for (const range of ranges.sort((a, b) => b.from - a.from)) {
+    source = source.slice(0, range.from) + source.slice(range.to)
+  }
+  return source
 }
 export function prepareAutomaticBeat(source: string, cursor: number, instruction: string, id: string) {
   if (!instruction.trim()) return null
@@ -39,10 +75,10 @@ export function prepareAutomaticBeat(source: string, cursor: number, instruction
   return { source: source.slice(0, position) + insert + source.slice(position), position: position + prefix.length, beatId: id }
 }
 export function bindBeatPassage(source: string, beatId: string, from: number, to: number) {
-  const beat = sceneBeats(source).find((item) => item.block.id === beatId)
+  const beats = sceneBeats(source).filter((item) => item.block.id === beatId)
   // A substring of a private comment or image can look like ordinary prose.
   // Check the whole document before inserting markers into the raw Markdown.
-  if (!beat || from < beat.to || to <= from || to > source.length
+  if (beats.length !== 1 || from < beats[0].to || to <= from || to > source.length || !source.slice(from, to).trim()
     || rangeTouchesProtected(source, from, to) || protectedRanges(source.slice(from, to)).length) {
     throw new Error('Select a prose passage after this beat, outside other blocks.')
   }

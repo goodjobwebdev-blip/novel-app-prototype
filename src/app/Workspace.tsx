@@ -47,7 +47,8 @@ import { compareOutlineSiblings, orderedBookOutline } from '../data/outline-orde
 import { getChat } from '../features/chat/chat-service'
 import { NoteSourceLink, type ReplySource } from '../features/chat/ReplyNotes'
 import { useMediaNavigation } from '../features/images/useMediaNavigation'
-import { sceneBeats, prepareAutomaticBeat, beatPassage, bindBeatPassage, passageMarkers, passageMarker } from '../features/writing/scene-beats'
+import type { BeatMenuTrigger } from '../features/editor/EditorBlockPreview'
+import { sceneBeats, prepareAutomaticBeat, beatPassage, bindBeatPassage, removeBeat, passageMarkers, passageMarker } from '../features/writing/scene-beats'
 import { generateSceneBeat } from '../features/writing/scene-beat-generation'
 import ProseRewriteDialog from '../features/writing/ProseRewriteDialog'
 import type { EditorSelectionSnapshot } from '../features/editor/MarkdownEditor'
@@ -82,11 +83,14 @@ import {
   ChevronDown,
   ChevronRight,
   CornerUpLeft,
+  Eye,
+  EyeOff,
   Feather,
   FileQuestion,
   FileText,
   Focus,
   GitFork,
+  Link2,
   ListTree,
   MessageCircle,
   Image as ImageIcon,
@@ -365,6 +369,7 @@ export default function Workspace() {
   const [discussion, setDiscussion] = useState<DiscussionPassage>()
   const discussionInstructions = useRef(new Map<string, string>())
   const [drawerCollapsed, setDrawerCollapsed] = useState(false)
+  const [collapsedBeatPrompt, setCollapsedBeatPrompt] = useState('')
   const [lorePrompt, setLorePrompt] = useState('')
   const [codexTriggerDraft, setCodexTriggerDraft] = useState('')
   const [codexTriggerError, setCodexTriggerError] = useState('')
@@ -386,7 +391,11 @@ export default function Workspace() {
   const [selectedProse, setSelectedProse] = useState<{ documentId: string; selection: EditorSelectionInfo } | null>(null)
   const [quickTool, setQuickTool] = useState<{ tool: QuickTool; capture: QuickToolCapture } | null>(null)
   const [uiSettings, setUiSettings] = useState(getActiveUiSettings)
-  const { focusMode, typewriter, highlightDialogue, sceneBeats: showBeats } = uiSettings
+  const { focusMode, typewriter, highlightDialogue } = uiSettings
+  const [beatVisibility, setBeatVisibility] = useState<boolean>()
+  const showBeats = beatVisibility ?? (uiSettings.sceneBeats !== false)
+  const [beatMenu, setBeatMenu] = useState<BeatMenuTrigger & { item: LocatedBlock; selection: EditorSelectionSnapshot }>()
+  const closeBeatMenu = useCallback(() => setBeatMenu(undefined), [])
   const [characterSetupEntry, setCharacterSetupEntry] = useState<string | null>(null)
   const [timelineView, setTimelineView] = useState<{ entryId: string; nonBaseline: boolean }>()
   const [imageInsertRequest, setImageInsertRequest] = useState<string | null>(null)
@@ -422,6 +431,8 @@ export default function Workspace() {
   const [creatingBook, setCreatingBook] = useState(false)
   const creatingCodexRef = useRef(false)
   const [currentBook, setCurrentBook] = useState<WorkspaceOwner | null>(null)
+  // Quick actions affect this reading session without editing a shared UI profile.
+  useEffect(() => setBeatVisibility(undefined), [currentBook?.id, uiSettings.sceneBeats])
   const sessionBookId = currentBook?.type === 'book' ? currentBook.id : undefined
   const writingSession = useMemo(() => sessionBookId ? createWritingSession(sessionBookId) : null, [sessionBookId])
   const isWorldWorkspace = currentBook?.type === 'world'
@@ -571,6 +582,7 @@ export default function Workspace() {
 
   const manuscriptId = screen === 'editor' && !uiKitOpen && !playable && activeDocument?.type === 'scene' ? activeDocument.id : undefined
   const focus = useManuscriptFocus(dictating ? undefined : manuscriptId, focusMode)
+  useEffect(closeBeatMenu, [closeBeatMenu, manuscriptId, editorRevision, storyMarkdown, showBeats, focus.active, editorBusy])
   // Keep the end of the page stable when Focus mode hides or restores controls.
   const typewriterSpace = manuscriptId && focus.mobile &&
     (typewriter.mode === 'always' || (typewriter.mode === 'focus' && focusMode.mode !== 'off'))
@@ -721,6 +733,7 @@ export default function Workspace() {
 
   useEffect(() => {
     setArcPrompt('')
+    setCollapsedBeatPrompt('')
     setLorePrompt('')
     setLastGeneratedPassage('')
     setEditorHistory({ canUndo: false, canRedo: false })
@@ -2716,17 +2729,31 @@ export default function Workspace() {
     setGenerationDetails((current) => current ? { ...current, status, finishedAt } : current)
   }
 
-  function actOnBeat(item: LocatedBlock, action: 'generate' | 'rebind') {
+  function editBlock(item: LocatedBlock) {
+    const snapshot = editorRef.current?.captureSelection(item.from, item.to)
+    if (activeDocument && snapshot) setBlockEditRequest({ documentId: activeDocument.id, item, snapshot })
+  }
+
+  function actOnBeat(item: LocatedBlock, action: 'generate' | 'rebind' | 'remove' | BeatMenuTrigger, captured?: EditorSelectionSnapshot) {
     const editor = editorRef.current
-    const selected = editor?.captureSelection()
-    if (!editor || !selected || activeDocument?.type !== 'scene' || generationActive) return
+    const selected = captured ?? editor?.captureSelection()
+    if (!editor || !selected || activeDocument?.type !== 'scene' || editorBusy) return
+    if (typeof action !== 'string') {
+      // Capture before menu focus dismisses a mobile selection or its keyboard.
+      setBeatMenu(current => current?.trigger === action.trigger ? undefined : { ...action, item, selection: selected })
+      return
+    }
     try {
-      if (!item.block.text?.trim()) throw new Error('Write a scene beat before generating prose.')
-      if (action === 'rebind') {
-        const next = bindBeatPassage(selected.document, item.block.id, selected.from, selected.to)
-        if (!editor.replaceRange({ ...selected, from: 0, to: selected.document.length, text: selected.document }, next, true)) throw new Error('The scene changed. Select the intended passage again.')
-        showToast('The selected prose is now linked to this beat.'); return
+      if (action === 'remove' || action === 'rebind') {
+        if (action === 'remove' && !window.confirm('Remove this beat? Its prose will stay in the story.')) return
+        const next = action === 'remove'
+          ? removeBeat(selected.document, item.block.id)
+          : bindBeatPassage(selected.document, item.block.id, selected.from, selected.to)
+        if (!editor.replaceRange({ ...selected, from: 0, to: selected.document.length, text: selected.document }, next, true)) throw new Error('The scene changed. Reopen the beat.')
+        showToast(action === 'remove' ? 'Beat removed. Prose kept.' : 'The selected prose is now linked to this beat.')
+        return
       }
+      if (!item.block.text?.trim()) throw new Error('Write a scene beat before generating prose.')
       let passage = beatPassage(selected.document, item.block.id)
       if (!passage && !passageMarkers(selected.document).some((marker) => marker.beatId === item.block.id)) {
         const insertion = `\n${passageMarker(item.block.id, 'start')}\n\n${passageMarker(item.block.id, 'end')}\n`
@@ -2734,7 +2761,7 @@ export default function Workspace() {
         if (!editor.replaceRange(at, insertion, true)) throw new Error('The scene changed. Reopen the beat.')
         passage = beatPassage(editor.captureSelection()!.document, item.block.id)
       }
-      if (!passage) throw new Error('This beat’s passage cannot be identified safely. Select its prose and use Bind selected prose.')
+      if (!passage) throw new Error('This beat’s passage cannot be identified safely. Select its prose and use Link selected prose.')
       const snapshot = editor.captureSelection(passage.from, passage.to)!
       setBeatRewrite({ documentId: activeDocument.id, snapshot, instruction: item.block.text || '' })
     } catch (e) { showToast(e instanceof Error ? e.message : 'Could not open this beat.') }
@@ -2828,6 +2855,7 @@ export default function Workspace() {
     const { sceneGeneration, saveArcAsBeat } = getActiveUiSettings()
     const inline = !isCodex && !sceneGeneration.startOnNewLine
     const trim = isCodex ? 'off' : sceneGeneration.trim
+    let capturedBeat = false
     // A new beat starts its own line and would split an inline continuation.
     if (!isCodex && !inline && mode === 'generate' && saveArcAsBeat !== false && arcPrompt.trim() && editor) {
       const snapshot = editor.captureSelection()
@@ -2837,6 +2865,7 @@ export default function Workspace() {
         if (prepared) {
           if (prepared.source !== snapshot.document && !editor.replaceRange({ ...snapshot, from: 0, to: snapshot.document.length, text: snapshot.document }, prepared.source, true)) throw new Error('The scene changed before the beat could be saved.')
           editor.placeCursor(prepared.position)
+          capturedBeat = true
         }
       } catch (e) { showToast(e instanceof Error ? e.message : 'Could not save this beat.'); return }
     }
@@ -3060,6 +3089,9 @@ export default function Workspace() {
         if (!isCodex) {
           setLastGeneratedPassage(result.generatedText)
           continuations.record(mode, result, arcPrompt)
+          if (capturedBeat && !outputLimited && result.generatedText.trim() && activeDocumentIdRef.current === runDocumentId) {
+            setCollapsedBeatPrompt(arcPrompt)
+          }
         }
         if (isCodex) changedSinceSnapshotRef.current = true
         await flushDocument('generation', true)
@@ -3340,6 +3372,7 @@ export default function Workspace() {
   }
 
   const sceneArc = activeDocument?.type === 'scene'
+  const arcSavedAsBeat = Boolean(collapsedBeatPrompt && collapsedBeatPrompt === arcPrompt)
   const generationInput = <ExpandableTextInput ref={promptRef}
     value={sceneArc ? arcPrompt : lorePrompt} onChange={sceneArc ? setArcPrompt : setLorePrompt}
     readOnly={sttState.target === 'instruction' && dictating}
@@ -3350,6 +3383,7 @@ export default function Workspace() {
   const generationControls = <GenerateControl focusMode={focus.active ? focusMode : undefined} sceneArc={sceneArc} hasDetails={Boolean(generationDetails)}
     autocompleteReady={Boolean(autocomplete.suggestion)} onAcceptAutocomplete={autocomplete.accept} onCancelAutocomplete={autocomplete.cancel}
     drawerCollapsed={drawerCollapsed} onToggleDrawer={sceneArc ? undefined : () => setDrawerCollapsed(value => !value)}
+    showBeats={showBeats} onToggleBeats={manuscriptId ? () => setBeatVisibility(!showBeats) : undefined}
     onInsertImage={activeDocument ? () => setImageInsertRequest(activeDocument.id) : undefined}
     onInsertPlaceholder={manuscriptId && !editorBusy && !placeholders.busy ? () => placeholders.open() : undefined}
     isGenerating={generationActive} phase={generationPhase} elapsedSeconds={generationElapsedSeconds} sttState={sttState}
@@ -3589,7 +3623,18 @@ export default function Workspace() {
           close={() => setQuickTool(null)} />}
       {quickTool?.tool.kind === 'synonyms' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <SynonymsDialog key={`${quickTool.capture.document.id}-${quickTool.capture.snapshot.revision}`} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
       {quickTool?.tool.kind === 'rewrite' && activeDocument?.id === quickTool.capture.document.id && currentBook?.id === quickTool.capture.bookId && <QuickRewriteDialog key={`${quickTool.tool.id}-${quickTool.capture.snapshot.revision}`} tool={quickTool.tool} capture={quickTool.capture} apply={(text) => Boolean(editorRef.current?.replaceRange(quickTool.capture.snapshot, text, false, 'ai'))} close={() => setQuickTool(null)} />}
-      {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title="Regenerate scene beat" original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ alternateDraft: drafts.alternate, bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => {
+      {beatMenu && manuscriptId && showBeats && !editorBusy && !focus.active &&
+        <ActionMenu title="scene beat" open externalTrigger={beatMenu.trigger} onToggle={closeBeatMenu} onClose={closeBeatMenu} actions={[
+          { label: 'Edit beat', icon: <Pencil />, onSelect: () => editBlock(beatMenu.item) },
+          ...(beatMenu.state === 'broken' ? [] : [{
+            label: beatMenu.state === 'linked' ? 'Regenerate prose' : 'Generate prose',
+            icon: beatMenu.state === 'linked' ? <RefreshCw /> : <WandSparkles />,
+            onSelect: () => actOnBeat(beatMenu.item, 'generate'),
+          }]),
+          { label: 'Link selected prose', icon: <Link2 />, onSelect: () => actOnBeat(beatMenu.item, 'rebind', beatMenu.selection) },
+          { label: 'Remove beat', icon: <Trash2 />, danger: true, onSelect: () => actOnBeat(beatMenu.item, 'remove', beatMenu.selection) },
+        ]} />}
+      {beatRewrite && currentBook && activeDocument?.type === 'scene' && beatRewrite.documentId === activeDocument.id && <ProseRewriteDialog key={`${activeDocument.id}-${beatRewrite.snapshot.revision}`} title={beatRewrite.snapshot.text.trim() ? 'Regenerate scene beat' : 'Generate scene beat'} original={beatRewrite.snapshot.text} instruction={beatRewrite.instruction} instructionReadOnly autoStart generate={(instruction, chunk, signal, onRequest) => generateSceneBeat({ alternateDraft: drafts.alternate, bookId: currentBook.id, book: toBookPromptValues(currentBook, seriesList), scene: activeDocument, source: beatRewrite.snapshot.document, from: beatRewrite.snapshot.from, to: beatRewrite.snapshot.to, instruction }, chunk, signal, onRequest)} apply={(text) => {
         const { snapshot } = beatRewrite
         const { beforeSeparator, afterSeparator } = sceneLineSeparators(snapshot.document, snapshot.from, snapshot.to)
         return Boolean(editorRef.current?.replaceRange(snapshot, beforeSeparator + text.trim() + afterSeparator, false, 'ai'))
@@ -3655,7 +3700,7 @@ export default function Workspace() {
                     const context = editorRef.current?.captureGenerationContext()
                     if (context) setSettingsCaret(current => current?.documentId === activeDocument.id && current.position === context.insertionPosition ? current : { documentId: activeDocument.id, position: context.insertionPosition })
                   }
-                }} bookId={activeDocument.bookId} showBeats={showBeats} highlightDialogue={activeDocument.type === 'scene' && highlightDialogue} onBeatAction={actOnBeat} onEditBlock={(item) => { const snapshot = editorRef.current?.captureSelection(item.from, item.to); if (snapshot) setBlockEditRequest({ documentId: activeDocument.id, item, snapshot }) }} value={storyMarkdown} onChange={handleStoryChange} onHistoryChange={setEditorHistory} ariaLabel={`${activeDocument.title} Markdown editor`} readOnly={activeCodexArchived || activeSummarySourceArchived || (articleIssue?.documentId === activeDocument.id && articleIssue.kind === 'access')} mentionTerms={activeDocument.type === 'scene' ? codexMentionIndex : []} onMentionClick={activeDocument.type === 'scene' ? openLoreMention : undefined} /> : <div className="empty-editor"><FileText aria-hidden="true" /><strong>No document selected</strong><p>{isWorldWorkspace ? 'Create a Codex article to start building this World. Books are optional.' : 'Choose a Scene, Note, Codex entry, or Summary from the book workspace.'}</p>{isWorldWorkspace && <Button onClick={() => { void addCodexEntry() }}>Create first article</Button>}<button type="button" onClick={() => setRightOpen(true)}>{isWorldWorkspace ? 'Open World Workspace' : 'Open Book Workspace'}</button></div>}</div>
+                }} bookId={activeDocument.bookId} showBeats={showBeats} highlightDialogue={activeDocument.type === 'scene' && highlightDialogue} onBeatAction={actOnBeat} onEditBlock={editBlock} value={storyMarkdown} onChange={handleStoryChange} onHistoryChange={setEditorHistory} ariaLabel={`${activeDocument.title} Markdown editor`} readOnly={activeCodexArchived || activeSummarySourceArchived || (articleIssue?.documentId === activeDocument.id && articleIssue.kind === 'access')} mentionTerms={activeDocument.type === 'scene' ? codexMentionIndex : []} onMentionClick={activeDocument.type === 'scene' ? openLoreMention : undefined} /> : <div className="empty-editor"><FileText aria-hidden="true" /><strong>No document selected</strong><p>{isWorldWorkspace ? 'Create a Codex article to start building this World. Books are optional.' : 'Choose a Scene, Note, Codex entry, or Summary from the book workspace.'}</p>{isWorldWorkspace && <Button onClick={() => { void addCodexEntry() }}>Create first article</Button>}<button type="button" onClick={() => setRightOpen(true)}>{isWorldWorkspace ? 'Open World Workspace' : 'Open Book Workspace'}</button></div>}</div>
         {characterSetupEntry && currentBook && <CharacterChatSetup bookId={currentBook.id} initialEntryId={characterSetupEntry} currentSceneId={activeSceneId || undefined} onClose={() => setCharacterSetupEntry(null)} onOpen={openChat} />}
       </article></div> : currentBook ? <ChatView
         onOpenNote={id => { void loadDocument(id) }}
@@ -3671,7 +3716,8 @@ export default function Workspace() {
       {continuations.controls}
       {manuscriptId && activeDocument?.type === 'scene' &&
         <ArcDrawer key={activeDocument.id} bookId={activeDocument.bookId} value={arcPrompt} onChange={setArcPrompt}
-          input={generationInput} inputRef={promptRef} collapsed={drawerCollapsed} onCollapse={setDrawerCollapsed}
+          input={generationInput} inputRef={promptRef} collapsed={drawerCollapsed || arcSavedAsBeat}
+          savedAsBeat={arcSavedAsBeat} onCollapse={collapsed => { setCollapsedBeatPrompt(''); setDrawerCollapsed(collapsed) }}
           focused={focus.active} busy={generationActive || inlineDictationActive(sttState)} requesting={autocomplete.requesting}>
           {generationControls}
         </ArcDrawer>}
@@ -3848,7 +3894,7 @@ function inlineDictationActive(sttState: SttState) {
   return sttState.presentation !== 'expanded' && (sttState.target === 'editor' || sttState.target === 'instruction') && ['requesting-permission', 'recording', 'recording-live', 'stopping', 'transcribing', 'finalizing'].includes(sttState.status)
 }
 
-function GenerateControl({ onAlternatives, onVoiceMemo, speechBusy, onInsertPlaceholder, focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, sceneArc, hasDetails, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro: dictate, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
+function GenerateControl({ showBeats, onToggleBeats, onAlternatives, onVoiceMemo, speechBusy, onInsertPlaceholder, focusMode, autocompleteReady = false, onAcceptAutocomplete, onCancelAutocomplete, sceneArc, hasDetails, drawerCollapsed = false, onToggleDrawer, onInsertImage, isGenerating, phase, elapsedSeconds, sttState, canUndo, canRedo, onOpenDetails, onGenerate, onStop, onMicro: dictate, onMicro2, onUndo, onRedo, onRegenerate, onReadAloud, readAloudDisabled, readAloudTitle }: {
   focusMode?: FocusModeSettings
   autocompleteReady?: boolean
   onAcceptAutocomplete?: () => boolean
@@ -3857,6 +3903,8 @@ function GenerateControl({ onAlternatives, onVoiceMemo, speechBusy, onInsertPlac
   hasDetails: boolean
   drawerCollapsed?: boolean
   onToggleDrawer?: () => void
+  showBeats: boolean
+  onToggleBeats?: () => void
   onInsertImage?: () => void
   onInsertPlaceholder?: () => void
   isGenerating: boolean
@@ -3890,6 +3938,7 @@ function GenerateControl({ onAlternatives, onVoiceMemo, speechBusy, onInsertPlac
     ...(onInsertPlaceholder ? [{ id: 'placeholder', label: 'Insert placeholder', icon: <Brackets aria-hidden="true" />, movesFocus: true, onSelect: onInsertPlaceholder }] : []),
     ...(sceneArc && hasDetails ? [{ id: 'details', label: 'Generation details', icon: <FileText aria-hidden="true" />, onSelect: onOpenDetails }] : []),
     ...(onInsertImage ? [{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: onInsertImage }] : []),
+    ...(onToggleBeats ? [{ id: 'beats', label: showBeats ? 'Hide scene beats' : 'Show scene beats', icon: showBeats ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />, onSelect: onToggleBeats }] : []),
     ...(onToggleDrawer ? [{ id: 'drawer', label: drawerCollapsed ? 'Show instruction drawer' : 'Hide instruction drawer', icon: <ChevronDown aria-hidden="true" />, onSelect: onToggleDrawer }] : []),
     { id: 'instruction', label: 'Dictate instruction', icon: <Mic aria-hidden="true" />, onSelect: onMicro2, disabled: speechBusy },
     { id: 'editor', label: 'Dictate editor', icon: <Mic aria-hidden="true" />, onSelect: dictate, disabled: speechBusy },
