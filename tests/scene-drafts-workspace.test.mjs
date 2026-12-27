@@ -155,6 +155,146 @@ async function generate(expected) {
   await waitFor(() => source() === expected && !button('Stop generation') && document.querySelector('.save-state.saved'), 'Generated text saves in this draft')
 }
 
+const prompt = () => document.querySelector('textarea[aria-label="generation prompt"]')
+async function instruct(text) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(prompt(), text)
+    prompt().dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+test('Crossing retains its instructions through Codex, Notes, another scene and another Book', async t => {
+  const other = 'Other shores'
+  const { scene, requests } = await openStory(t, other)
+  const sample = 'The City Beneath the Tide'
+  const crossing = 'Mara studies the compass before opening the door.'
+  const ready = title => waitFor(() => editor()?.contentDOM.getAttribute('aria-label') === title + ' Markdown editor', 'Opened ' + title)
+  async function changeBook(title, target) {
+    await click('Open current book settings')
+    await click(await waitFor(() => button('Back to library'), 'Library link appears'))
+    await click(await waitFor(() => [...document.querySelectorAll('.library-book')].find(item => item.textContent.includes(title)), 'Book available'))
+    await ready(target)
+  }
+  async function openResource(tab, title) {
+    await click('Open book workspace')
+    await click([...document.querySelectorAll('.book-panel nav button')].find(item => item.textContent.trim() === tab))
+    await click(await waitFor(() => [...document.querySelectorAll('.book-panel .arc-resource-row__open')]
+      .find(item => item.textContent.includes(title)), 'Resource available: ' + title))
+    await ready(title)
+  }
+  async function returnToScene() {
+    await click('Open book workspace')
+    await click('Return to Scene')
+    await ready('Crossing')
+    assert.equal(prompt().value, crossing)
+    assert.equal(source(), '')
+  }
+
+  await instruct('Follow the ferry.')
+  await changeBook(sample, 'Crossing')
+  assert.equal(prompt().value, '')
+  await instruct(crossing)
+  await openResource('codex', 'Mara Vale')
+  assert.equal(prompt().value, '')
+  await returnToScene()
+
+  await openResource('codex', 'Mara Vale')
+  const article = source()
+  await instruct('  Describe her map.\nKeep it brief.  ')
+  await openResource('codex', 'Brass Compass')
+  assert.equal(prompt().value, '')
+  await instruct('Describe the dial.')
+  await openResource('notes', 'Questions for Act II')
+  assert.ok(!prompt())
+  await openResource('codex', 'Mara Vale')
+  assert.equal(prompt().value, '  Describe her map.\nKeep it brief.  ')
+  assert.equal(source(), article)
+  await instruct('')
+  await openResource('codex', 'Brass Compass')
+  assert.equal(prompt().value, 'Describe the dial.')
+  await openResource('codex', 'Mara Vale')
+  assert.equal(prompt().value, '')
+  await returnToScene()
+  await outline()
+  await click(row('The voice beyond'))
+  await ready('The voice beyond')
+  assert.equal(prompt().value, '')
+  await instruct('A different scene.')
+  await changeBook(other, scene.title)
+  assert.equal(prompt().value, 'Follow the ferry.')
+  await changeBook(sample, 'Crossing')
+  assert.equal(prompt().value, crossing)
+  const target = await p.getEntity('scene-ch7-3')
+  assert.equal(target.content, '')
+  await outline()
+  await draftsFromOutline(target)
+  await createDraft('Temporary', 'blank', '')
+  await instruct('Discard with this draft.')
+  await openResource('codex', 'Mara Vale')
+  await outline()
+  await draftsFromOutline(target)
+  await click('Delete draft Temporary')
+  await click('Delete draft')
+  await waitFor(() => !button('Open draft Temporary') && button('Close drafts')?.disabled === false, 'Return draft removed')
+  await click('Close drafts')
+  await click('Return to Scene')
+  await ready('Crossing')
+  assert.equal(prompt().value, crossing)
+  assert.equal(source(), '')
+  assert.equal(requests.length, 0)
+})
+
+test('Ask Chat and Generate use only the chosen draft’s instructions, even with identical prose', async t => {
+  const { scene, requests, stored } = await openStory(t, 'The split tide')
+  const original = 'Go south.'
+  const north = 'Sail north.'
+  await instruct(original)
+  await outline()
+  await draftsFromOutline(scene)
+  await createDraft('North', 'copy', manuscript)
+  assert.equal(prompt().value, '')
+  await instruct(north)
+  t.mock.method(editor(), 'coordsAtPos', () => new DOMRect(30, 180, 10, 18))
+  await act(async () => { editor().focus(); editor().dispatch({ selection: { anchor: 0, head: manuscript.length } }) })
+  await click(await waitFor(() => [...document.querySelectorAll('.selection-tools button')].find(item => item.textContent.trim() === 'Ask Chat'), 'Ask Chat available'))
+  await click(await waitFor(() => [...document.querySelectorAll('.discussion-picker button')].find(item => item.textContent.trim() === 'New chat'), 'Chat picker opens'))
+  await waitFor(() => document.querySelector('.passage-quote')?.textContent.includes(manuscript), 'Only selected prose is quoted')
+  assert.equal(document.querySelector('textarea[aria-label="Chat message"]').value, '')
+  await outline()
+  await draftsFromOutline(scene)
+  await openDraft('Original', manuscript)
+  assert.equal(prompt().value, original)
+  await header()
+  await openDraft('North', manuscript)
+  assert.equal(prompt().value, north)
+  assert.deepEqual((await stored()).map(item => item.content), [manuscript, manuscript])
+  assert.equal(requests.length, 0)
+
+  await position(manuscript.length, 0)
+  await click('Generate')
+  await waitFor(() => source().includes(replies[0]) && !button('Stop generation') && document.querySelector('.save-state.saved'), 'Generated alternate saves')
+  assert.equal(requests.length, 1)
+  assert.ok(requests[0].includes(north) && !requests[0].includes(original))
+  const saved = await stored()
+  assert.equal(saved[0].content, manuscript)
+  assert.ok(saved[1].content.includes(north) && !saved[1].content.includes(original))
+  await header()
+  await openDraft('Original', manuscript)
+  assert.equal(prompt().value, original)
+  await instruct('')
+  await header()
+  await openDraft('North', saved[1].content)
+  assert.equal(prompt().value, north)
+  await header()
+  await click('Delete draft North')
+  await click('Delete draft')
+  await waitFor(() => !button('Open draft North') && button('Close drafts')?.disabled === false, 'Alternate deleted')
+  await click('Close drafts')
+  assert.equal(prompt().value, '')
+  assert.equal(source(), manuscript)
+  assert.equal(requests.length, 1)
+})
+
 test('a voice replacement follows an alternate through undo, promotion, planning, summary and export', async t => {
   const first = 'Lena said, “Run.”'
   const second = 'Lena said, “Stay.”'

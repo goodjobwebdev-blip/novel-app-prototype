@@ -42,6 +42,7 @@ import { countWords, createWritingSession, type EditOrigin } from '../features/e
 import { useManuscriptFocus } from '../features/editor/useManuscriptFocus'
 import { SETTINGS_PROFILES_EVENT, defaultBookProfileSelections, resolveProfileSettings, resolveProfileUiSettings } from '../features/settings/settings-profiles'
 import { loadLastBookLocation, rememberLastBookLocation, type LastBookLocation } from './last-book'
+import { generationInstructionKey, useGenerationInstruction } from './useGenerationInstruction'
 import ContinueWriting from './ContinueWriting'
 import { compareOutlineSiblings, orderedBookOutline } from '../data/outline-order'
 import { getChat } from '../features/chat/chat-service'
@@ -361,11 +362,8 @@ export default function Workspace() {
   const activeChatIdRef = useRef(activeChatId)
   activeChatIdRef.current = activeChatId
   const [storyMarkdown, setStoryMarkdown] = useState(initialStoryMarkdown)
-  const [arcPrompt, setArcPrompt] = useState('')
   const [discussion, setDiscussion] = useState<DiscussionPassage>()
-  const discussionInstructions = useRef(new Map<string, string>())
   const [drawerCollapsed, setDrawerCollapsed] = useState(false)
-  const [lorePrompt, setLorePrompt] = useState('')
   const [codexTriggerDraft, setCodexTriggerDraft] = useState('')
   const [codexTriggerError, setCodexTriggerError] = useState('')
   const [triggerOwnerEntries, setTriggerOwnerEntries] = useState<CodexEntryEntity[]>([])
@@ -533,6 +531,11 @@ export default function Workspace() {
     capture: captureEditorTransition,
     onOpen: async (id, draftId) => { await loadDocument(id, true, undefined, undefined, draftId) },
     onUpdate: (updated, draftChanged, content) => {
+      pruneDrafts(updated)
+      // Outline can delete the return draft while a Note or article is open.
+      const last = lastDraft.current
+      if (last?.sceneId === updated.id && last.bookId === updated.bookId && last.createdAt === updated.createdAt &&
+          !matchingDraft(updated, last)) lastDraft.current = undefined
       bookRefreshIntentRef.current.invalidate()
       setOutlineEntities(items => items.map(item => item.id === updated.id ? updated : item))
       if (activeDocumentIdRef.current === updated.id) {
@@ -554,6 +557,8 @@ export default function Workspace() {
     },
   })
   const selectedDraft = drafts.active(activeDocument)
+  const { key: instructionKey, instruction, setInstruction, forgetDeleted, pruneDrafts } =
+    useGenerationInstruction(currentBook, activeDocument, selectedDraft)
   const playable = selectedDraft && draftFormat(selectedDraft) === 'visualNovel' ? selectedDraft : undefined
   useLayoutEffect(() => {
     if (activeDocument?.type !== 'scene' || !selectedDraft || activeDocument.bookId !== sessionBookId) return
@@ -612,7 +617,7 @@ export default function Workspace() {
     sceneId: manuscriptId, revision: editorRevision, document: storyMarkdown, editor: editorRef,
     busy: editorBusy || placeholders.busy,
     hidden: focus.active || leftOpen || rightOpen || drafts.busy || autocomplete.requesting || Boolean(autocomplete.suggestion),
-    setInstruction: setArcPrompt, report: showToast,
+    setInstruction, report: showToast,
     onSelect: text => { autocomplete.cancel(); setLastGeneratedPassage(text) },
     onGenerate: () => { void runGeneration('regenerate') },
   })
@@ -720,24 +725,11 @@ export default function Workspace() {
   }, [currentBook?.id])
 
   useEffect(() => {
-    setArcPrompt('')
-    setLorePrompt('')
     setLastGeneratedPassage('')
     setEditorHistory({ canUndo: false, canRedo: false })
     setCodexTriggerDraft(activeDocument?.type === 'codexEntry' ? (activeDocument.autoIncludeTriggers ?? []).join('\n') : '')
     setCodexTriggerError('')
   }, [activeDocument?.id])
-
-  useEffect(() => {
-    // Restore only the source scene's unsent Arc instructions, even if another
-    // document was visited during the discussion. Never attach them to a message.
-    if (!manuscriptId) return
-    const saved = discussionInstructions.current.get(manuscriptId)
-    if (saved !== undefined) {
-      setArcPrompt(saved)
-      discussionInstructions.current.delete(manuscriptId)
-    }
-  }, [manuscriptId])
 
   useLayoutEffect(() => {
     setDiscussion(undefined)
@@ -795,6 +787,7 @@ export default function Workspace() {
   useEffect(() => {
     const handleEntityChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ bookId?: string; worldId?: string; entityId?: string; deletedIds?: string[] }>).detail
+      if (detail?.deletedIds?.length) forgetDeleted(detail.deletedIds)
       const expectedBookId = detail?.worldId === currentBookIdRef.current ? detail.worldId : detail?.bookId
       if (!expectedBookId || !bookScopeMatches(expectedBookId, currentBookIdRef.current)) return
       if (currentBookRef.current?.type === 'world') {
@@ -1678,12 +1671,14 @@ export default function Workspace() {
       clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
     }
-    return runDeletionSaveBarrier(
+    const removedIds = await runDeletionSaveBarrier(
       ids,
       deletingEntityIdsRef.current,
       (id) => documentSaveQueueRef.current.whenIdle(id),
       () => deleteEntityTree(rootId),
     )
+    forgetDeleted(removedIds)
+    return removedIds
   }
 
   async function makeBook() {
@@ -2494,7 +2489,6 @@ export default function Workspace() {
               chat.character || chat.worldId || !locateDiscussionPassage(storyRef.current, passage).length) {
             throw new Error('The selected passage or conversation has changed. Please select the passage again.')
           }
-          if (arcPrompt) discussionInstructions.current.set(passage.sceneId, arcPrompt)
           setDraftPassage(draftKey(ownerId, chatId), passage)
           setDiscussion(undefined)
         }
@@ -2787,7 +2781,10 @@ export default function Workspace() {
       showToast('This workspace’s AI settings could not be loaded. Open workspace settings and try again.')
       return
     }
-    if (controller.signal.aborted || activeDocumentIdRef.current !== activeDocument.id || currentBookIdRef.current !== currentBook.id) return
+    const stillEditingTarget = () => instructionKey !== undefined &&
+      activeDocumentIdRef.current === activeDocument.id && currentBookIdRef.current === currentBook.id &&
+      instructionKey === generationInstructionKey(currentBookRef.current, documentBaselineRef.current, drafts.active(documentBaselineRef.current))
+    if (controller.signal.aborted || !stillEditingTarget()) return
     if (!textProviderSupportsGeneration(settings.provider)) {
       showToast('Choose a text provider in AI settings.')
       return
@@ -2829,11 +2826,11 @@ export default function Workspace() {
     const inline = !isCodex && !sceneGeneration.startOnNewLine
     const trim = isCodex ? 'off' : sceneGeneration.trim
     // A new beat starts its own line and would split an inline continuation.
-    if (!isCodex && !inline && mode === 'generate' && saveArcAsBeat !== false && arcPrompt.trim() && editor) {
+    if (!isCodex && !inline && mode === 'generate' && saveArcAsBeat !== false && instruction.trim() && editor) {
       const snapshot = editor.captureSelection()
       if (!snapshot) return
       try {
-        const prepared = prepareAutomaticBeat(snapshot.document, snapshot.from, arcPrompt, `beat-${crypto.randomUUID()}`)
+        const prepared = prepareAutomaticBeat(snapshot.document, snapshot.from, instruction, `beat-${crypto.randomUUID()}`)
         if (prepared) {
           if (prepared.source !== snapshot.document && !editor.replaceRange({ ...snapshot, from: 0, to: snapshot.document.length, text: snapshot.document }, prepared.source, true)) throw new Error('The scene changed before the beat could be saved.')
           editor.placeCursor(prepared.position)
@@ -2855,7 +2852,7 @@ export default function Workspace() {
           ...previousRequest,
           messages: replaceGenerationInstruction(
             previousRequest.messages,
-            isCodex ? lorePrompt : arcPrompt,
+            instruction,
             isCodex ? CODEX_CONTINUE_FALLBACK : STORY_CONTINUE_FALLBACK,
           ),
         }
@@ -2904,7 +2901,6 @@ export default function Workspace() {
         }
         // A catalog failure may fall back to estimates. Stop must never do so.
         if (controller.signal.aborted) { editor.finishGeneration('cancelled'); return }
-        const instruction = isCodex ? lorePrompt : arcPrompt
         const responseLength = isCodex ? settings.responseLengths.codex : settings.responseLengths.story
         const promptBook = { ...toBookPromptValues(currentBook, seriesList), responseLength }
         const normalizedRequest = isCodex
@@ -2969,7 +2965,7 @@ export default function Workspace() {
       }
     }
 
-    if (activeDocumentIdRef.current !== activeDocument.id || currentBookIdRef.current !== currentBook.id) { editor.finishGeneration('cancelled'); return }
+    if (!stillEditingTarget()) { editor.finishGeneration('cancelled'); return }
     generationAbortRef.current = controller
     startGenerationActivity({
       task: isCodex ? 'Codex' : 'Story',
@@ -3059,7 +3055,7 @@ export default function Workspace() {
         latestGenerationRequestRef.current = requestSnapshot
         if (!isCodex) {
           setLastGeneratedPassage(result.generatedText)
-          continuations.record(mode, result, arcPrompt)
+          continuations.record(mode, result, instruction)
         }
         if (isCodex) changedSinceSnapshotRef.current = true
         await flushDocument('generation', true)
@@ -3291,9 +3287,7 @@ export default function Workspace() {
     const documentId = activeDocumentIdRef.current
     if (speechBusy || startingDictation.current || !documentId || !activeDocument || activeDocument.type === 'summary' || generationActive) return false
     if (!target) promptRef.current?.focus()
-    const isLore = activeDocument.type === 'codexEntry'
-    const base = target?.value ?? (isLore ? lorePrompt : arcPrompt)
-    const setPrompt = isLore ? setLorePrompt : setArcPrompt
+    const base = target?.value ?? instruction
     const start = target?.selectionStart ?? input?.selectionStart ?? base.length
     const end = target?.selectionEnd ?? input?.selectionEnd ?? start
     const owner = dictationOwner.current
@@ -3302,7 +3296,7 @@ export default function Workspace() {
     const setTargetValue = (nextValue: string) => {
       if (!targetIsValid()) return false
       if (target) return target.setValue(nextValue)
-      setPrompt(nextValue)
+      setInstruction(nextValue)
       return true
     }
     const render = (transcript: string) => {
@@ -3341,7 +3335,7 @@ export default function Workspace() {
 
   const sceneArc = activeDocument?.type === 'scene'
   const generationInput = <ExpandableTextInput ref={promptRef}
-    value={sceneArc ? arcPrompt : lorePrompt} onChange={sceneArc ? setArcPrompt : setLorePrompt}
+    value={instruction} onChange={setInstruction}
     readOnly={sttState.target === 'instruction' && dictating}
     aria-label="generation prompt" dialogTitle="Edit generation prompt" placeholder={sceneArc ? 'Arc instructions' : undefined}
     onDictate={dictateInstruction} dictationStatus={sttState.target === 'instruction' ? sttState.status : 'idle'}
@@ -3670,13 +3664,13 @@ export default function Workspace() {
       {drafts.sheet}
       {continuations.controls}
       {manuscriptId && activeDocument?.type === 'scene' &&
-        <ArcDrawer key={activeDocument.id} bookId={activeDocument.bookId} value={arcPrompt} onChange={setArcPrompt}
+        <ArcDrawer key={instructionKey} bookId={activeDocument.bookId} value={instruction} onChange={setInstruction}
           input={generationInput} inputRef={promptRef} collapsed={drawerCollapsed} onCollapse={setDrawerCollapsed}
           focused={focus.active} busy={generationActive || inlineDictationActive(sttState)} requesting={autocomplete.requesting}>
           {generationControls}
         </ArcDrawer>}
       {origin === 'editor' && activeDocument?.type === 'codexEntry' && !activeCodexArchived &&
-        !(timelineView?.entryId === activeDocument.id && timelineView?.nonBaseline) && <Composer key={activeDocument.id} className={`workspace-composer ${drawerCollapsed ? 'is-collapsed' : ''}`} strip={drawerCollapsed ? null :
+        !(timelineView?.entryId === activeDocument.id && timelineView?.nonBaseline) && <Composer key={instructionKey} className={`workspace-composer ${drawerCollapsed ? 'is-collapsed' : ''}`} strip={drawerCollapsed ? null :
         <div className="workspace-composer-header"><details className="chat-config-strip">
           <summary><span role="status">{generationActive && generationPhase ? `${generationPhaseLabel(generationPhase)} · ${generationElapsedSeconds}s` : generationDetails ? `${generationDetails.status === 'complete' ? 'Complete' : generationDetails.status === 'cancelled' ? 'Stopped' : 'Failed'} · ${generationElapsedSeconds}s` : 'Ready to generate'}{autocomplete.requesting && <span className="autocomplete-request-status"> / Auto completing…</span>}</span><small>Thoughts and status</small><ChevronDown aria-hidden="true" /></summary>
           <div className="composer-status-body">
