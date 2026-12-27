@@ -20,15 +20,17 @@ import { enqueueImageJob } from './image-store'
 import { changeInputs, compatibleModels, videoChoices, withModel, type StandaloneDraft } from './media-composer'
 import type { CodexEntryEntity } from '../../data/persistence'
 import { loadBookCatalog } from './scene-media'
-import { composeSpec, directionSources, presentation, styleStills } from './art-direction'
+import { composeRequest, directionSources, presentation, requestStyle, styleStills } from './art-direction'
 import { sceneSuggestions, selectedContext } from './scene-composer'
-import BookArtDirection from './BookArtDirection'
+import BookArtDirection, { StyleActions } from './BookArtDirection'
 import { SceneContext } from './SceneContext'
 import { seedFor, seedLimit, type Approval } from './media-batch'
 import MediaPresets from './MediaPresets'
 import NovelAiBilling, { NovelAiSamplingFields, useNovelAiBilling } from './NovelAiBilling'
 import NovelAiCharacters from './NovelAiCharacters'
-import RequestPreview from './RequestPreview'
+import RequestPreview, { type ReviewPicture } from './RequestPreview'
+import { PromptLength } from './NovelAiReview'
+import { selectedMediaPrompt } from './media-prompt'
 import './media-context.css'
 import './media-composer.css'
 
@@ -100,7 +102,7 @@ function Outputs({ model, draft, change }: {
       </Select>}
     </>}
     {model.provider === 'novelai' && <label className="preset-fields">Negative prompt (optional)
-      <textarea rows={3} maxLength={32000} value={draft.novelaiNegativePrompt ?? ''} placeholder="text, watermark, blurry"
+      <textarea rows={3} value={draft.novelaiNegativePrompt ?? ''} placeholder="text, watermark, blurry"
         onChange={event => change({ ...draft, novelaiNegativePrompt: event.target.value })} />
       <small>Describe what to leave out of the image.</small>
     </label>}
@@ -120,20 +122,25 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const kind = outputKind(draft)
   const video = kind === 'video'
   const catalog = useImageQuery(async () => bookId ? loadBookCatalog(bookId) : undefined, [bookId], undefined, true)
-  const direction = draft.direction === 'skip' ? undefined : draft.direction ?? catalog.data?.artDirection
+  const { direction, original, textOnly, skipped } = requestStyle(draft, catalog.data?.artDirection)
   const skipStyleImages = video && !!draft.cast?.length
   const styleIds = skipStyleImages ? [] : direction?.stills ?? []
-  const styleKey = JSON.stringify([bookId, styleIds])
+  // Still show excluded, available thumbnails locally. Preview loading or
+  // missing artwork must never block a text-only or skipped request.
+  const reviewIds = original?.stills ?? []
+  const styleKey = JSON.stringify([bookId, reviewIds])
   const stills = useImageQuery(async () => ({ key: styleKey,
-    rows: bookId && styleIds.length ? await styleStills(bookId, styleIds) : [] }), [styleKey], undefined, true)
-  const styleRows = styleIds.length && stills.data?.key === styleKey ? stills.data.rows : []
-  const extra = directionSources(styleRows, sources)
+    rows: bookId && reviewIds.length ? await styleStills(bookId, reviewIds) : [] }), [styleKey], undefined, true)
+  const styleRows = stills.data?.key === styleKey ? stills.data.rows : []
+  const extra = styleIds.length ? directionSources(styleRows, sources) : []
   const { model, models, resolved, problem } = presentation(draft, settings, extra, direction?.ratio)
   const billing = useNovelAiBilling(model, resolved.size, false, resolved.novelaiSampling)
   const fallback = billing?.canSwitch && models.find(item =>
     item.provider === 'novelai' && item.id === model?.id.replace('-5-', '-4-5-'))
   const native = model?.provider === 'novelai'
+  const styleConflict = native && !!(styleIds.length || direction?.missing)
   const task = resolved.task!
+  const enhancementTask = native ? 'text-to-image' : task
   const target = draft.sceneTarget
   const selection = draft.sceneContext?.selection
   const sceneKey = JSON.stringify([bookId, target, selection])
@@ -148,7 +155,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const limit = referenceModels.find(item => item.alias === resolved.alias)?.maxSourceImages
     ?? Math.max(0, ...referenceModels.map(item => item.maxSourceImages ?? 0))
   const capacity = replacement !== undefined ? 1 : Math.max(0, limit - resolved.sources.length)
-  const [sheet, setSheet] = useState<'options' | 'gallery' | 'codex' | 'replace'>()
+  const [sheet, setSheet] = useState<'options' | 'gallery' | 'codex' | 'replace' | 'providers'>()
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
@@ -175,7 +182,16 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     const timer = window.setTimeout(() => setStatus(''), 3500)
     return () => window.clearTimeout(timer)
   }, [status])
-  const change = (next: StandaloneDraft) => { setError(''); setStatus(''); onChange(next) }
+  const change = (next: StandaloneDraft) => {
+    if (kind !== outputKind(next) && (next.sources?.length || styleIds.length)) {
+      const provider = settings.favorites.find(item => item.alias === next.alias)?.provider
+      if (provider && provider !== model?.provider && provider !== 'novelai' &&
+          !window.confirm('Switch to ' + imageProviderNames[provider] + ' with these references? Check Final prompt before generating.')) return
+    }
+    setError('')
+    setStatus('')
+    onChange(next)
+  }
   const replace = (next: GenerationSource[], output = kind) => change(changeInputs(draft, settings, output, next))
   const move = (index: number, by: number) => {
     const ordered = [...sources]
@@ -215,22 +231,32 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     } finally { lock.current = false; if (mounted.current) setReading(false) }
   }
 
-  let spec: ReturnType<typeof composeSpec> | undefined
+  let requestPreview: ReturnType<typeof composeRequest> | undefined
   let reason = settings.error || (settings.loading ? 'Loading profiles…' : '')
   if (bookId && draft.direction === undefined) reason ||= catalog.error || (!catalog.data ? 'Loading art direction…' : '')
   if (target) reason ||= scene.error || (!info ? 'Loading scene…' : '')
   if (styleIds.length) reason ||= stills.error || (!styleRows.length ? 'Loading style stills…' : '')
-  if ((!skipStyleImages && direction?.missing) || styleRows.some(row => !row)) reason ||= 'A style still is missing. Edit art direction or skip this time.'
+  if ((!skipStyleImages && direction?.missing) || (styleIds.length && styleRows.some(row => !row))) reason ||= 'A style still is missing. Edit art direction or skip this time.'
   reason ||= characters.error || problem
   if (!reason) {
     try {
       const chosen = draft.sceneContext && { ...draft.sceneContext,
         included: draft.sceneContext.included?.filter(item => !draft.cast?.some(member => member.entryId === item.id)) }
-      spec = composeSpec(resolved, settings, selectedContext(chosen, info), direction?.style, sources.length,
+      requestPreview = composeRequest(resolved, settings, selectedContext(chosen, info), direction?.style, sources.length,
         castText(characters.cast, resolved.sources))
     }
     catch (e) { reason = e instanceof Error ? e.message : 'Check generation settings.' }
   }
+  const spec = requestPreview?.spec
+  const excluded: ReviewPicture[] = spec ? [] : sources.map((source, i) => characters.unavailable.has(source.id)
+    ? { id: source.id, name: 'Unavailable reference ' + (i + 1) } : source)
+  reviewIds.forEach((id, index) => {
+    if (sources.some(source => source.id === id) || spec?.sources?.some(source => source.id === id)) return
+    const row = styleRows[index]
+    excluded.push({ id, data: row?.thumbnail ?? row?.image, name: 'Style still ' + (index + 1) +
+      (row ? '' : styleRows.length || stills.error ? ' · unavailable' : ' · loading') })
+  })
+  for (let i = 0; i < (original?.missing ?? 0); i++) excluded.push({ id: 'missing:' + i, name: 'Missing style still' })
   const count = model?.provider === 'novelai' ? 1 : draft.count ?? 1
   const [approval, setApproval] = useState<{ value: Approval; signature: string }>()
   const [acceptVideo, setAcceptVideo] = useState(false)
@@ -277,13 +303,27 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const effective = model && withModel(resolved, model)
   const summary = video && effective ? [effective.duration + ' s', effective.aspectRatio, effective.resolution].filter(Boolean).join(' · ') : resolved.size.replace('x', ' × ')
   const setup = <Button size="large" disabled={!onSettings} onClick={() => { setSheet(undefined); onSettings?.(kind) }}>Set up {kind} models</Button>
+  const chooseProvider = () => setSheet('providers')
+  const chooseForStyle = styleConflict && resolved.sources.length ? chooseProvider : undefined
+  const pictures = resolved.sources.length + (resolved.sources.length === 1 ? ' picture' : ' pictures')
+  const providers = referenceModels.filter(item => (item.maxSourceImages ?? 0) >= resolved.sources.length)
+  function selectModel(item: FavoriteImageModel) {
+    const next = withModel({ ...draft, task }, item)
+    const switching = resolved.sources.length && item.provider !== 'novelai' && model?.provider !== item.provider
+    const resize = next.size !== draft.size || next.duration !== draft.duration || next.resolution !== draft.resolution || next.aspectRatio !== draft.aspectRatio
+    if (switching && !window.confirm('Use ' + imageProviderNames[item.provider] + ' for ' + pictures +
+      '? Review Final prompt before generating. Only Generate sends pictures.')) return
+    if (model && !switching && resize && !window.confirm('Some output options will change to match this model. Keep the references and use compatible settings?')) return
+    change(next)
+    if (sheet === 'providers') setSheet('options')
+  }
   return <section className="media-create" aria-label="Create media">
     <div className="media-create-scroll">
       <fieldset disabled={busy || reading} className="media-fields">
         <SegmentedControl label="Output" fullWidth value={kind} onChange={next => replace(sources, next)}
           options={[{ value: 'image', label: 'Image', icon: <Image /> }, { value: 'video', label: 'Video', icon: <Video /> }]} />
         {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
-        <MediaPromptEditor preset={resolveEnhancementPreset(model, settings.enhancementPresets, task)} confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task, alias: resolved.alias }} bookId={bookId}
+        <MediaPromptEditor nativePrompt={native} preset={resolveEnhancementPreset(model, settings.enhancementPresets, enhancementTask)} confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task: enhancementTask, alias: resolved.alias }} bookId={bookId}
           onChange={next => change({ ...next, task: draft.task, alias: draft.alias })} placeholder={native ? 'Describe the scene, style and subject count…' : hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'}>
         <div className="media-setup">
@@ -298,6 +338,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           </Select>
         </div>
         </MediaPromptEditor>
+        {native && <PromptLength model={model.id} prompt={spec?.prompt ?? selectedMediaPrompt(draft)}
+          characters={spec?.novelaiCharacters} partial={!spec} lettering={requestPreview?.composition?.lettering} />}
         <Button className="media-model-button" size="large" leadingIcon={<SlidersHorizontal />} aria-label="Model and output settings"
           aria-description={model ? [imageProviderNames[model.provider], model.alias, summary].join(' · ') : 'Choose model'} onClick={() => setSheet('options')}>
           <strong>{model?.alias || 'Choose model'}</strong>
@@ -310,13 +352,18 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         {!native && !!draft.novelaiCharacters?.cards.length && <small role="status">
           NovelAI character edits and positions are saved but inactive. Only Studio descriptions apply to this model.
         </small>}
-        {billing && <NovelAiBilling billing={billing} onSamplingChange={changeSampling} switchModel={fallback ? () => change(withModel({ ...draft, task }, fallback)) : undefined} />}
         {bookId && <div className="media-context-rows">
           {target && <SceneContext title={bookTitle ?? 'This Book'} info={info} error={scene.error} draft={draft} change={change}
             capacity={capacity} pick={row => { setError(''); setEntry(row); setSheet('codex') }} />}
           {!native && <CastControls bookId={bookId} settings={settings} draft={draft} change={change} cast={characters.cast} suggested={suggested} />}
-          <BookArtDirection title={bookTitle ?? 'This Book'} bookId={bookId} defaults={catalog.data?.artDirection} draft={draft} onChange={change} />
+          <BookArtDirection title={bookTitle ?? 'This Book'} bookId={bookId} defaults={catalog.data?.artDirection} draft={draft} onChange={change}
+            chooseProvider={chooseForStyle} />
         </div>}
+        {styleConflict && direction ? <div className="media-style-conflict">
+          <strong>Book pictures stay local with NovelAI</strong>
+          <StyleActions original={direction} draft={draft} change={change} chooseProvider={chooseForStyle} />
+        </div> : native && !!sources.length && <Button onClick={chooseProvider}>Choose image-reference provider</Button>}
+        {billing && <NovelAiBilling billing={billing} onSamplingChange={changeSampling} switchModel={fallback ? () => change(withModel({ ...draft, task }, fallback)) : undefined} />}
         {skipStyleImages && !!direction?.stills.length && <small>Only a starting frame can be sent. Style images are excluded.</small>}
         {(!native || !!sources.length) && <div className="media-reference-tools">
           <strong>{video && sources.length === 1 ? 'First frame' : 'References'}
@@ -333,7 +380,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
             move={by => move(index, by)} remove={() => replace(sources.filter(item => item !== source))} />)}
         </ol>}
         {!!resolved.sources.length && <small className="media-source-notice">
-          {extra.length > 0 && <>{extra.length} style {extra.length === 1 ? 'still' : 'stills'}{sources.length ? ' last' : ''} · </>}{native ? 'Remove before using NovelAI' : 'Sent in order only on Generate'}
+          {extra.length > 0 && <>{extra.length} style {extra.length === 1 ? 'still' : 'stills'}{sources.length ? ' last' : ''} · </>}{spec ? 'Sent in order only on Generate' : 'All pictures stay local until resolved'}
         </small>}
         {!native && !capacity && !resolved.sources.length && !settings.loading && <small>Choose {video ? 'a video' : 'an image'} model that accepts references.</small>}
         {draft.derive && <div className="media-derive"><small>{draft.derive.action === 'animate' ? 'Animation of' : 'Variation of'} reference 1</small>
@@ -350,11 +397,13 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       <span className="image-queue-status" role="status">{reading ? 'Reading references…' : reason || status}</span>
       <div className="media-destination">
         <span title={bookTitle}>{destination}</span>
-        {!!resolved.sources.length && <span>{resolved.sources.length} {resolved.sources.length === 1 ? 'picture' : 'pictures'}</span>}
+        {(!!excluded.length || !!resolved.sources.length) && <span>{spec?.sources?.length ?? 0} to send{!!excluded.length && ' · ' + excluded.length + ' local'}</span>}
         <span>{cost}</span>
       </div>
       <div className="media-review-options">
-        <RequestPreview count={count} destination={destination} spec={spec} cost={cost} problem={reason} disabled={reading || busy} />
+        <RequestPreview composition={requestPreview?.composition} excluded={excluded}
+          styleMode={skipped ? 'Skipped' : textOnly ? 'Text only' : draft.direction ? 'Once' : direction ? 'Book' : 'None'}
+          count={count} destination={destination} spec={spec} cost={cost} problem={reason} disabled={reading || busy} />
         <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || billing?.blocked || reading || justQueued} loading={busy} onClick={request}>{generateLabel}</Button>
       </div>
     </div>
@@ -386,15 +435,19 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       error={error} confirm={items => void add(items)} close={closePicker} />}
     {sheet === 'gallery' && <GalleryPicker generation={{ bookId }} capacity={capacity} attachedIds={attached} busy={reading} error={error}
       confirmLabel="Add to sources" onConfirm={items => void add(items)} onClose={closePicker} />}
+    {sheet === 'providers' && <IllustrationModal title="Image-reference provider" onClose={closePicker}>
+      <div className="media-sheet-body">
+        <small>Choose a favorite for {pictures}. Your NovelAI edits stay in the draft. Only Generate sends pictures.</small>
+        {providers.map(item => <Button key={item.alias} onClick={() => selectModel(item)}>
+          {imageProviderNames[item.provider]} · {item.alias} · up to {item.maxSourceImages}
+        </Button>)}
+        {!providers.length && <><p>No favorite accepts this many pictures.</p>{setup}</>}
+      </div>
+    </IllustrationModal>}
     {sheet === 'options' && <IllustrationModal title="Model and output" onClose={() => setSheet(undefined)}
       footer={<>{setup}<Button variant="primary" onClick={() => setSheet(undefined)}>Done</Button></>}>
       <div className="media-options">
-        <ImageModelPicker models={models} value={resolved.alias} onChange={item => {
-          const next = withModel({ ...draft, task }, item)
-          if (model && (next.size !== draft.size || next.duration !== draft.duration || next.resolution !== draft.resolution || next.aspectRatio !== draft.aspectRatio)
-            && !window.confirm('Some output options will change to match this model. Keep the references and use compatible settings?')) return
-          change(next)
-        }} />
+        <ImageModelPicker models={models} value={resolved.alias} onChange={selectModel} />
         {billing && <>
           <NovelAiSamplingFields billing={billing} onSamplingChange={changeSampling} />
           <small>{billing.estimate.label}{billing.estimate.reason && ' · ' + billing.estimate.reason}</small>

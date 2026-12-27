@@ -1,3 +1,4 @@
+import { validPromptBoundaries } from '../features/images/prompt-boundaries.ts'
 import { portableLooks, validateIdentities } from '../features/studio/portable.ts'
 import { builtins, cleanPreset } from '../features/images/generation-presets.ts'
 import { portableCatalog, portableVersions, publicMediaIds } from '../features/images/media-catalog.ts'
@@ -377,7 +378,7 @@ export function encodeBookArchive(data: BookArchiveData, format: 'current' | 'le
 function valid(condition: unknown): asserts condition {
   if (!condition) throw new Error('This book backup is incomplete or invalid. Nothing was imported.')
 }
-function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'baseSourceCount' | 'prompt' | 'batch' | 'preset'>) {
+function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'basePromptTail' | 'baseSourceCount' | 'prompt' | 'batch' | 'preset'>) {
   if (row.batch !== undefined) {
     valid(row.batch && typeof row.batch.id === 'string' && /^batch-[a-zA-Z0-9-]{1,100}$/.test(row.batch.id))
     const { id, position, count } = row.batch
@@ -394,7 +395,8 @@ function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'baseS
     const clean = cleanPreset({ ...definition, id: builtin ? 'custom-snapshot' : id })
     row.preset = { definition: { ...clean, id }, subject, lighting, composition }
   }
-  if (row.basePromptLength !== undefined) valid(Number.isSafeInteger(row.basePromptLength) && row.basePromptLength >= 0 && row.basePromptLength <= row.prompt.length)
+  valid(validPromptBoundaries(row))
+  if (row.basePromptTail) row.basePromptTail = { offset: row.basePromptTail.offset, length: row.basePromptTail.length }
   if (row.baseSourceCount !== undefined) valid(Number.isSafeInteger(row.baseSourceCount) && row.baseSourceCount >= 0 && row.baseSourceCount <= 10)
 }
 

@@ -8,12 +8,13 @@ import IllustrationModal from './IllustrationModal'
 import { useImageQuery, useImageUrl } from './image-hooks'
 import { projectArtDirection, type ArtDirection } from './media-catalog'
 import { saveArtDirection } from './scene-media'
-import { blankDirection, styleStills } from './art-direction'
+import { blankDirection, chooseStyle, requestStyle, styleStills } from './art-direction'
 import type { StandaloneDraft } from './media-composer'
 
 type Props = {
   bookId: string; title: string; defaults?: ArtDirection; draft: StandaloneDraft
   onChange: (draft: StandaloneDraft) => void
+  chooseProvider?: () => void
 }
 
 function StyleImage({ image, remove, index }: { image?: Blob; remove?: () => void; index: number }) {
@@ -24,15 +25,16 @@ function StyleImage({ image, remove, index }: { image?: Blob; remove?: () => voi
   </div>
 }
 
-function DirectionSheet({ bookId, title, defaults, draft, onChange, close }: Props & { close: () => void }) {
+function DirectionSheet({ bookId, title, defaults, draft, onChange, chooseProvider, close }: Props & { close: () => void }) {
   const [mode, setMode] = useState<'book' | 'adjust'>()
-  const [value, setValue] = useState<ArtDirection>(draft.direction && draft.direction !== 'skip' ? draft.direction : defaults ?? blankDirection)
+  const { original, textOnly, skipped } = requestStyle(draft, defaults)
+  const [value, setValue] = useState<ArtDirection>(original ?? blankDirection)
   const [picker, setPicker] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const { data: assets, error } = useImageQuery(() => styleStills(bookId, value.stills), [bookId, JSON.stringify(value.stills)], undefined, true)
   const apply = (direction: StandaloneDraft['direction']) => {
-    onChange({ ...draft, direction, explicitFraming: undefined })
+    onChange({ ...draft, direction, heldDirection: undefined, explicitFraming: undefined })
     close()
   }
   async function save() {
@@ -60,7 +62,7 @@ function DirectionSheet({ bookId, title, defaults, draft, onChange, close }: Pro
     <fieldset className="media-sheet-body" disabled={busy}>
       <strong>{title}</strong>
       {!mode ? <>
-        <small>{draft.direction === 'skip' ? 'Skipped for the next generation. Book defaults below.' : draft.direction ? 'Next generation only' : 'Book defaults'}</small>
+        <small>{skipped ? 'Skipped this time. Saved style below.' : textOnly ? 'Text only this time. Saved style below.' : draft.direction ? 'Next generation only' : 'Book defaults'}</small>
         <p>{value.style || 'No style instructions'}</p>
         <small>{value.ratio || 'Model framing'} · {value.stills.length} style {value.stills.length === 1 ? 'still' : 'stills'}</small>
       </> : <>
@@ -87,20 +89,36 @@ function DirectionSheet({ bookId, title, defaults, draft, onChange, close }: Pro
           onConfirm={items => { setValue({ ...value, stills: [...value.stills, ...items.map(item => item.id)] }); setPicker(false) }} />}
         {problem && <p role="alert">{problem}</p>}
       </> : <>
+        {original && <StyleActions draft={draft} original={original} change={next => { onChange(next); close() }}
+          chooseProvider={chooseProvider && (() => { close(); chooseProvider() })} />}
         <Button onClick={() => { setMode('book'); setValue(defaults ?? blankDirection) }}>Edit for this Book</Button>
         <Button onClick={() => setMode('adjust')}>Adjust this request</Button>
-        {draft.direction !== 'skip' && <Button onClick={() => apply('skip')}>Skip this time</Button>}
         {(draft.direction || draft.explicitFraming) && <Button variant="primary" onClick={() => apply(undefined)}>Use Book defaults</Button>}
       </>}
     </fieldset>
   </IllustrationModal>
 }
 
+export function StyleActions({ draft, original, change, chooseProvider }: {
+  draft: StandaloneDraft; original: ArtDirection; change: Props['onChange']; chooseProvider?: () => void
+}) {
+  const { skipped, textOnly } = requestStyle(draft, original)
+  const hasPictures = !!(original.stills.length || original.missing)
+  return <div className="media-style-actions">
+    {hasPictures && <small>{textOnly || skipped ? 'Style stills stay local.' : 'Text only uses the style wording without pictures or framing.'}
+      {!!draft.sources?.length && ' Explicit references stay attached separately.'}</small>}
+    {!textOnly && !!original.style.trim() && (hasPictures || original.ratio) &&
+      <Button variant="primary" onClick={() => change(chooseStyle(draft, original, 'text'))}>Use Book style text only</Button>}
+    {!skipped && <Button onClick={() => change(chooseStyle(draft, original, 'skip'))}>Skip Book style this time</Button>}
+    {chooseProvider && <Button onClick={chooseProvider}>Choose image-reference provider</Button>}
+  </div>
+}
+
 export default function BookArtDirection(props: Props) {
   const [open, setOpen] = useState(false)
   const { draft, defaults } = props
-  const direction = draft.direction ?? defaults
-  const summary = direction === 'skip' ? 'Skipped this time' : direction
+  const { direction, skipped, textOnly } = requestStyle(draft, defaults)
+  const summary = skipped ? 'Skipped this time' : textOnly ? 'Text only this time · ' + direction?.style : direction
     ? [draft.direction && 'Once', draft.explicitFraming ? 'Custom framing' : direction.ratio,
       direction.stills.length > 0 && direction.stills.length + (direction.stills.length === 1 ? ' still' : ' stills'), direction.style].filter(Boolean).join(' · ')
     : 'Set a Book style'

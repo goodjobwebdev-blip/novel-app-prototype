@@ -1,3 +1,4 @@
+import { characterCount } from './novelai-composition'
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Crosshair, Plus, UsersRound, X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
@@ -7,8 +8,8 @@ import CharacterStudio from '../studio/CharacterStudio'
 import { castText, type Cast } from '../studio/studio-service'
 import IllustrationModal from './IllustrationModal'
 import type { StandaloneDraft } from './media-composer'
-import { characterCards, characterLimit, gridValue, middle, onGrid, type CharacterCard } from './novelai-characters'
-import { novelAiDefaults } from './novelai-usage'
+import { characterCards, gridValue, middle, onGrid, type CharacterCard } from './novelai-characters'
+import { novelAiCapabilities } from './novelai-capabilities'
 import './novelai-characters.css'
 
 type Props = {
@@ -68,8 +69,10 @@ export default function NovelAiCharacters({ bookId, model, size, draft, change, 
   const [positions, place] = useState(false)
   const cards = characterCards(draft)
   const custom = draft.novelaiCharacters?.custom ?? false
-  const limit = characterLimit(model)
-  const grid = !novelAiDefaults(model).v5
+  const capabilities = novelAiCapabilities(model)
+  if (!capabilities) return null
+  const limit = capabilities.characterLimit
+  const grid = capabilities.positioning === 'grid-5x5'
   const rows = cards.map(card => {
     const member = cast.find(item => item.member.entryId === card.entryId)
     const source = member?.entry && !member.issue ? castText([member], [])[0] : undefined
@@ -158,11 +161,12 @@ export default function NovelAiCharacters({ bookId, model, size, draft, change, 
               </>}
               {(!card.entryId || source) && <>
                 <label>Positive prompt
-                  <textarea rows={4} maxLength={32000} value={card.positive ?? source} placeholder="Short red hair, green scarf…"
+                  <textarea rows={4} value={card.positive ?? source} placeholder="Short red hair, green scarf…"
                     onChange={event => patch({ positive: event.target.value, sourceText: source })} />
                 </label>
+                <small>{characterCount(card.positive ?? source)} positive · {characterCount(card.negative)} negative chars</small>
                 <label>Negative prompt (optional)
-                  <textarea rows={2} maxLength={32000} value={card.negative} placeholder="What to leave out for this character"
+                  <textarea rows={2} value={card.negative} placeholder="What to leave out for this character"
                     onChange={event => patch({ negative: event.target.value })} />
                 </label>
               </>}

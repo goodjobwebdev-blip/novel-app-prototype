@@ -292,7 +292,7 @@ test('the four local NovelAI models share preview pricing and single-image trans
     assert.equal(init.body, undefined)
     return Response.json({ ...opus, paymentProcessorData: { secret: token } })
   })
-  assert.deepEqual(account, { opus: true, included: 4200, purchased: 25,
+  assert.deepEqual(account, { opus: true, active: true, included: 4200, purchased: 25,
     usage: { percent: 46, extra: 0, exhausted: false, secondsPerPercent: 6000 } })
   const boost = await readNovelAiSubscription(token, new AbortController().signal, async () =>
     Response.json({ ...opus, usage: { percent: 0, purchasedPercent: 80, isNegative: false } }))
@@ -326,6 +326,27 @@ test('the four local NovelAI models share preview pricing and single-image trans
       }), /Anlas balance/)
     assert.equal(calls, 2)
   }
+})
+
+test('imported favorites can restrict sizes but cannot extend the NovelAI catalog or authorize charges', async () => {
+  const model = (await fetchImageModels('novelai', token))[0]
+  const favorite = image.imageFavorite(model, [])
+  const restore = patch => image.validateImageSettings({ keys: {}, defaultAlias: favorite.alias,
+    favorites: [{ ...favorite, ...patch }] }).favorites[0]
+  const clean = restore({ name: 'Imported', cost: 0, supportsSeed: false, localAnlasAuthorization: true,
+    capabilities: { freeSteps: 50, characterLimit: 99 }, enabledSizes: [favorite.defaultSize] })
+  assert.equal(clean.name, model.name)
+  assert.equal(clean.supportsSeed, true)
+  assert.deepEqual(clean.enabledSizes, [favorite.defaultSize])
+  assert.equal(clean.capabilities, undefined)
+  assert.equal(clean.localAnlasAuthorization, undefined)
+  assert.equal(clean.cost, undefined)
+  clean.sizes[0].width = 1
+  assert.equal(restore({}).sizes[0].width, 1024)
+  for (const patch of [
+    { id: 'nai-diffusion-5-unreleased' }, { maxSourceImages: 1 }, { tasks: ['text-to-image', 'image-to-image'] },
+    { sizes: [{ ...model.sizes[0], width: 4096 }] }, { sizes: [...model.sizes, { value: '512x512', width: 512, height: 512 }] },
+  ]) assert.throws(() => restore(patch), /supported NovelAI/)
 })
 
 test('NovelAI favorites keep shared enhancement instructions across V5 and V4.5 profile saves', async t => {

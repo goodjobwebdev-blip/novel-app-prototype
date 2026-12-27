@@ -1,4 +1,5 @@
-import { novelAiCaptions } from './novelai-characters'
+import NovelAiReview, { ReviewSection } from './NovelAiReview'
+import type { NovelAiComposition } from './novelai-composition'
 import { novelAiSampling } from './novelai-usage'
 import { role } from '../studio/character'
 import { seedFor } from './media-batch'
@@ -10,15 +11,36 @@ import { useImageUrl } from './image-hooks'
 import { imageProviderNames } from './image-settings'
 import type { GenerationSource, ImageGenerationSpec } from './image-generation-types'
 
-function InputPreview({ item, number }: { item: GenerationSource; number: number }) {
+export type ReviewPicture = Pick<GenerationSource, 'id' | 'name' | 'codex'> & { data?: Blob }
+
+function InputPreview({ item, number }: { item: ReviewPicture; number: number }) {
   const url = useImageUrl(item.data)
   return <li>{url && <img alt="" src={url} />}<span>{number} · {item.codex && role(item.codex.slot) + ' · '}{item.name?.slice(0, 80) || 'Reference'}</span></li>
 }
 
-export default function RequestPreview({ count = 1, spec, cost, problem, disabled, destination }: { count?: number; destination: string; disabled: boolean; spec?: ImageGenerationSpec; cost: string; problem: string }) {
+function Pictures({ included, excluded, blocked }: {
+  included: ReviewPicture[]; excluded: ReviewPicture[]; blocked: boolean
+}) {
+  const list = (pictures: ReviewPicture[]) => <ol className="media-final-sources">{pictures.map((item, index) =>
+    <InputPreview key={item.id} item={item} number={index + 1} />)}</ol>
+  return <ReviewSection title="Included and excluded images" open={blocked || !!included.length}
+    summary={included.length + ' to send · ' + excluded.length + ' local'}>
+    <small>{included.length ? 'Sent in order on Generate' : 'No images will be sent.'}</small>
+    {!!included.length && list(included)}
+    {!!excluded.length && <><small>{blocked ? 'Submission blocked · all pictures stay local' : 'Excluded · stays on this device'}</small>{list(excluded)}</>}
+  </ReviewSection>
+}
+
+type Props = {
+  count?: number; destination: string; disabled: boolean; spec?: ImageGenerationSpec; cost: string; problem: string
+  composition?: NovelAiComposition; excluded?: ReviewPicture[]; styleMode?: string
+}
+
+export default function RequestPreview({ count = 1, spec, cost, problem, disabled, destination, composition, excluded = [], styleMode }: Props) {
   const [open, setOpen] = useState(false)
   const video = spec?.video
   const sampling = spec?.provider === 'novelai' ? novelAiSampling(spec.model, spec.novelaiSampling) : undefined
+  const pictures = <Pictures included={spec?.sources ?? []} excluded={excluded} blocked={!spec} />
   return <>
     <Button disabled={disabled} className="media-preview-button" size="large" leadingIcon={<Eye />} onClick={() => setOpen(true)}>Final prompt</Button>
     {open && <IllustrationModal title="Final prompt" onClose={() => setOpen(false)}
@@ -26,6 +48,7 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
       <div className="media-sheet-body">
         <span>Destination · {destination}{count > 1 && ' · ' + count + ' outputs'}</span>
         {problem && <p role="alert">{problem}</p>}
+        {!spec && !!excluded.length && pictures}
         {spec && <>
           <strong>{imageProviderNames[spec.provider]} · {spec.modelAlias}</strong>
           <small>{[spec.model, spec.task, spec.size.value,
@@ -34,25 +57,13 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
             video?.fps && video.fps + ' fps', video?.numFrames && video.numFrames + ' frames',
             seedFor(spec) != null && 'Seeds ' + Array.from({ length: count }, (_, i) => seedFor(spec, i)).join(', '), video?.draft && 'Draft'].filter(Boolean).join(' · ')}</small>
           {spec.leonardoOptions && <small>{Object.entries(spec.leonardoOptions).map(([key, value]) => key + ' ' + value).join(' · ')}</small>}
-          {video && !!spec.sources?.length && <strong>Starting frame</strong>}
-          {spec.sources?.length ? <ol className="media-final-sources">{spec.sources.map((item, index) =>
-            <InputPreview key={item.id} item={item} number={index + 1} />)}</ol> : <small>No pictures selected</small>}
-          {spec.novelaiCharacters && <strong>Base prompt</strong>}
-          <blockquote>{spec.prompt}</blockquote>
-          {spec.novelaiNegativePrompt && <><strong>Negative prompt</strong><blockquote>{spec.novelaiNegativePrompt}</blockquote></>}
-          {spec.novelaiCharacters && <>
-            <strong>Characters · {spec.novelaiCharacters[0].center ? 'Custom positions' : 'Auto placement'}</strong>
-            {spec.novelaiCharacters.map(({ positive, negative, center }, index) =>
-              <div key={index} className="media-sheet-body">
-                <strong>Character {index + 1}{center && ' · X ' + center.x + ' · Y ' + center.y}</strong>
-                <blockquote>{positive}</blockquote>
-                <small>{negative ? 'Negative prompt' : 'Negative prompt empty'}</small>
-                {negative && <blockquote>{negative}</blockquote>}
-              </div>)}
-            <details><summary>Exact NovelAI prompt JSON</summary>
-              <blockquote>{JSON.stringify(novelAiCaptions(spec), null, 2)}</blockquote>
-            </details>
-          </>}
+          {spec.provider === 'novelai'
+            ? <NovelAiReview parts={composition} spec={spec} styleMode={styleMode}>{pictures}</NovelAiReview>
+            : <>
+              {video && !!spec.sources?.length && <strong>Starting frame</strong>}
+              {excluded.length || spec.sources?.length ? pictures : <small>No pictures selected</small>}
+              <blockquote>{spec.prompt}</blockquote>
+            </>}
           <small>Only Generate submits this request.</small>
         </>}
       </div>

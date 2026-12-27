@@ -1,3 +1,4 @@
+import type { PromptBoundaries } from './prompt-boundaries'
 import type { ShotBinding } from '../interactive-story/types'
 import type { LeonardoOptions } from './leonardo-contracts'
 export type ImageProvider = 'nanogpt' | 'openai' | 'pruna' | 'leonardo' | 'novelai'
@@ -61,7 +62,7 @@ export type NovelAiCenter = { x: number; y: number }
 // Only approved text and positions belong to a request. Studio IDs and editable
 // overrides stay in the local draft.
 export type NovelAiCharacter = { positive: string; negative: string; center?: NovelAiCenter }
-export type ImageGenerationSpec = OpenAIImageOptions & {
+export type ImageGenerationSpec = OpenAIImageOptions & PromptBoundaries & {
   novelaiCharacters?: NovelAiCharacter[]
   novelaiSampling?: NovelAiSampling
   novelaiNegativePrompt?: string
@@ -70,7 +71,6 @@ export type ImageGenerationSpec = OpenAIImageOptions & {
   batch?: import('./media-batch').Batch
   preset?: import('./generation-presets').PresetInput
   fromStudio?: boolean
-  basePromptLength?: number
   baseSourceCount?: number
   lineage?: import('./media-catalog').Derivation
   // A matching PNG. Transparent pixels are editable, opaque pixels protected.
@@ -138,11 +138,10 @@ export function imageJobNeedsAttention(job: ImageJob) {
   return !job.novelAiRetryId && ['failed', 'interrupted', 'awaiting-confirmation'].includes(job.status)
 }
 
-export type GalleryImage = {
+export type GalleryImage = PromptBoundaries & {
   batch?: import('./media-batch').Batch
   preset?: import('./generation-presets').PresetInput
   fromStudio?: boolean
-  basePromptLength?: number
   baseSourceCount?: number
   lineage?: import('./media-catalog').Derivation
   id: string; bookId?: string; bookTitle?: string; prompt: string; provider?: ImageProvider; model?: string; modelAlias?: string

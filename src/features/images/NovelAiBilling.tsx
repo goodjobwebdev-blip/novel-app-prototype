@@ -5,16 +5,19 @@ import { imageConnectionFingerprint } from './image-connection'
 import type { FavoriteImageModel, NovelAiSampling } from './image-generation-types'
 import { resolveImageKey } from './image-settings'
 import {
-  maySpendAnlas, novelAiDefaults, novelAiEstimate, novelAiFreeSteps, novelAiMaxScale, novelAiMaxSteps,
+  maySpendAnlas, novelAiMaxScale, novelAiMaxSteps,
   NOVELAI_ANLAS_PERMISSION, NOVELAI_USAGE_CHANGED,
   readNovelAiSubscription, setAnlasPermission, type NovelAiSubscription,
 } from './novelai-usage'
+import { novelAiCapabilities } from './novelai-capabilities'
+import { novelAiBlocked, novelAiEstimate } from './novelai-pricing'
 import './novelai-billing.css'
 
 type Snapshot = { fingerprint?: string; account?: NovelAiSubscription; error?: string; loading?: boolean }
 
 export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: string, manual = false, sampling?: NovelAiSampling) {
-  const enabled = model?.provider === 'novelai'
+  const defaults = model?.provider === 'novelai' ? novelAiCapabilities(model.id) : undefined
+  const enabled = !!defaults
   const [snapshot, setSnapshot] = useState<Snapshot>({})
   const [permissionError, setPermissionError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -46,7 +49,7 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
   }, [enabled, manual, requested, revision])
 
   useEffect(() => {
-    if (!enabled) return
+    if (model?.provider !== 'novelai') return
     const changed = () => setSnapshot(current => ({ ...current }))
     const storage = (event: StorageEvent) => {
       if (event.key === NOVELAI_ANLAS_PERMISSION) changed()
@@ -68,12 +71,13 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
     }
   }, [enabled, manual])
 
-  if (!enabled) return
+  if (model?.provider !== 'novelai') return
   const { fingerprint, account, loading, error } = snapshot
   const allowed = maySpendAnlas(fingerprint)
-  const estimate = novelAiEstimate(model.id, model.sizes.find(s => s.value === size) ?? model.sizes[0], account, sampling)
-  const defaults = novelAiDefaults(model.id)
-  const { steps, scale } = sampling ?? defaults
+  const selection = !model.enabledSizes || model.enabledSizes.includes(size)
+    ? model.sizes?.find(s => s.value === size) : undefined
+  const estimate = novelAiEstimate(model.id, selection, account, sampling)
+  const values = sampling === undefined ? defaults : sampling
   function permit(allow: boolean) {
     if (!fingerprint) return
     try {
@@ -82,10 +86,12 @@ export function useNovelAiBilling(model: FavoriteImageModel | undefined, size: s
     } catch { setPermissionError('Could not save this change. Check your browser storage.') }
   }
   return {
-    fingerprint, account, allowed, permit, loading, error, permissionError, estimate, steps, scale, defaults,
+    fingerprint, account, allowed, permit, loading, error, permissionError, estimate, defaults,
+    steps: values?.steps ?? NaN, scale: values?.scale ?? NaN,
     refresh: () => { setRequested(true); refresh() },
-    blocked: !fingerprint || !!loading || estimate.paid === undefined || (!allowed && estimate.cost !== 0),
-    canSwitch: defaults.v5 && account?.opus && steps <= novelAiFreeSteps && estimate.paid !== undefined && estimate.cost !== 0,
+    blocked: !fingerprint || !!loading || novelAiBlocked(estimate, allowed),
+    canSwitch: estimate.kind !== 'unsupported' && defaults?.allowance === 'opus-v5' && account?.opus &&
+      estimate.settings.sampling.steps <= defaults.freeSteps && estimate.kind !== 'expected-zero',
     canToggle: !!fingerprint,
   }
 }
@@ -98,6 +104,7 @@ type SamplingProps = {
 export function NovelAiSamplingFields({ billing, onSamplingChange }: SamplingProps) {
   const id = useId()
   const { steps, scale, defaults } = billing
+  if (!defaults) return null
   const field = (key: keyof NovelAiSampling, label: string, min: number, max: number, step: number) => {
     const value = billing[key]
     const update = (next: number) => onSamplingChange({ steps, scale, [key]: next })
@@ -126,41 +133,65 @@ export default function NovelAiBilling({ billing, onSamplingChange, switchModel 
   const { account, estimate, loading, error, allowed, permit, refresh } = billing
   const usage = account?.usage
   const minutes = usage?.secondsPerPercent && Math.ceil(usage.secondsPerPercent / 60)
+  const available = account?.included !== undefined && account.purchased !== undefined
+    ? account.included + account.purchased : undefined
+  const status = account ? account.opus ? 'Opus · Active' : account.active ? 'Active · Non-Opus' : 'Inactive'
+    : loading ? 'Checking…' : error ? 'Unavailable' : 'Not checked'
+  const allowance = account && !account.opus ? 'Opus only' : !usage ? 'Unavailable'
+    : usage.exhausted ? 'Exhausted' : usage.percent + '%'
+  const unsupported = estimate.kind === 'unsupported'
+  const reason = unsupported || estimate.kind === 'estimated-paid' ? estimate.reason : loading ? '' : error || estimate.reason
   return <section className="novelai-billing" aria-label="NovelAI image costs">
-    <NovelAiSamplingFields billing={billing} onSamplingChange={onSamplingChange} />
     <div className="novelai-billing-row">
-      <strong>{estimate.label}</strong>
-      <Button size="small" variant="ghost" disabled={loading} onClick={refresh}>
+      <div className="novelai-price" aria-live="polite">
+        <small>Per image</small>
+        <strong>{estimate.label}</strong>
+      </div>
+      {billing.defaults && <Button size="small" variant="ghost" disabled={loading} onClick={refresh}>
         {loading ? 'Checking…' : account || error ? 'Refresh' : 'Check allowance'}
-      </Button>
+      </Button>}
     </div>
-    <div role="status">
-      {account?.opus && <>
-        <div className="novelai-billing-row">
-          <span>V5 allowance · {usage ? (usage.exhausted ? 0 : usage.percent) + '%' : 'Unavailable'}</span>
-          {!!minutes && usage && usage.percent < 100 && <small>+1% every ~{minutes} min</small>}
-        </div>
-        {usage && <meter aria-label="V5 allowance remaining" min={0} max={Math.max(100, usage.percent)}
-          value={usage.exhausted ? 0 : usage.percent} />}
-        {!!usage?.extra && <p>Extra V5 usage · {usage.extra}%{!usage.percent && !usage.exhausted && ' · Using boost'}</p>}
-      </>}
-      {account && <div className="novelai-billing-row">
-        <small>Subscription Anlas · {account.included?.toLocaleString() ?? 'Unknown'}</small>
-        <small>Purchased Anlas · {account.purchased?.toLocaleString() ?? 'Unknown'}</small>
-      </div>}
-      {estimate.paid === undefined || billing.steps > novelAiFreeSteps
-        ? <p role="alert">{estimate.reason}</p>
-        : !loading && (error || estimate.reason) && <p>{error || estimate.reason}</p>}
+    <div role="status" className="novelai-account">
+      <dl>
+        <div><dt>Subscription</dt><dd>{status}</dd></div>
+        <div><dt>Available Anlas</dt><dd>{Number.isSafeInteger(available) ? available?.toLocaleString() : 'Unknown'}</dd></div>
+        <div><dt>V5 allowance</dt><dd>{allowance}</dd></div>
+      </dl>
+      {usage && <meter aria-label="V5 allowance remaining" min={0} max={Math.max(100, usage.percent)}
+        value={usage.exhausted ? 0 : usage.percent} />}
+      {!!usage?.extra && !usage.exhausted && <span className="novelai-billing-row">
+        <span>{usage.percent ? 'V5 boost' : 'Using V5 boost'}</span><b>{usage.extra}%</b>
+      </span>}
+      {reason && <p className="novelai-reason" data-blocked={billing.blocked}>
+        {billing.blocked && <strong>Blocked · </strong>}{reason}
+      </p>}
+      {error && reason !== error && <small>{error}</small>}
+      {estimate.kind === 'unknown' && !loading && <small>If charged, about {estimate.paid} Anlas per image.</small>}
     </div>
     {billing.canSwitch && switchModel && <Button size="small" onClick={switchModel}>Switch to V4.5</Button>}
-    <label className="novelai-protection">
-      <input type="checkbox" checked={!allowed} disabled={!billing.canToggle} onChange={event => permit(!event.target.checked)} />
-      Prevent spending Anlas
-    </label>
-    <small>{allowed
-      ? 'Spending enabled for this connection on this device.' +
-        (estimate.paid === undefined ? '' : ` If charged, expect about ${estimate.paid} Anlas per image.`)
-      : 'On for this connection on this device. Arc blocks requests unless it can verify free generation. NovelAI determines the final charge.'}</small>
-    {billing.permissionError && <p role="alert">{billing.permissionError}</p>}
+    <div className="novelai-guard">
+      <label className="arc-choice novelai-protection">
+        <input type="checkbox" checked={!allowed} disabled={!billing.canToggle} onChange={event => permit(!event.target.checked)} />
+        Prevent spending Anlas
+      </label>
+      <small>{allowed ? 'Spending enabled for this connection on this device.' : 'Arc rechecks eligibility before sending.'}
+        {' '}NovelAI determines the final charge.</small>
+      {billing.permissionError && <p role="alert">{billing.permissionError}</p>}
+    </div>
+    {billing.defaults && <details>
+      <summary>Sampling <span>{Number.isFinite(billing.steps) && Number.isFinite(billing.scale)
+        ? billing.steps + ' steps · ' + billing.scale + ' guidance' : 'Check settings'}</span></summary>
+      <NovelAiSamplingFields billing={billing} onSamplingChange={onSamplingChange} />
+    </details>}
+    <details>
+      <summary>Billing details</summary>
+      <div className="novelai-breakdown">
+        <span>Subscription Anlas · {account?.included?.toLocaleString() ?? 'Unknown'}</span>
+        <span>Purchased Anlas · {account?.purchased?.toLocaleString() ?? 'Unknown'}</span>
+        {!!minutes && usage && usage.percent < 100 && <span>V5 refill · About 1% every {minutes} min</span>}
+        {billing.defaults && <small>Opus covers one image at a supported size with up to {billing.defaults.freeSteps} steps.
+          {' '}V5 also needs remaining allowance or a boost.</small>}
+      </div>
+    </details>
   </section>
 }

@@ -17,6 +17,8 @@ export type StandaloneDraft = MediaGenerationDraft & {
   sceneTarget?: import('./media-catalog').SceneTarget
   sceneContext?: import('./scene-composer').SceneChoices
   direction?: import('./media-catalog').ArtDirection | 'skip'
+  // The applied direction contains only permitted inputs, even for older readers.
+  heldDirection?: import('./media-catalog').ArtDirection
   explicitFraming?: boolean
 }
 
@@ -87,6 +89,12 @@ export function changeInputs(draft: StandaloneDraft, settings: ImageSettings, ki
     ?? preferred.find(item => item.alias === draft.alias)
     ?? preferred.find(item => item.alias === settings.defaultAliases?.[task])
     ?? preferred[0] ?? models[0]
+  // Changing the reference list is not consent to move it to a different
+  // provider. An incompatible or removed favorite needs an explicit choice.
+  if (sources.length && kind === outputKind(draft) && draft.alias &&
+      settings.favorites.find(item => item.alias === draft.alias)?.provider !== model?.provider) {
+    return { ...next, ...options(draft) }
+  }
   return model ? withModel(next, model) : { ...next, alias: '' }
 }
 

@@ -1,4 +1,5 @@
 import { assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals, renewNovelAiApprovals } from './novelai-approval'
+import { validPromptBoundaries } from './prompt-boundaries'
 import { maySpendAnlas, novelAiFreeSteps, novelAiSampling } from './novelai-usage.ts'
 import { validateNovelAiImage } from './novelai-image.ts'
 import { verifyCast, type CastCheck } from '../studio/studio-service'
@@ -62,12 +63,15 @@ function assertUnchangedMediaModel(displayed: ImageGenerationSpec, current: Imag
 // Record only boundaries into the immutable request. Reuse can strip Book
 // styling without retaining another copy of the passage or selected images.
 function compositionBoundaries(spec: ImageGenerationSpec) {
-  const { basePromptLength, baseSourceCount } = spec
-  if (basePromptLength !== undefined && (!Number.isSafeInteger(basePromptLength) || basePromptLength < 0 || basePromptLength > spec.prompt.length)
+  const { basePromptLength, basePromptTail, baseSourceCount } = spec
+  if (!validPromptBoundaries(spec)
       || baseSourceCount !== undefined && (!Number.isSafeInteger(baseSourceCount) || baseSourceCount < 0 || baseSourceCount > (spec.sources?.length ?? 0))) {
     throw new Error('Review the final prompt and references again.')
   }
-  return { ...(spec.fromStudio && { fromStudio: true }), ...(spec.preset && { preset: structuredClone(spec.preset) }), ...(basePromptLength !== undefined && { basePromptLength }), ...(baseSourceCount !== undefined && { baseSourceCount }) }
+  return { ...(spec.fromStudio && { fromStudio: true }), ...(spec.preset && { preset: structuredClone(spec.preset) }),
+    ...(basePromptLength !== undefined && { basePromptLength }),
+    ...(basePromptTail && { basePromptTail: { offset: basePromptTail.offset, length: basePromptTail.length } }),
+    ...(baseSourceCount !== undefined && { baseSourceCount }) }
 }
 export async function enqueueImageJob(spec: ImageGenerationSpec, origin: ImageJobOrigin = {}, derive?: MediaGenerationDraft['derive'], approval?: Approval, cast?: CastCheck): Promise<ImageJob> {
   cast = cast && structuredClone(cast)

@@ -1,6 +1,6 @@
 import type { ImageGenerationSpec, NovelAiCenter, NovelAiCharacter } from './image-generation-types'
 import type { StandaloneDraft } from './media-composer'
-import { novelAiDefaults } from './novelai-usage.ts'
+import { requireNovelAiModel } from './novelai-capabilities.ts'
 
 export type CharacterCard = {
   id: string
@@ -42,7 +42,7 @@ export function resolveCharacters(draft: StandaloneDraft, studioText: string[]):
 
 export const middle = { x: 0.5, y: 0.5 }
 export function characterLimit(model: string) {
-  return novelAiDefaults(model).v5 ? 22 : 6
+  return requireNovelAiModel(model).characterLimit
 }
 
 // V4.5 uses the centers of five equal cells along each axis.
@@ -76,7 +76,7 @@ export function validateCharacters(spec: ImageGenerationSpec) {
         ![point.x, point.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1))) {
       throw new Error('Choose automatic positioning or a valid position for every character.')
     }
-    if (point && !novelAiDefaults(spec.model).v5 && !onGrid(point)) {
+    if (point && requireNovelAiModel(spec.model).positioning === 'grid-5x5' && !onGrid(point)) {
       throw new Error('V4.5 needs positions on a 5 × 5 grid. Snap to grid or choose automatic positioning.')
     }
   }

@@ -34,16 +34,17 @@ test('NovelAI costs refresh, restore protection on account change and stay offli
   connect('test-first')
   const model = novelAiImageModels.find(item => item.id === 'nai-diffusion-5-full')
   let percent = 0
+  let extra = 0
   let switched = false
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     calls.push([url, init.method])
-    return Response.json({ active: true, tier: 3, usage: { percent, isNegative: false, timeUntilNextPercent: 6000 },
+    return Response.json({ active: true, tier: 3, usage: percent === undefined ? undefined : { percent, purchasedPercent: extra, isNegative: false, timeUntilNextPercent: 6000 },
       trainingStepsLeft: { fixedTrainingStepsLeft: 875, purchasedTrainingSteps: 35 } })
   })
-  function View({ manual }) {
+  function View({ manual, selection = model, size = '1024x1024' }) {
     const [sampling, setSampling] = React.useState()
-    const billing = useNovelAiBilling(model, '1024x1024', manual, sampling)
+    const billing = useNovelAiBilling(selection, size, manual, sampling)
     return React.createElement('div', { 'data-blocked': String(billing.blocked) },
       React.createElement(Billing, { billing, onSamplingChange: setSampling, switchModel: () => { switched = true } }))
   }
@@ -64,6 +65,15 @@ test('NovelAI costs refresh, restore protection on account change and stay offli
   assert.match(host.textContent, /Est. 26 Anlas/)
   assert.match(host.textContent, /Subscription Anlas · 875/)
   assert.match(host.textContent, /Purchased Anlas · 35/)
+  assert.match(host.textContent, /Opus · Active/)
+  assert.match(host.textContent, /Available Anlas910/)
+  assert.match(host.textContent, /Blocked · V5 allowance exhausted/)
+  assert.equal(switched, false)
+  const [samplingDetails, billingDetails] = host.querySelectorAll('details')
+  assert.equal(samplingDetails.open, false)
+  assert.equal(billingDetails.open, false)
+  await act(async () => billingDetails.querySelector('summary').click())
+  assert.equal(billingDetails.open, true)
   await act(async () => find('Switch to V4.5').click())
   assert.equal(switched, true)
   await act(async () => toggle().click())
@@ -73,12 +83,26 @@ test('NovelAI costs refresh, restore protection on account change and stay offli
   await settle()
   assert.equal(toggle().checked, true)
   assert.equal(blocked(), 'true')
+  percent = undefined
+  await act(async () => find('Refresh').click())
+  await settle()
+  assert.match(host.textContent, /Cost unknown/)
+  assert.equal(blocked(), 'true')
+  percent = 0
+  extra = 65
+  await act(async () => find('Refresh').click())
+  await settle()
+  assert.match(host.textContent, /Using V5 boost65%/)
+  assert.equal(blocked(), 'false')
   percent = 75
+  extra = 0
   await act(async () => find('Refresh').click())
   await settle()
   assert.equal(host.querySelector('meter').value, 75)
   assert.match(host.textContent, /Est. 0 Anlas/)
   assert.equal(blocked(), 'false')
+  await act(async () => samplingDetails.querySelector('summary').click())
+  assert.equal(samplingDetails.open, true)
   const checks = calls.length
   const [steps, guidance] = host.querySelectorAll('input[type=number]')
   const [stepSlider, guidanceSlider] = host.querySelectorAll('input[type=range]')
@@ -109,6 +133,13 @@ test('NovelAI costs refresh, restore protection on account change and stay offli
   assert.equal(steps.value, '23')
   assert.equal(guidance.value, '7')
   assert.equal(blocked(), 'false')
+  await act(async () => root.render(React.createElement(View, { manual: true, size: 'invalid' })))
+  assert.equal(blocked(), 'true')
+  assert.match(host.textContent, /supported NovelAI image size/)
+  await act(async () => root.render(React.createElement(View, { manual: true, selection: { ...model, id: 'unknown' } })))
+  assert.equal(blocked(), 'true')
+  assert.match(host.textContent, /supported NovelAI model/)
+  assert.ok(!find('Switch to V4.5'))
   assert.equal(calls.length, checks)
   assert.doesNotMatch(host.textContent, /test-first|test-second/)
   assert.ok(calls.length >= 2 && calls.every(([url, method]) => url === 'https://image.novelai.net/user/subscription' && method === 'GET'))

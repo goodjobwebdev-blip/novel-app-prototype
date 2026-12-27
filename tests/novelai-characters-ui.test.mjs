@@ -73,6 +73,13 @@ test('character cards keep edits together when reordered, expose exact captions 
   await click('Done')
   await click('Done')
   await click('Final prompt')
+  const sections = Array.from(document.querySelectorAll('details summary'), elem => elem.textContent)
+  for (const name of ['Scene and composition', 'Preset instructions', 'Book art direction', 'Characters and positions',
+    'Negative prompts', 'Requested lettering', 'Final composed prompt', 'Included and excluded images', 'Advanced details']) {
+    assert.ok(sections.some(title => title.startsWith(name)), name)
+  }
+  assert.match(document.querySelector('.nai-length').textContent, /512 T5 tokens/)
+  assert.equal(document.querySelector('.nai-final').textContent, 'Pier')
   const json = JSON.parse(document.querySelector('details blockquote').textContent)
   assert.equal(json.v4_prompt.caption.base_caption, 'Pier')
   assert.deepEqual(json.v4_prompt.caption.char_captions.map(row => row.char_caption), ['Ivo, hat', 'Mara, scarf'])

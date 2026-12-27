@@ -4,7 +4,7 @@ import IllustrationModal from './IllustrationModal'
 import type { ImageJob } from './image-generation-types'
 import { retryImageJob } from './image-store'
 import { novelAiImageModels } from './novelai-image'
-import { maySpendAnlas, novelAiDefaults, novelAiEstimate } from './novelai-usage'
+import { maySpendAnlas, novelAiEstimate } from './novelai-usage'
 
 export function novelAiOutcome(job: ImageJob) {
   return job.novelAiSubmitted === false
@@ -19,8 +19,8 @@ export default function NovelAiRetry({ job, close }: { job: ImageJob; close: () 
   const [error, setError] = useState('')
   const pending = useRef(false)
   const model = novelAiImageModels.find(item => item.id === job.model)
-  const sampling = job.novelaiSampling ?? novelAiDefaults(job.model)
-  const estimate = novelAiEstimate(job.model, job.size, undefined, sampling)
+  const estimate = novelAiEstimate(job.model, job.size, undefined, job.novelaiSampling)
+  const sampling = estimate.kind === 'unsupported' ? undefined : estimate.settings.sampling
   const confirm = async () => {
     if (pending.current) return
     pending.current = true
@@ -36,10 +36,12 @@ export default function NovelAiRetry({ job, close }: { job: ImageJob; close: () 
   }
   return <IllustrationModal title="Review NovelAI generation" onClose={() => { if (!pending.current) close() }}
     footer={<><Button disabled={busy} onClick={close}>Cancel</Button>
-      <Button variant="primary" loading={busy} disabled={!!error} onClick={() => void confirm()}>Generate one image</Button></>}>
+      <Button variant="primary" loading={busy} disabled={!!error || !sampling} onClick={() => void confirm()}>Generate one image</Button></>}>
     <div className="media-sheet-body">
       <strong>{model?.name ?? 'NovelAI'} · {job.model}</strong>
-      <small>{job.size.value} · {sampling.steps} steps · Prompt guidance {sampling.scale} · Seed {job.imageSeed ?? 'random'}</small>
+      {sampling
+        ? <small>{job.size.value} · {sampling.steps} steps · Prompt guidance {sampling.scale} · Seed {job.imageSeed ?? 'random'}</small>
+        : <p role="alert">{estimate.reason}</p>}
       <p>{novelAiOutcome(job)}</p>
       <p>{allowed ? 'Spending enabled for the original connection.' : 'Spending protection on. Only a verified free generation can proceed.'}
         {' '}A new generation may incur {job.novelAiSubmitted === false ? 'a charge' : 'another charge'}{estimate.paid != null && ' of about ' + estimate.paid + ' Anlas'}.</p>
