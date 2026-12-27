@@ -1,76 +1,47 @@
 import { NOVELAI_IMAGE, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
-import { generationTask, type ImageGenerationSpec, type ImageModel, type ImageJob } from './image-generation-types.ts'
-import { maySpendAnlas, novelAiDefaults, novelAiEstimate, novelAiSampling, novelAiFreeSteps, NOVELAI_USAGE_CHANGED, readNovelAiSubscription } from './novelai-usage.ts'
-import { novelAiCaptions, validateCharacters } from './novelai-characters.ts'
-
-export const novelAiImageModels: ImageModel[] = ['4-5', '5'].flatMap(version =>
-  ['full', 'curated'].map((variant): ImageModel => {
-    const id = 'nai-diffusion-' + version + '-' + variant
-    const { steps, scale, v5 } = novelAiDefaults(id)
-    return {
-      provider: 'novelai', id,
-      name: 'NovelAI Diffusion V' + version.replace('-', '.') + (variant === 'full' ? ' Full' : ' Curated'),
-      tasks: ['text-to-image'], supportsSeed: true,
-      sizes: [[1024, 1024], [832, 1216], [1216, 832]].map(([width, height]) => ({
-        value: width + 'x' + height, width, height,
-      })),
-      source: 'https://docs.novelai.net/en/image/models/',
-      description: `Defaults to ${steps} steps and guidance ${scale}. ${v5 ? 'Uses the V5 allowance on Opus.' : 'Unlimited on Opus at these settings.'} Above ${novelAiFreeSteps} steps or on other plans, expect an Anlas charge.`,
-    }
-  }))
-
-export const novelAiMaxSeed = 0xffffffff
+import type { ImageGenerationSpec, ImageJob } from './image-generation-types'
+import { maySpendAnlas, NOVELAI_USAGE_CHANGED, readNovelAiSubscription } from './novelai-usage.ts'
+import { novelAiCaptions } from './novelai-characters.ts'
+import { evaluateNovelAiRequest, novelAiBlocked, priceNovelAi } from './novelai-pricing.ts'
+export { novelAiImageModels, novelAiMaxSeed } from './novelai-capabilities.ts'
 
 export function validateNovelAiImage(spec: ImageGenerationSpec) {
-  const model = novelAiImageModels.find(item => item.id === spec.model)
-  if (!model || generationTask(spec) !== 'text-to-image' || spec.sources?.length || spec.video ||
-      spec.editMask || spec.batch || spec.leonardoOptions || spec.quality || spec.moderation) {
-    throw new Error('Choose a supported NovelAI model and generate one image from text only.')
-  }
-  if (!model.sizes.some(size => size.value === spec.size.value && size.width === spec.size.width && size.height === spec.size.height)) {
-    throw new Error('Choose a supported NovelAI image size.')
-  }
-  const seed = spec.imageSeed
-  if (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > novelAiMaxSeed)) {
-    throw new Error('Invalid NovelAI seed.')
-  }
-  const negative = spec.novelaiNegativePrompt
-  if (negative !== undefined && (typeof negative !== 'string' || negative.length > 32000)) {
-    throw new Error('Enter a NovelAI negative prompt of up to 32,000 characters.')
-  }
-  validateCharacters(spec)
-  return novelAiSampling(spec.model, spec.novelaiSampling)
+  const estimate = evaluateNovelAiRequest(spec)
+  if (estimate.kind === 'unsupported') throw new Error(estimate.reason)
+  return estimate.settings.sampling
 }
 
 export async function generateNovelAiImage(spec: ImageJob, key: string, signal: AbortSignal, fetcher: typeof fetch) {
   signal.throwIfAborted()
-  const { steps, scale } = validateNovelAiImage(spec)
-  const { params_version } = novelAiDefaults(spec.model)
-  // The preview may be stale by the time this job reaches the front of the queue.
-  // Paid requests require permission both at enqueue and at dispatch.
-  if (spec.localAnlasAuthorization !== true || !maySpendAnlas(spec.localConnectionFingerprint)) {
-    if (steps > novelAiFreeSteps) throw new Error(`Anlas protection requires ${novelAiFreeSteps} steps or fewer.`)
-    const account = await readNovelAiSubscription(key, signal, fetcher)
-    const estimate = novelAiEstimate(spec.model, spec.size, account, { steps, scale })
-    if (estimate.cost !== 0) throw new Error('Anlas protection blocked this request. ' + estimate.reason)
-  }
-  signal.throwIfAborted()
+  const estimate = evaluateNovelAiRequest(spec)
+  if (estimate.kind === 'unsupported') throw new Error(estimate.reason)
+  const { capabilities, size, sampling } = estimate.settings
+  const { params_version, sampler, noise_schedule, samples } = capabilities
   const seed = spec.imageSeed ?? crypto.getRandomValues(new Uint32Array(1))[0]
-  const negative = spec.novelaiNegativePrompt ?? ''
+  // Snapshot the validated payload before awaiting usage. Never reread mutable
+  // job settings after checking a different size, model or set of prompts.
   const body = {
     action: 'generate', model: spec.model, input: spec.prompt,
     parameters: {
-      params_version, prompt: spec.prompt, n_samples: 1, width: spec.size.width, height: spec.size.height,
-      seed, steps, sampler: 'k_euler_ancestral', noise_schedule: 'karras', scale,
-      negative_prompt: negative, ...novelAiCaptions(spec),
+      params_version, prompt: spec.prompt, n_samples: samples, width: size.width, height: size.height,
+      seed, ...sampling, sampler, noise_schedule,
+      negative_prompt: spec.novelaiNegativePrompt ?? '', ...novelAiCaptions(spec),
     },
   }
+  // A paid request requires opt-in at enqueue and at dispatch. Protected
+  // requests use fresh usage only, and skip even the GET for known paid settings.
+  const allowed = spec.localAnlasAuthorization === true && maySpendAnlas(spec.localConnectionFingerprint)
+  const current = !allowed && estimate.kind === 'unknown'
+    ? priceNovelAi(estimate.settings, await readNovelAiSubscription(key, signal, fetcher))
+    : estimate
+  signal.throwIfAborted()
   // Request the JSON variant explicitly. A ZIP response must never trigger a second paid request.
   let response: Response
   try {
+    if (novelAiBlocked(current, allowed)) throw new Error('Anlas protection blocked this request. ' + current.reason)
     response = await fetcher(NOVELAI_IMAGE, { ...novelAiRequest(key, 'application/json', body), signal })
   } finally {
-    // Even a failed response may have consumed the allowance.
+    // Refresh stale previews after a protection block too. Even a failed POST can consume allowance.
     if (typeof window !== 'undefined') window.dispatchEvent(new (window.Event ?? Event)(NOVELAI_USAGE_CHANGED))
   }
   if (!response.ok) throw novelAiError(response.status, 'image')

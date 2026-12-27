@@ -7,8 +7,8 @@ import CharacterStudio from '../studio/CharacterStudio'
 import { castText, type Cast } from '../studio/studio-service'
 import IllustrationModal from './IllustrationModal'
 import type { StandaloneDraft } from './media-composer'
-import { characterCards, characterLimit, gridValue, middle, onGrid, type CharacterCard } from './novelai-characters'
-import { novelAiDefaults } from './novelai-usage'
+import { characterCards, gridValue, middle, onGrid, type CharacterCard } from './novelai-characters'
+import { novelAiCapabilities } from './novelai-capabilities'
 import './novelai-characters.css'
 
 type Props = {
@@ -68,8 +68,10 @@ export default function NovelAiCharacters({ bookId, model, size, draft, change, 
   const [positions, place] = useState(false)
   const cards = characterCards(draft)
   const custom = draft.novelaiCharacters?.custom ?? false
-  const limit = characterLimit(model)
-  const grid = !novelAiDefaults(model).v5
+  const capabilities = novelAiCapabilities(model)
+  if (!capabilities) return null
+  const limit = capabilities.characterLimit
+  const grid = capabilities.positioning === 'grid-5x5'
   const rows = cards.map(card => {
     const member = cast.find(item => item.member.entryId === card.entryId)
     const source = member?.entry && !member.issue ? castText([member], [])[0] : undefined

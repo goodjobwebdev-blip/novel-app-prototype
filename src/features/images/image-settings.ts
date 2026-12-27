@@ -1,5 +1,6 @@
 import { builtInPresets, migrateV5Preset, validateEnhancementPresets } from './enhancement-presets'
-import { novelAiImageModels, validateNovelAiImage } from './novelai-image.ts'
+import { matchesNovelAiSize, novelAiCatalogModel, novelAiImageModels } from './novelai-capabilities.ts'
+import { validateNovelAiImage } from './novelai-image.ts'
 import { loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
 import { buildLeonardoRequest, leonardoModels, leonardoDefaults, validateLeonardoOptions, validateLeonardoSize, LEONARDO_CONTRACT_VERSION } from './leonardo-contracts'
 import { generationTask, isImageRatio, modelTasks, type FavoriteImageModel, type GenerationSource, type GenerationTask, type ImageGenerationSpec, type ImageModel, type ImageProvider, type ImageSettings, type ImageSize, type VideoGenerationOptions, type NovelAiSampling } from './image-generation-types'
@@ -98,9 +99,9 @@ export function validateImageSettings(input: ImageSettings): ImageSettings {
     if (!enabled.length || !enabled.includes(favorite.defaultSize)) throw new Error(`Enable at least one size and a valid default for ${alias}.`)
     const tasks = normalizedTasks(favorite)
     if (favorite.provider === 'novelai') {
-      const model = novelAiImageModels.find(item => item.id === favorite.id)
-      if (!model || tasks.length !== 1 || tasks[0] !== 'text-to-image' || favorite.maxSourceImages ||
-          validSizes.length !== favorite.sizes.length || validSizes.some(size => !model.sizes.some(option => option.value === size.value))) {
+      const model = novelAiCatalogModel(favorite.id)
+      if (!tasks.length || tasks.some(task => !model.tasks.includes(task)) || favorite.maxSourceImages ||
+          favorite.sizes.some(size => !model.sizes.some(option => matchesNovelAiSize(option, size)))) {
         throw new Error('Choose a supported NovelAI text-to-image model and size.')
       }
       return { ...model, alias, enabledSizes: enabled, defaultSize: favorite.defaultSize, ...(enhancementPresetId ? { enhancementPresetId } : {}) }
