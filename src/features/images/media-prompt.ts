@@ -1,3 +1,4 @@
+import { forTextRole } from '../settings/provider-profiles.ts'
 import { novelAiOutputTokens } from '../../shared/ai/novelai.ts'
 import { textProviderSupportsGeneration, loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
 import { defaultBookProfileSelections, resolveProfileSettings } from '../settings/settings-profiles'
@@ -57,7 +58,7 @@ export function suggestIdentity(identitySource: string, bookId: string, signal: 
 async function requestSupport(request: ReturnType<typeof assembleCompositionRequest>, bookId: string | undefined, signal: AbortSignal,
   onRequest?: (value: RewriteRequestPreview) => void, suppliedSettings?: AiSettings) {
   const defaults = suppliedSettings ?? loadAiSettings()
-  const settings = suppliedSettings ?? (bookId ? await getBookAiSettings(bookId, defaults.favorites) : resolveProfileSettings(defaultBookProfileSelections()))
+  const settings = forTextRole(suppliedSettings ?? (bookId ? await getBookAiSettings(bookId, defaults.favorites) : resolveProfileSettings(defaultBookProfileSelections())), 'support')
   signal.throwIfAborted()
   const model = settings.supportModel.trim()
   if (!model) throw new Error('Choose a Support text model in AI settings to enhance prompts.')

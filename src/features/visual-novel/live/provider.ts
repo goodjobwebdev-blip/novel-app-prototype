@@ -1,3 +1,4 @@
+import { forTextRole } from '../../settings/provider-profiles.ts'
 import { getBookAiSettings } from '../../../data/persistence'
 import { initialAiSettings, loadAiSettings, textAiIsConfigured } from '../../../shared/ai/ai-settings'
 import { redactCompletionKey } from '../../../shared/ai/completion-stream'
@@ -24,9 +25,10 @@ type TurnResponse = { raw: string; cachedTokens?: number; details?: TurnDetails 
 type NarrativePurpose = 'memory' | 'finish' | 'suggestions'
 
 async function connection(bookId: string, approvalKey?: string) {
-  const [settings, visual] = await Promise.all([
+  const [bookSettings, visual] = await Promise.all([
     getBookAiSettings(bookId, loadAiSettings().favorites), loadVisualNovelSettings(bookId),
   ])
+  const settings = forTextRole(bookSettings, 'main')
   const plan = resolveGeneration(settings, visual)
   const { provider, turn } = plan
   if (!textAiIsConfigured({ ...settings, mainModel: turn.model }) || (provider !== 'fake' && turn.model === FAKE_PROVIDER_MODEL.id)) {

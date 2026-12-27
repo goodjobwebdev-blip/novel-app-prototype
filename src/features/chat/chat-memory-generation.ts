@@ -38,7 +38,7 @@ export async function generateChatMemory(chat: ChatEntity, messages: ChatMessage
   signal.throwIfAborted()
   if (messages.some(m => m.parentId !== chat.id || m.bookId !== chat.bookId)) throw new Error('The conversation changed. Reopen Chat to compress history.')
   if (chat.character) await captureCharacterFrame(chat, messages)
-  const settings = await getChatBookAiSettings(chat.bookId)
+  const settings = await getChatBookAiSettings(chat.bookId, chat.provider)
   if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error('Add an API key in Book AI settings before compressing history.')
   if (!chat.model.trim()) throw new Error('Choose a chat model before compressing history.')
   const turns = messages.map(m => visibleTurn(m, Boolean(chat.character))).filter(m => m.content)

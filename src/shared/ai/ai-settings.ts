@@ -1,7 +1,7 @@
 import { NOVELAI_DEFAULT_OUTPUT, NOVELAI_TEXT, normalizeNovelAiOutput } from './novelai.ts'
 import { normalizeThinkingEffort, type ThinkingEffort } from './thinking-effort'
 import { normalizeChatRoundLimit } from '../../features/chat/chat-round-limit'
-import type { ProviderProfile } from '../../features/settings/provider-profiles'
+import { isTextProvider, normalizeRoleProviders, type RoleProviders, type ProviderProfile } from '../../features/settings/provider-profiles.ts'
 import { PROMPT_COMPOSITION_SCHEMA_VERSION, clonePromptComposition, compositionsFromLegacyPrompts, legacyPromptMirror, normalizePromptCompositions, withSystemPrompt, type PromptComposition, type PromptCompositions, type PromptCompositionScope } from './prompt-composition'
 import { defaultStoryPromptComposition, upgradeDefaultStoryPromptComposition } from '../../features/writing/story-request'
 import { defaultChatPromptComposition } from '../../features/chat/chat-default-composition'
@@ -80,6 +80,7 @@ export function normalizeAutocompleteSettings(value: unknown): AutocompleteSetti
 }
 
 export type AiSettings = {
+  roleProviders?: RoleProviders
   providerProfiles?: Partial<Record<AiProvider, ProviderProfile>>
   provider: AiProvider
   apiKey: string
@@ -393,7 +394,7 @@ export function generationWordDelayMs(settings: Pick<AiSettings, 'generationWord
 }
 
 export function textProviderSupportsGeneration(provider: AiProvider) {
-  return provider === 'novelai' || provider === 'nanogpt' || provider === 'litellm' || provider === 'fake'
+  return isTextProvider(provider)
 }
 
 export function textAiIsConfigured(settings: Pick<AiSettings, 'provider' | 'apiKey' | 'mainModel'>) {
@@ -488,6 +489,7 @@ export function normalizeAiSettings(value?: StoredAiSettings): AiSettings {
   return {
     ...initialAiSettings,
     ...storedValue,
+    roleProviders: normalizeRoleProviders(value?.roleProviders),
     apiKey: value?.provider === 'fake' ? '' : typeof value?.apiKey === 'string' ? value.apiKey : initialAiSettings.apiKey,
     baseUrl: value?.provider === 'fake' ? '' : value?.provider === 'novelai' ? NOVELAI_TEXT : value?.provider === 'nanogpt' && typeof value.baseUrl === 'string' && value.baseUrl.trim().replace(/\/+$/, '') === 'https://nano-gpt.com/api/v1' ? initialAiSettings.baseUrl : typeof value?.baseUrl === 'string' ? value.baseUrl : initialAiSettings.baseUrl,
     responseLengths,

@@ -1,3 +1,4 @@
+import { forTextRole, textProviders } from '../features/settings/provider-profiles.ts'
 import GenerationActivityStrip, { formatGenerationTime, generationPhaseLabel } from '../shared/ui/GenerationActivityStrip'
 import { entityAvailableInWorkspace, worldPromptValues, type WorkspaceOwner } from './workspace-owner'
 import AuthorGoalsTasks from '../features/author-planning/AuthorGoalsTasks'
@@ -273,7 +274,7 @@ type GenerationDetails = NanoGPTStreamMetadata & {
   action: 'Generate' | 'Regenerate' | 'Summarize' | 'Re-summarize'
   targetTitle: string
   requestedModel: string
-  provider: 'NanoGPT' | 'NovelAI' | 'LiteLLM' | 'Fake (testing)'
+  provider: string
   startedAt: number
   finishedAt?: number
   status: GenerationPhase | 'complete' | 'cancelled' | 'error'
@@ -772,7 +773,7 @@ export default function Workspace() {
 
   useEffect(() => {
     const refresh = () => {
-      try { setAiReady(textAiIsConfigured(resolveProfileSettings(defaultBookProfileSelections()))) }
+      try { setAiReady(textAiIsConfigured(forTextRole(resolveProfileSettings(defaultBookProfileSelections()), 'main'))) }
       catch { setAiReady(false) }
     }
     refresh()
@@ -2776,20 +2777,22 @@ export default function Workspace() {
     }
 
     let settings: AiSettings
+    let bookSettings: AiSettings
     try {
       const defaults = loadAiSettings()
-      settings = await getBookAiSettings(currentBook.id, defaults.favorites)
+      bookSettings = await getBookAiSettings(currentBook.id, defaults.favorites)
+      settings = forTextRole(bookSettings, isCodex ? 'codex' : 'main')
     } catch {
       showToast('This workspace’s AI settings could not be loaded. Open workspace settings and try again.')
       return
     }
     if (controller.signal.aborted || activeDocumentIdRef.current !== activeDocument.id || currentBookIdRef.current !== currentBook.id) return
     if (!textProviderSupportsGeneration(settings.provider)) {
-      showToast('Text generation currently supports NanoGPT, LiteLLM, NovelAI, or Fake (testing). Choose one in workspace settings.')
+      showToast('Choose a text provider in AI settings.')
       return
     }
     if (settings.provider !== 'fake' && !settings.apiKey.trim()) {
-      showToast(`Add your ${settings.provider === 'novelai' ? 'NovelAI' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT'} API key in workspace settings before generating.`)
+      showToast(`Add your ${textProviders[settings.provider]} API key in workspace settings before generating.`)
       return
     }
     const selectedModel = isCodex ? settings.codexModel.trim() || settings.mainModel.trim() : settings.mainModel.trim()
@@ -2891,8 +2894,8 @@ export default function Workspace() {
         if (modelContextLength && modelContextLength !== knownContextLength) {
           // The metadata writer resolves live profiles; keep this operation's captured settings.
           await saveBookAiSettings(currentBook.id, usesCodexModel
-            ? { ...settings, codexModelContextLength: modelContextLength }
-            : { ...settings, mainModelContextLength: modelContextLength })
+            ? { ...bookSettings, codexModelContextLength: modelContextLength }
+            : { ...bookSettings, mainModelContextLength: modelContextLength })
         }
         // A catalog failure may fall back to estimates. Stop must never do so.
         if (controller.signal.aborted) { editor.finishGeneration('cancelled'); return }
@@ -2967,7 +2970,7 @@ export default function Workspace() {
       action: mode === 'regenerate' ? 'Regenerate' : 'Generate',
       targetTitle: activeDocument.title,
       requestedModel: requestSnapshot.model,
-      provider: requestSnapshot.provider === 'fake' ? 'Fake (testing)' : requestSnapshot.provider === 'novelai' ? 'NovelAI' : requestSnapshot.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
+      provider: textProviders[requestSnapshot.provider],
       outputLimit: novelAiOutputTokens(settings),
       estimatedRequestTokens: requestSnapshot.estimatedRequestTokens,
       modelContextTokens: requestSnapshot.modelContextTokens,
@@ -3122,7 +3125,7 @@ export default function Workspace() {
         action: action === 'resummarize' ? 'Re-summarize' : 'Summarize',
         targetTitle: source.source.title,
         requestedModel: settings.supportModel,
-        provider: settings.provider === 'fake' ? 'Fake (testing)' : settings.provider === 'novelai' ? 'NovelAI' : settings.provider === 'litellm' ? 'LiteLLM' : 'NanoGPT',
+        provider: textProviders[settings.provider],
         estimatedRequestTokens: diagnostics.requestTokens,
         modelContextTokens: diagnostics.modelContextTokens,
         outputLimit: novelAiOutputTokens(settings),
@@ -3440,7 +3443,7 @@ export default function Workspace() {
     onHome={() => setScreen('home')}
     onBack={() => setScreen(returnScreen)}
     onSaved={(settings) => {
-      if (returnScreen === 'home' || (returnScreen === 'images' && imageReturnScreen === 'home')) setAiReady(textAiIsConfigured(settings))
+      if (returnScreen === 'home' || (returnScreen === 'images' && imageReturnScreen === 'home')) setAiReady(textAiIsConfigured(forTextRole(settings, 'main')))
     }}
   />
   if (settingsScreen && !inMedia) return <>{responseToast}{settingsScreen}</>

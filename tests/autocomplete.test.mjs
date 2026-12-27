@@ -390,3 +390,14 @@ for (const action of ['cancel', 'dispose']) {
     assert.deepEqual(h.requestStates, [true, false])
   })
 }
+
+test('autocomplete uses only its selected connection even when the global provider is NovelAI', () => {
+  const config = settings({ provider: 'novelai', apiKey: 'writing-key', roleProviders: { autocomplete: 'nanogpt' },
+    providerProfiles: { nanogpt: { apiKey: 'completion-key' } }, autocomplete: { enabled: true, model: 'fast', length: 'phrase' } })
+  const request = buildAutocompleteRequest(input('A quiet afternoon', { settings: config }))
+  assert.equal(request.provider, 'nanogpt')
+  assert.equal(request.apiKey, 'completion-key')
+  assert.equal(request.model, 'fast')
+  assert.equal(autocompleteIsConfigured({ ...config, providerProfiles: {} }), false)
+  assert.equal(autocompleteIsConfigured({ ...config, roleProviders: {} }), false)
+})

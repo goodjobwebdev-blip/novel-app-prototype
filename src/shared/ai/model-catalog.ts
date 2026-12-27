@@ -7,9 +7,11 @@ export type ProviderModel = {
   context_length?: number
   pricing?: { prompt?: string; completion?: string }
   architecture?: { modality?: string; input_modalities?: string[] }
+  supports_tools?: boolean
+  supported_parameters?: string[]
   supports_vision?: boolean
   max_images?: number
-  capabilities?: { vision?: boolean; max_input_images?: number }
+  capabilities?: { tools?: boolean; vision?: boolean; max_input_images?: number }
 }
 
 export type ModelCatalogCache = {
@@ -92,6 +94,10 @@ function normalizeModels(models: ProviderModel[]) {
             ? model.architecture.input_modalities.filter(item => typeof item === 'string') : undefined,
         }
         : undefined,
+      supports_tools: typeof model.supports_tools === 'boolean' ? model.supports_tools
+        : typeof model.capabilities?.tools === 'boolean' ? model.capabilities.tools
+        : Array.isArray(model.supported_parameters) && model.supported_parameters.length
+          ? model.supported_parameters.includes('tools') : undefined,
       supports_vision: typeof model.supports_vision === 'boolean' ? model.supports_vision
         : typeof model.capabilities?.vision === 'boolean' ? model.capabilities.vision : undefined,
       max_images: Number.isSafeInteger(model.max_images) ? model.max_images
@@ -133,4 +139,10 @@ export function clearModelCatalog(settings: Pick<AiSettings, 'provider' | 'baseU
   if (!(id in catalogs)) return
   delete catalogs[id]
   writeCatalogs(catalogs)
+}
+
+
+// Unknown catalogs retain existing chat behavior. NovelAI always uses its text-only contract.
+export function chatSupportsTools(settings: AiSettings, model: string) {
+  return settings.provider !== 'novelai' && getCachedModelCatalog(settings)?.models.find(item => item.id === model)?.supports_tools !== false
 }

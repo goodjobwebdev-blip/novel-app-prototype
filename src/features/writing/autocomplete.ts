@@ -1,3 +1,4 @@
+import { forTextRole } from '../settings/provider-profiles.ts'
 import { markdownLanguage } from '@codemirror/lang-markdown'
 import type { AiSettings } from '../../shared/ai/ai-settings'
 import { streamTextProviderCompletion, type TextProviderGenerationRequest } from '../../shared/ai/text-provider'
@@ -86,17 +87,21 @@ function canContinue(snapshot: EditorSelectionSnapshot) {
 }
 
 export function autocompleteIsConfigured(settings: AiSettings): boolean {
+  settings = forTextRole(settings, 'autocomplete')
   const model = settings.autocomplete?.model.trim()
   if (!settings.autocomplete?.enabled || !model) return false
   if (settings.provider === 'fake') return model === 'fake/test'
-  if (settings.provider !== 'nanogpt' && settings.provider !== 'litellm') return false
+  if (settings.provider === 'novelai') return false
+  // Never start sending excerpts on a previously unsupported inherited connection after upgrade.
+  if (settings.provider !== 'nanogpt' && settings.provider !== 'litellm' && !settings.roleProviders?.autocomplete) return false
   return Boolean(settings.apiKey.trim() && (settings.provider === 'nanogpt' || settings.baseUrl.trim()))
 }
 
 /** No Story preset, context sources, model catalog lookup, or fallback to another role. */
 export function buildAutocompleteRequest(input: AutocompleteInput): TextProviderGenerationRequest | null {
   if (!autocompleteIsConfigured(input.settings) || !canContinue(input.snapshot)) return null
-  const { settings, writing, snapshot } = input
+  const { writing, snapshot } = input
+  const settings = forTextRole(input.settings, 'autocomplete')
   const length = settings.autocomplete.length
   const systemPrompt = [
     'Continue the manuscript with only a short phrase or one sentence, as requested. Return only the continuation, without explanations or labels.',

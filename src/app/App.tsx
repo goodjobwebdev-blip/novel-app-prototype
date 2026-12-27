@@ -1,3 +1,5 @@
+import { chatSupportsTools } from '../shared/ai/model-catalog'
+import { forTextProvider, roleProvider, textProviders, type TextRole } from '../features/settings/provider-profiles.ts'
 import { THINKING_EFFORT_OPTIONS, normalizeThinkingEffort } from '../shared/ai/thinking-effort'
 import TtsCacheSettings from '../features/speech/TtsCacheSettings'
 import { captureCharacterFrame, type CharacterFrame } from '../features/chat/character-chat'
@@ -580,7 +582,9 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
   const promptTab: keyof AiPrompts = kind === 'codex' ? 'lore' : kind === 'summary' ? 'summarize' : kind === 'chat' || kind === 'character' ? 'assistant' : 'story'
 
 
-  const [models, setModels] = useState<ProviderModel[]>([])
+  const [defaultModels, setModels] = useState<ProviderModel[]>([])
+  const [roleCatalogs, setRoleCatalogs] = useState<Partial<Record<AiSettings['provider'], ProviderModel[]>>>({})
+  const [refreshRole, setRefreshRole] = useState<TextRole>()
   const [promptVariableQuery, setPromptVariableQuery] = useState('')
   const [loading, setLoading] = useState(false)
   const [status, setStatus] = useState('Add an API key, then reload the model list.')
@@ -616,9 +620,11 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
 
   useEffect(() => {
     invalidateModelRefresh()
+    setRefreshRole(undefined)
+    setRoleCatalogs({})
     const cached = cachedTextModelCatalog(settings)
     setModels(cached?.models ?? [])
-    setStatus(settings.provider === 'novelai' ? 'Choose a text model for each role. Reload to check the NovelAI catalog. Chat supports text only. Tools and automatic generation are unavailable.' : cached ? `${cached.models.length} cached models available.` : 'Reload the global connection’s model catalog to choose a model.')
+    setStatus(settings.provider === 'novelai' ? 'NovelAI is text only. Choose a different connection for chat tools or automatic suggestions.' : cached ? `${cached.models.length} cached models available.` : 'Reload the global connection’s model catalog to choose a model.')
   }, [settings.provider, settings.apiKey, settings.baseUrl])
   function changeAiSettings(transform: (current: AiSettings) => AiSettings) {
     const next = transform(latestAiSettingsRef.current)
@@ -637,16 +643,65 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
     changeAiSettings(current => ({ ...current, autocomplete: { ...current.autocomplete, [key]: value } }))
   }
   function selectModel(kind: ModelRole, id: string) {
-    const contextLength = models.find((model) => model.id === id)?.context_length
+    const contextLength = modelsFor(kind).find((model) => model.id === id)?.context_length
     changeAiSettings((current) => kind === 'main'
       ? { ...current, mainModel: id, mainModelContextLength: contextLength }
       : kind === 'support' ? { ...current, supportModel: id, supportModelContextLength: contextLength } : kind === 'chat' ? { ...current, chatModel: id, chatModelContextLength: contextLength } : kind === 'character' ? { ...current, characterModel: id, characterModelContextLength: contextLength } : { ...current, codexModel: id, codexModelContextLength: contextLength })
   }
-  async function refreshModels() {
-    const requestSettings = latestAiSettingsRef.current
+  function modelsFor(role: TextRole): ProviderModel[] {
+    const provider = roleProvider(settings, role)
+    if (provider === settings.provider) return defaultModels
+    return roleCatalogs[provider] ?? cachedTextModelCatalog(forTextProvider(settings, provider))?.models ?? []
+  }
+  function chooseProvider(role: TextRole, provider: AiSettings['provider'] | '') {
+    invalidateModelRefresh()
+    setRefreshRole(undefined)
+    setStatusKind('quiet')
+    setStatus('Check the model selection and save the profile to apply changes.')
+    changeAiSettings(current => {
+      const roleProviders = { ...current.roleProviders }
+      if (provider) roleProviders[role] = provider
+      else delete roleProviders[role]
+      const next = { ...current, roleProviders: Object.keys(roleProviders).length ? roleProviders : undefined }
+      if (roleProvider(current, role) === roleProvider(next, role)) {
+        if (role === 'autocomplete' && automaticNeedsOptIn) next.autocomplete = { ...current.autocomplete, enabled: false }
+        return next
+      }
+      // An ID and context length from another catalog may identify a different model.
+      if (role === 'autocomplete') return { ...next, autocomplete: { ...current.autocomplete, model: '', enabled: false } }
+      return { ...next, [`${role}Model`]: '', [`${role}ModelContextLength`]: undefined }
+    })
+  }
+  function roleControls(role: TextRole, label: string) {
+    const provider = roleProvider(settings, role)
+    const connection = forTextProvider(settings, provider)
+    const override = provider !== settings.provider
+    return <>
+      <div className="role-provider-controls">
+        <Select label={`${label} provider`} value={settings.roleProviders?.[role] ?? ''}
+          onChange={event => chooseProvider(role, event.target.value as AiSettings['provider'] | '')}>
+          <option value="">Use default · {textProviders[settings.provider]}</option>
+          {Object.entries(textProviders).filter(([id]) => role !== 'autocomplete' || id !== 'novelai')
+            .map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </Select>
+        {override && <Button size="small" disabled={loading} onClick={() => { void refreshModels(role) }}>{loading && refreshRole === role ? 'Loading…' : `Reload ${textProviders[provider]} models`}</Button>}
+      </div>
+      {override && refreshRole === role && <p className={`status ${statusKind}`} role="status">{status}</p>}
+      {provider !== 'fake' && (!connection.apiKey.trim() || !connection.baseUrl.trim()) && <p className="profile-help">Set up {textProviders[provider]} in AI → Connections before generating.</p>}
+    </>
+  }
+  async function refreshModels(role?: TextRole) {
+    invalidateModelRefresh()
+    setRefreshRole(role)
+    const target = (current: AiSettings) => role ? forTextProvider(current, roleProvider(current, role)) : current
+    const requestSettings = target(latestAiSettingsRef.current)
+    const publish = (list: ProviderModel[]) => {
+      if (role) setRoleCatalogs(previous => ({ ...previous, [requestSettings.provider]: list }))
+      else setModels(list)
+    }
     if (requestSettings.provider === 'fake') {
       invalidateModelRefresh()
-      setModels([FAKE_PROVIDER_MODEL])
+      publish([FAKE_PROVIDER_MODEL])
       setStatus('1 local testing model available. No network request was made.')
       setStatusKind('success')
       return
@@ -658,7 +713,7 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
     const connectionKey = textModelConnectionKey(requestSettings)
     const controller = new AbortController()
     modelRefreshControllerRef.current = controller
-    const ownsRequest = () => requestId === modelRefreshSequenceRef.current && textModelConnectionKey(latestAiSettingsRef.current) === connectionKey
+    const ownsRequest = () => requestId === modelRefreshSequenceRef.current && textModelConnectionKey(target(latestAiSettingsRef.current)) === connectionKey
     setLoading(true); setStatus('Contacting the provider…'); setStatusKind('quiet')
     try {
       const options = requestSettings.provider === 'novelai'
@@ -672,18 +727,18 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
       if (!ownsRequest()) return
       if (requestSettings.provider === 'novelai' && !nextModels.length) throw new Error('NovelAI returned an empty model catalog.')
       const cached = saveModelCatalog(requestSettings, nextModels)
-      setModels(nextModels)
+      publish(nextModels)
       setStatus(nextModels.length ? (cached.persisted ? `${nextModels.length} models cached.` : `${nextModels.length} models loaded, but the browser could not persist the cache.`) : 'The provider returned no models.')
       setStatusKind(nextModels.length && cached.persisted ? 'success' : 'error')
     } catch (error) {
       if (!ownsRequest() || isAbortError(error)) return
       const cached = cachedTextModelCatalog(requestSettings)
       if (cached?.models.length) {
-        setModels(cached.models)
+        publish(cached.models)
         const reason = error instanceof Error ? error.message : 'Could not refresh the model list.'
         setStatus(requestSettings.provider === 'novelai' ? `Refresh failed. Keeping the previous model list. ${reason}` : `Refresh failed; keeping ${cached.models.length} cached models. ${reason}`)
       } else {
-        setModels([])
+        publish([])
         setStatus(error instanceof Error ? error.message : 'Could not load the model list.')
       }
       setStatusKind('error')
@@ -694,6 +749,9 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
       }
     }
   }
+  const autocompleteProvider = roleProvider(settings, 'autocomplete')
+  const automaticNeedsOptIn = !settings.roleProviders?.autocomplete && ['openai', 'openrouter', 'compatible'].includes(autocompleteProvider)
+  const autocompleteModels = kind === 'text' && !chatRoles ? modelsFor('autocomplete') : []
   const activePrompt = settings.promptCompositions[promptTab].systemPrompt
   const responseLengthScope = promptTab === 'lore' ? 'codex' : promptTab === 'summarize' ? 'summary' : promptTab === 'story' ? 'story' : null
   const activeResponseLength = responseLengthScope ? settings.responseLengths[responseLengthScope] : ''
@@ -739,8 +797,8 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
             {textProviderControl}
             <Button onClick={() => { void refreshModels() }} disabled={loading} leadingIcon={<RefreshCw aria-hidden="true" />}>{loading ? 'Loading models…' : 'Reload model list'}</Button>
           </div>
-          <p className={`status ${statusKind}`} role="status">{status}</p>
-          {settings.provider === 'novelai' && <Select
+          <p className={`status ${statusKind}`} role="status">{refreshRole ? `Default · ${textProviders[settings.provider]}` : status}</p>
+          {(settings.provider === 'novelai' || Object.values(settings.roleProviders ?? {}).includes('novelai')) && <Select
             label="NovelAI output limit"
             description="Maximum tokens per reply for writing, summaries and chat. This is separate from the context cap and the length requested in your prompt. NovelAI may stop sooner."
             value={settings.novelaiMaxTokens}
@@ -749,9 +807,10 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
             {NOVELAI_OUTPUT_OPTIONS.map(tokens => <option key={tokens} value={tokens}>{tokens.toLocaleString()} tokens</option>)}
           </Select>}
           <div className="model-role-settings">{modelRoles.filter(({ key }) => (key === 'chat' || key === 'character') === chatRoles).map(({ key: role, label, description }) => {
+            const models = modelsFor(role)
             const configuredModel = settings[`${role}Model`].trim()
             const mainModel = settings.mainModel.trim()
-            const emptyTitle = role === 'codex' || role === 'chat' || role === 'character' ? `Use Main · ${mainModel || 'not selected'}` : `No ${label.split(' · ')[0]} model`
+            const emptyTitle = role === 'codex' || role === 'chat' || role === 'character' ? `Use Main · ${textProviders[roleProvider(settings, 'main')]} · ${mainModel || 'not selected'}` : `No ${label.split(' · ')[0]} model`
             const emptySubtitle = role === 'main'
               ? 'Story generation will be unavailable'
               : role === 'support'
@@ -767,6 +826,7 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
                   : effectiveModel ? `Effective model for new ${role === 'character' ? 'character ' : ''}chats: ${effectiveModel}. Priority: ${role === 'character' ? 'Character chat' : 'Chat'}, then Main. Existing chats keep their own model.` : `Effective model for new chats: none. Priority: ${role === 'character' ? 'Character chat' : 'Chat'}, then Main. Existing chats keep their own model.`
             return <section className="model-role-setting" key={role} aria-labelledby={`${role}-model-heading`}>
               <header><h3 id={`${role}-model-heading`}>{label}</h3><p>{description}</p></header>
+              {roleControls(role, label.split(' · ')[0])}
               <SearchableSelect
                 label="Catalog model"
                 value={settings[`${role}Model`]}
@@ -784,24 +844,26 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
               <Select label="Thinking effort" description={role === 'chat' || role === 'character' ? 'Copied to new chats; each chat can change it.' : 'Used whenever this role runs, including when its model falls back to Main.'} value={settings[`${role}ThinkingEffort`]} onChange={event => update(`${role}ThinkingEffort`, normalizeThinkingEffort(event.target.value))}>{THINKING_EFFORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>
               {(role === 'main' || role === 'codex') && <Input label={role === 'main' ? 'Story / Main context cap' : 'Codex model context cap'} value={role === 'main' ? settings.mainEffectiveContextLimit : settings.codexEffectiveContextLimit} onChange={event => update(role === 'main' ? 'mainEffectiveContextLimit' : 'codexEffectiveContextLimit', event.target.value)} placeholder="Model maximum" error={contextLimitInputError(role === 'main' ? settings.mainEffectiveContextLimit : settings.codexEffectiveContextLimit) || undefined} description={`${formatContext(settings[`${role}ModelContextLength`])}. The model hard maximum still wins. ${role === 'codex' && !settings.codexModel.trim() ? 'Codex falls back to Main, so the Main cap applies.' : 'Empty means no additional cap.'}`} />}
               {(role === 'chat' || role === 'character') && <Select label={role === 'chat' ? 'Chat prompt preset' : 'Character chat prompt preset'} description="Copied from the selected book text profile into new chats; existing chat overrides are unchanged." value={(role === 'chat' ? settings.chatPromptPresetId : settings.characterPromptPresetId) || library.defaults[role]} onChange={event => update(role === 'chat' ? 'chatPromptPresetId' : 'characterPromptPresetId', event.target.value)}>{library.profiles.filter(profile => profile.kind === role).map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</Select>}
-              <p className="effective-model-note">{priority}</p>
+              <p className="effective-model-note">{priority} {effectiveModel && `Connection · ${textProviders[roleProvider(settings, configuredModel ? role : 'main')]}`}</p>
               {(role === 'chat' || role === 'character') && <Select label="Max model rounds per response" description="Default for new chats. One assistant model request is one round; several tools in that request still count as one. Existing chats keep their own limit." value={role === 'chat' ? settings.chatMaxModelRounds : settings.characterMaxModelRounds} onChange={event => update(role === 'chat' ? 'chatMaxModelRounds' : 'characterMaxModelRounds', Number(event.target.value))}>{Array.from({ length: 32 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</Select>}
             </section>
           })}
-            {!chatRoles && settings.provider !== 'novelai' && <section className="model-role-setting" aria-labelledby="autocomplete-model-heading">
+            {!chatRoles && <section className="model-role-setting" aria-labelledby="autocomplete-model-heading">
               <header><h3 id="autocomplete-model-heading">Autocomplete</h3><p>Suggest a short continuation after a pause while writing a scene.</p></header>
+              {roleControls('autocomplete', 'Autocomplete')}
+              {autocompleteProvider === 'novelai' ? <p className="profile-help">NovelAI requires an explicit request. Select another provider for autocomplete.</p> : automaticNeedsOptIn ? <p className="profile-help">Select {textProviders[autocompleteProvider]} explicitly above to allow automatic requests on this connection.</p> : <>
               <Checkbox label="Enable autocomplete" checked={settings.autocomplete.enabled} onChange={event => updateAutocomplete('enabled', event.target.checked)} />
-              <p className="profile-linked-warning" role="note">Opt in only if you agree to automatically send manuscript excerpts while typing to the active global text connection. After Save, this applies to every book linked to this Text profile and may incur provider costs. Cancellation may still be billed. Unsaved changes send nothing; Save itself does not start a request.</p>
+              <p className="profile-linked-warning" role="note">Opt in only if you agree to automatically send manuscript excerpts while typing to {settings.roleProviders?.autocomplete ? textProviders[autocompleteProvider] : 'the active global text connection'}. After Save, this applies to every book linked to this Text profile and may incur provider costs. Cancellation may still be billed. Unsaved changes send nothing; Save itself does not start a request.</p>
               <SearchableSelect
                 label="Catalog model"
                 value={settings.autocomplete.model}
                 searchPlaceholder="Search Autocomplete models"
-                emptyText={models.length ? 'No models match that search.' : 'Reload the provider model list first.'}
-                description="Choose an explicit autocomplete model from the active global text connection. No fallback to Main or any other role."
+                emptyText={autocompleteModels.length ? 'No models match that search.' : 'Reload the provider model list first.'}
+                description="Choose an explicit autocomplete model from this connection. No fallback to Main or any other role."
                 options={[
                   { value: '', title: 'No Autocomplete model', subtitle: 'Choose a model before autocomplete can run' },
-                  ...(!models.some(model => model.id === settings.autocomplete.model) && settings.autocomplete.model ? [{ value: settings.autocomplete.model, title: settings.autocomplete.model, subtitle: 'Unlisted provider model', badges: ['Custom ID'] }] : []),
-                  ...[...models].sort((a, b) => Number(settings.favorites.includes(b.id)) - Number(settings.favorites.includes(a.id))).map(model => ({ value: model.id, title: model.name || model.id, subtitle: model.name && model.name !== model.id ? model.id : undefined, meta: formatContext(model.context_length), badges: [settings.favorites.includes(model.id) ? 'Favorite' : '', model.architecture?.modality || 'Text'].filter(Boolean) })),
+                  ...(!autocompleteModels.some(model => model.id === settings.autocomplete.model) && settings.autocomplete.model ? [{ value: settings.autocomplete.model, title: settings.autocomplete.model, subtitle: 'Unlisted provider model', badges: ['Custom ID'] }] : []),
+                  ...[...autocompleteModels].sort((a, b) => Number(settings.favorites.includes(b.id)) - Number(settings.favorites.includes(a.id))).map(model => ({ value: model.id, title: model.name || model.id, subtitle: model.name && model.name !== model.id ? model.id : undefined, meta: formatContext(model.context_length), badges: [settings.favorites.includes(model.id) ? 'Favorite' : '', model.architecture?.modality || 'Text'].filter(Boolean) })),
                 ]}
                 onChange={modelId => updateAutocomplete('model', modelId)}
               />
@@ -809,6 +871,7 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
               <p className="effective-model-note">{settings.autocomplete.model.trim() ? `Autocomplete model: ${settings.autocomplete.model.trim()}. No role fallback.` : 'Autocomplete is unavailable until you explicitly choose a model. Main is never substituted.'}</p>
               <Input label="Autocomplete delay (ms)" description="Pause before requesting a suggestion, 100–10000 milliseconds. Independent of Text reveal speed." type="number" min={MIN_AUTOCOMPLETE_DELAY_MS} max={MAX_AUTOCOMPLETE_DELAY_MS} step="1" value={Number.isFinite(settings.autocomplete.delayMs) ? settings.autocomplete.delayMs : ''} onChange={event => updateAutocomplete('delayMs', event.target.value === '' ? NaN : Number(event.target.value))} error={autocompleteDelayInputError(settings.autocomplete.delayMs) || undefined} />
               <Select label="Autocomplete length" description="Independent of Story, Codex, and Summary response length presets." value={settings.autocomplete.length} onChange={event => updateAutocomplete('length', event.target.value === 'sentence' ? 'sentence' : 'phrase')}><option value="phrase">Short phrase</option><option value="sentence">One sentence</option></Select>
+              </>}
             </section>}
           </div>
         </section>}
@@ -1122,7 +1185,7 @@ function ContextSettings({ embedded = false, ownerKind, bookId, bookTitle, bookP
   }
 
   if (preview && type === 'chat' && previewChat && !previewPromptErrors.length) {
-    chatNormalizedRequest = assembleChatGenerationRequest({ ...previewChatOptions, scope: ownerKind, mediaSettings: previewMediaSettings, composition: previewChat.promptComposition, book: metadata, context: preview, history: previewHistory, restrictedInstructions: previewCharacter?.instructions, textOnly: settings.provider === 'novelai', tools: availableChatTools(Boolean(previewChat.character), previewHistory, ownerKind) })
+    chatNormalizedRequest = assembleChatGenerationRequest({ ...previewChatOptions, scope: ownerKind, mediaSettings: previewMediaSettings, composition: previewChat.promptComposition, book: metadata, context: preview, history: previewHistory, restrictedInstructions: previewCharacter?.instructions, textOnly: !chatSupportsTools(forTextProvider(settings, previewChat.provider ?? settings.provider), previewChat.model), tools: availableChatTools(Boolean(previewChat.character), previewHistory, ownerKind) })
     chatNormalizedRequest.parts.forEach((part, index) => requestMessages.push({
       key: part.id,
       role: part.role ?? 'user',

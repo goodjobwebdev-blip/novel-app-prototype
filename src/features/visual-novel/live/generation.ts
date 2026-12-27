@@ -1,3 +1,4 @@
+import { textProviders } from '../../settings/provider-profiles.ts'
 import type { AiSettings } from '../../../shared/ai/ai-settings'
 import { FAKE_PROVIDER_MODEL } from '../../../shared/ai/fake-provider'
 import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../../../shared/ai/thinking-effort'
@@ -48,7 +49,7 @@ export function generationLabels(plan: ReturnType<typeof resolveGeneration>) {
   const { provider, approval, turn, summary, suggestions, fromMain } = plan
   function label(role: GenerationRole) {
     const model = provider === 'fake' ? `Fake · ${role.model} (offline)`
-      : `${provider === 'novelai' ? 'NovelAI' : provider === 'nanogpt' ? 'NanoGPT' : 'LiteLLM'} · ${role.model}`
+      : `${textProviders[provider]} · ${role.model}`
     const effort = THINKING_EFFORT_OPTIONS.find(item => item.value === role.effort)!.label
     const source = (name?: string) => name ? ` (from ${name})` : ''
     return `${model}${source(role.modelSource)} · Thinking effort: ${effort}${source(role.effortSource)}`

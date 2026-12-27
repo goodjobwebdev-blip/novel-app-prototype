@@ -88,3 +88,7 @@
 @container (max-width: 600px) {
   .settings-profiles-panel [aria-label="AI sections"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+.role-provider-controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--control-gap); }
+.role-provider-controls > .arc-field { flex: 1 1 180px; min-width: 0; margin: 0; }
+.role-provider-controls > button { min-height: var(--control-height); }

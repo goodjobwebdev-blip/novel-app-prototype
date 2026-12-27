@@ -11,3 +11,55 @@ export function switchProviderProfile(current: AiSettings, provider: AiProvider)
   const profile = profiles[provider] ?? { apiKey: '', baseUrl: endpoints[provider], mainModel: '', supportModel: '', codexModel: '', mainEffectiveContextLimit: '', codexEffectiveContextLimit: '' }
   return { ...current, mainThinkingEffort: 'default', supportThinkingEffort: 'default', codexThinkingEffort: 'default', chatThinkingEffort: 'default', chatModel: '', chatModelContextLength: undefined, mainModelContextLength: undefined, supportModelContextLength: undefined, codexModelContextLength: undefined, ...profile, provider, providerProfiles: profiles }
 }
+
+export const textProviders: Record<AiProvider, string> = {
+  novelai: 'NovelAI', openrouter: 'OpenRouter', nanogpt: 'NanoGPT', openai: 'OpenAI',
+  litellm: 'LiteLLM', compatible: 'OpenAI-compatible', fake: 'Fake (testing)',
+}
+export const textRoles = ['main', 'support', 'codex', 'chat', 'character', 'autocomplete'] as const
+export type TextRole = typeof textRoles[number]
+export type RoleProviders = Partial<Record<TextRole, AiProvider>>
+
+export function isTextProvider(value: unknown): value is AiProvider {
+  return typeof value === 'string' && Object.hasOwn(textProviders, value)
+}
+
+// Portable selections contain IDs only, never connection objects or credentials.
+export function normalizeRoleProviders(value: unknown): RoleProviders | undefined {
+  if (value === undefined) return undefined
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid text role providers.')
+  const choices: RoleProviders = {}
+  for (const [name, provider] of Object.entries(value)) {
+    const role = textRoles.find(key => key === name)
+    if (!role || !isTextProvider(provider)) throw new Error('Invalid text role provider.')
+    choices[role] = provider
+  }
+  return Object.keys(choices).length ? choices : undefined
+}
+
+type Roles = Pick<AiSettings, 'roleProviders' | 'provider'>
+export function roleProvider(settings: Roles, role: TextRole): AiProvider {
+  return settings.roleProviders?.[role] ?? settings.provider
+}
+
+// Use the current connection as authoritative, even if its key has been cleared.
+// A saved inactive connection supplies only credentials, never its legacy models.
+export function forTextProvider(settings: AiSettings, provider: AiProvider): AiSettings {
+  if (!isTextProvider(provider)) throw new Error('Unknown text provider. Select a connection in AI settings.')
+  if (provider === settings.provider) return settings
+  const saved = settings.providerProfiles?.[provider]
+  const apiKey = provider === 'fake' ? '' : saved?.apiKey ?? ''
+  const baseUrl = provider === 'compatible' || provider === 'litellm' ? saved?.baseUrl ?? endpoints[provider] : endpoints[provider]
+  return { ...settings, provider, apiKey, baseUrl }
+}
+
+export function effectiveProvider(settings: AiSettings, role: TextRole) {
+  if ((role === 'codex' || role === 'chat' || role === 'character') && !settings[`${role}Model`].trim()) {
+    return roleProvider(settings, 'main')
+  }
+  return roleProvider(settings, role)
+}
+
+export function forTextRole(settings: AiSettings, role: TextRole): AiSettings {
+  return forTextProvider(settings, effectiveProvider(settings, role))
+}

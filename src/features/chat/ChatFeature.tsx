@@ -1,3 +1,5 @@
+import { forTextProvider, textProviders } from '../settings/provider-profiles.ts'
+import { chatSupportsTools } from '../../shared/ai/model-catalog'
 import { ReplyVersions } from './ReplyVersions'
 import { commitRegeneration, listReplyVersions, switchReplyVersion, type ReplyVersion } from './chat-versions'
 import { Fragment } from 'react'
@@ -21,7 +23,7 @@ import {
 } from './chat-activity'
 import { recoverInterruptedChat, startRecovery } from './chat-recovery'
 import { THINKING_EFFORT_OPTIONS, normalizeThinkingEffort, type ThinkingEffort } from '../../shared/ai/thinking-effort'
-import { loadAiSettings } from '../../shared/ai/ai-settings'
+import { loadAiSettings, type AiProvider } from '../../shared/ai/ai-settings'
 import { availableChatTools } from './chat-tool-availability'
 import { executePassageSearch, type PassageCitation } from './chat-passages'
 import { answerPassageLinks } from './chat-passage-links'
@@ -275,8 +277,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     await attachments.add([source], mode)
     if (isCurrentChat(chat)) collapse(false)
   }
-  const [models, setModels] = useState<ChatModel[]>([])
-  const [modelStatus, setModelStatus] = useState('')
+  const [pendingProvider, setPendingProvider] = useState<AiProvider>()
   const [promptOpen, setPromptOpen] = useState(false)
   const settingsDialog = useRef<HTMLDialogElement>(null)
   const [collapsed, setCollapsed] = useState(() => {
@@ -401,7 +402,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     return true
   }
 
-  const sortedModels = useMemo(() => [...models].sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id)), [models])
 
   useEffect(() => subscribeSttState(setSttState), [])
 
@@ -423,8 +423,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     setLastFinalizedRequest(null)
     setLastCacheUsage(null)
     setPromptOpen(false)
-    setModels([])
-    setModelStatus('')
+    setPendingProvider(undefined)
     if (!bookId || !chatId) return () => { cancelled = true }
     // A turn can commit between the initial IndexedDB read and the view attaching.
     // Buffer those updates until we have the full history, including edited rounds.
@@ -452,10 +451,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           return
         }
         if (!liveReply(bookId, chatId)) await recoverInterruptedChat(loadedChat)
-        const [loadedMessages, settings] = await Promise.all([
-          listChatMessages(loadedChat.bookId, loadedChat.id),
-          getChatBookAiSettings(loadedChat.bookId),
-        ])
+        const loadedMessages = await listChatMessages(loadedChat.bookId, loadedChat.id)
         if (cancelled || !isCurrentChat(loadedChat)) return
         setChat(selectedBranch?.chat ?? loadedChat)
         setCompositionDraft(clonePromptComposition(loadedChat.promptComposition))
@@ -465,16 +461,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         pending.clear()
         loading = false
         setMessages([...history.values()])
-        setModelStatus('Loading models…')
-        try {
-          const available = await fetchAvailableChatModels(settings)
-          if (!cancelled && isCurrentChat(loadedChat)) {
-            setModels(available)
-            setModelStatus(available.length ? '' : 'The provider returned no models.')
-          }
-        } catch (error) {
-          if (!cancelled && isCurrentChat(loadedChat)) setModelStatus(error instanceof Error ? error.message : 'Could not load models.')
-        }
+
       } catch (error) {
         if (!cancelled) onToast(error instanceof Error ? error.message : 'Could not load this chat.')
       }
@@ -601,13 +588,15 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     return next
   }
 
-  async function changeModel(modelId: string) {
-    if (!chat || !isCurrentChat(chat)) return
+  async function changeModel(provider: AiProvider, model: ChatModel) {
+    if (!chat || !isCurrentChat(chat) || generating || !model.id.trim()) return
     const sourceChat = chat
-    const selected = models.find((model) => model.id === modelId)
     try {
-      const updated = await updateChat(sourceChat.id, { model: modelId, modelContextLength: selected?.context_length })
-      if (updated.bookId === sourceChat.bookId) applyIfCurrentChat(sourceChat, () => setChat(updated))
+      const updated = await updateChat(sourceChat.id, { provider, model: model.id, modelContextLength: model.context_length })
+      if (updated.bookId === sourceChat.bookId) applyIfCurrentChat(sourceChat, () => {
+        setChat(updated)
+        setPendingProvider(undefined)
+      })
     } catch (error) {
       onToast(error instanceof Error ? error.message : 'Could not save the chat model.')
     }
@@ -795,7 +784,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       loreTypes: prepared.loreTypes,
       history,
       restrictedInstructions: prepared.character?.instructions,
-      textOnly: (prepared.settings ?? loadAiSettings()).provider === 'novelai',
+      textOnly: !chatSupportsTools(prepared.settings ?? chatConnection(activeChat), activeChat.model),
       tools: availableChatTools(Boolean(activeChat.character), history, activeChat.worldId ? 'world' : 'book')
         .filter(tool => !prepared.regenerating || tool.function.name !== 'generate_requested_image'),
     })
@@ -853,13 +842,13 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     let settings: Awaited<ReturnType<typeof getChatBookAiSettings>>
     let mediaSettings: ImageSettings
     try {
-      ;[settings, mediaSettings] = await Promise.all([getChatBookAiSettings(activeChat.bookId), loadBookImageSettings(activeChat.bookId)])
+      ;[settings, mediaSettings] = await Promise.all([getChatBookAiSettings(activeChat.bookId, activeChat.provider), loadBookImageSettings(activeChat.bookId)])
     } catch (error) {
       assertGenerationOwnerCurrent(owner, activeChat)
       throw new Error(error instanceof Error ? error.message : 'This book’s AI and media settings could not be loaded.')
     }
     assertGenerationOwnerCurrent(owner, activeChat)
-    if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error('Add an API key in Book AI settings before chatting.')
+    if (settings.provider !== 'fake' && !settings.apiKey.trim()) throw new Error(`Add a ${textProviders[settings.provider]} key in AI → Connections before chatting.`)
     if (!activeChat.model.trim()) throw new Error('Choose a chat model before sending.')
     const templateError = [activeChat.promptComposition.systemPrompt, ...activeChat.promptComposition.predefinedMessages.filter((message) => message.enabled).map((message) => message.template)]
       .flatMap((template) => promptTemplateDiagnostics(template, 'assistant'))
@@ -1817,7 +1806,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
   const safeBookPromptValues = chat?.character || chat?.worldId ? emptyCharacterBook : bookPromptValues
   const compositionDiagnostics = compositionTemplates.flatMap((template) => promptTemplateDiagnostics(template, 'assistant', previewContext ? chatRequestValues(safeBookPromptValues, previewContext, previewCharacter?.instructions, previewMediaSettings) : bookTemplateValues(safeBookPromptValues)))
   const previewRequest = promptOpen && chat && previewContext
-    ? assembleChatGenerationRequest({ scope: chat.worldId ? 'world' : 'book', composition: compositionDraft, book: safeBookPromptValues, context: previewContext, mediaSettings: previewMediaSettings, skills: promptPreviewSkills, loreTypes: promptPreviewTypes, history: messages, chatMemory: chat.chatMemory, restrictedInstructions: previewCharacter?.instructions, textOnly: loadAiSettings().provider === 'novelai', tools: availableChatTools(Boolean(chat.character), messages, chat.worldId ? 'world' : 'book') })
+    ? assembleChatGenerationRequest({ scope: chat.worldId ? 'world' : 'book', composition: compositionDraft, book: safeBookPromptValues, context: previewContext, mediaSettings: previewMediaSettings, skills: promptPreviewSkills, loreTypes: promptPreviewTypes, history: messages, chatMemory: chat.chatMemory, restrictedInstructions: previewCharacter?.instructions, textOnly: !chatSupportsTools(chatConnection(chat), chat.model), tools: availableChatTools(Boolean(chat.character), messages, chat.worldId ? 'world' : 'book') })
     : null
   const previewFinalizedRequest = previewRequest ? finalizeChatProviderRequest(previewRequest) : null
   const previewDiagnostics = chat && previewRequest
@@ -1858,13 +1847,14 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
       target={find.target} onQuery={query => setFind({ query, target: find.target })} onClose={() => setFind(undefined)} />}
     {!followOutput && (farFromLatest || find) && <Button className="chat-follow-output" variant="secondary" onClick={jumpToLatest}>↓ New content</Button>}
 
-    <dialog ref={settingsDialog} className="chat-settings-sheet" aria-label="Chat settings"
+    <dialog ref={settingsDialog} className="chat-settings-sheet" aria-label="Chat settings" onClose={() => setPendingProvider(undefined)}
       onKeyDown={event => event.stopPropagation()}
       onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close() }}>
       <section className="functional-chat-composer">
         <header><h2>Chat settings</h2><IconButton aria-label="Close chat settings" onClick={() => settingsDialog.current?.close()}><X /></IconButton></header>
         <div className="chat-config-row">
-          <ChatModelPicker value={chat.model} models={sortedModels} onChange={(modelId) => { void changeModel(modelId) }} />
+          <ChatConnectionFields key={chat.id} chat={chat} pendingProvider={pendingProvider} disabled={generating}
+            onProvider={setPendingProvider} onModel={(provider, model) => { void changeModel(provider, model) }} />
           <div className="chat-thinking-settings">
             <Checkbox className="chat-thinking-enabled" label="Customize thinking" checked={chat.thinking} onChange={event => { void setThinking(event.target.checked) }} />
             <Select label="Thinking effort" value={normalizeThinkingEffort(chat.thinkingEffort)} disabled={!chat.thinking} onChange={event => { void setThinking(true, normalizeThinkingEffort(event.target.value)) }} description="Higher effort may take longer and use more tokens. Supported levels depend on the model.">{THINKING_EFFORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>
@@ -1876,7 +1866,6 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           <Select className="chat-round-limit" label="Max model rounds per response" value={normalizeChatRoundLimit(chat.maxModelRounds)} onChange={event => { const captured = chat; void updateChat(captured.id, { maxModelRounds: Number(event.target.value) }).then(updated => applyIfCurrentChat(captured, () => setChat(updated))).catch(error => onToast(error.message)) }} description="One model request is one round, even with several tool calls.">{Array.from({ length: 32 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</Select>
           <Input className="chat-context-limit" label="Context cap" value={limitDraft} onChange={(event) => setLimitDraft(event.target.value)} onBlur={() => { void saveEffectiveContextLimit() }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} placeholder="Model max" inputMode="text" aria-label="Chat effective context cap" error={contextLimitInputError(limitDraft) || undefined} description={contextLimitInputError(limitDraft) ? undefined : 'Empty uses the model maximum. 32k / 1m supported.'} />
           <Button className="chat-system-prompt-button" variant="secondary" leadingIcon={<Bot aria-hidden="true" />} onClick={() => { if (settingsDialog.current?.open) settingsDialog.current.close(); setCompositionDraft(clonePromptComposition(chat.promptComposition)); setPromptOpen(true) }}>Request composition</Button>
-          {modelStatus && <small className="chat-model-status">{modelStatus}</small>}
         </div>
       </section>
     </dialog>
@@ -1990,6 +1979,40 @@ export function MarkdownMessage({ content, mentions, onMention, onArticleLink, p
   } }}>{mentionMarkdown(content, selected)}</ReactMarkdown></div>, [content, selected, onMention, plugins, onArticleLink, passages, onOpenPassage])
 }
 
+function chatConnection(chat: ChatEntity) {
+  const defaults = loadAiSettings()
+  return forTextProvider(defaults, chat.provider ?? defaults.provider)
+}
+
+function ChatConnectionFields({ chat, pendingProvider, disabled, onProvider, onModel }: {
+  chat: ChatEntity; pendingProvider?: AiProvider; disabled: boolean
+  onProvider: (provider: AiProvider) => void; onModel: (provider: AiProvider, model: ChatModel) => void
+}) {
+  const provider = pendingProvider ?? chat.provider ?? loadAiSettings().provider
+  const changing = provider !== chat.provider
+  const [catalog, setCatalog] = useState<{ provider: AiProvider; models: ChatModel[]; status: string }>()
+  const models = catalog?.provider === provider ? catalog.models : []
+  useEffect(() => {
+    let current = true
+    const connection = forTextProvider(loadAiSettings(), provider)
+    void fetchAvailableChatModels(connection).then(list => {
+      if (current) setCatalog({ provider, models: list.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id)), status: '' })
+    }).catch(error => {
+      if (current) setCatalog({ provider, models: [], status: error.message })
+    })
+    return () => { current = false }
+  }, [provider])
+  return <div className="chat-connection-fields">
+    <Select label="Chat provider" value={provider} disabled={disabled} onChange={event => onProvider(event.target.value as AiProvider)}
+      description={changing ? 'Select a model to switch this chat. Closing without a selection keeps the current provider.' : 'Only this chat uses this selection.'}>
+      {Object.entries(textProviders).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+    </Select>
+    <ChatModelPicker key={provider} value={changing ? '' : chat.model} models={models} onChange={id => onModel(provider, models.find(model => model.id === id) ?? { id })} />
+    {catalog?.provider === provider && catalog.status && <small className="chat-model-status">{catalog.status}</small>}
+    {(provider === 'novelai' || (!changing && !chatSupportsTools(chatConnection(chat), chat.model))) && <small className="chat-model-status">Text only · Tools are unavailable for this model.</small>}
+  </div>
+}
+
 function ChatModelPicker({ value, models, onChange }: { value: string; models: ChatModel[]; onChange: (modelId: string) => void }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -2035,7 +2058,8 @@ function ChatModelPicker({ value, models, onChange }: { value: string; models: C
           const isSelected = model.id === value
           return <button type="button" className={isSelected ? 'selected' : ''} role="option" aria-selected={isSelected} onClick={() => choose(model.id)} key={model.id}><span><strong>{model.name || model.id}</strong>{model.name && model.name !== model.id && <small>{model.id}</small>}</span>{isSelected && <b>Current</b>}</button>
         })}
-        {!visible.length && <p>No models match “{query.trim()}”.</p>}
+        {query.trim() && !models.some(model => model.id === query.trim()) && <button type="button" role="option" aria-selected="false" onClick={() => choose(query.trim())}>Use exact ID · {query.trim()}</button>}
+        {!visible.length && !query.trim() && <p>Enter an exact model ID or reload models in AI settings.</p>}
       </div>
     </section>}
   </div>

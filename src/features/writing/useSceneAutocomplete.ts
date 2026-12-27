@@ -1,3 +1,4 @@
+import { forTextRole } from '../settings/provider-profiles.ts'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { getBookAiSettings, getBookProfileSelections } from '../../data/persistence'
 import { AI_SETTINGS_EVENT, AI_SETTINGS_STORAGE_KEY, loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
@@ -16,6 +17,7 @@ type SceneAutocompleteOptions = {
 }
 
 function configurationKey(scope: string, profileId: string, settings: AiSettings) {
+  settings = forTextRole(settings, 'autocomplete')
   // Runtime-only identity. Never persist or log connection credentials.
   return JSON.stringify([scope, profileId, settings.autocomplete, settings.provider, settings.apiKey, settings.baseUrl])
 }
