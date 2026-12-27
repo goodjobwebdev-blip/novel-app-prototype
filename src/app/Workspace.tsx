@@ -2756,7 +2756,7 @@ export default function Workspace() {
       if (!item.block.text?.trim()) throw new Error('Write a scene beat before generating prose.')
       let passage = beatPassage(selected.document, item.block.id)
       if (!passage && !passageMarkers(selected.document).some((marker) => marker.beatId === item.block.id)) {
-        const insertion = `\n${passageMarker(item.block.id, 'start')}\n\n${passageMarker(item.block.id, 'end')}\n`
+        const insertion = passageMarker(item.block.id, 'start') + passageMarker(item.block.id, 'end')
         const at = editor.captureSelection(item.to, item.to)!
         if (!editor.replaceRange(at, insertion, true)) throw new Error('The scene changed. Reopen the beat.')
         passage = beatPassage(editor.captureSelection()!.document, item.block.id)

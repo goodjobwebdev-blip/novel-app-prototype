@@ -134,6 +134,7 @@ test('compact beat actions edit, link a selection, hide and remove without losin
   assert.equal(beat().dataset.beatState, 'linked')
   assert.ok(!beat().querySelector('.beat-generate'))
   const linked = view().state.doc.toString()
+  assert.equal(proseText(linked), proseText(source))
   await click(menu())
   assert.ok(action('Regenerate prose'))
   assert.equal(menu().getAttribute('aria-expanded'), 'true')

@@ -138,3 +138,17 @@ test('compact beat status distinguishes empty, linked and unsafe ranges without 
   assert.equal(removeBeat(source, 'one'), 'Before.\nShe served.\n' + next.source)
   assert.throws(() => bindBeatPassage(block + '  ', 'one', block.length, block.length + 2), /Select a prose passage/)
 })
+
+test('linking and relinking existing prose does not introduce blank lines or split paragraphs', () => {
+  const block = encodeDocumentBlock({ id: 'one', type: 'beat', text: 'Serve.' })
+  const source = block + '\nShe served. He missed.\n\nThe umpire called the point.'
+  let linked = source
+  for (const text of ['She served.', 'He missed.', 'The umpire called the point.']) {
+    const from = linked.indexOf(text)
+    linked = bindBeatPassage(linked, 'one', from, from + text.length)
+    const range = beatPassage(linked, 'one')
+    assert.equal(linked.slice(range.from, range.to), text)
+    assert.equal(proseText(linked), proseText(source))
+    assert.equal(removeBeat(linked, 'one'), proseText(source))
+  }
+})

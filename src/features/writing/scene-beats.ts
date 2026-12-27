@@ -85,8 +85,9 @@ export function bindBeatPassage(source: string, beatId: string, from: number, to
   const otherPassages = sceneBeats(source).filter((item) => item.block.id !== beatId).map((item) => beatPassage(source, item.block.id))
   if (otherPassages.some((passage) => passage && passage.from < to && passage.to > from)) throw new Error('That selection overlaps another beat’s passage.')
   const edits = passageMarkers(source).filter((marker) => marker.beatId === beatId).map((marker) => ({ ...marker, insert: '' }))
-  edits.push({ from: to, to, beatId, edge: 'end', insert: `\n${passageMarker(beatId, 'end')}\n` })
-  edits.push({ from, to: from, beatId, edge: 'start', insert: `\n${passageMarker(beatId, 'start')}\n` })
+  // Anchors are hidden inline. Line breaks here would change the manuscript on every relink.
+  edits.push({ from: to, to, beatId, edge: 'end', insert: passageMarker(beatId, 'end') })
+  edits.push({ from, to: from, beatId, edge: 'start', insert: passageMarker(beatId, 'start') })
   let result = source
   for (const edit of edits.sort((a, b) => b.from - a.from || b.to - a.to)) result = result.slice(0, edit.from) + edit.insert + result.slice(edit.to)
   return result
