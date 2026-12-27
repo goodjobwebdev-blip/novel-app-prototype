@@ -5,7 +5,7 @@ import test from 'node:test'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { book, db, p } = await persistenceTestEnvironment()
-const { createChat, createChatMessage, prepareChatMessage } = await import('../src/features/chat/chat-service.ts')
+const { createChat, createChatMessage, prepareChatMessage, updateChat, updateChatMessage } = await import('../src/features/chat/chat-service.ts')
 const { createWorld, deleteWorld, setBookWorld } = await import('../src/features/worlds/world-service.ts')
 
 test('a Book message and preview commit without scanning the library or notifying the linked World', async t => {
@@ -78,4 +78,22 @@ test('single Chat writes still reject owner changes, foreign parents and missing
   await assert.rejects(table.put({ ...message, parentId: 'missing' }), /Chat/i)
   assert.equal((await p.getEntity(conversation.id)).bookId, owner.id)
   assert.equal((await p.getEntity(message.id)).parentId, conversation.id)
+})
+
+test('a stale composer and competing edits preserve the saved title, settings and latest preview', async t => {
+  const { book: owner } = await book(t)
+  const chat = await createChat(owner.id)
+  assert.equal(chat.title, 'New chat')
+  await updateChat(chat.id, { title: 'Writer title' })
+  const message = await createChatMessage(chat, 'user', 'Do not auto-title')
+  assert.equal((await p.getEntity(chat.id)).title, 'Writer title')
+  await Promise.all([
+    updateChat(chat.id, { thinking: !chat.thinking }),
+    updateChatMessage(message.id, { content: 'Updated   question' }),
+    updateChat(chat.id, { title: 'Final title' }),
+  ])
+  const saved = await p.getEntity(chat.id)
+  assert.equal(saved.title, 'Final title')
+  assert.equal(saved.thinking, !chat.thinking)
+  assert.equal(saved.lastMessagePreview, 'Updated question')
 })

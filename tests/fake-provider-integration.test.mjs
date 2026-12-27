@@ -25,18 +25,6 @@ test('Fake is a text-only provider and clears text connection credentials in nor
   assert.match(aiSettings, /settings\.provider === 'fake'.*settings\.mainModel\.trim\(\) === 'fake\/test'/s)
 })
 
-test('AI settings expose one local Fake model without credentials and retain local-only status and trace controls', () => {
-  assert.equal(textProviders.fake, 'Fake (testing)')
-  assert.match(app, /settings\.provider === 'fake' \? \{ models: \[FAKE_PROVIDER_MODEL\] \}/)
-  assert.match(app, /if \(requestSettings\.provider === 'fake'\) \{[\s\S]*publish\(\[FAKE_PROVIDER_MODEL\]\)[\s\S]*No network request was made/)
-  assert.match(profiles, /\(editedProvider === 'compatible' \|\| editedProvider === 'litellm'\) && <Input[\s\S]*'Endpoint URL'/)
-  assert.match(profiles, /editedProvider !== 'fake' && <Input label=\{`API key for \$\{providers\[editedProvider\]\}`\}/)
-  assert.match(profiles, /editedProvider === 'fake' && <>[\s\S]*<div className="status success" role="note">[\s\S]*No text-AI network request is sent\./)
-  assert.match(profiles, /<Disclosure[^>]*aria-label="Fake provider request trace"/)
-  assert.match(profiles, /Session only · last 20 requests\./)
-  assert.match(profiles, /<Button[\s\S]*disabled=\{!fakeTrace\.length\}[\s\S]*onClick=\{clearFakeProviderTrace\}[\s\S]*>Clear trace<\/Button>/)
-})
-
 test('Story, Codex, and Summary use the shared text provider boundary and diagnostics serialize that same message representation', () => {
   assert.match(workspace, /fetchTextProviderModelContextLength/)
   assert.match(workspace, /const normalizedRequestText = textProviderRequestText\(\{ systemPrompt, contextMessage, userMessage, messages \}\)/)

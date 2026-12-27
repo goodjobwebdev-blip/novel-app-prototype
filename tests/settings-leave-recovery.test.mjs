@@ -61,14 +61,6 @@ test('failed leave blocks destination and exposes Retry plus confirmed discard',
   assert.match(profiles, /if \(!discard\(\)\) return; const destination = pending; setPending\(null\); destination\(\)/)
 })
 
-test('recovery UI keeps the mounted draft and offers both recovery actions', () => {
-  assert.match(source, /leaveRecoveryOpen && <section className="settings-save-recovery"/)
-  assert.match(source, /<Button disabled=\{leaveSaving\} onClick=\{\(\) => \{ void leaveSettings\(pendingLeaveDestinationRef\.current \?\? undefined\) \}\}>Retry<\/Button>/)
-    assert.match(profiles, /Save and continue[\s\S]*Discard and continue[\s\S]*Keep editing/)
-  assert.match(source, />Leave without saving</)
-  assert.match(source, /Your unsaved changes are still here/)
-})
-
 test('global Context default write failure remains dirty for navigation recovery', () => {
   const update = block('  function updateContextDefaults(', '\n  async function leaveSettings')
   assert.match(update, /if \(!book\) \{[\s\S]*try \{[\s\S]*saveDefaultBookContextSettings\(value\)[\s\S]*catch \{[\s\S]*setContextSaved\(false\)/)

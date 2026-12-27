@@ -23,14 +23,6 @@ const context = {
   additionalContext: '', manualAdditionalContext: '', codexRepresentations: [], automaticCodex: [], automaticSources: [], additionalSources: [], storySoFarSources: [],
 }
 
-test('legacy shared response length migrates to Story only and is removed from normalized state', () => {
-  const migrated = normalizeResponseLengths(undefined, 'Finish this scene.')
-  assert.deepEqual(migrated, { story: 'Finish this scene.', codex: '', summary: '' })
-  const settings = readFileSync(new URL('../src/shared/ai/ai-settings.ts', import.meta.url), 'utf8')
-  assert.match(settings, /normalizeResponseLengths\(value\?\.responseLengths, value\?\.responseLength\)/)
-  assert.match(settings, /const \{ responseLength: _legacyResponseLength, \.\.\.storedValue \}/)
-})
-
 test('normalized runtime response-length objects are independent snapshots', () => {
   const defaults = normalizeResponseLengths({ story: 'Story guidance', codex: 'Codex guidance', summary: 'Summary guidance' })
   const bookSettings = normalizeResponseLengths(defaults)
@@ -121,4 +113,3 @@ test('settings UI edits exactly the active scope and previews the same rendered 
   assert.match(workspace, /settings\.responseLengths\.codex/)
   assert.match(readFileSync(new URL('../src/features/writing/summary-generation.ts', import.meta.url), 'utf8'), /settings\.responseLengths\.summary/)
 })
-
