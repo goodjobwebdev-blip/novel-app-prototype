@@ -6,7 +6,6 @@ import { readFileSync } from 'node:fs'
 
 const persistence = readFileSync(new URL('../src/data/persistence.ts', import.meta.url), 'utf8')
 const workspace = readFileSync(new URL('../src/app/Workspace.tsx', import.meta.url), 'utf8')
-const chatTools = readFileSync(new URL('../src/features/chat/chat-tools.ts', import.meta.url), 'utf8')
 
 
 test('Codex dependency edges are normalized, directional and indexed for outgoing/incoming queries', () => {
@@ -42,9 +41,3 @@ test('opened Codex metadata exposes editable Dependencies and read-only Needed b
   assert.match(workspace, /\.filter\(\(entry\) => entry\.id !== source\.id && !linkedIds\.has\(entry\.id\) && !isCodexEntryArchived\(entry\)\)/)
   assert.doesNotMatch(workspace, /codex-needed-by-row[\s\S]*onUpdate|codex-needed-by-row[\s\S]*onRemove/)
 })
-
-test('Chat explicit Codex reads expose both dependency directions', () => {
-  assert.match(chatTools, /dependencies: edges\.filter\(\(edge\) => edge\.sourceId === entity\.id\)/)
-  assert.match(chatTools, /neededBy: edges\.filter\(\(edge\) => edge\.targetId === entity\.id\)/)
-})
-

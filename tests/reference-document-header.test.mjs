@@ -25,7 +25,7 @@ test('reference headers preserve breadcrumbs and the Codex type label', () => {
   assert.match(workspace, /<small>\{activeCodexArchived \? `Archived · \$\{activeDocument\.category\}` : activeDocument\.category\}<\/small>/)
 })
 
-for (const type of ['scene', 'note', 'codexEntry']) {
+for (const type of ['scene', 'reference']) {
   test(`${type} keeps breadcrumbs and title compact`, t => {
     const reference = type !== 'scene'
     const dom = new JSDOM(`<header class="floating-controls"><button>Workspace</button></header><article class="story-editor ${reference ? 'story-editor--reference' : ''}"><p class="document-path">Document path</p>${reference ? '<div class="document-titlebar"><div><h1>Title</h1></div></div>' : '<h1 class="scene-title">Title</h1>'}</article>`)
