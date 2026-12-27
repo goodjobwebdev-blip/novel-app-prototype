@@ -385,7 +385,13 @@ test('B2: re-summarize retains a draft edited before autosave and keeps generate
   const networkGate = gate()
   t.mock.method(globalThis, 'fetch', async () => { await networkGate.wait(); return new Response('data: {"choices":[{"delta":{"content":"Generated summary"}}]}\n\ndata: [DONE]\n\n') })
   t.after(async () => { await act(async () => { networkGate.release(); await new Promise(r => setTimeout(r, 30)) }) })
-  await click(button('Re-summarize'))
+  // Attempt to leave in the same turn, before summary preparation can finish its first await.
+  await act(async () => {
+    button('Re-summarize').click()
+    button('Open Media').click()
+  })
+  await settle(() => document.body.textContent.includes('Stop generation before opening Media.'))
+  assert.equal(editor().value, 'Original summary')
   await act(async () => networkGate.entered)
   await settle(() => button('Stop'))
   await edit('Manual summary draft')

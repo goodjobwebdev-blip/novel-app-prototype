@@ -19,6 +19,7 @@ const hooks = registerHooks({
 after(() => hooks.deregister())
 const ai = await import('../src/shared/ai/ai-settings.ts')
 const { PROMPT_COMPOSITION_SCHEMA_VERSION } = await import('../src/shared/ai/prompt-composition.ts')
+const { defaultCodexPromptComposition } = await import('../src/features/codex/codex-request.ts')
 const scopes = ['story', 'summarize', 'lore', 'assistant']
 const jsonCopy = value => JSON.parse(JSON.stringify(value))
 const mirror = compositions => Object.fromEntries(scopes.map(scope => [scope, compositions[scope].systemPrompt]))
@@ -115,6 +116,10 @@ test('custom legacy prompts migrate losslessly without rewriting aliases or chan
 
 test('missing settings and recognized default legacy prompts upgrade to current default compositions', () => {
   assert.deepEqual(ai.normalizeAiSettings().promptCompositions, ai.defaultPromptCompositions)
+  const migrated = ai.normalizeAiSettings({ responseLength: 'Finish this scene.' })
+  assert.deepEqual(migrated.responseLengths, { story: 'Finish this scene.', codex: '', summary: '' })
+  assert.equal(Object.hasOwn(migrated, 'responseLength'), false)
+  assert.deepEqual(migrated.promptCompositions.lore, defaultCodexPromptComposition)
   assert.deepEqual(ai.normalizeAiSettings({ prompts: { ...ai.defaultAiPrompts } }).promptCompositions, ai.defaultPromptCompositions)
   for (const historicalPrompt of ai.previousDefaultAssistantPrompts) {
     const legacy = { prompts: { story: 'Keep customized story', assistant: historicalPrompt } }
@@ -219,4 +224,13 @@ test('reset restores only the selected composition while preserving all unrelate
     assert.deepEqual(ai.defaultPromptCompositions, defaultsBefore, 'reset must not share mutable default messages')
     assert.deepEqual(jsonCopy(settings), before)
   }
+})
+
+test('the local Fake connection drops credentials and requires the local model', () => {
+  const settings = ai.normalizeAiSettings({ provider: 'fake', apiKey: 'old-key', baseUrl: 'https://old.invalid', mainModel: 'fake/test' })
+  assert.equal(settings.apiKey, '')
+  assert.equal(settings.baseUrl, '')
+  assert.equal(ai.textProviderSupportsGeneration('fake'), true)
+  assert.equal(ai.textAiIsConfigured(settings), true)
+  assert.equal(ai.textAiIsConfigured({ ...settings, mainModel: 'remote-model' }), false)
 })

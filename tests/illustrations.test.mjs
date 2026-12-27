@@ -5,7 +5,6 @@ import { transpileSourceTree } from './transpile-source-tree.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import ts from 'typescript'
 import 'fake-indexeddb/auto'
 
 // Run the real persistence module against IndexedDB, not a mocked save function.

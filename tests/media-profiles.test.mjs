@@ -30,7 +30,6 @@ const { queueRequestedImage } = await moduleAt('features/chat/chat-direct-images
 const { executeImageProposal } = await moduleAt('features/images/image-tools')
 const { useImageSettings } = await moduleAt('features/images/image-hooks')
 const { default: SettingsPanel } = await moduleAt('features/images/ImageSettingsPanel')
-const { default: ImagePanel } = await moduleAt('features/images/ImagePanel')
 const { default: Controls } = await moduleAt('features/images/ImageGenerationControls')
 const { createChat, createChatMessage, updateChat } = await moduleAt('features/chat/chat-service')
 const keys = { nanogpt: '', openai: 'local-image-secret', pruna: '' }
@@ -554,21 +553,16 @@ test('book-aware hook refreshes on profile/selection events and never exposes an
   } finally { await act(async () => root.unmount()) }
 })
 
-test('unavailable draft models remain untouched and show an actionable error; book media panels only link global settings', async (t) => {
+test('unavailable draft models remain untouched and show an actionable error', async (t) => {
   const { book } = await fixture()
   const root = createRoot(document.getElementById('root'))
   t.after(async () => { await act(async () => root.unmount()) })
-  let changes = 0, opened = 0
+  let changes = 0
   const draft = { prompt: 'Preserve this prompt', alias: 'Deleted model', size: '1024x1024', sources: [] }
   try {
     await act(async () => root.render(h(Controls, { bookId: book.id, value: draft, onChange: () => changes++ })))
     await settle(() => document.body.textContent.includes('Deleted model') && document.body.textContent.includes('unavailable'))
     assert.equal(changes, 0)
     assert.equal(document.querySelector('textarea').value, draft.prompt)
-    await act(async () => root.render(h(ImagePanel, { bookId: book.id, onOpenSettings: () => opened++ })))
-    assert.equal(document.querySelectorAll('input[type=password]').length, 0)
-    assert.deepEqual([...document.querySelectorAll('.image-tabs-wrap [role=tab]')].map(tab => tab.textContent.trim()), ['Generate', 'Gallery'])
-    await act(async () => button('Global Settings').click())
-    assert.equal(opened, 1)
   } finally { await act(async () => root.unmount()) }
 })

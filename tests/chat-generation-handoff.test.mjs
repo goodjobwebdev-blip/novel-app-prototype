@@ -2,7 +2,6 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFileSync } from 'node:fs'
 import {
   abortChatGeneration,
   chatGenerationKey,
@@ -115,24 +114,4 @@ test('post-persistence generation failure keeps the accepted turn and reports th
   assert.equal(result.persisted, 'user-turn')
   assert.match(visibleFailure, /provider failed/)
   assert.ok(result.postPersistError)
-})
-
-test('ChatFeature reserves per-Chat generation ownership before accepted Send persistence', () => {
-  const source = readFileSync(new URL('../src/features/chat/ChatFeature.tsx', import.meta.url), 'utf8')
-  assert.match(source, /createChatGenerationOwner\(sourceChat\.bookId, sourceChat\.id\)/)
-  assert.match(source, /registerChatGeneration\(generationOwners, owner\)/)
-  assert.match(source, /runChatSendPipeline\(/)
-  const sendStart = source.indexOf('  async function send(')
-  const stopStart = source.indexOf('\n  function stop()', sendStart)
-  assert.ok(sendStart >= 0 && stopStart > sendStart)
-  const send = source.slice(sendStart, stopStart)
-  assert.ok(send.indexOf('registerChatGeneration(') < send.indexOf('createChatMessage('), 'ownership is reserved before persistence')
-})
-
-test('switches and unmounts release only the reader, and only the owner can release a request', () => {
-  const view = readFileSync(new URL('../src/features/chat/ChatFeature.tsx', import.meta.url), 'utf8')
-  const activity = readFileSync(new URL('../src/features/chat/chat-activity.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(view, /abortChatGenerationsOutsideSelection|abortAllChatGenerations/)
-  assert.match(view, /ownsChatGeneration\(generationOwners, owner\)/)
-  assert.match(activity, /releaseChatGeneration\(generationOwners, owner\)/)
 })

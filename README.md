@@ -156,6 +156,8 @@ The runner enforces:
 
 Every test file checks the real kernel memory limits before setup. The runner checks that every `tests/*.test.mjs` includes the guard described in [AGENTS.md](AGENTS.md). Accidental direct execution is rejected. Unsupported platforms or unavailable memory isolation fail closed: there is no unrestricted fallback. Never bypass these checks or raise limits to pass a test; fix the failing test instead.
 
+UI tests that use `transpileSourceTree` compile the application once on first use inside the guarded run. Each test file gets its own writable copy so module stubs stay local. The runner deletes the shared output on exit. A new run always starts fresh, and focused tests that do not use this helper skip compilation.
+
 Agents may implement independent code changes concurrently, but only the parent coordinates test runs. This is recorded in `AGENTS.md` for all agents/subagents. CI also runs `npm test`.
 
 For React tests, register cleanup immediately with `t.after()` after `createRoot()`, before rendering or awaiting setup. Do not compare DOM/React objects with equality assertions that may print their browser/fiber graphs: use scalar comparisons or `assert.ok(actual === expected, 'description')`.

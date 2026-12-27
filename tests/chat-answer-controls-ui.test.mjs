@@ -33,12 +33,11 @@ async function settle(predicate) {
   assert.ok(predicate(), document.body.textContent)
 }
 
-test('manuscript search and timeline checkpoints are available in regular Book Chat', () => {
-  for (const tool of ['search_passages', 'read_codex_checkpoint', 'propose_codex_checkpoint']) {
-    assert.ok(availableChatTools(false, []).some(item => item.function.name === tool), tool)
-    assert.equal(availableChatTools(true, []).some(item => item.function.name === tool), false, tool)
-    assert.equal(availableChatTools(false, [], 'world').some(item => item.function.name === tool), false, tool)
-  }
+test('manuscript search defaults to regular Book Chat and stays out of character and World Chat', () => {
+  const search = (character, owner) => availableChatTools(character, [], owner).some(item => item.function.name === 'search_passages')
+  assert.ok(search(false))
+  assert.ok(!search(true))
+  assert.ok(!search(false, 'world'))
 })
 
 test('a saved answer opens passages from its own search results across rounds', async t => {

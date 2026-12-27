@@ -21,13 +21,13 @@ dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = tru
 dom.window.HTMLDialogElement.prototype.close = function () { this.open = false }
 const { createRoot } = await import('react-dom/client')
 const compiled = await build({
-  stdin: { contents: `export * as p from './src/data/persistence.ts'; export { initialAiSettings } from './src/shared/ai/ai-settings.ts'; export * as store from './src/features/images/image-store.ts'; export { default as EditorBlocks } from './src/features/editor/EditorBlocks.tsx'; export { ImageGalleryView, createImageWorkspaceState } from './src/features/images/ImageWorkspace.tsx'; export { default as ImagePanel } from './src/features/images/ImagePanel.tsx'; export { default as VisualReferences } from './src/features/codex/VisualReferences.tsx'; export { default as CodexIllustration } from './src/features/codex/CodexIllustration.tsx';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
+  stdin: { contents: `export * as p from './src/data/persistence.ts'; export { initialAiSettings } from './src/shared/ai/ai-settings.ts'; export * as store from './src/features/images/image-store.ts'; export { default as EditorBlocks } from './src/features/editor/EditorBlocks.tsx'; export { ImageGalleryView, createImageWorkspaceState } from './src/features/images/ImageWorkspace.tsx'; export { default as VisualReferences } from './src/features/codex/VisualReferences.tsx'; export { default as CodexIllustration } from './src/features/codex/CodexIllustration.tsx';`, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', format: 'cjs', write: false,
   external: ['react', 'react-dom', 'react-dom/client'], jsx: 'automatic', loader: { '.css': 'empty' },
 })
 const module = { exports: {} }
 new Function('require', 'module', 'exports', compiled.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
-const { p, initialAiSettings, store, EditorBlocks, ImageGalleryView, createImageWorkspaceState, ImagePanel, CodexIllustration, VisualReferences } = module.exports
+const { p, initialAiSettings, store, EditorBlocks, ImageGalleryView, createImageWorkspaceState, CodexIllustration, VisualReferences } = module.exports
 after(async () => (await p.database()).close())
 const png = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6AAAAAElFTkSuQmCC', 'base64')], { type: 'image/png' })
 const pixels = { image: png, thumbnail: png, width: 1, height: 1 }
@@ -112,31 +112,25 @@ test('inserting a Codex illustration creates an independent gallery copy without
   assert.equal((await p.getIllustration(f.entry.id)).id, f.illustration.id)
 })
 
-for (const mode of ['workspace', 'panel']) {
-  test(`${mode} gallery deletes legacy editor copies without deleting the original Codex illustration`, async t => {
-    const f = await fixture(t)
-    const id = 'editor-image-legacy-' + mode
-    await f.db.table('galleryImages').add({ ...pixels, id, bookId: f.book.id, entryId: f.entry.id, illustrationId: f.illustration.id, prompt: 'Legacy editor copy', kept: true, createdAt: Date.now() })
-    if (mode === 'workspace') await act(async () => f.root.render(React.createElement(ImageGalleryView, { bookId: f.book.id, state: createImageWorkspaceState(), onStateChange: () => {} })))
-    else {
-      await act(async () => f.root.render(React.createElement(ImagePanel, { bookId: f.book.id })))
-      await act(async () => button(f.host, 'Gallery').click())
-    }
-    await settle(() => [...f.host.querySelectorAll('article')].some(node => node.textContent.includes('Legacy editor copy')))
-    const card = [...f.host.querySelectorAll('article')].find(node => node.textContent.includes('Legacy editor copy'))
-    if (mode === 'workspace') await act(async () => card.querySelector('.image-result-preview').click())
-    if (mode === 'workspace') await act(async () => document.querySelector('dialog[open] [aria-label="More"]').click())
-    const remove = button(mode === 'workspace' ? document : card, 'Delete image')
-    assert.ok(remove, 'Copy has a delete action')
-    await act(async () => remove.click())
-    // Wait for completion of the real async action before inspecting durable state.
-    await settle(() => !remove.isConnected || !remove.disabled)
-    const original = await p.getIllustration(f.entry.id)
-    assert.equal(original?.id, f.illustration.id, 'Deleting a gallery copy must not remove the Codex original')
-    assert.equal((await p.getEntity(f.entry.id)).primaryImageId, f.illustration.id)
-    assert.equal(await store.getGalleryImage(id), undefined, 'Only the chosen gallery copy was deleted')
-  })
-}
+test(`workspace gallery deletes legacy editor copies without deleting the original Codex illustration`, async t => {
+  const f = await fixture(t)
+  const id = 'editor-image-legacy-workspace'
+  await f.db.table('galleryImages').add({ ...pixels, id, bookId: f.book.id, entryId: f.entry.id, illustrationId: f.illustration.id, prompt: 'Legacy editor copy', kept: true, createdAt: Date.now() })
+  await act(async () => f.root.render(React.createElement(ImageGalleryView, { bookId: f.book.id, state: createImageWorkspaceState(), onStateChange: () => {} })))
+  await settle(() => [...f.host.querySelectorAll('article')].some(node => node.textContent.includes('Legacy editor copy')))
+  const card = [...f.host.querySelectorAll('article')].find(node => node.textContent.includes('Legacy editor copy'))
+  await act(async () => card.querySelector('.image-result-preview').click())
+  await act(async () => document.querySelector('dialog[open] [aria-label="More"]').click())
+  const remove = button(document, 'Delete image')
+  assert.ok(remove, 'Copy has a delete action')
+  await act(async () => remove.click())
+  // Wait for completion of the real async action before inspecting durable state.
+  await settle(() => !remove.isConnected || !remove.disabled)
+  const original = await p.getIllustration(f.entry.id)
+  assert.equal(original?.id, f.illustration.id, 'Deleting a gallery copy must not remove the Codex original')
+  assert.equal((await p.getEntity(f.entry.id)).primaryImageId, f.illustration.id)
+  assert.equal(await store.getGalleryImage(id), undefined, 'Only the chosen gallery copy was deleted')
+})
 
 test('Character sheet accepts a full-resolution Gallery copy without changing the cover or exposing a new Gallery item', async t => {
   const { host, root, book, db } = await fixture(t)

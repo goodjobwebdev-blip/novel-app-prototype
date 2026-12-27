@@ -2,12 +2,11 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { assertPromptTemplateValid, promptVariables, renderPromptTemplate } from '../src/shared/ai/prompt-template.ts'
 import {
   assembleCompositionRequest,
   assembleNormalizedRequest,
   compositionsFromLegacyPrompts,
-  dedupeAdditionalSources,
   dedupeDynamicSources,
   likelyReusablePrefix,
   normalizeAppManagedPart,
@@ -23,7 +22,6 @@ import {
   validatePromptTemplate,
 } from '../src/shared/ai/prompt-composition.ts'
 
-const promptTemplateSource = readFileSync(new URL('../src/shared/ai/prompt-template.ts', import.meta.url), 'utf8')
 const stabilityFor = (name) => name.startsWith('book.') ? 'book-state' : name === 'response.length' ? 'book-state' : 'turn-dynamic'
 
 test('legacy single prompts migrate losslessly into System slots without invented predefined messages', () => {
@@ -51,7 +49,7 @@ test('legacy aliases render canonical values without rewriting authored template
   assert.equal(renderCompositionTemplate('{{scene.summary_context}} / {{additional_context}}', {
     'story.so_far': 'Earlier story', 'context.additional': 'Manual lore',
   }).content, 'Earlier story / Manual lore')
-  assert.match(promptTemplateSource, /renderCompositionTemplate\(template, values\)\.content/)
+  assert.equal(renderPromptTemplate('{{additional_context}}', { 'context.additional': 'Manual lore' }), 'Manual lore')
 })
 
 test('shared parser renders supported conditionals and extracts variables in authored order', () => {
@@ -100,8 +98,8 @@ test('automatic sources dedupe Additional by stable source identity, not rendere
     { sourceId: 'codex-a', representation: 'Full entry', content: 'different' },
     { sourceId: 'note-b', content: 'same' },
   ]
-  assert.deepEqual(dedupeAdditionalSources(automatic, additional).map((source) => source.sourceId), ['note-b'])
   const detailed = dedupeDynamicSources(automatic, additional)
+  assert.deepEqual(detailed.additional.map(source => source.sourceId), ['note-b'])
   assert.deepEqual(detailed.decisions.map((decision) => [decision.sourceId, decision.reason]), [['codex-a', 'already-represented-automatically']])
   assert.equal(detailed.decisions[0].automatic.representation, 'Summary')
   assert.equal(detailed.decisions[0].omittedAdditional.representation, 'Full entry')
@@ -171,12 +169,14 @@ test('user-authored overlapping variables are rendered where authored without se
 })
 
 test('variable catalog advertises canonical context variables, aliases, and stability metadata', () => {
+  const catalog = new Map(promptVariables.map(variable => [variable.name, variable]))
   for (const name of ['story.so_far', 'context.automatic', 'context.automatic_codex', 'context.additional']) {
-    assert.match(promptTemplateSource, new RegExp(`name: '${name.replace('.', '\\.')}'.*stability: 'turn-dynamic'.*canonical: true`))
+    assert.equal(catalog.get(name).stability, 'turn-dynamic')
+    assert.equal(catalog.get(name).canonical, true)
   }
-  assert.match(promptTemplateSource, /name: 'scene\.summary_context'.*aliasFor: 'story\.so_far'/)
-  assert.match(promptTemplateSource, /name: 'additional_context'.*aliasFor: 'context\.additional'/)
-  assert.match(promptTemplateSource, /name: 'book\.title'.*stability: 'book-state'/)
+  assert.equal(catalog.get('scene.summary_context').aliasFor, 'story.so_far')
+  assert.equal(catalog.get('additional_context').aliasFor, 'context.additional')
+  assert.equal(catalog.get('book.title').stability, 'book-state')
 })
 
 test('likely reusable prefix stops before the first turn-dynamic authored part', () => {
@@ -186,4 +186,11 @@ test('likely reusable prefix stops before the first turn-dynamic authored part',
     { id: 'scene', role: 'user', sourceKind: 'predefined-message', ownership: 'user-configuration', content: 'scene', referencedVariables: ['scene.text'], enabled: true, omitted: false },
   ])
   assert.deepEqual(likelyReusablePrefix(request.parts, stabilityFor), { partCount: 2, dynamicVariables: ['scene.text'] })
+})
+
+test('invalid templates block every text scope until the writer corrects them', () => {
+  for (const scope of ['story', 'lore', 'summarize', 'assistant']) {
+    assert.throws(() => assertPromptTemplateValid('{{book.titel}}', scope), /invalid/)
+    assert.doesNotThrow(() => assertPromptTemplateValid('{{book.title}}', scope))
+  }
 })

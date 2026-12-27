@@ -962,6 +962,9 @@ test('Save-in-flight blocks double writes, profile switching and late editor cha
 test('Fake connection preserves local-only notice and accessible request-trace details', async (t) => {
   ai.saveAiSettings({ ...ai.loadAiSettings(), provider: 'fake', apiKey: '', baseUrl: '' })
   fake.clearFakeProviderTrace()
+  t.after(() => fake.clearFakeProviderTrace())
+  const network = t.mock.method(globalThis, 'fetch', () => assert.fail('Fake should stay local'))
+  assert.deepEqual((await chats.fetchAvailableChatModels(ai.loadAiSettings())).map(model => model.id), ['fake/test'])
   const mounted = await mount(t, App)
   await click(button(mounted.host, 'Reload model list'))
   assert.match(mounted.host.textContent, /No network request was made/)
@@ -971,6 +974,16 @@ test('Fake connection preserves local-only notice and accessible request-trace d
   assert.ok(trace)
   assert.match(trace.textContent, /Session only · last 20 requests/)
   assert.equal(button(trace, 'Clear trace').disabled, true)
+  await act(async () => {
+    await fake.streamFakeProvider({
+      task: 'chat', model: 'fake/test', messages: [{ role: 'user', content: '[DELAY_MS:0]Local' }],
+    }, {}, new AbortController().signal)
+  })
+  assert.equal(button(trace, 'Clear trace').disabled, false)
+  await click(button(trace, 'Clear trace'))
+  assert.equal(fake.getFakeProviderTrace().length, 0)
+  assert.equal(button(trace, 'Clear trace').disabled, true)
+  assert.equal(network.mock.callCount(), 0)
   assert.equal(Boolean(mounted.host.querySelector('[aria-label="Text API key"]')), false)
   await mounted.close()
 })

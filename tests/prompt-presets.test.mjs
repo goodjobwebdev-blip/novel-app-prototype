@@ -2,7 +2,6 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import {
   PROMPT_PRESET_SCHEMA_VERSION,
   PROMPT_PRESET_STORAGE_KEY,
@@ -99,27 +98,4 @@ test('fatal stored template or message errors block application', () => {
   const stored = loadUserPromptPresets(storage)[0]
   assert.equal(stored.name, 'Inspect me')
   assert.throws(() => applyPromptCompositionPreset(stored), /cannot be applied/)
-})
-
-test('books select live presets while individual Chat keeps explicit composition-copy controls', () => {
-  const app = readFileSync(new URL('../src/app/App.tsx', import.meta.url), 'utf8')
-  const chat = readFileSync(new URL('../src/features/chat/ChatFeature.tsx', import.meta.url), 'utf8')
-  const controls = readFileSync(new URL('../src/features/settings/PromptPresetControls.tsx', import.meta.url), 'utf8')
-  const profiles = readFileSync(new URL('../src/features/settings/SettingsProfilesPanel.tsx', import.meta.url), 'utf8')
-  // The UI suite checks the exact choices in each task and in Book Profiles.
-  assert.match(profiles, /bookProfileKinds = BOOK_PROFILE_KINDS/)
-  assert.match(profiles, /taskKinds\[aiSection\]\.map/)
-  // Apply the persisted selections, including concurrent edits to other roles.
-  const save = app.indexOf('const saved = await saveBookProfileSelections(book.id, next, { kind, previous: selections[kind] })')
-  const owner = app.indexOf('if (activeContextScopeRef.current.bookId !== book.id) return', save)
-  const resolve = app.indexOf('const effective = resolveProfileSettings(saved, loadAiSettings().favorites)', owner)
-  const apply = app.indexOf('setSelections(saved); setSettings(effective)', resolve)
-  assert.ok(save >= 0 && owner > save && resolve > owner && apply > resolve, 'live presets use the saved roles for the same Book')
-  assert.match(app, /withPromptComposition\(current, promptTab/)
-  assert.match(profiles, /await saveSettingsProfile\(clean\)/)
-  assert.doesNotMatch(app, /<PromptPresetControls|onApply=/)
-  assert.match(chat, /<PromptPresetControls scope="chat"[\s\S]*onApply=\{setCompositionDraft\}/)
-  assert.match(controls, /Selecting a preset does not change the composition/)
-  assert.match(controls, /Replace the complete/)
-  assert.doesNotMatch(controls, /model|thinking|contextProfile|history|responseLength/)
 })

@@ -2,7 +2,7 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { navigateAfterRequiredSave, saveRequiredBeforeNavigation } from '../src/app/navigation-save-guard.ts'
+import { navigateAfterRequiredSave } from '../src/app/navigation-save-guard.ts'
 import { triggerMatchesText } from '../src/features/codex/codex-trigger-service.ts'
 
 test('Chat navigation waits for the dirty Scene save before becoming sendable', async () => {
@@ -33,11 +33,6 @@ test('failed Scene save blocks Chat navigation', async () => {
   const result = await navigateAfterRequiredSave(true, async () => false, () => { navigated = true })
   assert.equal(result, false)
   assert.equal(navigated, false)
-})
-
-
-test('successful required save allows document/book replacement', async () => {
-  assert.equal(await saveRequiredBeforeNavigation(true, async () => true), true)
 })
 
 test('clean editor can navigate without a redundant save', async () => {

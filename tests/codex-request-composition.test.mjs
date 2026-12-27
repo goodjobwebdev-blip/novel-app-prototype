@@ -2,7 +2,6 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import {
   assembleCodexGenerationRequest,
   CODEX_CONTINUE_FALLBACK,
@@ -92,25 +91,4 @@ test('response guidance is template-owned and Assistant roles are never rewritte
   })
   assert.deepEqual(authored.providerMessages.map((message) => message.role), ['system', 'assistant', 'user'])
   assert.doesNotMatch(authored.providerMessages.map((message) => message.content).join('\n'), /Do not inject me/)
-})
-
-test('legacy shared response length migrates to Story only and Codex defaults empty', () => {
-  const settings = readFileSync(new URL('../src/shared/ai/ai-settings.ts', import.meta.url), 'utf8')
-  const responseLength = readFileSync(new URL('../src/features/settings/response-length.ts', import.meta.url), 'utf8')
-  assert.match(settings, /normalizeResponseLengths\(value\?\.responseLengths, value\?\.responseLength\)/)
-  assert.match(responseLength, /story: typeof input\?\.story === 'string' \? input\.story : typeof legacySharedValue === 'string' \? legacySharedValue : ''/)
-  assert.match(responseLength, /codex: typeof input\?\.codex === 'string' \? input\.codex : ''/)
-  assert.match(responseLength, /summary: typeof input\?\.summary === 'string' \? input\.summary : ''/)
-  assert.match(settings, /lore: clonePromptComposition\(defaultCodexPromptComposition\)/)
-})
-
-test('Workspace and Request Preview consume the same normalized Codex assembly', () => {
-  const workspace = readFileSync(new URL('../src/app/Workspace.tsx', import.meta.url), 'utf8')
-  const app = readFileSync(new URL('../src/app/App.tsx', import.meta.url), 'utf8')
-  assert.match(workspace, /assembleCodexGenerationRequest\(\{[\s\S]*insertionPosition: context\.insertionPosition/)
-  assert.match(workspace, /const messages = normalizedRequest\.providerMessages/)
-  assert.match(workspace, /editor\?\.beginGeneration\(mode, 'append'\)/)
-  assert.doesNotMatch(workspace, /renderLorePrompt|generationInstructionMessage/)
-  assert.match(app, /codexNormalizedRequest = assembleCodexGenerationRequest/)
-  assert.match(app, /const normalizedRequest = storyNormalizedRequest \?\? codexNormalizedRequest \?\? chatNormalizedRequest/)
 })

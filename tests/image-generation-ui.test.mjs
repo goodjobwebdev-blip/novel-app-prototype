@@ -5,7 +5,6 @@ import { transpileSourceTree } from './transpile-source-tree.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import ts from 'typescript'
 import { JSDOM } from 'jsdom'
 import 'fake-indexeddb/auto'
 
@@ -38,7 +37,7 @@ const { runImageQueue } = await moduleAt('features/images/image-queue')
 const { initialAiSettings } = await moduleAt('shared/ai/ai-settings')
 const { createChat, createChatMessage } = await moduleAt('features/chat/chat-service')
 const { default: Card } = await moduleAt('features/images/ImageProposalCard')
-const { default: Panel } = await moduleAt('features/images/ImagePanel')
+const { ImageGalleryView, createImageWorkspaceState } = await moduleAt('features/images/ImageWorkspace')
 const { default: ImageJobs } = await moduleAt('features/images/ImageResults')
 const { default: SettingsPanel } = await moduleAt('features/images/ImageSettingsPanel')
 const { default: ConnectionsPanel } = await moduleAt('features/settings/SettingsProfilesPanel')
@@ -173,7 +172,7 @@ test('editable chat proposal → repeated generation → navigate → keep → c
   } finally { await act(async () => root.unmount()) }
 })
 
-test('gallery includes other books and current uploads; Only this book filters them', async (t) => {
+test('gallery includes other books and current uploads; the Book scope filters them', async (t) => {
   configure()
   // Build both sides of the filter here, not from a previous UI test's kept result.
   const db = await p.database()
@@ -190,15 +189,26 @@ test('gallery includes other books and current uploads; Only this book filters t
   await p.saveIllustration(entry.id, { image: png, thumbnail: png, width: 1, height: 1 }, { caption: 'Uploaded image', alt: '', cropX: 50, cropY: 50 })
   const root = testRoot(t)
   try {
-    await act(async () => root.render(h(Panel, { bookId: book.id, ai: initialAiSettings })))
-    await click('Gallery')
-    await settle(() => document.querySelectorAll('.image-gallery-grid article').length === 2)
-    assert.match(document.querySelector('.image-gallery-grid').textContent, /Other book generated image/)
-    assert.match(document.querySelector('.image-gallery-grid').textContent, /Uploaded image/)
-    await act(async () => document.querySelector('.image-gallery-tools input[type=checkbox]').click())
-    await settle(() => document.querySelectorAll('.image-gallery-grid article').length === 1)
-    assert.match(document.querySelector('.image-gallery-grid').textContent, /Uploaded image/)
-    assert.doesNotMatch(document.querySelector('.image-gallery-grid').textContent, /Other book generated image/)
+    function Gallery() {
+      const [state, onStateChange] = React.useState(() => createImageWorkspaceState())
+      return h(ImageGalleryView, { bookId: book.id, state, onStateChange })
+    }
+    const visible = () => [...document.querySelectorAll('.image-gallery-grid [data-asset]')].map(item => item.dataset.asset).sort()
+    const ids = images => images.map(image => image.id).sort()
+    const all = ids(await store.listGalleryImages())
+    const current = ids(await store.listGalleryImages(book.id))
+    assert.equal(all.length, 2)
+    assert.equal(current.length, 1)
+    await act(async () => root.render(h(Gallery)))
+    await settle(() => visible().length === 2)
+    assert.deepEqual(visible(), all)
+    const scope = document.querySelector('[aria-label="Gallery scope"]')
+    await act(async () => {
+      scope.value = 'book'
+      scope.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await settle(() => visible().length === 1)
+    assert.deepEqual(visible(), current)
   } finally { await act(async () => root.unmount()) }
 })
 
@@ -390,7 +400,7 @@ test('remove and clear queue cover earlier history and stay cleared after reopen
   const originalConfirm = window.confirm
   window.confirm = () => { throw new Error('Failed-only cleanup should not need confirmation') }
   try {
-    await act(async () => root.render(h(Panel, { ai: initialAiSettings })))
+    await act(async () => root.render(h(ImageJobs, { showPrompt: true })))
     await settle(() => document.querySelectorAll('.image-job').length === 30)
     await expandImageJob(document.querySelector('article.image-job'))
     await click('Remove from queue')
@@ -401,7 +411,7 @@ test('remove and clear queue cover earlier history and stay cleared after reopen
     assert.ok((await store.listImageJobs()).every((j) => j.hiddenInQueue))
     await act(async () => root.unmount())
     root = testRoot(t)
-    await act(async () => root.render(h(Panel, { ai: initialAiSettings })))
+    await act(async () => root.render(h(ImageJobs, { showPrompt: true })))
     await settle(() => document.body.textContent.includes('Your generation queue is empty.'))
     assert.equal(document.querySelectorAll('.image-job').length, 0)
   } finally { window.confirm = originalConfirm; await act(async () => root.unmount()) }
@@ -417,13 +427,14 @@ test('clear queue requires confirmation for active work and preserves kept galle
   await runImageQueue('openai', deps)
   await store.decideImageJob(kept.id, true)
   const queued = await store.enqueueImageJob(settings.resolveImageSpec('Still queued'))
-  const expectedGalleryCount = (await store.listGalleryImages()).length
+  const keptIds = (await store.listGalleryImages()).map(image => image.id).sort()
+  assert.ok(keptIds.length)
   const originalConfirm = window.confirm
   let accepted = false, confirmations = 0
   window.confirm = () => { confirmations++; return accepted }
   const root = testRoot(t)
   try {
-    await act(async () => root.render(h(Panel, { ai: initialAiSettings })))
+    await act(async () => root.render(h(ImageJobs, { showPrompt: true })))
     await settle(() => document.querySelectorAll('.image-job').length === 3)
     await click('Clear queue')
     assert.equal(confirmations, 1)
@@ -433,9 +444,7 @@ test('clear queue requires confirmation for active work and preserves kept galle
     await settle(() => document.body.textContent.includes('Your generation queue is empty.'))
     assert.equal((await store.listImageJobs()).find((j) => j.id === queued.id).status, 'cancelled')
     assert.equal(await db.table('galleryImages').count(), 1)
-    await click('Gallery')
-    await settle(() => document.querySelectorAll('.image-gallery-grid article').length === expectedGalleryCount)
-    assert.match(document.querySelector('.image-gallery-grid').textContent, /Keep this illustration/)
+    assert.deepEqual((await store.listGalleryImages()).map(image => image.id).sort(), keptIds)
   } finally { window.confirm = originalConfirm; await act(async () => root.unmount()) }
 })
 
@@ -448,7 +457,7 @@ test('discard removes an unwanted result from the generation queue immediately',
   await runImageQueue('openai', deps)
   const root = testRoot(t)
   try {
-    await act(async () => root.render(h(Panel, { ai: initialAiSettings })))
+    await act(async () => root.render(h(ImageJobs, { showPrompt: true })))
     await settle(() => document.querySelectorAll('article.image-job').length === 1)
     await expandImageJobs()
     await settle(() => Boolean(button('Discard')))

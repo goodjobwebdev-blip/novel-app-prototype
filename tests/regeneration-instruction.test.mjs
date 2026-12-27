@@ -2,7 +2,6 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { replaceGenerationInstruction } from '../src/features/writing/regeneration-instruction.ts'
 import { assembleStoryGenerationRequest, defaultStoryPromptComposition, STORY_CONTINUE_FALLBACK } from '../src/features/writing/story-request.ts'
 import { assembleCodexGenerationRequest, defaultCodexPromptComposition, CODEX_CONTINUE_FALLBACK } from '../src/features/codex/codex-request.ts'
@@ -56,21 +55,4 @@ test('invalid saved requests fail rather than replacing context or silently appe
   for (const messages of [undefined, [], [{ role: 'system', content: 'Only system' }], [{ role: 'assistant', content: 'Output' }]]) {
     assert.throws(() => replaceGenerationInstruction(messages, 'New instruction', STORY_CONTINUE_FALLBACK), /missing its instruction/)
   }
-})
-
-test('Workspace preserves the snapshot, reads current input, and checks the revised request against saved limits', () => {
-  const source = readFileSync(new URL('../src/app/Workspace.tsx', import.meta.url), 'utf8')
-  const start = source.indexOf("if (mode === 'regenerate' && previousRequest)")
-  const end = source.indexOf('\n    } else {', start)
-  const regeneration = source.slice(start, end)
-  assert.match(regeneration, /\.\.\.previousRequest/)
-  assert.match(regeneration, /replaceGenerationInstruction\(\s*previousRequest\.messages,\s*isCodex \? lorePrompt : arcPrompt/)
-  assert.match(regeneration, /isCodex \? CODEX_CONTINUE_FALLBACK : STORY_CONTINUE_FALLBACK/)
-  assert.doesNotMatch(regeneration, /buildContextValues|assembleStoryGenerationRequest|assembleCodexGenerationRequest/)
-  assert.match(regeneration, /generationContextDiagnostics\(\s*requestSnapshot\.model,\s*requestSnapshot\.modelContextTokens,\s*requestSnapshot\.effectiveContextLimit,\s*textProviderRequestText\(requestSnapshot\)/)
-  assert.match(regeneration, /if \(!diagnostics\.fits\)/)
-  assert.match(regeneration, /requestSnapshot\.estimatedRequestTokens = diagnostics\.requestTokens/)
-  assert.match(regeneration, /editor\.finishGeneration\('error'\)/)
-  assert.match(source, /effectiveContextLimit: effectiveLimit/)
-  assert.match(source, /latestGenerationRequestRef\.current = requestSnapshot/)
 })

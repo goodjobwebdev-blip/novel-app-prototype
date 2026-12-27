@@ -13,7 +13,10 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   }
   return nextResolve(specifier, context)
 } })
-const { assembleChatGenerationRequest, finalizeChatProviderRequest } = await import('../src/features/chat/chat-request.ts')
+const {
+  assembleChatGenerationRequest, chatRequestValues, chatWorkspaceInstructionsWarning,
+  defaultChatPromptComposition, finalizeChatProviderRequest,
+} = await import('../src/features/chat/chat-request.ts')
 const context = { summaryContext: '', currentSceneText: '', previousSceneText: '' }
 const assemble = (history, extra = {}) => finalizeChatProviderRequest(assembleChatGenerationRequest({
   composition: { systemPrompt: '', predefinedMessages: [] }, book: { title: 'Book' }, context, history, ...extra,
@@ -90,4 +93,51 @@ test('tool-only rounds survive history assembly and ordinary message text is pre
   assert.equal(messages[2].content, 'Literal example: [Entity proposals: Example: rejected]')
   assert.deepEqual(messages[3], { role: 'user', content: 'Do not change [Entity proposals: my quotation]' })
   assert.equal(messages.some(message => message.role === 'system'), false, 'No tool protocol instruction when tools are disabled')
+})
+
+test('finalized payload preserves exact chronology and its diagnostic snapshot survives input mutation', () => {
+  const normalized = {
+    providerMessages: [
+      { role: 'system', content: 'Stable prefix' },
+      { role: 'user', content: 'Current turn' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'call-1', type: 'function', function: { name: 'read_entity', arguments: '{"id":"scene-1"}' } }] },
+      { role: 'tool', tool_call_id: 'call-1', content: 'Tool result' },
+    ],
+    providerTools: [{ type: 'function', function: { name: 'read_entity', description: 'Read one entity', parameters: { type: 'object' } } }],
+  }
+  const finalized = finalizeChatProviderRequest(normalized)
+  const sentBody = JSON.stringify({ messages: finalized.messages, tools: finalized.tools })
+  assert.equal(finalized.diagnosticText, sentBody)
+  assert.deepEqual(finalized.messages.map((message) => message.role), ['system', 'user', 'assistant', 'tool'])
+
+  normalized.providerMessages[0].content = `${normalized.providerMessages[0].content} hidden transport mutation`
+  assert.equal(finalized.messages[0].content, 'Stable prefix')
+  assert.equal(finalized.diagnosticText, sentBody)
+})
+
+test('Chat sends ordered context once, omits writing-only variables and respects disabled instructions', () => {
+  const book = { title: 'Harbor', responseLength: 'WRITING ONLY' }
+  const sources = {
+    ...context, summaryContext: 'Earlier story', currentSceneText: 'At sea', previousSceneText: 'Fallback',
+    automaticCodexContext: 'North star', automaticSources: [{ sourceId: 'star', content: 'North star' }],
+    additionalSources: [{ sourceId: 'star', content: 'Duplicate' }, { sourceId: 'note', content: 'A chart' }],
+  }
+  const values = chatRequestValues(book, sources)
+  for (const name of ['scene.before_cursor', 'scene.after_cursor', 'response.length']) assert.equal(Object.hasOwn(values, name), false)
+  assert.equal(values['scene.previous_text'], '')
+  assert.equal(chatRequestValues(book, { ...sources, currentSceneText: '' })['scene.previous_text'], 'Fallback')
+  const composition = structuredClone(defaultChatPromptComposition)
+  const history = [{ id: 'turn', role: 'user', content: 'Where next?' }]
+  const request = assembleChatGenerationRequest({ composition, book, context: sources, history })
+  assert.deepEqual(request.parts.slice(0, 4).map(part => part.name), ['System prompt', 'Workspace tools', 'Book', 'Book context'])
+  assert.equal(request.parts.at(-1).ownership, 'current-turn')
+  const text = request.providerMessages[3].content
+  assert.match(text, /Earlier story[\s\S]*At sea[\s\S]*North star[\s\S]*A chart/)
+  assert.doesNotMatch(text, /Duplicate|Fallback|WRITING ONLY/)
+  assert.ok(request.providerTools.length)
+  assert.equal(chatWorkspaceInstructionsWarning(composition), '')
+  composition.predefinedMessages[0].enabled = false
+  assert.ok(chatWorkspaceInstructionsWarning(composition))
+  const without = assemble(history, { composition, book, context: sources })
+  assert.ok(!without.some(message => message.content === request.providerMessages[1].content))
 })

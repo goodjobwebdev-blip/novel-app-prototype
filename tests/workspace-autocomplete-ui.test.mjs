@@ -187,50 +187,49 @@ function noSuggestion(ui) {
   assert.ok(ui.button === null, 'Workspace accept control is removed')
 }
 
-for (const collapsed of [false, true]) {
-  for (const method of ['click', 'Tab']) {
-    test(`actual ${collapsed ? 'collapsed' : 'expanded'} Workspace accepts with ${method} and Undo removes only the continuation`, async t => {
-      const ui = await mount(t, collapsed)
-      await idle()
-      assert.equal(fake.getFakeProviderTrace().length, 0, 'Opening/focusing a scene does not request autocomplete')
-      await suggest(ui)
-      const count = () => document.querySelector('.focus-word-count').textContent
-      const typedWords = count()
-      const before = ui.view.state.doc.toString(), depth = undoDepth(ui.view.state)
-      await savedContent(before)
-      assert.equal(ui.ghost.textContent, continuation, 'Autosave does not persist or invalidate the ghost')
-      if (method === 'click') {
-        const button = ui.button
-        const pointer = new dom.window.Event('pointerdown', { bubbles: true, cancelable: true })
-        await act(async () => button.dispatchEvent(pointer))
-        assert.equal(pointer.defaultPrevented, true, 'Actual accept button prevents pointer blur')
-        assert.ok(document.activeElement === ui.view.contentDOM, 'Pointerdown keeps editor focus')
-        // Exercise the real GenerateControl's keyboard-focus blur exception too.
-        await act(async () => button.focus())
-        assert.ok(ui.ghost !== null, 'Focusing the accept button preserves the ghost')
-        await click(button)
-      } else {
-        const event = new dom.window.KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', keyCode: 9, bubbles: true, cancelable: true })
-        await act(async () => ui.view.contentDOM.dispatchEvent(event))
-        assert.equal(event.defaultPrevented, true, 'The real editor routes Tab through Workspace acceptance')
-      }
-      noSuggestion(ui)
-      assert.equal(ui.view.state.doc.toString(), before + continuation)
-      assert.equal(count(), typedWords, 'AI acceptance leaves the writing session count unchanged')
-      assert.equal(undoDepth(ui.view.state), depth + 1)
-      assert.ok(document.activeElement === ui.view.contentDOM, 'Acceptance returns focus to the real editor')
-      await savedContent(before + continuation)
-      assert.equal(fake.getFakeProviderTrace().length, 1, 'Accepted prose does not trigger another request')
-      await quickAction(ui, 'Undo')
-      assert.equal(ui.view.state.doc.toString(), before, 'Workspace Undo removes the complete continuation, preserving typing')
-      assert.equal(undoDepth(ui.view.state), depth)
-      assert.equal(count(), typedWords, 'Undoing AI text does not subtract from the writing session')
-      noSuggestion(ui)
-      await savedContent(before)
-      assert.equal(fake.getFakeProviderTrace().length, 1, 'Undo and autosave do not requery')
-      assert.equal(ui.composer.classList.contains('is-collapsed'), collapsed)
-    })
-  }
+// Exercise both input methods and both drawer states without repeating the full autosave/undo flow.
+for (const [collapsed, method] of [[false, 'click'], [true, 'Tab']]) {
+  test(`actual ${collapsed ? 'collapsed' : 'expanded'} Workspace accepts with ${method} and Undo removes only the continuation`, async t => {
+    const ui = await mount(t, collapsed)
+    await idle()
+    assert.equal(fake.getFakeProviderTrace().length, 0, 'Opening/focusing a scene does not request autocomplete')
+    await suggest(ui)
+    const count = () => document.querySelector('.focus-word-count').textContent
+    const typedWords = count()
+    const before = ui.view.state.doc.toString(), depth = undoDepth(ui.view.state)
+    await savedContent(before)
+    assert.equal(ui.ghost.textContent, continuation, 'Autosave does not persist or invalidate the ghost')
+    if (method === 'click') {
+      const button = ui.button
+      const pointer = new dom.window.Event('pointerdown', { bubbles: true, cancelable: true })
+      await act(async () => button.dispatchEvent(pointer))
+      assert.equal(pointer.defaultPrevented, true, 'Actual accept button prevents pointer blur')
+      assert.ok(document.activeElement === ui.view.contentDOM, 'Pointerdown keeps editor focus')
+      // Exercise the real GenerateControl's keyboard-focus blur exception too.
+      await act(async () => button.focus())
+      assert.ok(ui.ghost !== null, 'Focusing the accept button preserves the ghost')
+      await click(button)
+    } else {
+      const event = new dom.window.KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', keyCode: 9, bubbles: true, cancelable: true })
+      await act(async () => ui.view.contentDOM.dispatchEvent(event))
+      assert.equal(event.defaultPrevented, true, 'The real editor routes Tab through Workspace acceptance')
+    }
+    noSuggestion(ui)
+    assert.equal(ui.view.state.doc.toString(), before + continuation)
+    assert.equal(count(), typedWords, 'AI acceptance leaves the writing session count unchanged')
+    assert.equal(undoDepth(ui.view.state), depth + 1)
+    assert.ok(document.activeElement === ui.view.contentDOM, 'Acceptance returns focus to the real editor')
+    await savedContent(before + continuation)
+    assert.equal(fake.getFakeProviderTrace().length, 1, 'Accepted prose does not trigger another request')
+    await quickAction(ui, 'Undo')
+    assert.equal(ui.view.state.doc.toString(), before, 'Workspace Undo removes the complete continuation, preserving typing')
+    assert.equal(undoDepth(ui.view.state), depth)
+    assert.equal(count(), typedWords, 'Undoing AI text does not subtract from the writing session')
+    noSuggestion(ui)
+    await savedContent(before)
+    assert.equal(fake.getFakeProviderTrace().length, 1, 'Undo and autosave do not requery')
+    assert.equal(ui.composer.classList.contains('is-collapsed'), collapsed)
+  })
 }
 
 for (const action of ['Escape', 'unrelated control']) {

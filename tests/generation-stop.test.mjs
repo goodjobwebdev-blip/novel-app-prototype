@@ -14,7 +14,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(specifier, context)
 } })
 const { streamChatCompletion } = await import('../src/features/chat/chat-api.ts')
-const { streamTextProviderCompletion } = await import('../src/shared/ai/text-provider.ts')
+const { streamTextProviderCompletion, textProviderRequestText } = await import('../src/shared/ai/text-provider.ts')
 const request = { provider: 'nanogpt', task: 'story', apiKey: 'test-only', baseUrl: 'https://provider.invalid/v1', model: 'test', messages: [{ role: 'user', content: 'Continue' }], thinking: true, systemPrompt: '', userMessage: '' }
 const encoder = new TextEncoder()
 const event = delta => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`
@@ -222,3 +222,35 @@ for (const provider of ['nanogpt', 'litellm']) {
     })
   }
 }
+
+test('writing and Chat use the local Fake model without a catalog or completion fetch', async t => {
+  const fake = await import('../src/shared/ai/fake-provider.ts')
+  fake.clearFakeProviderTrace()
+  t.after(fake.clearFakeProviderTrace)
+  const network = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected provider request'))
+  const local = { ...request, provider: 'fake', apiKey: '', model: 'fake/test', messages: [{ role: 'user', content: '[DELAY_MS:0]Local' }] }
+  const signal = new AbortController().signal
+  for (const task of ['story', 'codex', 'summary', 'autotitle']) {
+    await streamTextProviderCompletion({ ...local, task }, () => {}, signal)
+  }
+  await streamChatCompletion(local, () => {}, signal)
+  const traces = fake.getFakeProviderTrace()
+  assert.deepEqual(traces.map(trace => trace.task).sort(), ['autotitle', 'chat', 'codex', 'story', 'summary'])
+  for (const trace of traces) assert.deepEqual(trace.messages, local.messages)
+  assert.equal(network.mock.callCount(), 0)
+})
+
+test('compatible writing transports send the same ordered messages shown in diagnostics', async t => {
+  const payloads = []
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    payloads.push(JSON.parse(init.body))
+    return new Response(event({ content: 'Done' }) + 'data: [DONE]\n\n')
+  })
+  const messages = [{ role: 'system', content: 'Instructions' }, ...request.messages]
+  for (const provider of ['litellm', 'novelai', 'openai', 'openrouter', 'compatible']) {
+    const input = { ...request, provider, messages, thinking: false }
+    await streamTextProviderCompletion(input, () => {}, new AbortController().signal)
+    assert.deepEqual(payloads.at(-1).messages, JSON.parse(textProviderRequestText(input)).messages, provider)
+  }
+  assert.equal(payloads.length, 5)
+})
