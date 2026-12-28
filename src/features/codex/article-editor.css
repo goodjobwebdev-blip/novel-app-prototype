@@ -1,4 +1,4 @@
-[data-article-editor] .story-editor {
+.workspace-screen[data-article-editor] .story-editor {
   padding-top: var(--shell-header-height);
   padding-bottom: calc(var(--article-keyboard, 0px) + var(--composer-height, 0px) + 48px);
 }
@@ -17,7 +17,7 @@
   font: 13px/1.45 var(--input-font-family, system-ui);
   color: var(--soft);
 }
-.codex-article-context .lore-type-select { max-width: 48%; }
+.codex-article-context .lore-type-select { flex: none; max-width: 48%; }
 .codex-article-context .arc-select {
   min-width: 0;
   min-height: 44px;
@@ -39,6 +39,13 @@
 }
 [data-article-editor] .codex-title-main { flex: 1 1 9rem; gap: var(--space-2); }
 [data-article-editor] .codex-title-text h1 { margin: 0; font-size: clamp(26px, 7vw, 36px); }
+/* The complete title remains available in the inline field and accessible name. */
+[data-article-editor] .story-editor .codex-entry-title__button:not(.arc-button) {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 [data-article-editor] .document-titlebar .codex-identity-actions {
   --icon-button-size: 44px;
   width: auto;
@@ -47,8 +54,10 @@
 [data-article-editor] .codex-identity-actions .arc-button { min-height: 44px; }
 [data-article-editor] .codex-identity-actions .arc-icon-button { background: transparent; border-color: transparent; }
 [data-article-editor] .codex-identity-actions .arc-icon-button svg { width: 18px; height: 18px; }
+[data-article-editor] .codex-summary-status.missing { opacity: .8; }
 [data-article-editor] .image-inline-feedback { width: 100%; }
 
+.codex-article-tools .codex-article-links__insert { --icon-button-size: 44px; }
 .codex-article-tools { flex-wrap: wrap; margin-bottom: var(--space-2); }
 .codex-article-tools > .arc-disclosure {
   width: auto;
@@ -90,6 +99,8 @@
 .codex-article-tools .codex-trigger-error button { flex: none; min-height: 44px; }
 [data-article-editor] .cm-placeholder { color: var(--faint); }
 
+[data-article-editor] .floating-controls .save-state { margin: 0; }
+:root[data-ui-theme-tone="light"] [data-article-editor] .save-state.saved { color: var(--soft); }
 [data-article-editor] .article-save-link {
   min-height: 44px;
   padding: 0;
@@ -109,6 +120,8 @@
   overflow-wrap: anywhere;
 }
 [data-article-editor] .article-save-issue strong { color: var(--danger); }
+[data-article-editor] .article-save-issue .arc-button { min-height: 44px; margin: 0 var(--control-gap) var(--control-gap) 0; }
+[data-article-editor] .article-save-issue ~ .writing-surfaces .story-editor { padding-top: var(--space-2); }
 [data-article-editor] .article-recovery textarea { display: block; width: 100%; }
 [data-article-editor] > .workspace-composer { bottom: var(--article-keyboard, 0px); }
 [data-article-editor] > .workspace-composer.is-collapsed:not(.scene-arc) {
@@ -116,10 +129,10 @@
 }
 [data-article-editor][data-short-viewport]:has(.cm-focused) .workspace-composer-header { display: none; }
 
-/* Keep the selection in CodeMirror while interacting with its metadata. */
+/* Do not cover article tools with the floating text-selection toolbar. */
 [data-article-editor]:has(.codex-article-tools:focus-within) .selection-tools { display: none; }
 
 @media (max-width: 360px) {
-  [data-article-editor] .story-editor { padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); }
+  .workspace-screen[data-article-editor] .story-editor { padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); }
   [data-article-editor] .codex-title-text h1 { font-size: 24px; }
 }

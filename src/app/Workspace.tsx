@@ -3547,6 +3547,14 @@ export default function Workspace() {
     </main></>
   )
 
+  const editingArticle = origin === 'editor' && Boolean(articleId)
+  function revealArticleSaveIssue() {
+    const issue = workspaceRef.current?.querySelector<HTMLElement>('.article-save-issue')
+    issue?.focus({ preventScroll: true })
+    issue?.scrollIntoView({ block: 'start' })
+  }
+  const saveLabel = saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? 'Save failed' : 'Saved'
+
   return (
     <>
     {responseToast}
@@ -3568,7 +3576,7 @@ export default function Workspace() {
         onSaveThreadLinks={(scene, links) => savePlanChange(scene.bookId, () => saveThreadLinks(scene, links))}
         onSavePlan={savePlan} onMoveScene={placeOutlineScene} />}
     {origin === 'plan' && workspaceToast}
-    {origin !== 'plan' && <main inert={inMedia} ref={workspaceRef} data-article-editor={origin === 'editor' && articleId ? true : undefined} data-focus-mode={focus.active || undefined} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${origin === 'chat' ? 'chat-active' : ''}`}>
+    {origin !== 'plan' && <main inert={inMedia} ref={workspaceRef} data-article-editor={editingArticle || undefined} data-focus-mode={focus.active || undefined} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${origin === 'chat' ? 'chat-active' : ''}`}>
       <header className="floating-controls">
         <div className="floating-control-group" inert={focus.active}><IconButton type="button" onClick={() => openSettings(origin)} aria-label={isWorldWorkspace ? 'Open current World settings' : 'Open current book settings'} title={isWorldWorkspace ? 'World settings' : 'Book settings'}><PanelLeftOpen aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages(origin) }} aria-label="Open Media" title="Media"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton>
           {origin === 'editor' && currentBook?.type === 'book' && <IconButton aria-label="Open book plan" title="Book plan" onClick={() => { void openBookPlan() }}><ListTree /></IconButton>}
@@ -3586,13 +3594,13 @@ export default function Workspace() {
         </div>
         {playable && !saveWarning && origin === 'editor'
           ? <div className="vn-draft-menu" inert={leftOpen || rightOpen || Boolean(drafts.sheet)}>{drafts.selector}</div>
-          : <span inert={focus.active && !focusMode.keepSaveIndicator && !saveWarning} role={saveWarning ? 'alert' : undefined} className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`} title={syncStatus.message || (saveState === 'error' ? 'Local save failed; your current editor text remains in memory.' : undefined)}><i /> {saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? articleId && origin === 'editor'
-            ? <button type="button" className="article-save-link" onClick={() => {
-              const issue = workspaceRef.current?.querySelector<HTMLElement>('.article-save-issue')
-              issue?.focus({ preventScroll: true })
-              issue?.scrollIntoView({ block: 'start' })
-            }}>Save failed</button>
-            : 'Save failed' : 'Saved'}{syncStatus.label ? ` · ${syncStatus.label}` : ''}</span>}
+          : <span inert={focus.active && !focusMode.keepSaveIndicator && !saveWarning} role={saveWarning ? 'alert' : undefined}
+              className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`}
+              title={syncStatus.message || (saveState === 'error' ? 'Local save failed. Your current editor text remains in memory.' : undefined)}>
+              <i /> {editingArticle && saveState === 'error'
+                ? <button type="button" className="article-save-link" onClick={revealArticleSaveIssue}>{saveLabel}</button>
+                : saveLabel}{syncStatus.label ? ` · ${syncStatus.label}` : ''}
+            </span>}
         {manuscriptId && writingSession && uiSettings.showSessionWordCount !== false && (!focus.active || focusMode.keepWordCount) && !saveWarning &&
           <SessionWordCount key={manuscriptId} tracker={writingSession} includeAI={uiSettings.includeAIWords === true}
             sceneId={manuscriptId} markdown={storyMarkdown} mainMarkdown={drafts.alternate ? activeDocument?.content ?? '' : undefined} outline={outlineEntities} />}

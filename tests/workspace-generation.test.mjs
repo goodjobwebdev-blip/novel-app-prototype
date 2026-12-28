@@ -608,6 +608,8 @@ test('the focused article caret clears both a panned visual viewport and the com
   await act(async () => { editor.focus(); viewport.dispatchEvent(new window.Event('resize')) })
   await settle(() => page.scrollTop > 0)
   assert.equal(editor.coordsAtPos(0).bottom, 322)
+  const workspace = editor.dom.closest('[data-article-editor]')
+  assert.equal(workspace.style.getPropertyValue('--article-keyboard'), `${window.innerHeight - 450}px`)
   await act(async () => { viewport.height = 240; viewport.dispatchEvent(new window.Event('resize')) })
   await settle(() => editor.coordsAtPos(0).bottom === 282)
   assert.equal(editor.state.doc.length, 0)
