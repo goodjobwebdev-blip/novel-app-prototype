@@ -399,11 +399,18 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
   notifyImageStore()
   return job
 }
+// Include running jobs even when nothing is queued. Another tab may have
+// closed mid-request. Only the claim needs to order the queued candidates.
+function activeImageJobs(db: Dexie) {
+  return db.table<ImageJob>('imageJobs').where('status').anyOf('running', 'queued').toArray()
+}
+export async function listActiveImageJobs() {
+  return activeImageJobs(await database())
+}
 export async function claimImageJob(provider: ImageProvider, owner: string): Promise<ImageJob | undefined> {
   const db = await database()
   return db.transaction('rw', db.table('imageJobs'), db.table('meta'), async () => {
-    // Keep historical results and their comparison frames out of the claim lock.
-    const active: ImageJob[] = await db.table('imageJobs').where('status').anyOf('running', 'queued').toArray()
+    const active = await activeImageJobs(db)
     const jobs = active.filter(job => job.provider === provider)
     if (jobs.filter((j) => j.status === 'running').length >= (provider === 'novelai' ? 1 : IMAGE_QUEUE_CONCURRENCY)) {
       if (provider === 'novelai') await renewNovelAiApprovals(db, jobs)

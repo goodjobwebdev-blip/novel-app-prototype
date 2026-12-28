@@ -34,7 +34,7 @@ const p = await import('../src/data/persistence.ts')
 const s = await import('../src/features/images/image-settings.ts')
 const store = await import('../src/features/images/image-store.ts')
 const providers = await import('../src/features/images/image-providers.ts')
-const { runImageQueue } = await import('../src/features/images/image-queue.ts')
+const { runImageQueue, startImageQueue } = await import('../src/features/images/image-queue.ts')
 const { executeImageProposal } = await import('../src/features/images/image-tools.ts')
 const chat = await import('../src/features/chat/chat-service.ts')
 const archive = await import('../src/data/book-archive.ts')
@@ -706,6 +706,56 @@ async function waitForQueue(predicate) {
   for (let i = 0; i < 100 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 10))
   assert.ok(predicate(), 'Queue did not reach the expected state')
 }
+
+test('idle discovery never scans the job store, including hidden history', async t => {
+  await clearJobs()
+  const jobs = (await p.database()).table('imageJobs')
+  const completed = job('openai', { status: 'completed' })
+  const history = Array.from({ length: 64 }, (_, i) => ({
+    ...completed, id: 'history-' + i, hiddenInQueue: i % 2 === 0,
+  }))
+  for (const status of ['failed', 'interrupted', 'cancelled', 'awaiting-confirmation']) {
+    history.push(job('openai', { id: status, status }))
+  }
+  await jobs.bulkAdd(history)
+  // A filter can return zero rows while still walking every record.
+  let scans = 0
+  for (const method of ['getAll', 'openCursor']) {
+    const original = IDBObjectStore.prototype[method]
+    t.mock.method(IDBObjectStore.prototype, method, function (...args) {
+      if (this.name === 'imageJobs') scans++
+      return original.apply(this, args)
+    })
+  }
+  assert.equal((await store.listActiveImageJobs()).length, 0)
+  assert.equal(scans, 0)
+  assert.equal(await jobs.count(), history.length)
+})
+
+test('scheduler reads only active jobs and discovers a provider with only running work', async t => {
+  await clearJobs()
+  const jobs = (await p.database()).table('imageJobs')
+  await jobs.bulkAdd([
+    job('openai', { id: 'past', status: 'completed' }),
+    job('openai', { id: 'running' }),
+    job('pruna', { id: 'queued', status: 'queued', hiddenInQueue: true }),
+  ])
+  const reads = []
+  const observe = row => { reads.push(row.id); return row }
+  jobs.hook('reading', observe)
+  t.after(() => jobs.hook('reading').unsubscribe(observe))
+  // Simulate another tab holding both locks. Discovery must not claim or submit.
+  const requested = []
+  t.mock.method(navigator.locks, 'request', async (name, options, run) => {
+    requested.push(name)
+    return run(null)
+  })
+  const stop = startImageQueue()
+  t.after(stop)
+  await waitForQueue(() => requested.length >= 2)
+  assert.deepEqual(requested.sort(), ['arc-image-queue-openai', 'arc-image-queue-pruna'])
+  assert.deepEqual(reads.sort(), ['queued', 'running'])
+})
 
 test('competing workers respect a shared three-job cap, drain queued work, and isolate cancellations', async () => {
   await clearJobs(); configure()
