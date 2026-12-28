@@ -144,3 +144,30 @@ test('restoring an article selection preserves direction, the document, undo and
   await act(async () => assert.ok(ref.current.redo()))
   assert.equal(view.state.doc.toString(), saved.document)
 })
+
+test('scrolling up to Links remembers the writing viewport until the selection changes', async t => {
+  root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const ref = React.createRef(), page = document.documentElement
+  t.after(() => { page.scrollTop = 0 })
+  await act(async () => root.render(h('section', { 'data-article-editor': true },
+    h('details', { className: 'codex-article-links' }),
+    h(MarkdownEditor, { ref, article: true, value: 'Iona keeps the tide clock.', onChange() {} }))))
+  const view = EditorView.findFromDOM(document.querySelector('.cm-editor'))
+  let visible = true
+  t.mock.method(view, 'coordsAtPos', () => visible ? new dom.window.DOMRect(20, 200, 1, 22) : null)
+  page.scrollTop = 4700
+  await act(async () => {
+    view.focus()
+    view.dispatch({ selection: { anchor: 15 } })
+    await new Promise(resolve => view.requestMeasure({ read: () => null, write: () => resolve() }))
+  })
+  assert.equal(ref.current.articleViewport(), undefined, 'A visible caret uses the live scroll offset')
+  await act(async () => view.contentDOM.blur())
+  visible = false
+  page.scrollTop = 0
+  document.querySelector('.codex-article-links').open = true
+  assert.deepEqual(ref.current.articleViewport(), { scrollTop: 4700, linksOpen: false })
+  await act(async () => view.dispatch({ selection: { anchor: 3 } }))
+  assert.equal(ref.current.articleViewport(), undefined)
+})

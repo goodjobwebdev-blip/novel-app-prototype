@@ -25,10 +25,11 @@ export type ArticlePosition = { selection: EditorSelectionSnapshot | null; scrol
 
 export function captureArticlePosition(editor: MarkdownEditorHandle | null, manuscript: HTMLElement | null, pinned: boolean): ArticlePosition {
   const page = pinned ? manuscript : document.scrollingElement ?? document.documentElement
+  const writing = editor?.articleViewport?.()
   return {
     selection: editor?.captureSelection?.() ?? null,
-    scrollTop: Math.max(0, page?.scrollTop ?? 0),
-    linksOpen: Boolean(manuscript?.querySelector('.codex-article-links[open]')),
+    scrollTop: Math.max(0, writing?.scrollTop ?? page?.scrollTop ?? 0),
+    linksOpen: writing?.linksOpen ?? Boolean(manuscript?.querySelector('.codex-article-links[open]')),
   }
 }
 

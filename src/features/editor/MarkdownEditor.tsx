@@ -1,7 +1,7 @@
 import type { EditOrigin } from './writing-session'
 import { trimGeneratedProse, type GenerationTrim } from '../writing/generation-trim'
 import { createEditorStateWithHistory } from './editor-history-bridge'
-import { articleEditing } from '../codex/article-editing'
+import { articleEditing, articleWritingViewport } from '../codex/article-editing'
 import { scenePosition } from './scene-position'
 import { locateDiscussionPassage, type DiscussionPassage } from '../chat/discussion-passage'
 import { installTypewriterScroll } from './typewriter-scroll'
@@ -85,6 +85,7 @@ export type MarkdownEditorHandle = {
   clearAutocompleteSuggestion: () => void
   acceptAutocompleteSuggestion: (snapshot: EditorSelectionSnapshot, text: string) => boolean
   placeCursor: (position: number) => boolean
+  articleViewport: () => ReturnType<typeof articleWritingViewport>
   restoreSelection: (snapshot: EditorSelectionSnapshot) => boolean
   revealPassage: (from: number, to: number, quote: string) => boolean
   revealDiscussion: (passage: DiscussionPassage, restore?: { backward: boolean }) => boolean
@@ -783,6 +784,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       if (!view || activeGenerationRef.current || activeDictationRef.current || position < 0 || position > view.state.doc.length) return false
       view.dispatch({ selection: { anchor: position }, scrollIntoView: true }); view.focus(); return true
     },
+    articleViewport: () => viewRef.current ? articleWritingViewport(viewRef.current) : undefined,
     restoreSelection: ({ document, from, to, backward }) => {
       const view = viewRef.current
       if (!view || activeGenerationRef.current || activeDictationRef.current || view.state.doc.toString() !== document) return false
