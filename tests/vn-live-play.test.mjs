@@ -35,6 +35,134 @@ const play = (state, action, send, signal = new AbortController().signal, memory
     ...memory,
   })
 
+async function illustrationProfiles(bookId) {
+  const { imageFavorite, documentedImageModels } = await import('../src/features/images/image-settings.ts')
+  const { createSettingsProfile, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
+  const favorite = id => imageFavorite(documentedImageModels.find(row => row.id === id), [])
+  const auto = favorite('gpt-image-1')
+  const manual = favorite('nai-diffusion-4-5-full')
+  const image = createSettingsProfile('image', 'Scene art')
+  const visual = createSettingsProfile('visualNovel', 'Reader')
+  const configure = (includeNovelAi, automaticIllustrations) => {
+    saveSettingsProfile({ ...image, media: { defaultAlias: auto.alias, favorites: includeNovelAi ? [auto, manual] : [auto] } })
+    saveSettingsProfile({ ...visual, visualNovel: { ...visual.visualNovel, imageAlias: auto.alias,
+      automaticIllustrations, illustrationMode: 'turn', illustrationFrequency: 'first' } })
+  }
+  configure(true, false)
+  await p.saveBookProfileSelections(bookId, { ...await p.getBookProfileSelections(bookId), image: image.id, visualNovel: visual.id })
+  return configure
+}
+
+test('one live request supplies five distinct manual suggestions in the same room with automatic art off', async t => {
+  const { prepareMoment, reviewMoment } = await import('../src/features/visual-novel/media/moment.ts')
+  const { writeCatalog } = await import('../src/features/images/media-catalog.ts')
+  const state = await fixture(t)
+  const { bookId, sceneId } = state
+  await illustrationProfiles(bookId)
+  const mara = await p.createCodexEntry(bookId, 'Mara')
+  await db.table('entities').update(sceneId, { planCharacterIds: [mara.id] })
+  await writeCatalog(db, bookId, { labels: [], collections: [], wardrobes: [{ entryId: mara.id, looks: [{
+    id: 'watch', name: 'Night watch', anchor: { scope: 'scene', sceneId }, references: [],
+    changes: { clothes: 'Grey coat', pose: 'Standing' },
+  }] }] })
+  const network = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'))
+  const send = t.mock.fn(async (_, messages) => {
+    const [rules, data] = messages[0].content.split('\n\nOpening data\n')
+    assert.match(rules, /meaningful actions.*appearance changes/)
+    assert.match(rules, /shot\.direction/)
+    assert.match(rules, /shot\.focus.*physically present.*narration/)
+    assert.doesNotMatch(rules, /at most one shot|give the first element a shot/)
+    assert.doesNotMatch(messages[0].content, /Night watch|Grey coat|nai-diffusion/)
+    const focus = JSON.parse(data).lore.find(item => item.title === 'Mara').alias
+    const changes = [
+      { kind: 'introduce', alias: 'room', loreType: 'place', title: 'Lantern room', description: 'Upstairs.' },
+      { kind: 'situation', location: 'room', time: 'Dusk', present: ['player', focus] },
+    ]
+    return { raw: JSON.stringify({ schemaVersion: 2, elements: [
+      { speaker: 'narrator', text: 'She arrives.', changes, shot: { focus, direction: 'Open door' } },
+      { speaker: 'narrator', text: 'She starts work.', shot: { focus, direction: 'Low angle, scissors' },
+        pose: 'Kneeling, cutting a red cord', expression: 'Frown' },
+      { speaker: 'narrator', text: 'She rolls up her sleeves.', shot: { focus, direction: 'Rolled sleeves' } },
+      { speaker: focus, text: 'A secret.', pose: 'Pointing', shot: { focus: 'player', direction: 'Window reflection' } },
+      { speaker: 'narrator', text: 'The door closes.', changes: [{ kind: 'leave', target: focus }],
+        shot: { focus, direction: 'Empty doorway' }, pose: 'Walking away' },
+    ] }) }
+  })
+  const { saved } = await play(state, start, send)
+  assert.equal(saved.story.turns[0].illustrationMode, undefined)
+  assert.doesNotMatch(saved.story.opening.orderedMessages[0].content, /shot\.direction/)
+  const turnId = saved.state.headTurnId
+  await assert.rejects(prepareMoment(saved.state, turnId, 1), /unavailable/)
+  let cursor = saved.state
+  const drafts = []
+  for (let index = 0; index < 5; index++) {
+    if (index) cursor = (await advancePlay(cursor)).state
+    drafts.push(await prepareMoment(cursor, turnId, index))
+  }
+  assert.deepEqual(drafts.map(draft => draft.prompt),
+    ['open door', 'low angle, scissors', 'rolled sleeves', 'window reflection', 'empty doorway']
+      .map(direction => 'game cg, lantern room, dusk, ' + direction))
+  assert.equal(drafts[0].character, 'grey coat, standing')
+  assert.equal(drafts[1].source, 'Mara · Scene-wide Studio Look · Night watch')
+  assert.equal(reviewMoment(drafts[1]).spec.novelaiCharacters[0].positive, 'grey coat, frown, kneeling, cutting a red cord')
+  assert.equal(drafts[2].character, drafts[0].character)
+  assert.equal(drafts[3].character, '', 'A speaker cannot lend a pose to the listener')
+  assert.equal(drafts[4].character, '', 'The focused character has left')
+  assert.equal(send.mock.callCount(), 1)
+  assert.equal(network.mock.callCount(), 0)
+  assert.equal(await db.table('imageJobs').where('bookId').equals(bookId).count(), 0)
+})
+
+test('only explicit local narration can pose a listener during a remote call', async t => {
+  const { prepareMoment } = await import('../src/features/visual-novel/media/moment.ts')
+  const state = await fixture(t)
+  const changes = [
+    { kind: 'introduce', alias: 'guest', loreType: 'character', title: 'Ada', description: 'Guest', appearance: 'Red scarf' },
+    { kind: 'enter', target: 'guest' },
+    { kind: 'introduce', alias: 'caller', loreType: 'character', title: 'Caller', description: 'Offsite' },
+    { kind: 'connect', target: 'caller', channel: 'radio' },
+  ]
+  const shot = { focus: 'guest', direction: 'Caller at the microphone' }
+  const elements = [
+    { speaker: 'caller', text: 'Listen.', changes, shot, pose: 'Waving', expression: 'Smiling' },
+    { speaker: 'narrator', text: 'She listens.', shot, pose: 'Holding the radio' },
+    { speaker: 'narrator', text: 'The signal fades.', pose: 'Waving', shot: { ...shot, focus: 'caller' } },
+  ]
+  const { saved } = await play(state, start, async () => ({ raw: JSON.stringify({ schemaVersion: 2, elements }) }))
+  const latest = await advancePlay((await advancePlay(saved.state)).state)
+  const draft = index => prepareMoment(latest.state, latest.state.headTurnId, index)
+  const listener = await draft(0)
+  assert.equal(listener.prompt, 'game cg')
+  assert.equal(listener.character, 'red scarf')
+  const narrated = await draft(1)
+  assert.equal(narrated.prompt, 'game cg')
+  assert.equal(narrated.character, 'red scarf, holding the radio')
+  assert.equal((await draft(2)).character, '')
+})
+
+test('optional directions follow Book eligibility, yield to the story budget and leave automatic shots alone', async t => {
+  let state = await fixture(t)
+  const configure = await illustrationProfiles(state.bookId)
+  const manual = /shot\.direction/
+  async function step(expected, fits = () => true) {
+    const { saved } = await play(state, state.headTurnId ? next : start, async (_, messages) => {
+      const prompt = messages[0].content
+      assert.equal(manual.test(prompt), expected === 'manual')
+      assert.equal(prompt.includes('Include at most one shot'), expected === 'automatic')
+      return { raw: JSON.stringify({ schemaVersion: 2, elements: [{ speaker: 'narrator', text: 'A bell rings.' }] }) }
+    }, undefined, { fits })
+    assert.equal(!!saved.story.turns.at(-1).elements[0].shot, expected === 'automatic')
+    state = saved.state
+  }
+  configure(false, false)
+  await step('plain')
+  configure(true, false)
+  await step('manual')
+  await step('plain', messages => !manual.test(messages[0].content))
+  configure(true, true)
+  await step('automatic')
+})
+
 test('live generation commits a whole turn once and restores local speakers without involving Chat', async t => {
   const state = await fixture(t)
   const messages = []

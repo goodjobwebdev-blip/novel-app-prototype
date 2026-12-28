@@ -1,15 +1,25 @@
 import { commitTurn, readMemoryFrames, readPlay } from '../../../data/visual-novel.ts'
 import type { PlayState } from '../../interactive-story/types.ts'
 import { draftContinuity } from '../../scene-drafts/continuity.ts'
-import { loadVisualNovelSettings } from '../../settings/visual-novel-profiles.ts'
+import { readNovelProfiles, resolveVisualNovelSettings } from '../../settings/visual-novel-profiles.ts'
+import { bookMomentModels } from '../media/moment.ts'
 import { prepareTurn, readSceneSetup, type TurnAction } from '../session.ts'
 import { resolveVisualNovelSetup } from '../setup/setup.ts'
-import { createLiveOpening } from './prompt.ts'
+import { createLiveOpening, withMomentDirections } from './prompt.ts'
 import { readLiveContext } from './story-context.ts'
 import { parseTurn } from './protocol.ts'
 import { prepareMemory } from './memory.ts'
 import type { TurnDetails } from './provider.ts'
 import { liveClient, withPlayRequest, type LiveClient, type TurnStatus } from './operation.ts'
+
+function manualIllustrationsAvailable(selections: Parameters<typeof bookMomentModels>[0]) {
+  try {
+    return bookMomentModels(selections).length > 0
+  } catch {
+    // Conflicting media profiles must not prevent a text turn.
+    return false
+  }
+}
 
 /** One explicit intent. Any new context frame is committed with its turn. */
 export function playLiveTurn(
@@ -38,16 +48,18 @@ export function playLiveTurn(
     if (!selected) throw new Error('The selected character is unavailable in this scene.')
 
     signal.throwIfAborted()
-    const [client, frames, preferences] = await Promise.all([
+    const [client, frames, profiles] = await Promise.all([
       liveClient(state, signal, approved, 'memory', onStatus, onDetails),
       story ? readMemoryFrames(state) : [],
-      loadVisualNovelSettings(state.bookId),
+      readNovelProfiles(state.bookId),
     ])
+    const preferences = resolveVisualNovelSettings(profiles)
+    const illustrationMode = preferences.automaticIllustrations ? preferences.illustrationMode ?? 'cinematic' : undefined
+    const manual = !illustrationMode && manualIllustrationsAvailable(profiles.selections)
     const { messages, frame } = await prepareMemory(opening, request, frames, client.fits, client.summarize, {
       ...preferences, storyContext: context,
     }, client.summaryFits)
-    const { raw, cachedTokens, details } = await client.generate(messages)
-    const illustrationMode = preferences.automaticIllustrations ? preferences.illustrationMode ?? 'cinematic' : undefined
+    const { raw, cachedTokens, details } = await client.generate(manual ? withMomentDirections(messages, client.fits) : messages)
     const candidate = parseTurn(raw, opening, request, illustrationMode)
     const saved = await commitTurn(state, opening, request, crypto.randomUUID(), candidate, signal, {
       frame, illustrationFrequency: preferences.illustrationFrequency, illustrationMode,

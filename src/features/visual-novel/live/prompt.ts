@@ -49,6 +49,20 @@ Example for a phone call from a known offsite character e1. The caller speaks di
 
 const standardLength = 'Aim for three to six short elements.'
 
+const manualDirections = `For manual illustrations, include an optional shot on world elements showing meaningful actions or visible appearance changes. Use short, comma-separated visual phrases in shot.direction specific to this line (action, props, clothing, framing, light). Omit shots for unchanged beats. Never include dialogue, future details or remote callers in visual descriptions.
+When a character is central, set shot.focus to one physically present character's alias, even in narration. On narrator elements, use pose for that character's posture and action and expression for their facial expression. On dialogue elements these fields belong only to the speaker.`
+
+// Fit the optional guidance after memory planning. It must never cost a recap
+// or change the frozen opening and saved memory frames.
+export function withMomentDirections(
+  messages: ContextFrame['orderedMessages'], fits: (messages: ContextFrame['orderedMessages']) => boolean,
+) {
+  const [system, ...history] = messages
+  const content = system.content.replace(openingMarker, '\n' + manualDirections + openingMarker)
+  const directed = [{ ...system, content }, ...history]
+  return fits(directed) ? directed : messages
+}
+
 function clean(text?: string) {
   return proseText(text ?? '').trim()
 }
@@ -175,7 +189,7 @@ function renderTurnPrompt(story: Story, preferences: TurnPreferences) {
     mode === 'turn' && 'Give at least one world element a shot each turn.',
     mode === 'speaker' && illustrationFrequency === 'all' && 'When the in-room speaker changes, give their first line a shot focused on that speaker. Keep the same framing for consecutive lines.',
     mode === 'line' && illustrationFrequency === 'all' && 'Give every world element a shot. Frame the local listener for remote dialogue.',
-    illustrationFrequency === 'first' && 'Include at most one shot in this turn. Hold the picture for the remaining elements.',
+    mode && illustrationFrequency === 'first' && 'Include at most one shot in this turn. Hold the picture for the remaining elements.',
   ].filter(Boolean).join('\n')
 }
 

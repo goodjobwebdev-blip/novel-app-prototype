@@ -54,11 +54,14 @@ async function characterSuggestion({ state, entries }: Story, { line, situation,
   if (!focus || !situation.present.some(person => referenceKey(person) === referenceKey(focus))) {
     return { character: '', source: line.channel ? 'Off-screen speaker omitted' : '' }
   }
-  const speaking = line.speaker !== 'narrator' && !line.channel && referenceKey(line.speaker) === referenceKey(focus)
+  // Narration can describe the focused actor. A speaker's own pose must
+  // never transfer to a listener, including on the local end of a call.
+  const describesFocus = !line.channel && (line.speaker === 'narrator'
+    ? !!line.shot?.focus : referenceKey(line.speaker) === referenceKey(focus))
   const acting = (identity: Identity) => ({
     ...identity,
-    ...(speaking && line.expression && { expression: line.expression }),
-    ...(speaking && line.pose && { pose: line.pose }),
+    ...(describesFocus && line.expression && { expression: line.expression }),
+    ...(describesFocus && line.pose && { pose: line.pose }),
   })
   if (focus.kind === 'local') {
     const guest = discoveries.find(item => item.localId === focus.localId)
@@ -68,7 +71,8 @@ async function characterSuggestion({ state, entries }: Story, { line, situation,
   const appearance = await readerAppearance(state.bookId, focus.entryId, state).catch(() => undefined)
   if (appearance?.ambiguous) return { character: '', source: 'Several Looks match' }
   const character = tags(appearance?.description, ...visualTags(acting(appearance?.identity ?? {})))
-  const source = appearance?.name ?? (appearance && character ? 'Base identity' : 'No Studio Look')
+  const source = appearance?.name ? 'Scene-wide Studio Look · ' + appearance.name
+    : appearance && Object.values(appearance.identity).some(Boolean) ? 'Base identity' : 'No Studio Look'
   return { character, source: [title, source].filter(Boolean).join(' · ') }
 }
 
