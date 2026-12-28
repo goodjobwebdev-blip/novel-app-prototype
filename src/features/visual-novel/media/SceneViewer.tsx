@@ -1,6 +1,7 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { ChevronLeft, ChevronRight, Info } from 'lucide-react'
-import { IconButton } from '../../../shared/ui/Button'
+import { Check, ChevronLeft, ChevronRight, Info } from 'lucide-react'
+import SegmentedControl from '../../../shared/ui/SegmentedControl'
+import Button, { IconButton } from '../../../shared/ui/Button'
 import GeneratedMedia from '../../images/GeneratedMedia'
 import IllustrationModal from '../../images/IllustrationModal'
 import { MediaDownload } from '../../images/MediaDownload'
@@ -9,7 +10,8 @@ import { centeredImageView } from '../../images/image-gestures'
 import { useImageUrl } from '../../images/image-hooks'
 import { imageProviderNames } from '../../images/image-settings'
 import { checkedRecipe } from '../../images/novelai-recipe'
-import type { ScenePicture } from './gallery'
+import { imageStorageError } from '../../images/illustration-image'
+import { restoreIllustration, type ScenePicture } from './gallery'
 import '../../images/illustrations.css'
 import './viewer.css'
 
@@ -62,27 +64,61 @@ function Artwork({ asset, url, alt, browse }: {
   return <GeneratedMedia asset={asset} url={url} alt={alt} view={view} onChange={setView} onBrowse={browse} />
 }
 
-// Only remember the line. Resolve its current bytes from the parent dialog's
-// live, revealed rows on every render, including after a same-ID replacement.
+function Versions({ picture, inspecting, select }: {
+  picture: ScenePicture; inspecting: boolean; select: (id?: string) => void
+}) {
+  const [working, setWorking] = useState(false)
+  const [error, setError] = useState('')
+  async function restore() {
+    setWorking(true)
+    try {
+      await restoreIllustration(picture.shot)
+    } catch (reason) {
+      setError(imageStorageError(reason))
+    } finally {
+      setWorking(false)
+    }
+  }
+  return <>
+    <div className="vn-viewer-versions">
+      <SegmentedControl label="Illustration version" value={inspecting ? 'previous' : 'current'}
+        options={[{ value: 'current', label: 'Current' }, { value: 'previous', label: 'Previous' }]}
+        onChange={value => { setError(''); select(value === 'previous' ? picture.previous?.id : undefined) }} />
+      {inspecting ? <Button variant="primary" size="small" disabled={picture.pending || working}
+        onClick={() => void restore()}>Use this version</Button>
+        : <span role="status"><Check size={16} aria-hidden="true" /> In use</span>}
+    </div>
+    {error && <span className="vn-viewer-error" role="alert">{error}</span>}
+  </>
+}
+
+// Pin comparison to the exact displaced still. A new delivery or swap in any
+// tab changes its ID, returning the viewer to the current picture.
 export function useSceneViewer(rows: ScenePicture[] | undefined, parent: RefObject<HTMLDialogElement | null>) {
   const [request, setRequest] = useState<string>()
+  const [inspected, setInspected] = useState<string>()
   const [details, setDetails] = useState(false)
   const detailsId = useId()
   const opener = useRef<HTMLButtonElement>(null)
   const pictures = request ? rows?.filter(row => row.asset) ?? [] : []
   const index = pictures.findIndex(row => row.shot.requestId === request)
   const picture = pictures[index]
-  const asset = picture?.asset
+  const inspecting = !!inspected && inspected === picture?.previous?.id
+  const asset = inspecting ? picture.previous : picture?.asset
   const url = useImageUrl(asset?.image)
   const close = () => setRequest(undefined)
   const browse = (delta: number) => {
     const next = pictures[index + delta]
-    if (next) setRequest(next.shot.requestId)
+    if (next) {
+      setInspected(undefined)
+      setRequest(next.shot.requestId)
+    }
   }
   function open(item: ScenePicture, button: HTMLButtonElement) {
     opener.current = button
     button.focus({ preventScroll: true })
     setDetails(false)
+    setInspected(undefined)
     setRequest(item.shot.requestId)
   }
 
@@ -105,6 +141,7 @@ export function useSceneViewer(rows: ScenePicture[] | undefined, parent: RefObje
       <IconButton aria-label="Generation details" aria-expanded={details} aria-controls={details ? detailsId : undefined}
         onClick={() => setDetails(!details)}><Info /></IconButton>
     </div>}>
+    {picture.previous && <Versions key={picture.previous.id} picture={picture} inspecting={inspecting} select={setInspected} />}
     <div className="vn-viewer">
       {url && <Artwork key={url} asset={asset} url={url} browse={browse}
         alt={`Illustration for turn ${picture.turn}, line ${picture.line}`} />}

@@ -118,6 +118,7 @@ export function remapVisualNovelArchive(
       return {
         ...draft, turnId, elementIndex, requestId: shotRequestId(draft, turnId, elementIndex),
         ...(row.manual && { manual: true }), ...(assetId && { assetId: external(assetId) }),
+        ...(row.previousAssetId && { previousAssetId: external(row.previousAssetId) }),
       }
     }),
     results: vn.results.map(row => {

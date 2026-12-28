@@ -1,5 +1,5 @@
 import { writeCatalog } from '../images/media-catalog.ts'
-import { playTables } from '../../data/visual-novel-tables.ts'
+import { playTables, shotAssetIds } from '../../data/visual-novel-tables.ts'
 import { installVisualNovelArchive } from '../../data/vn-archive-storage.ts'
 import type { ShotBinding } from '../interactive-story/types.ts'
 import type { BookArchiveData, BookEntity, DocumentSnapshot, ArcEntity } from '../../data/persistence.ts'
@@ -359,7 +359,7 @@ export async function replaceConnectedBookArchive(bookId: string, data: BookArch
     // Imported stills can be private assets without any queue record. Retire
     // those assets and every version of the replaced Book in the same lock.
     const shots = await db.table<ShotBinding>('vnShots').where('bookId').equals(bookId).toArray()
-    const stillIds = new Set(shots.flatMap(shot => shot.assetId ? [shot.assetId] : []))
+    const stillIds = new Set(shots.flatMap(shotAssetIds))
     for (const table of playTables(db)) await table.where('bookId').equals(bookId).delete()
     // Ordinary pending/retryable work and unreviewed gallery results remain
     // device-local. Leave their original IDs and worker ownership untouched.

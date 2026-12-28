@@ -881,6 +881,7 @@ test('the viewer follows revealed private lines and live replacements without ch
   await open()
   await press('ArrowRight')
   assert.equal(await resolveObjectURL(viewerImage()).text(), 'station')
+  assert.ok(!find('.vn-viewer-versions'))
   assert.equal(button('Next illustration').getAttribute('aria-disabled'), 'true')
   assert.ok(!find('.vn-viewer-details'))
   await click('Generation details')
@@ -935,6 +936,32 @@ test('the viewer follows revealed private lines and live replacements without ch
   assert.match(download.download, /\.webp$/)
   const replacement = download.href
   assert.equal(await resolveObjectURL(replacement).text(), 'new bytes')
+  const current = await images.get(last)
+  const shot = await db.table('vnShots').filter(row => row.assetId === last).first()
+  const previousAssetId = crypto.randomUUID()
+  await act(async () => {
+    await images.add({ ...current, id: previousAssetId, prompt: 'sunrise', image: blob('old bytes'),
+      thumbnail: blob('old thumb'), createdAt: 1, novelaiRecipe: recipe })
+    await db.table('vnShots').put({ ...shot, previousAssetId })
+  })
+  await waitFor(() => find('.vn-viewer-versions'), 'Compare two deliveries')
+  await perform(() => find('.vn-viewer-versions [aria-checked=true]').dispatchEvent(new window.KeyboardEvent('keydown', {
+    key: 'ArrowLeft', cancelable: true, bubbles: true,
+  })))
+  await waitFor(() => details()?.includes('sunrise') && viewerImage(), 'Inspect previous')
+  assert.equal(await resolveObjectURL(find('.vn-viewer-nav a').href).text(), 'old bytes')
+  assert.equal(await resolveObjectURL(find('.vn-gallery-preview img').src).text(), 'new bytes')
+  await click('Current')
+  await waitFor(() => details()?.includes('replacement') && viewerImage(), 'Inspect current')
+  assert.ok(!button('Use this version'))
+  await click('Previous')
+  const before = find('.vn-still').src
+  await click('Use this version')
+  await waitFor(() => !button('Use this version') && viewerImage() && find('.vn-gallery-preview img')
+    && find('.vn-still') && find('.vn-still').src !== before, 'Use previous')
+  assert.equal(await resolveObjectURL(find('.vn-gallery-preview img').src).text(), 'old bytes')
+  assert.equal(await resolveObjectURL(find('.vn-still').src).text(), 'old bytes')
+  assert.match(details(), /sunrise.*blue coat/)
   await act(async () => images.delete(last))
   await waitFor(() => !find('.image-modal'), 'Deletion closes the viewer instead of showing a neighbor')
   assert.equal(resolveObjectURL(replacement), undefined)

@@ -101,7 +101,8 @@ function MomentEditor({ state, turnId, elementIndex, attempt, close }: Props & {
       {model && !draft.fingerprint && <small>Connect NovelAI in Settings to generate a picture.</small>}
       {model && draft.fingerprint && <small>
         {draft.allowed ? 'NovelAI will receive only these prompts and settings.' : 'Anlas protection is on. Generation requires a free allowance.'}
-        {draft.slot.own?.assetId && ' The current picture stays until the new one is ready.'}
+        {draft.slot.own?.assetId && ' On success, the current picture becomes Previous.'}
+        {draft.slot.own?.previousAssetId && ' The older picture will be removed.'}
       </small>}
       {error && <span role="alert" className="vn-moment-warning">{error}</span>}
       {(error || (model && draft.fingerprint)) && <Button variant="primary" loading={working}

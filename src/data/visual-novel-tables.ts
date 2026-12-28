@@ -22,6 +22,10 @@ export function playCleanupTables(db: Dexie) {
   return [...playTables(db), db.table('imageJobs'), db.table('galleryImages')]
 }
 
+export function shotAssetIds(shot: ShotBinding) {
+  return [shot.assetId, shot.previousAssetId].filter((id): id is string => !!id)
+}
+
 // Run after deleting the bindings, under the same lock. Only generated private
 // media owned by those requests is disposable. Keep shared or retained assets.
 export async function clearShotJobs(db: Dexie, removed: ShotBinding[]) {
@@ -37,6 +41,7 @@ export async function clearShotJobs(db: Dexie, removed: ShotBinding[]) {
   const assets = new Map<string, string>()
   for (const shot of removed) {
     if (shot.jobId === undefined && shot.assetId) assets.set(shot.assetId, shot.bookId)
+    if (shot.previousAssetId) assets.set(shot.previousAssetId, shot.bookId)
   }
   const owned: string[] = []
   for (const [i, job] of jobs.entries()) {
@@ -47,7 +52,7 @@ export async function clearShotJobs(db: Dexie, removed: ShotBinding[]) {
   }
   await queue.bulkDelete(owned)
   if (!assets.size) return
-  await db.table<ShotBinding>('vnShots').each(row => { if (row.assetId) assets.delete(row.assetId) })
+  await db.table<ShotBinding>('vnShots').each(row => { for (const id of shotAssetIds(row)) assets.delete(id) })
   if (assets.size) await db.table<GalleryImage>('galleryImages').where('id').anyOf([...assets.keys()])
     .filter(asset => !asset.kept && asset.bookId === assets.get(asset.id)).delete()
 }

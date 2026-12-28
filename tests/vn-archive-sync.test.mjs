@@ -56,6 +56,10 @@ test('connected import retains reading position and private art, then replacemen
   const id = source.id
   const asset = await addStill(source.shot)
   const otherAsset = await addStill(other.shot)
+  const previousAssetId = crypto.randomUUID()
+  const picture = await db.table('galleryImages').get(asset)
+  await db.table('galleryImages').add({ ...picture, id: previousAssetId, prompt: 'Snow', createdAt: 2 })
+  await db.table('vnShots').put({ ...source.shot, assetId: asset, previousAssetId })
   const advanced = await advancePlay(source.session.state)
   const remote = await decodeBookArchive(await capture(id))
   const state = await source.sync()
@@ -64,12 +68,15 @@ test('connected import retains reading position and private art, then replacemen
   assert.deepEqual((await readPlay(source.key)).state, advanced.state)
   assert.equal((await db.table('galleryImages').get(asset)).kept, false)
   assert.equal((await getBookSyncState(id)).localContentHash, await hash(id))
+  assert.equal((await readPlay(source.key)).story.shots[0].previousAssetId, previousAssetId)
+  assert.equal((await db.table('galleryImages').get(previousAssetId)).prompt, 'Snow')
   assert.equal(await db.table('imageJobs').where('bookId').equals(id).count(), 0)
 
   const next = { ...state, remoteETag: '"r2"', localContentHash: await archiveContentHash(source.proseOnly) }
   assert.equal(await replaceConnectedBookArchive(id, await decodeBookArchive(source.proseOnly), next), 'replaced')
   for (const table of playTables(db)) assert.equal(await table.where('bookId').equals(id).count(), 0)
   assert.equal(await db.table('galleryImages').get(asset), undefined)
+  assert.equal(await db.table('galleryImages').get(previousAssetId), undefined)
   assert.equal((await db.table('galleryImages').get(otherAsset)).kept, false)
   assert.deepEqual((await readPlay(other.key)).state, other.session.state)
   assert.equal(fetch.mock.callCount(), 0)
