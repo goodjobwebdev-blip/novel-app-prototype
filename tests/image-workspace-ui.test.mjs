@@ -901,10 +901,11 @@ test('NovelAI keeps the old picture through switch refusal, picker cancellation 
   const canvas = window.HTMLCanvasElement.prototype
   t.mock.method(canvas, 'getContext', () => ({ fillRect() {}, drawImage() {} }))
   t.mock.method(canvas, 'toBlob', callback => { render = callback })
+  const still = referencePng(1, 1)
   const saved = { alias: model.alias, task: 'text-to-image', size: '1024x1024', prompt: 'Harbor',
     novelaiCharacters: { custom: false, cards: [{ id: 'one', positive: 'sailor', negative: '' }] },
-    novelaiVibe: { data: png, strength: 0.35, extraction: 0.9,
-      source: { id: 'upload:moon', name: 'Moon', digest: await referenceDigest(png) } } }
+    novelaiVibe: { data: still, strength: 0.35, extraction: 0.9,
+      source: { id: 'upload:moon', name: 'Moon', digest: await referenceDigest(still) } } }
   let draft = saved
   function Editor() {
     const [value, setValue] = React.useState(saved)
@@ -932,7 +933,7 @@ test('NovelAI keeps the old picture through switch refusal, picker cancellation 
   await upload(new File(['bad'], 'bad.png', { type: 'image/png' }))
   await settle(() => document.querySelector('dialog [role=alert]'))
   assert.ok(draft === saved, 'invalid input leaves the Vibe and its settings intact')
-  const file = new File([png], 'Boat.png', { type: 'image/png' })
+  const file = new File([still], 'Boat.png', { type: 'image/png' })
   await upload(file)
   await settle(() => !!render)
   assert.ok(draft === saved, 'the source is still provisional during canvas rendering')
