@@ -198,6 +198,11 @@
 .vn-change dd { margin: 0 0 var(--space-2); white-space: pre-wrap; color: var(--ink); }
 .vn-demo > .vn-stage { flex: 1; min-height: min(22rem, 55dvh); border-radius: var(--radius); }
 @media (max-width: 720px) {
+  .vn-demo-bar, .vn-stage { --icon-button-size: var(--control-height-large); }
+  .vn-demo-bar .vn-play-toggle, .vn-header .arc-button, .vn-progress .arc-button, .vn-latest {
+    min-height: var(--control-height-large);
+    min-width: var(--control-height-large);
+  }
   .vn-play-panel {
     width: 100%;
     max-width: 100%;

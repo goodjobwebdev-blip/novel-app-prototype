@@ -310,12 +310,15 @@ function PlayDraft(props: Props) {
   // Manual progress lives on the button that opens Stop generation. Only
   // automatic work needs the play bar's activity timer.
   const imageActivity = !illustrating || attempt ? undefined : imageRequest?.status === 'queued' ? 'queued' : 'visualizing'
-  const imageStatus = illustrating ? attempt ? 'Illustrating…' : imageActivity === 'queued' ? 'Image queued' : 'Generating image'
+  const imageStatus = imageActivity === 'queued' ? 'Image queued'
+    : imageActivity === 'visualizing' ? 'Generating image'
+    : illustrating ? 'Illustrating…'
     : attempt?.status === 'cancelled' ? 'Image stopped'
-    : attempt ? attempt.vnShot?.assetId ? 'Replacement failed' : 'Image failed'
-    : imageRequest?.replacement ? 'Replacement failed'
+    : attempt && !attempt.vnShot?.assetId ? 'Image failed'
+    : attempt || imageRequest?.replacement ? 'Replacement failed'
     : image?.status === 'unavailable' ? 'Image failed'
-    : image?.src ? held ? 'Previous image' : 'Image ready'
+    : held ? 'Previous image'
+    : image?.src ? 'Image ready'
     : preparing && preparing === state.headTurnId ? 'Preparing images'
     : imageError ? 'Image failed' : 'No image'
   const progress = live && view ? review

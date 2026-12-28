@@ -53,9 +53,9 @@ export function useSceneArt(story: Story | null, showPrompt = false, review?: Re
       // A first manual delivery can introduce a picture without a shot direction.
       // Only the displayed line may introduce a new target after the snapshot.
       const shot = own?.manual && own.assetId ? own : current
-      const media = shot && await readShotMedia(shot, { showPrompt })
-      const target = shot?.requestId ?? lineId
-      const request = target === lineId ? media?.request : undefined
+      const target = shot?.requestId ?? pinned?.target ?? lineId
+      const media = shot && await readShotMedia(shot, target === lineId ? { showPrompt } : undefined)
+      const request = media?.request
       if (media?.status === 'ready') {
         const { id: assetId, image: blob, createdAt } = media.asset
         return { target, request, attempt, picture: { requestId: target, assetId, createdAt, blob } }
@@ -63,7 +63,7 @@ export function useSceneArt(story: Story | null, showPrompt = false, review?: Re
       return {
         target, request, attempt,
         picture: fallback && await readPicture(fallback),
-        status: !shot || shot.manual ? undefined : media?.status === 'pending' ? 'pending' : 'unavailable',
+        status: !shot || (shot.manual && !shot.assetId) ? undefined : media?.status === 'pending' ? 'pending' : 'unavailable',
       }
     })
     function show(next: Frame | undefined) {

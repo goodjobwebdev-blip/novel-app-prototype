@@ -903,9 +903,12 @@ test('one manual status follows the displayed line through read-ahead, stop, rev
   }
   // Hold each simulated provider response after the normal submission guard.
   const submit = async () => {
-    const job = await app.claimImageJob('novelai', 'simulation')
-    assert.ok(job)
-    await act(async () => app.markNovelAiSubmission(job, job.owner))
+    let job
+    await act(async () => {
+      job = await app.claimImageJob('novelai', 'simulation')
+      assert.ok(job)
+      await app.markNovelAiSubmission(job, job.owner)
+    })
     return job
   }
   const deliver = async (job, text) => {
@@ -953,19 +956,28 @@ test('one manual status follows the displayed line through read-ahead, stop, rev
   await waitFor(() => ready() && still(), 'Deliver the undirected line')
   const original = still()
   assert.equal(await resolveObjectURL(original).text(), 'second')
+  await click('Back')
+  await waitFor(() => ready() && still() && still() !== original, 'The first picture is separate')
   await approve()
+  const earlier = await submit()
+  await click('Return to latest')
+  await waitFor(() => ready() && still(), 'The earlier replacement does not claim the latest line')
+  const held = still()
+  await approve()
+  await deliver(earlier, 'late replacement')
   const replacement = await submit()
-  assert.equal(still(), original)
+  checkPending()
+  assert.equal(still(), held)
   await act(async () => { await app.patchOwnedImageJob(replacement.id, replacement.owner, { status: 'failed', error: 'Timed out' }) })
   await waitFor(() => button('Review illustration'), 'Offer review after failure')
   await click('Review illustration')
   await waitFor(() => find('.vn-moment-warning'), 'Keep the uncertain charge warning')
   assert.match(find('.vn-moment-warning').textContent, /Timed out.*may have charged/)
-  assert.equal(still(), original)
+  assert.equal(still(), held)
   await approve()
-  assert.equal(still(), original)
+  assert.equal(still(), held)
   await deliver(await submit(), 'replacement')
-  await waitFor(() => ready() && still() && still() !== original, 'Refresh the previous picture only after success')
+  await waitFor(() => ready() && still() && still() !== held, 'Refresh the previous picture only after success')
   assert.equal(await resolveObjectURL(still()).text(), 'replacement')
   assert.equal(find('.vn-composer textarea').value, 'Wait!')
   assert.equal((await read()).state.cursor.elementIndex, 1)

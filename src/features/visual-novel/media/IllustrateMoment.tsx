@@ -67,44 +67,46 @@ function MomentEditor({ state, turnId, elementIndex, attempt, close }: Props & {
   const model = draft.models.find(item => item.alias === draft.alias)
   const estimate = review?.estimate
   return <div className="media-sheet-body vn-moment">
-    <div className="vn-moment-position">
-      <strong>Turn {draft.turnIndex + 1} · Line {elementIndex + 1}</strong>
-      <span>{draft.slot.own?.assetId ? 'Replace picture' : 'Private illustration'}</span>
+    <div className="vn-moment-fields">
+      <div className="vn-moment-position">
+        <strong>Turn {draft.turnIndex + 1} · Line {elementIndex + 1}</strong>
+        <span>{draft.slot.own?.assetId ? 'Replace picture' : 'Private illustration'}</span>
+      </div>
+      {attempt && <div className="vn-moment-warning" role="alert">
+        <div>{attempt.error === 'Failed to fetch' ? 'The connection was interrupted.' : attempt.error || 'Illustration stopped.'}</div>
+        {attempt.novelAiSubmitted && <strong> NovelAI may have charged you. Check usage before trying again.</strong>}
+      </div>}
+      <label className="arc-field">
+        <span className="arc-field__label">Scene tags</span>
+        <textarea disabled={working} className="arc-input" rows={2} maxLength={32000} value={draft.prompt}
+          onChange={event => setDraft({ ...draft, prompt: event.target.value })} />
+      </label>
+      <label className="arc-field">
+        <span className="arc-field__label">Character prompt (optional)</span>
+        <textarea disabled={working} className="arc-input" rows={3} maxLength={32000} value={draft.character}
+          placeholder="Describe one character or leave blank" aria-label="Character prompt"
+          onChange={event => setDraft({ ...draft, character: event.target.value })} />
+        {draft.source && <small>{draft.source}</small>}
+      </label>
+      <label className="arc-field">
+        <span className="arc-field__label">Negative prompt</span>
+        <textarea disabled={working} className="arc-input" rows={1} maxLength={32000} value={draft.negative}
+          onChange={event => setDraft({ ...draft, negative: event.target.value })} />
+      </label>
+      {model && <div className="vn-moment-options">
+        <Select disabled={working} label="NovelAI model" value={model.alias} onChange={event => {
+          const next = draft.models.find(item => item.alias === event.target.value)!
+          setDraft({ ...draft, alias: next.alias, size: next.defaultSize })
+        }}>
+          {draft.models.map(item => <option key={item.alias} value={item.alias}>
+            {item.name}{draft.models.length > 1 && ' · ' + item.alias}
+          </option>)}
+        </Select>
+        <Select disabled={working} label="Resolution" value={draft.size} onChange={event => setDraft({ ...draft, size: event.target.value })}>
+          {model.sizes.map(size => <option key={size.value} value={size.value}>{size.width} × {size.height}</option>)}
+        </Select>
+      </div>}
     </div>
-    {attempt && <div className="vn-moment-warning" role="alert">
-      <div>{attempt.error === 'Failed to fetch' ? 'The connection was interrupted.' : attempt.error || 'Illustration stopped.'}</div>
-      {attempt.novelAiSubmitted && <strong> NovelAI may have charged you. Check usage before trying again.</strong>}
-    </div>}
-    <label className="arc-field">
-      <span className="arc-field__label">Scene tags</span>
-      <textarea disabled={working} className="arc-input" rows={2} maxLength={32000} value={draft.prompt}
-        onChange={event => setDraft({ ...draft, prompt: event.target.value })} />
-    </label>
-    <label className="arc-field">
-      <span className="arc-field__label">Character prompt (optional)</span>
-      <textarea disabled={working} className="arc-input" rows={3} maxLength={32000} value={draft.character}
-        placeholder="Describe one character or leave blank" aria-label="Character prompt"
-        onChange={event => setDraft({ ...draft, character: event.target.value })} />
-      {draft.source && <small>{draft.source}</small>}
-    </label>
-    <label className="arc-field">
-      <span className="arc-field__label">Negative prompt</span>
-      <textarea disabled={working} className="arc-input" rows={1} maxLength={32000} value={draft.negative}
-        onChange={event => setDraft({ ...draft, negative: event.target.value })} />
-    </label>
-    {model && <div className="vn-moment-options">
-      <Select disabled={working} label="NovelAI model" value={model.alias} onChange={event => {
-        const next = draft.models.find(item => item.alias === event.target.value)!
-        setDraft({ ...draft, alias: next.alias, size: next.defaultSize })
-      }}>
-        {draft.models.map(item => <option key={item.alias} value={item.alias}>
-          {item.name}{draft.models.length > 1 && ' · ' + item.alias}
-        </option>)}
-      </Select>
-      <Select disabled={working} label="Resolution" value={draft.size} onChange={event => setDraft({ ...draft, size: event.target.value })}>
-        {model.sizes.map(size => <option key={size.value} value={size.value}>{size.width} × {size.height}</option>)}
-      </Select>
-    </div>}
     <div className="vn-moment-approval">
       {model ? <div role="status">{estimate
         ? estimate.kind === 'unknown' ? <>Est. <strong>{estimate.paid} Anlas</strong> before allowances</> : estimate.label
