@@ -495,6 +495,15 @@ test('only successful replacements rotate the pair, including under storage pres
   assert.equal(await store.getGalleryImage(pair.previous.id), undefined)
   assert.equal((await store.getGalleryImage(copy)).seed, 1)
   await assert.rejects(restoreIllustration(pair.shot), /changed/)
+  // Fail the final binding write, after rotating the blobs and retiring the job.
+  const full = () => { throw new DOMException('No space', 'QuotaExceededError') }
+  const shots = db.table('vnShots')
+  shots.hook('updating', full)
+  try { await assert.rejects(restoreIllustration(latest.shot), /No space/) }
+  finally { shots.hook('updating').unsubscribe(full) }
+  const unchanged = await first()
+  assert.deepEqual(unchanged.shot, latest.shot)
+  assert.deepEqual([unchanged.asset.seed, unchanged.previous.seed], [3, 2])
   await regenerateIllustration(latest.shot, label, 'Too large')
   const worker = await store.claimImageJob('openai', 'worker')
   await assert.rejects(restoreIllustration((await first()).shot), /already/)

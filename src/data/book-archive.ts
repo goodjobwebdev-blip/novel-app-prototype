@@ -39,6 +39,7 @@ export const CURRENT_BOOK_MEDIA_FORMAT = 3
 const MAGIC = 'ARCBK001'
 const MAX_MANIFEST = 64 * 1024 * 1024
 const MAX_ARCHIVE = 2_000_000_000
+const MAX_GALLERY = 20_000
 const TYPES = new Set(['book', 'series', 'act', 'chapter', 'scene', 'note', 'codexEntry', 'summary', 'chat', 'chatMessage', 'settings'])
 const REF_KEYS = new Set(['versionSetId', 'parkedUnder', 'chatPromptPresetId', 'characterPromptPresetId', 'goalId', 'linkedEntityId', 'jobId', 'directUserMessageId', 'sceneId', 'anchorBookId', 'typeId', 'ownerId', 'bookId', 'entryId', 'parentId', 'seriesId', 'sourceEntityId', 'entityId', 'sourceId', 'targetId', 'primaryImageId', 'assetId', 'messageId', 'chatId', 'lastOpenedSceneId', 'sourceParentId', 'targetParentId', 'beforeId'])
 const REF_ARRAYS = new Set(['compatibleLoreTypeIds', 'skillNoteIds', 'structuralIds', 'noteIds', 'codexEntryIds', 'sourceIds', 'planCharacterIds', 'planDismissedCharacterIds'])
@@ -400,7 +401,7 @@ function bookArchiveParts(data: BookArchiveData) {
   }
   const images: StoredImage[] = data.illustrations.map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
   const mediaCatalog = archiveCatalog(data)
-  if ((data.galleryImages?.length ?? 0) > 20_000) throw new Error('This backup exceeds the 20,000 image Gallery limit.')
+  if ((data.galleryImages?.length ?? 0) > MAX_GALLERY) throw new Error('This backup exceeds the 20,000 image Gallery limit.')
   const gallery: StoredGalleryImage[] = portableVersions(data.galleryImages ?? [], data.illustrations).map(row => {
     const { image, thumbnail, ...rest } = row
     if (rest.novelaiRecipe) rest.novelaiRecipe = checkedRecipe(row)
@@ -607,7 +608,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   const galleryImages: GalleryImage[] = []
   const batchSlots = new Map<string, { count: number; kind: string; positions: Set<number> }>()
   const storedGallery = manifest.galleryImages ?? []
-  valid(Array.isArray(storedGallery) && storedGallery.length <= 20000 && unique(storedGallery))
+  valid(Array.isArray(storedGallery) && storedGallery.length <= MAX_GALLERY && unique(storedGallery))
   for (const stored of storedGallery as StoredGalleryImage[]) {
     const record = independentEditorImage(stored)
     valid(record.entryId === undefined && record.illustrationId === undefined)
@@ -789,13 +790,12 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
   for (const entity of data.entities) if (Array.isArray(entity.loreTypes)) for (const type of entity.loreTypes) if (type && typeof type.id === 'string' && !ids.has(type.id)) ids.set(type.id, `lore-${newId()}`)
   for (const entity of data.entities) if (entity.type === 'book' && entity.authorPlanning) { const planning = entity.authorPlanning as AuthorPlanning; for (const item of [...planning.goals, ...planning.tasks]) ids.set(item.id, `planning-${newId()}`) }
   for (const asset of data.galleryImages ?? []) ids.set(asset.id, `generated-${newId()}`)
-  // Keep the Saved to Gallery indicator after importing a Book under new IDs.
   const keptIds = new Set(data.galleryImages?.filter(asset => asset.kept).map(asset => asset.id))
   // Both deliveries were saved from the same stable discovery ID.
-  const current = new Map(data.visualNovel?.shots.map(shot => [shot.previousAssetId, shot.assetId]))
+  const lineByPrevious = new Map(data.visualNovel?.shots.map(shot => [shot.previousAssetId, shot.assetId]))
   for (const asset of data.galleryImages ?? []) {
     if (asset.kept) continue
-    const line = current.get(asset.id) ?? asset.id
+    const line = lineByPrevious.get(asset.id) ?? asset.id
     const copy = galleryCopyId(line, asset.createdAt)
     if (keptIds.has(copy)) ids.set(copy, galleryCopyId(ids.get(line)!, asset.createdAt))
   }

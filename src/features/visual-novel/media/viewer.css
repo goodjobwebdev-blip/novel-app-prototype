@@ -1,4 +1,5 @@
 .image-modal-full:has(.vn-viewer) .image-modal-panel {
+  position: relative;
   grid-template-columns: minmax(0, 1fr);
   background: var(--deep);
 }
@@ -35,12 +36,30 @@
 .vn-viewer-nav .image-download svg { width: 20px; height: 20px; }
 .vn-viewer-nav .image-download:focus-visible, .vn-viewer-details:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .vn-viewer-versions {
-  display: flex;
+  /* Keep the switch still under a finger when the restore action appears. */
+  display: grid;
+  grid-template-columns: max-content 128px;
   flex: none;
   align-items: center;
   justify-content: center;
   padding: 0 6px 6px;
   gap: 8px;
+}
+.vn-viewer-versions [role=status] {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  color: var(--soft);
+  font-size: 13px;
+}
+@media (min-width: 840px) {
+  .vn-viewer-versions {
+    position: absolute;
+    top: max(4px, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+  }
 }
 .image-modal .vn-viewer-versions .arc-button {
   min-height: 44px;

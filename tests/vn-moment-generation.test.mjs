@@ -407,6 +407,10 @@ test('automatic OpenAI uses its original model and never uploads a manual replac
   await run()
   assert.deepEqual([sent.length, posts.length], [3, 2])
 
+  await removeTurns({ ...previewDeletion(story, story.turns[0].id), confirmed: true })
+  assert.equal(await db.table('galleryImages').where('bookId').equals(id).count(), 2)
+  assert.equal((await listGalleryImages(id)).length, 2)
+
   await regenerateIllustration(other.shot, label, 'Cloudy')
   await render((await read()).story)
   const [, replaced] = await readSceneGallery((await read()).story)

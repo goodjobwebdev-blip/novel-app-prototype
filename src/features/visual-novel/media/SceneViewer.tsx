@@ -1,5 +1,5 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
-import { ChevronLeft, ChevronRight, Info } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Info } from 'lucide-react'
 import SegmentedControl from '../../../shared/ui/SegmentedControl'
 import Button, { IconButton } from '../../../shared/ui/Button'
 import GeneratedMedia from '../../images/GeneratedMedia'
@@ -84,8 +84,9 @@ function Versions({ picture, inspecting, select }: {
       <SegmentedControl label="Illustration version" value={inspecting ? 'previous' : 'current'}
         options={[{ value: 'current', label: 'Current' }, { value: 'previous', label: 'Previous' }]}
         onChange={value => { setError(''); select(value === 'previous' ? picture.previous?.id : undefined) }} />
-      {inspecting && <Button variant="primary" size="small" disabled={picture.pending || working}
-        onClick={() => void restore()}>Use this version</Button>}
+      {inspecting ? <Button variant="primary" size="small" disabled={picture.pending || working}
+        onClick={() => void restore()}>Use this version</Button>
+        : <span role="status"><Check size={16} aria-hidden="true" /> In use</span>}
     </div>
     {error && <span className="vn-viewer-error" role="alert">{error}</span>}
   </>

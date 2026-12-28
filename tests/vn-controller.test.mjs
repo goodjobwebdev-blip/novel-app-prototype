@@ -945,7 +945,9 @@ test('the viewer follows revealed private lines and live replacements without ch
     await db.table('vnShots').put({ ...shot, previousAssetId })
   })
   await waitFor(() => find('.vn-viewer-versions'), 'Compare two deliveries')
-  await click('Previous')
+  await perform(() => find('.vn-viewer-versions [aria-checked=true]').dispatchEvent(new window.KeyboardEvent('keydown', {
+    key: 'ArrowLeft', cancelable: true, bubbles: true,
+  })))
   await waitFor(() => details()?.includes('sunrise') && viewerImage(), 'Inspect previous')
   assert.equal(await resolveObjectURL(find('.vn-viewer-nav a').href).text(), 'old bytes')
   assert.equal(await resolveObjectURL(find('.vn-gallery-preview img').src).text(), 'new bytes')
@@ -953,8 +955,10 @@ test('the viewer follows revealed private lines and live replacements without ch
   await waitFor(() => details()?.includes('replacement') && viewerImage(), 'Inspect current')
   assert.ok(!button('Use this version'))
   await click('Previous')
+  const before = find('.vn-still').src
   await click('Use this version')
-  await waitFor(() => !button('Use this version') && viewerImage() && find('.vn-gallery-preview img') && find('.vn-still'), 'Use previous')
+  await waitFor(() => !button('Use this version') && viewerImage() && find('.vn-gallery-preview img')
+    && find('.vn-still') && find('.vn-still').src !== before, 'Use previous')
   assert.equal(await resolveObjectURL(find('.vn-gallery-preview img').src).text(), 'old bytes')
   assert.equal(await resolveObjectURL(find('.vn-still').src).text(), 'old bytes')
   assert.match(details(), /sunrise.*blue coat/)
