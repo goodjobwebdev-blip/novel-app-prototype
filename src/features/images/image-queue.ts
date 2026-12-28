@@ -5,7 +5,7 @@ import { compositeArea } from './area-pixels'
 import { checkStorageHeadroom } from './illustration-image'
 import { IMAGE_PROVIDERS } from './image-settings'
 import { assertImageJobConnection, captureImageCredentials, imageConnectionFingerprint } from './image-connection'
-import { claimImageJob, completeImageJob, getEntity, IMAGE_STORE_CHANGED, listImageJobs, markNovelAiSubmission, notifyImageStore, patchOwnedImageJob, recoverImageJobs } from './image-store'
+import { claimImageJob, completeImageJob, getEntity, IMAGE_STORE_CHANGED, listActiveImageJobs, markNovelAiSubmission, notifyImageStore, patchOwnedImageJob, recoverImageJobs } from './image-store'
 import { generateProviderImage, prepareGeneratedImage, safeImageError } from './image-providers'
 import { IMAGE_QUEUE_CONCURRENCY, generationTask, type ImageJob, type ImageProvider } from './image-generation-types'
 
@@ -112,10 +112,10 @@ export function startImageQueue() {
   const kick = () => {
     if (stopped) return
     const observed = [...active]
-    void listImageJobs().then((jobs) => {
+    void listActiveImageJobs().then((jobs) => {
       for (const [id, controller] of observed) if (!jobs.some((j) => j.id === id && j.status === 'running')) controller.abort()
       for (const provider of IMAGE_PROVIDERS) {
-        if (busy.has(provider) || !jobs.some((j) => j.provider === provider && ['queued', 'running'].includes(j.status))) continue
+        if (busy.has(provider) || !jobs.some((j) => j.provider === provider)) continue
         busy.add(provider)
         const work = async () => {
           if (stopped) return
