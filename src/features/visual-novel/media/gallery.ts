@@ -54,8 +54,7 @@ export async function readSceneGallery(story: Story): Promise<ScenePicture[]> {
     const kept = new Set(copies.filter(row => row?.kept && row.bookId === story.state.bookId).map(row => row!.id))
     const pictures: ScenePicture[] = []
     for (const [i, turn] of replay(story).history.entries()) {
-      for (const [index, element] of turn.elements.entries()) {
-        if (!element.shot) continue
+      for (const index of turn.elements.keys()) {
         const shot = shots.get(shotRequestId(story.state, turn.id, index))
         if (!shot) continue
         const original = byJob.get(shot.jobId)

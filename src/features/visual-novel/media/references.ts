@@ -90,7 +90,9 @@ export async function resolveReferences(plan: ShotPlan, limit: number,
     }
     if (!result) {
       const picture = await privatePicture(candidate)
-      if (picture) result = ordinary(candidate, picture)
+      // Both previous shots and published discoveries can point at a
+      // private still whose bytes were later replaced in place.
+      if (picture && picture.provider !== 'novelai') result = ordinary(candidate, picture)
     }
     if (result && !selected.some(item => item.source.id === result.source.id)) selected.push(result)
   }

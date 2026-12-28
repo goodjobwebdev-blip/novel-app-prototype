@@ -258,8 +258,12 @@ function validateShots({ state, shots }: Story, byId: Map<string, TurnRecord>) {
     const turn = byId.get(shot.turnId)
     check(turn, 'Unknown shot turn')
     indexWithin(shot.elementIndex, turn.elements.length)
-    check(turn.elements[shot.elementIndex].shot?.reuse === undefined, 'A repeated portrait cannot have its own job')
-    check(shot.elementIndex <= lastShotIndex(turn), 'Shot exceeds the turn’s illustration limit')
+    if (shot.manual !== undefined) {
+      check(shot.manual === true, 'Invalid manual illustration')
+    } else {
+      check(turn.elements[shot.elementIndex].shot?.reuse === undefined, 'A repeated portrait cannot have its own job')
+      check(shot.elementIndex <= lastShotIndex(turn), 'Shot exceeds the turn’s illustration limit')
+    }
     const key = JSON.stringify([shot.turnId, shot.elementIndex, shot.requestId])
     check(!requests.has(key), 'Duplicate shot binding')
     requests.add(key)

@@ -129,7 +129,9 @@ export function planShots(
 
       // Only earlier, completed pictures can serve as references. Record the
       // first focused picture of a local guest, never a future or sibling image.
-      const asset = bindings.get(requestId)?.assetId
+      const binding = bindings.get(requestId)
+      if (binding?.manual) continue
+      const asset = binding?.assetId
       if (!asset) continue
       previous = asset
       if (focus) pictureFocus.set(asset, focus)
@@ -151,14 +153,17 @@ export function visibleShot(story: Story, through?: ReviewPosition) {
   let fallback: ShotBinding | undefined
   for (const [i, turn] of history.entries()) {
     if (through && i > through.turnIndex) break
-    const limit = through && i === through.turnIndex
-      ? Math.min(lastShotIndex(turn), through.elementIndex) : lastShotIndex(turn)
+    const limit = lastShotIndex(turn)
     for (const [index, line] of turn.elements.entries()) {
-      if (index > limit) break
-      if (!line.shot) continue
+      if (through && i === through.turnIndex && index > through.elementIndex) break
+      const own = shotRequestId(story.state, turn.id, index)
+      const binding = snapshot.get(own)
+      // An empty reservation must not displace a held/reused picture.
+      const manual = binding?.manual && binding.assetId
+      if (!manual && (!line.shot || index > limit)) continue
       const prior = target && snapshot.get(target)
       if (prior && prior.assetId) fallback = prior
-      target = shotRequestId(story.state, turn.id, line.shot.reuse ?? index)
+      target = manual ? own : shotRequestId(story.state, turn.id, line.shot?.reuse ?? index)
       visible.add(target)
     }
   }

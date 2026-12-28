@@ -1,0 +1,109 @@
+import type Dexie from 'dexie'
+import { database, installedBookProfiles } from '../../../data/persistence'
+import { loadPlay } from '../../../data/visual-novel-read'
+import { playCleanupTables } from '../../../data/visual-novel-tables'
+import { captureImageCredentials, imageConnectionFingerprint } from '../../images/image-connection'
+import type { GalleryImage, ImageJob } from '../../images/image-generation-types'
+import { assignImageRequestNumbers } from '../../images/image-request-numbers'
+import { imageId, notifyImageStore } from '../../images/image-store'
+import { novelAiApprovalOwner, registerMomentApproval } from '../../images/novelai-approval'
+import { maySpendAnlas } from '../../images/novelai-usage'
+import { revealedMoment } from '../../interactive-story/engine'
+import type { PlayState, ShotBinding } from '../../interactive-story/types'
+import { ownsShot, reserveReplacement, shotJobMatches, shotKey } from './bindings'
+import { bookMomentModels, momentSlot, prepareMoment, reviewMoment, type MomentDraft } from './moment'
+import { shotRequestId } from './shots'
+
+export async function momentAttempt(state: PlayState, turnId: string, elementIndex: number) {
+  const db: Dexie = await database()
+  const requestId = shotRequestId(state, turnId, elementIndex)
+  const shot = await db.table<ShotBinding>('vnShots').get(shotKey({ ...state, turnId, elementIndex, requestId }))
+  if (!shot?.replacementJobId) return
+  const job = await db.table<ImageJob>('imageJobs').get(shot.replacementJobId)
+  if (job?.provider === 'novelai' && job.vnShot?.manual && shotJobMatches(job, shot)) return job
+}
+
+async function pictureVersion(db: Dexie, slot: MomentDraft['slot']) {
+  const shot = slot.displayed
+  if (!shot?.assetId) return
+  const asset = await db.table<GalleryImage>('galleryImages').get(shot.assetId)
+  if (asset?.kept !== false || asset.bookId !== shot.bookId) throw new Error('The displayed picture is unavailable.')
+  return JSON.stringify([shot.requestId, shot.assetId, shot.jobId, asset.createdAt])
+}
+
+// No account lookups or provider requests while browsing. Only the digest
+// and the local permission travel with the editable draft.
+export async function openMoment(state: PlayState, turnId: string, elementIndex: number) {
+  const draft = await prepareMoment(state, turnId, elementIndex)
+  const credentials = captureImageCredentials('novelai')
+  const fingerprint = credentials ? await imageConnectionFingerprint('novelai', credentials) : undefined
+  const version = await pictureVersion(await database(), draft.slot)
+  return { ...draft, version, fingerprint, allowed: maySpendAnlas(fingerprint) }
+}
+
+export type MomentPreview = Awaited<ReturnType<typeof openMoment>>
+
+function changed(): never {
+  throw new Error('The line, picture or settings changed. Review the updated request before generating.')
+}
+
+// At reservation and again at the POST boundary, hold the story, profile,
+// image and queue locks together. No external work inside this transaction.
+async function checkMoment(db: Dexie, draft: MomentPreview, job?: ImageJob) {
+  const { bookId, turnId, elementIndex } = draft.target
+  const { session: { story }, book } = await loadPlay(db, draft.target)
+  if (!story || story.opening.inputRevision === 'script-1') changed()
+  const { contextId, headTurnId, revision, cursor } = story.state
+  if (contextId !== draft.target.contextId || headTurnId !== draft.target.headTurnId || revision !== draft.target.revision ||
+    cursor?.turnId !== draft.target.cursor?.turnId || cursor?.elementIndex !== draft.target.cursor?.elementIndex) changed()
+  const { turnIndex } = revealedMoment(story, turnId, elementIndex)
+  const slot = momentSlot(story, turnId, turnIndex, elementIndex)
+  if (slot.requestId !== draft.slot.requestId || await pictureVersion(db, slot) !== draft.version) changed()
+  if (job) {
+    if (slot.own?.replacementJobId !== job.id || !await ownsShot(db, job)) changed()
+  } else if (JSON.stringify(slot.own) !== JSON.stringify(draft.slot.own)) changed()
+
+  const selections = await installedBookProfiles(db, bookId)
+  const models = bookMomentModels(selections)
+  const current = reviewMoment({ ...draft, models })
+  if (!current?.spec || selections.image !== draft.profileId || JSON.stringify(models) !== JSON.stringify(draft.models)
+    || JSON.stringify(current) !== JSON.stringify(reviewMoment(draft))) changed()
+  if (!draft.fingerprint || maySpendAnlas(draft.fingerprint) !== draft.allowed) changed()
+  return { spec: current.spec, title: book.title }
+}
+
+// The only writer of manual NovelAI reservations. The caller supplies the
+// displayed fields, never a job, arbitrary request options or image inputs.
+export async function confirmMoment(preview: MomentPreview) {
+  const draft = structuredClone(preview)
+  const credentials = captureImageCredentials('novelai')
+  if (!credentials || draft.fingerprint !== await imageConnectionFingerprint('novelai', credentials)) {
+    throw new Error('The NovelAI connection changed. Review the request again.')
+  }
+  const owner = await novelAiApprovalOwner()
+  const db: Dexie = await database()
+  const { bookId, sceneId, draftId, turnId, elementIndex } = draft.target
+  const { requestId, own } = draft.slot
+  const record = await db.transaction('rw', [db.table('entities'), db.table('meta'), ...playCleanupTables(db)], async () => {
+    const { spec, title } = await checkMoment(db, draft)
+    const vnShot: ShotBinding = { bookId, sceneId, draftId, turnId, elementIndex, requestId, manual: true,
+      jobId: own?.jobId, assetId: own?.assetId }
+    const now = Date.now()
+    const job: ImageJob = {
+      ...spec, id: imageId('image-job'), vnShot, bookId, bookTitle: title, submissionId: requestId,
+      owner, status: 'queued', createdAt: now, heartbeat: now, novelAiSubmitted: false,
+      hiddenInChat: true, hiddenInQueue: true, localConnectionFingerprint: draft.fingerprint,
+      ...(draft.allowed && { localAnlasAuthorization: true }),
+    }
+    // Even an empty slot gets a version. A second approval of the same
+    // preview loses this comparison even if the first job already failed.
+    if (own) await reserveReplacement(db, own, job.id)
+    else await db.table('vnShots').add({ ...vnShot, replacementJobId: job.id })
+    await db.table('imageJobs').add(job)
+    await assignImageRequestNumbers([job.id])
+    return job
+  })
+  registerMomentApproval(record, async db => { await checkMoment(db, draft, record) })
+  notifyImageStore()
+  return record.id
+}

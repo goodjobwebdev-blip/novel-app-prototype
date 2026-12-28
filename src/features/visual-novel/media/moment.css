@@ -16,6 +16,7 @@
 }
 .vn-moment-position { display: flex; justify-content: space-between; gap: 8px; color: var(--accent-bright); }
 .vn-moment-position span, .vn-moment small { font-size: 13px; color: var(--soft); }
+.vn-moment-warning { color: var(--text); padding: 8px 12px; border-inline-start: 3px solid var(--accent); }
 .vn-moment .arc-input { min-width: 0; padding-block: 8px; resize: vertical; line-height: 1.4; }
 .vn-moment-options { display: grid; grid-template-columns: minmax(0, 1fr) 10rem; gap: 10px; }
 .vn-moment .arc-select { text-overflow: ellipsis; }

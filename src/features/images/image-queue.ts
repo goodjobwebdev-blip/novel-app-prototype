@@ -1,5 +1,6 @@
 import { compositeInpaint } from './novelai-inpaint'
 import { NOVELAI_IMAGE } from '../../shared/ai/novelai'
+import { forgetMomentApproval, momentProviderRequest } from './novelai-approval'
 import { maySpendAnlas } from './novelai-usage'
 import { compositeArea } from './area-pixels'
 import { areaPngBudget, checkStorageHeadroom, MAX_UPLOAD_BYTES, MAX_VIDEO_BYTES } from './illustration-image'
@@ -21,7 +22,7 @@ const dependencies: ImageQueueDependencies = {
 function novelAiTransport(job: ImageJob, owner: string, key: string, deps: ImageQueueDependencies): typeof fetch {
   function checkApproval() {
     if (captureImageCredentials('novelai') !== key) throw new Error('The NovelAI connection changed. Restore the original connection before retrying.')
-    if (job.localAnlasAuthorization && !maySpendAnlas(job.localConnectionFingerprint)) throw new Error('Anlas spending permission changed. Check your settings before retrying.')
+    if ((job.vnShot || job.localAnlasAuthorization) && !!job.localAnlasAuthorization !== maySpendAnlas(job.localConnectionFingerprint)) throw new Error('Anlas spending permission changed. Check your settings before retrying.')
   }
   return async (input, init) => {
     if (init?.method === 'POST') {
@@ -57,7 +58,8 @@ async function runClaimedImageJob(job: ImageJob, owner: string, deps: ImageQueue
     const fingerprint = await imageConnectionFingerprint(job.provider, credentials)
     assertImageJobConnection(job, fingerprint)
     if (!await patchOwnedImageJob(job.id, owner, { localConnectionFingerprint: fingerprint })) throw new Error('The job was cancelled before generation started.')
-    const output = await deps.generate(job, credentials, AbortSignal.any([controller.signal, AbortSignal.timeout((video ? 20 : 10) * 60_000)]), async (id) => {
+    const request = job.provider === 'novelai' && job.vnShot ? momentProviderRequest(job) : job
+    const output = await deps.generate(request, credentials, AbortSignal.any([controller.signal, AbortSignal.timeout((video ? 20 : 10) * 60_000)]), async (id) => {
       if (!await patchOwnedImageJob(job.id, owner, { providerJobId: id, localConnectionFingerprint: fingerprint })) throw new Error('The job was cancelled before its provider ID could be saved.')
     }, job.provider === 'novelai' ? novelAiTransport(job, owner, key, deps) : deps.fetcher)
     controller.signal.throwIfAborted()
@@ -73,7 +75,11 @@ async function runClaimedImageJob(job: ImageJob, owner: string, deps: ImageQueue
     await completeImageJob(job, await deps.prepare(output, area))
   } catch (error) {
     await patchOwnedImageJob(job.id, owner, { status: controller.signal.aborted ? 'interrupted' : 'failed', completedAt: Date.now(), error: safeImageError(error, key) }).catch(() => undefined)
-  } finally { clearInterval(heartbeat); active.delete(job.id) }
+  } finally {
+    forgetMomentApproval(job.id)
+    clearInterval(heartbeat)
+    active.delete(job.id)
+  }
 }
 
 export async function runImageQueue(provider: ImageProvider, deps = dependencies, canContinue = () => true) {

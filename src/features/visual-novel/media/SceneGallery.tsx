@@ -98,7 +98,8 @@ function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
     </> : <div className="vn-gallery-buttons">
       {item.asset && <Button leadingIcon={item.saved ? <Check /> : <Plus />} disabled={disabled || item.saved}
         onClick={() => void run('save')}>{item.saved ? 'Saved to Gallery' : 'Save to Gallery'}</Button>}
-      {!item.pending && <Button leadingIcon={<RotateCcw />} disabled={disabled}
+      {item.shot.manual && !item.pending && <small>Use Illustrate on this line to make a new picture.</small>}
+      {!item.shot.manual && !item.pending && <Button leadingIcon={<RotateCcw />} disabled={disabled}
         onClick={() => { setError(''); setReview(undefined); setEditing(true) }}>Regenerate image</Button>}
     </div>}
   </div>
