@@ -8,7 +8,7 @@ import { matchesTimelineScene, type CharacterEvent } from '../features/character
 import { savePlotThread, saveThreadLinks } from '../features/plot-threads/thread-storage'
 import ArticleLinks from '../features/codex/ArticleLinks'
 import CodexEntryTitle from '../features/codex/CodexEntryTitle'
-import CodexTriggerSuggestions from '../features/codex/CodexTriggerSuggestions'
+import ArticleDetails from '../features/codex/ArticleDetails'
 import { CharacterChatSetup, RoleplayParticipant } from '../features/chat/CharacterChatControls'
 import CodexDashboard from '../features/codex/CodexDashboard'
 import { ReferencePanel, type ReferencePreview } from '../features/editor/ReferencePanel'
@@ -75,7 +75,6 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, 
 import { createPortal } from 'react-dom'
 import {
   ArrowLeft,
-  Archive,
   ArchiveRestore,
   Bot,
   BookOpenText,
@@ -451,6 +450,11 @@ export default function Workspace() {
   // The last revision this editor accepted, never a fresh pre-save database read.
   const documentBaselineRef = useRef<EditableEntity | null>(null)
   useEffect(() => { setTimelineView(undefined); setGenerationDetails(null); setGenerationDetailsOpen(false); setQuickTool(null); setSelectedProse(null); setBeatRewrite(null) }, [activeDocument?.id, currentBook?.id])
+  // Start each newly opened article at its title, without raising the phone keyboard.
+  const articleId = activeDocument?.type === 'codexEntry' ? activeDocument.id : undefined
+  useLayoutEffect(() => {
+    if (articleId && screen === 'editor') (document.scrollingElement ?? document.documentElement).scrollTop = 0
+  }, [articleId])
   const [editorRevision, setEditorRevision] = useState(0)
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
@@ -3413,6 +3417,7 @@ export default function Workspace() {
       : activeDocument?.type === 'summary'
         ? summaryCodexSource ? `Codex / ${summaryCodexSource.title} / Summary` : `${isWorldWorkspace ? 'Codex' : 'Outline'} / ${summarySource?.title ?? 'Missing source'} / Summary`
         : isWorldWorkspace ? `World / ${currentBook?.title ?? ''}` : ['Outline', activeAct?.title, activeChapter?.title, activeDocument?.title].filter(Boolean).join(' / ')
+  const articleCheckpoint = Boolean(articleId && timelineView?.entryId === articleId && timelineView.nonBaseline)
   const activeCodexArchived = activeDocument?.type === 'codexEntry' && isCodexEntryArchived(activeDocument)
   const activeSummarySourceArchived = Boolean(summaryCodexSource && isCodexEntryArchived(summaryCodexSource))
   // A refresh can replace the editor without changing the scene ID. End the
@@ -3433,7 +3438,7 @@ export default function Workspace() {
         : 'AI context · Full entry'
     : ''
   const triggerConflicts = activeDocument?.type === 'codexEntry' ? codexTriggerConflicts(activeDocument, codexTriggerDraft.split(/\r?\n/), triggerOwnerEntries) : []
-    const triggerValidationMessage = triggerConflicts.length ? triggerConflicts.map(conflict => `“${conflict.trigger}” is already used in “${conflict.title}”.`).join(' ') : codexTriggerError
+  const triggerValidationMessage = triggerConflicts.length ? triggerConflicts.map(conflict => `“${conflict.trigger}” is already used in “${conflict.title}”.`).join(' ') : codexTriggerError
     const contextType: GenerationContextType = screen === 'chat' || (screen === 'images' && imageReturnScreen === 'chat') || (screen === 'settings' && (returnScreen === 'chat' || (returnScreen === 'images' && imageReturnScreen === 'chat'))) ? 'chat' : activeDocument?.type === 'codexEntry' ? 'codex' : activeDocument?.type === 'note' ? 'note' : 'scene'
   const autotitleOverlay = autotitle && <AutotitlePanel state={autotitle} onAccept={() => { void acceptAutotitle() }} onRegenerate={() => { void regenerateAutotitle() }} onStop={stopAutotitle} onCancel={() => { autotitleAbortRef.current?.abort(); setAutotitle(null) }} />
   const workspaceToast = toast && !toastOutsideChat && <Toast fixed key={toast.id} variant={toast.variant} title={toast.title} onDismiss={() => setToast(null)}>{toast.message}</Toast>
@@ -3563,7 +3568,7 @@ export default function Workspace() {
         onSaveThreadLinks={(scene, links) => savePlanChange(scene.bookId, () => saveThreadLinks(scene, links))}
         onSavePlan={savePlan} onMoveScene={placeOutlineScene} />}
     {origin === 'plan' && workspaceToast}
-    {origin !== 'plan' && <main inert={inMedia} ref={workspaceRef} data-focus-mode={focus.active || undefined} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${origin === 'chat' ? 'chat-active' : ''}`}>
+    {origin !== 'plan' && <main inert={inMedia} ref={workspaceRef} data-article-editor={origin === 'editor' && articleId ? true : undefined} data-focus-mode={focus.active || undefined} className={`workspace-screen ${leftOpen ? 'settings-open' : ''} ${isWorldWorkspace ? 'world-building' : ''} ${origin === 'chat' ? 'chat-active' : ''}`}>
       <header className="floating-controls">
         <div className="floating-control-group" inert={focus.active}><IconButton type="button" onClick={() => openSettings(origin)} aria-label={isWorldWorkspace ? 'Open current World settings' : 'Open current book settings'} title={isWorldWorkspace ? 'World settings' : 'Book settings'}><PanelLeftOpen aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages(origin) }} aria-label="Open Media" title="Media"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton>
           {origin === 'editor' && currentBook?.type === 'book' && <IconButton aria-label="Open book plan" title="Book plan" onClick={() => { void openBookPlan() }}><ListTree /></IconButton>}
@@ -3581,7 +3586,13 @@ export default function Workspace() {
         </div>
         {playable && !saveWarning && origin === 'editor'
           ? <div className="vn-draft-menu" inert={leftOpen || rightOpen || Boolean(drafts.sheet)}>{drafts.selector}</div>
-          : <span inert={focus.active && !focusMode.keepSaveIndicator && !saveWarning} role={saveWarning ? 'alert' : undefined} className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`} title={syncStatus.message || (saveState === 'error' ? 'Local save failed; your current editor text remains in memory.' : undefined)}><i /> {saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? 'Save failed' : 'Saved'}{syncStatus.label ? ` · ${syncStatus.label}` : ''}</span>}
+          : <span inert={focus.active && !focusMode.keepSaveIndicator && !saveWarning} role={saveWarning ? 'alert' : undefined} className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`} title={syncStatus.message || (saveState === 'error' ? 'Local save failed; your current editor text remains in memory.' : undefined)}><i /> {saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? articleId && origin === 'editor'
+            ? <button type="button" className="article-save-link" onClick={() => {
+              const issue = workspaceRef.current?.querySelector<HTMLElement>('.article-save-issue')
+              issue?.focus({ preventScroll: true })
+              issue?.scrollIntoView({ block: 'start' })
+            }}>Save failed</button>
+            : 'Save failed' : 'Saved'}{syncStatus.label ? ` · ${syncStatus.label}` : ''}</span>}
         {manuscriptId && writingSession && uiSettings.showSessionWordCount !== false && (!focus.active || focusMode.keepWordCount) && !saveWarning &&
           <SessionWordCount key={manuscriptId} tracker={writingSession} includeAI={uiSettings.includeAIWords === true}
             sceneId={manuscriptId} markdown={storyMarkdown} mainMarkdown={drafts.alternate ? activeDocument?.content ?? '' : undefined} outline={outlineEntities} />}
@@ -3593,13 +3604,13 @@ export default function Workspace() {
       <SttStatusBar />
       {memo.confirmation}
 
-      {saveState === 'error' && !articleIssue && activeDocument?.type === 'codexEntry' && <section role="alert" aria-label="Article save failed">
+      {saveState === 'error' && !articleIssue && activeDocument?.type === 'codexEntry' && <section className="article-save-issue" tabIndex={-1} role="alert" aria-label="Article save failed">
         <strong>Could not save this article.</strong>
         <p>Retry the save or copy your Markdown before reloading.</p>
         <Button onClick={() => { void flushDocument('manual', true) }}>Retry save</Button>
         <Button onClick={() => setRecoveredDraft({ kind: 'article', content: storyRef.current })}>Recover draft</Button>
       </section>}
-      {articleIssue && articleIssue.documentId === activeDocument?.id && <section role="alert" aria-label={articleIssue.kind === 'access'
+      {articleIssue && articleIssue.documentId === activeDocument?.id && <section className={articleId ? 'article-save-issue' : undefined} tabIndex={articleId ? -1 : undefined} role="alert" aria-label={articleIssue.kind === 'access'
         ? documentLabel === 'article' ? 'Article access lost' : 'Document unavailable'
         : documentLabel === 'article' ? 'Article save conflict' : 'Document save conflict'}>
         <strong>This {documentLabel} {articleIssue.kind === 'access' ? 'is no longer available in this workspace.' : 'was changed by another editor.'}</strong>
@@ -3614,7 +3625,7 @@ export default function Workspace() {
           changedSinceSnapshotRef.current = false; storyRef.current = ''; setStoryMarkdown(''); setSaveState('saved')
         }}>Close unavailable {documentLabel}</Button>}
       </section>}
-      {recoveredDraft && <section role="dialog" aria-label={`Recovered ${recoveredDraft.kind} draft`}>
+      {recoveredDraft && <section className={recoveredDraft.kind === 'article' ? 'article-recovery' : undefined} role="dialog" aria-label={`Recovered ${recoveredDraft.kind} draft`}>
         <h2>Unsaved {recoveredDraft.kind} draft</h2><p>Copy this Markdown to keep it.</p>
         <textarea aria-label={`Unsaved ${recoveredDraft.kind} draft`} readOnly value={recoveredDraft.content} />
         <Button onClick={() => setRecoveredDraft(null)}>Close draft recovery</Button>
@@ -3677,35 +3688,56 @@ export default function Workspace() {
           await applyChatManagementChange(currentBook.id, id, { kind: 'scene_metadata', patch, before })
           if (activeDocumentIdRef.current === id) setActiveDocument((current) => current?.id === id ? { ...current, ...patch } : current)
         }} /></>}
+        {activeDocument?.type === 'codexEntry' && <div className="codex-article-context">
+          <LoreTypeSelect label="Category" ownerId={activeDocument.bookId} disabled={activeCodexArchived}
+            value={activeDocument.typeId ?? activeDocument.category} onChange={id => { void changeCodexCategory(id) }} />
+          <span className="codex-article-owner">{activeDocument.worldId
+            ? isWorldWorkspace ? `World · ${currentBook.title}` : 'Shared World'
+            : 'Book only'}</span>
+          {activeCodexArchived ? <span>Archived</span> : activeDocument.codexStatus === 'draft' && <span>Draft</span>}
+        </div>}
         {(activeDocument?.type === 'note' || activeDocument?.type === 'codexEntry') && <div className={`document-titlebar ${activeCodexArchived ? 'archived' : ''}`}>
           {activeDocument.type === 'codexEntry' ? <CodexIllustration key={activeDocument.id} entry={activeDocument} readOnly={activeCodexArchived} actions={<>
             {activeCodexArchived && <Button size="small" variant="secondary" leadingIcon={<ArchiveRestore />} onClick={() => { void restoreCodex(activeDocument) }}>Restore</Button>}
             {!activeCodexArchived && <IconButton className="document-icon-action autotitle-trigger" variant="secondary" onClick={() => { void startAutotitle(activeDocument) }} aria-label={`Rename ${activeDocument.title} with AI`} title="Rename with AI"><WandSparkles /></IconButton>}
             <SummaryIcon state={summaryStates[activeDocument.id] ?? 'missing'} kind="codex" onOpen={() => { void openSummary(activeDocument) }} />
-          </>}><small>{activeCodexArchived ? `Archived · ${activeDocument.category}` : activeDocument.category}</small><CodexEntryTitle key={activeDocument.id} title={activeDocument.title} readOnly={activeCodexArchived} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></CodexIllustration> : <><div><small>Note</small><CodexEntryTitle key={activeDocument.id} kind="note" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></div><div className="document-title-actions"><IconButton className="document-icon-action autotitle-trigger" variant="secondary" onClick={() => { void startAutotitle(activeDocument) }} aria-label={`Autotitle ${activeDocument.title}`} title="Autotitle"><WandSparkles /></IconButton></div></>}
+          </>}><CodexEntryTitle key={activeDocument.id} title={activeDocument.title} readOnly={activeCodexArchived} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></CodexIllustration> : <><div><small>Note</small><CodexEntryTitle key={activeDocument.id} kind="note" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></div><div className="document-title-actions"><IconButton className="document-icon-action autotitle-trigger" variant="secondary" onClick={() => { void startAutotitle(activeDocument) }} aria-label={`Autotitle ${activeDocument.title}`} title="Autotitle"><WandSparkles /></IconButton></div></>}
         </div>}
-        {activeDocument?.type === 'codexEntry' && currentBook?.type === 'book' && studioCharacter(activeDocument) &&
-          <Button size="large" leadingIcon={<ImageIcon />} onClick={() => void openImages('editor', false, undefined, activeDocument.id)}>Character Studio</Button>}
-        {activeDocument?.type === 'codexEntry' && !isWorldWorkspace && <RoleplayParticipant entry={activeDocument} bookId={currentBook?.id} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onStart={() => { void beforeWorldCodexChange().then(() => setCharacterSetupEntry(activeDocument.id)).catch(error => showToast(error.message)) }} />}
-        {activeDocument?.type === 'codexEntry' && currentBook?.type === 'book' && <CodexTimeline onShowTimeline={characterTimeline.open} timelineDisabled={characterTimeline.disabled} key={`timeline-${activeDocument.id}`} bookId={currentBook.id} entry={activeDocument} currentSceneId={activeSceneId || undefined} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onViewChange={nonBaseline => setTimelineView({ entryId: activeDocument.id, nonBaseline })} />}
-        {activeDocument?.type === 'codexEntry' && <p className="codex-owner-notice">{activeDocument.worldId ? 'World entry · Changes are saved directly to World and shared with all linked Books.' : 'Book-only entry · Changes affect only this Book.'}{activeDocument.codexStatus === 'draft' ? ' Draft · Not automatically included in AI context.' : ''}</p>}
-        {activeDocument?.type === 'codexEntry' && currentBook && <CharacterVoiceProfile key={`voice-${currentBook.id}-${activeDocument.id}`} ownerId={currentBook.id}
-          entry={activeDocument} hidden={Boolean(timelineView?.entryId === activeDocument.id && timelineView?.nonBaseline)}
-          disabled={generationActive || articleIssue?.documentId === activeDocument.id} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} />}
         {activeDocument?.type === 'note' && activeDocument.sourceChat && <NoteSourceLink key={activeDocument.id} note={activeDocument}
           onOpen={source => { void openChat(source.chatId, undefined, false, source) }} />}
         {activeDocument?.type === 'note' && <NoteRoleControls key={`note-roles-${activeDocument.id}`} note={activeDocument} onChange={updated => { setActiveDocument(current => current?.id === updated.id ? { ...current, useAsChatSkill: updated.useAsChatSkill, useAsCodexTemplate: updated.useAsCodexTemplate, compatibleLoreTypeIds: updated.compatibleLoreTypeIds } : current); void reloadBookContent(updated.bookId) }} />}
-        {activeDocument?.type === 'codexEntry' && <section className={`document-metadata codex-document-metadata ${activeCodexArchived ? 'archived' : ''}`} aria-label="Codex metadata"><LoreTypeSelect label="Category" ownerId={activeDocument.bookId} disabled={activeCodexArchived} value={activeDocument.typeId ?? activeDocument.category} onChange={id => { void changeCodexCategory(id) }} />{!activeCodexArchived && <Checkbox className="codex-summary-preference" label="Prefer summary for AI context" description={codexSummaryPolicyText(activeDocument, summaryStates[activeDocument.id] ?? 'missing')} disabled={generationActive} checked={activeDocument.preferSummaryForContext === true} onChange={(event) => { void changeCodexSummaryPreference(event.target.checked) }} />}{!activeCodexArchived && <div className="codex-trigger-editor"><label htmlFor="codex-trigger-input"><span>Auto include when text contains</span><ExpandableTextInput id="codex-trigger-input" disabled={generationActive} value={codexTriggerDraft} onChange={value => { setCodexTriggerDraft(value); setCodexTriggerError('') }} onBlur={() => { void saveCodexTriggers() }} aria-invalid={Boolean(triggerValidationMessage)} aria-describedby={triggerValidationMessage ? 'codex-trigger-validation' : 'codex-trigger-help'} aria-label="Automatic Codex triggers" dialogTitle="Edit automatic Codex triggers" placeholder="One name or phrase per line" /></label><CodexTriggerSuggestions title={activeDocument.title} value={codexTriggerDraft} disabled={generationActive} onAdd={trigger => { const next = [codexTriggerDraft.trimEnd(), trigger].filter(Boolean).join('\n'); setCodexTriggerDraft(next); setCodexTriggerError(''); void saveCodexTriggers(next) }} /><small id="codex-trigger-help">One name, alias, phrase, or #tag per line. Leave empty to disable text matching.</small>{triggerValidationMessage && <span id="codex-trigger-validation" className="codex-trigger-error" role="alert">{triggerValidationMessage}</span>}</div>}{activeCodexArchived && <p className="archived-document-note"><Archive aria-hidden="true" /><span><strong>Archived lore</strong><small>Readable here, but excluded from AI context, Chat discovery, and normal Codex search until restored.</small></span></p>}</section>}
-        {activeDocument?.type === 'codexEntry' && currentBook && <VisualReferences
-          key={`references-${currentBook.id}-${activeDocument.id}`} workspaceId={currentBook.id} entryId={activeDocument.id}
-          readOnly={activeCodexArchived || generationActive} onBeforeChange={beforeWorldCodexChange} />}
-        {activeDocument?.type === 'codexEntry' && !activeCodexArchived && <CodexTemplates key={`templates-${activeDocument.id}`} bookId={currentBook?.id ?? ''} targetId={activeDocument.id} typeId={activeDocument.typeId ?? activeDocument.category} body={storyMarkdown} editor={editorRef} disabled={generationActive} />}
-        {activeDocument?.type === 'codexEntry' && <CodexDependenciesMetadata key={`dependencies-${activeDocument.id}`} source={activeDocument} entries={codexEntries} edges={codexDependencies} readOnly={activeCodexArchived} onAdd={(targetId) => addCodexDependency(activeDocument.id, targetId)} onUpdate={changeCodexDependency} onRemove={deleteCodexDependency} onOpen={(entryId) => { void loadDocument(entryId) }} />}
-        {activeDocument?.type === 'codexEntry' && <ArticleLinks key={activeDocument.id} entry={activeDocument} content={storyMarkdown} entries={codexEntries} disabled={generationActive || activeCodexArchived} onOpen={id => { void openArticle(id) }} onInsert={markdown => { const selection = editorRef.current?.captureSelection?.(); if (selection) { editorRef.current?.replaceRange(selection, markdown); return } handleStoryChange(storyRef.current + markdown) }} />}
+        {activeDocument?.type === 'codexEntry' && currentBook && <section className="codex-article-tools" aria-label="Article tools" key={`${currentBook.id}:${activeDocument.id}`}>
+          <ArticleDetails entry={activeDocument} archived={activeCodexArchived} disabled={generationActive}
+            checkpoint={articleCheckpoint} triggers={codexTriggerDraft} error={triggerValidationMessage}
+            onChange={value => { setCodexTriggerDraft(value); setCodexTriggerError('') }} onSave={value => { void saveCodexTriggers(value) }}>
+            {!activeCodexArchived && <Checkbox className="codex-summary-preference" label="Prefer summary for AI context"
+              description={codexSummaryPolicyText(activeDocument, summaryStates[activeDocument.id] ?? 'missing')}
+              disabled={generationActive} checked={activeDocument.preferSummaryForContext === true}
+              onChange={event => { void changeCodexSummaryPreference(event.target.checked) }} />}
+            <CharacterVoiceProfile ownerId={currentBook.id} entry={activeDocument} hidden={articleCheckpoint}
+              disabled={generationActive || articleIssue?.documentId === activeDocument.id}
+              onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} />
+            <VisualReferences workspaceId={currentBook.id} entryId={activeDocument.id}
+              readOnly={activeCodexArchived || generationActive} onBeforeChange={beforeWorldCodexChange} />
+            {currentBook.type === 'book' && studioCharacter(activeDocument) &&
+              <Button size="large" leadingIcon={<ImageIcon />} onClick={() => void openImages('editor', false, undefined, activeDocument.id)}>Character Studio</Button>}
+            {!isWorldWorkspace && <RoleplayParticipant entry={activeDocument} bookId={currentBook.id} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onStart={() => { void beforeWorldCodexChange().then(() => setCharacterSetupEntry(activeDocument.id)).catch(error => showToast(error.message)) }} />}
+            {currentBook.type === 'book' && <CodexTimeline onShowTimeline={characterTimeline.open} timelineDisabled={characterTimeline.disabled} bookId={currentBook.id} entry={activeDocument} currentSceneId={activeSceneId || undefined} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onViewChange={nonBaseline => setTimelineView({ entryId: activeDocument.id, nonBaseline })} />}
+          </ArticleDetails>
+          <ArticleLinks entry={activeDocument} content={storyMarkdown} entries={codexEntries} disabled={generationActive || activeCodexArchived}
+            onOpen={id => { void openArticle(id) }} onInsert={markdown => {
+              const selection = editorRef.current?.captureSelection?.()
+              if (selection) { editorRef.current?.replaceRange(selection, markdown); return }
+              handleStoryChange(storyRef.current + markdown)
+            }}>
+            <CodexDependenciesMetadata source={activeDocument} entries={codexEntries} edges={codexDependencies} readOnly={activeCodexArchived} onAdd={(targetId) => addCodexDependency(activeDocument.id, targetId)} onUpdate={changeCodexDependency} onRemove={deleteCodexDependency} onOpen={(entryId) => { void loadDocument(entryId) }} />
+          </ArticleLinks>
+          {!activeCodexArchived && <CodexTemplates bookId={currentBook.id} targetId={activeDocument.id}
+            typeId={activeDocument.typeId ?? activeDocument.category} body={storyMarkdown} editor={editorRef} disabled={generationActive} />}
+        </section>}
         {activeDocument?.type === 'summary' && summaryContextIndicator && <div className="summary-context-indicator">{summaryContextIndicator}</div>}
-        {activeDocument?.type === 'codexEntry' && !(timelineView?.entryId === activeDocument.id && timelineView.nonBaseline) && <header className="codex-content-heading"><h2>Article content</h2></header>}
         {activeDocument && currentBook && ['scene', 'note', 'codexEntry'].includes(activeDocument.type) && !activeCodexArchived && <EditorBlocks key={`blocks-${activeDocument.id}`} bookId={activeDocument.bookId} editor={editorRef} disabled={generationActive} onEditRequestHandled={() => setBlockEditRequest(null)} insertImage={imageInsertRequest === activeDocument.id} onInsertHandled={() => setImageInsertRequest(null)} editRequest={blockEditRequest?.documentId === activeDocument.id && blockEditRequest.snapshot.document === storyMarkdown ? blockEditRequest : null} />}
-        <div {...focus.manuscriptProps} hidden={timelineView?.entryId === activeDocument?.id && timelineView?.nonBaseline}>{activeDocument ? <MarkdownEditor typewriterPosition={followTyping ? typewriterSpace : undefined} onTypingActivity={focus.onTypingActivity} key={`${activeDocument.id}-${editorRevision}`} ref={editorRef}
+        <div {...focus.manuscriptProps} hidden={articleCheckpoint}>{activeDocument ? <MarkdownEditor article={activeDocument.type === 'codexEntry'} typewriterPosition={followTyping ? typewriterSpace : undefined} onTypingActivity={focus.onTypingActivity} key={`${activeDocument.id}-${editorRevision}`} ref={editorRef}
                 onPlaceholder={manuscriptId ? placeholders.open : undefined} onPlaceholderReplay={drafts.alternate ? undefined : placeholders.replay} onPlaceholderError={showToast}
                 resumeSceneId={activeDocument.type === 'scene' ? activeDocument.id : undefined} draftPositionId={drafts.editorKey}
                 historyKey={`${currentBook?.id}:${drafts.editorKey ?? activeDocument.id}`} onArticleLink={id => { void openArticle(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
@@ -3736,7 +3768,7 @@ export default function Workspace() {
           {generationControls}
         </ArcDrawer>}
       {origin === 'editor' && activeDocument?.type === 'codexEntry' && !activeCodexArchived &&
-        !(timelineView?.entryId === activeDocument.id && timelineView?.nonBaseline) && <Composer key={instructionKey} className={`workspace-composer ${drawerCollapsed ? 'is-collapsed' : ''}`} strip={drawerCollapsed ? null :
+        !articleCheckpoint && <Composer key={instructionKey} className={`workspace-composer ${drawerCollapsed ? 'is-collapsed' : ''}`} strip={drawerCollapsed ? null :
         <div className="workspace-composer-header"><details className="chat-config-strip">
           <summary><span role="status">{generationActive && generationPhase ? `${generationPhaseLabel(generationPhase)} · ${generationElapsedSeconds}s` : generationDetails ? `${generationStatusLabel(generationDetails)} · ${generationElapsedSeconds}s` : 'Ready to generate'}{autocomplete.requesting && <span className="autocomplete-request-status"> / Auto completing…</span>}</span><small>Thoughts and status</small><ChevronDown aria-hidden="true" /></summary>
           <div className="composer-status-body">

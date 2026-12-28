@@ -1,6 +1,7 @@
 import type { EditOrigin } from './writing-session'
 import { trimGeneratedProse, type GenerationTrim } from '../writing/generation-trim'
 import { createEditorStateWithHistory } from './editor-history-bridge'
+import { articleEditing } from '../codex/article-editing'
 import { scenePosition } from './scene-position'
 import { locateDiscussionPassage, type DiscussionPassage } from '../chat/discussion-passage'
 import { installTypewriterScroll } from './typewriter-scroll'
@@ -47,6 +48,7 @@ export type EditorSelectionSnapshot = { editorId: string; revision: number; docu
 export type EditorSelectionInfo = { snapshot: EditorSelectionSnapshot; rect: { left: number; top: number; bottom: number }; protected: boolean; backward: boolean }
 
 type MarkdownEditorProps = {
+  article?: boolean
   typewriterPosition?: TypewriterSettings['position']
   onTypingActivity?: (typedAt: number | null) => void
   onAutocompleteInput?: (snapshot: EditorSelectionSnapshot) => void
@@ -573,7 +575,7 @@ function runHistoryCommand(view: EditorView | null, command: (target: EditorView
 }
 
 const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(function MarkdownEditor(
-  { value, onChange, historyKey, resumeSceneId, draftPositionId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onTypingActivity, typewriterPosition, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept,
+  { value, onChange, historyKey, article, resumeSceneId, draftPositionId, bookId = '', onEditBlock, showBeats = true, highlightDialogue = false, onBeatAction, onSelectionChange, ariaLabel = 'Markdown editor', className = '', readOnly = false, mentionTerms = [], onMentionClick, onArticleLink, onHistoryChange, onTypingActivity, typewriterPosition, onAutocompleteInput, onAutocompleteInvalidate, onAutocompleteAccept,
     onPlaceholder, onPlaceholderReplay, onPlaceholderError },
   ref,
 ) {
@@ -1033,6 +1035,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       doc: value,
       extensions: [
         position?.extension ?? [],
+        article && !readOnly ? articleEditing : [],
         markdown({ base: markdownLanguage }),
         markdownTablePreview,
         dialogueCompartmentRef.current.of(highlightDialogue ? dialogueHighlight : []),
@@ -1211,7 +1214,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       view.destroy()
       if (viewRef.current === view) viewRef.current = null
     }
-  }, [readOnly, historyKey, bookId, resumeSceneId, draftPositionId])
+  }, [readOnly, historyKey, bookId, resumeSceneId, draftPositionId, article])
 
   useEffect(() => {
     const view = viewRef.current

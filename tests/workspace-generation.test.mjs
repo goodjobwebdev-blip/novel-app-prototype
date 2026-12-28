@@ -572,6 +572,47 @@ async function openArticle(entry) {
   await settle(() => document.querySelector('.document-titlebar h1')?.textContent === entry.title && generateButton())
 }
 
+test('article Details preserves the CodeMirror view, selection and undo history', async t => {
+  let entry
+  await openWorkspace(t, settings(), async book => { entry = await p.createCodexEntry(book.id, 'Bell Quay', 'Place') })
+  await openArticle(entry)
+  const editor = view()
+  const details = document.querySelector('.codex-article-details')
+  const text = 'Iona keeps the tide clock.'
+  await act(async () => editor.dispatch({ changes: { from: 0, insert: text }, selection: { anchor: 10, head: 4 } }))
+  for (const open of [true, false]) {
+    await click(details.querySelector('summary'))
+    assert.equal(details.open, open)
+    assert.ok(view() === editor, 'Toggling article tools keeps the editor mounted')
+    assert.equal(view().state.selection.main.anchor, 10)
+    assert.equal(view().state.selection.main.head, 4)
+  }
+  await act(async () => assert.equal(undo(editor), true))
+  assert.equal(editor.state.doc.length, 0)
+  await act(async () => assert.equal(redo(editor), true))
+  await waitSaved(entry.id, text)
+})
+
+test('the focused article caret clears both a panned visual viewport and the composer', async t => {
+  const viewport = Object.assign(new window.EventTarget(), { height: 400, width: 390, offsetTop: 50, offsetLeft: 0 })
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  t.after(() => { delete window.visualViewport; document.documentElement.scrollTop = 0 })
+  let entry
+  await openWorkspace(t, settings(), async book => { entry = await p.createCodexEntry(book.id, 'Iona Vale') })
+  await openArticle(entry)
+  const editor = view()
+  const page = document.scrollingElement ?? document.documentElement
+  const composer = document.querySelector('.workspace-composer')
+  t.mock.method(composer, 'getBoundingClientRect', () => new DOMRect(0, 330, 390, 120))
+  t.mock.method(editor, 'coordsAtPos', () => new DOMRect(20, 420 - page.scrollTop, 1, 24))
+  await act(async () => { editor.focus(); viewport.dispatchEvent(new window.Event('resize')) })
+  await settle(() => page.scrollTop > 0)
+  assert.equal(editor.coordsAtPos(0).bottom, 322)
+  await act(async () => { viewport.height = 240; viewport.dispatchEvent(new window.Event('resize')) })
+  await settle(() => editor.coordsAtPos(0).bottom === 282)
+  assert.equal(editor.state.doc.length, 0)
+})
+
 const originalArticle = 'A coastal village.'
 const partialArticle = originalArticle + '\n\nFog rolls in. '
 async function startCodexStream(t, withOutput = true) {

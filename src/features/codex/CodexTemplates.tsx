@@ -28,7 +28,12 @@ export default function CodexTemplates({ bookId, targetId, typeId, body, editor,
     } catch (reason) { if (alive.current) setError((reason as Error).message) }
     finally { busyRef.current = false; if (alive.current) setBusy(false) }
   }
-  return <Disclosure className="codex-templates" title="Codex templates" description="Apply a compatible Note to an empty entry." open={!body.trim()}>
+  // Keep the Series source picker unchanged. An article only needs a shortcut
+  // when there is a compatible Note, or a loading/apply error to resolve.
+  if (!sharedSource && !notes.length && !busy) return error ? <p role="alert">{error}</p> : null
+  return <Disclosure className="codex-templates" title={sharedSource ? 'Codex templates' : 'Template'}
+    description={sharedSource ? 'Apply a compatible Note to an empty entry.' : undefined}
+    open={sharedSource ? !body.trim() : undefined}>
     {body.trim() ? <p>Templates apply only to an empty body. Clear the body explicitly before applying a template.</p> : <>
       <p>Copy a compatible Note from this book. The copy stays independent and can be undone.</p>{worldTarget && <p>Edits are saved directly to the World and shared with its connected books.</p>}
       <Select label="Template Note" aria-label="Codex template Note" disabled={busy || disabled} value={note ? selected : ''} onChange={event => { setSelected(event.target.value); setError(''); setApplied('') }}><option value="">Choose a template…</option>{notes.map(item => <option key={item.id} value={item.id}>{item.title}{!item.content.trim() ? ' · empty' : ''}</option>)}</Select>
