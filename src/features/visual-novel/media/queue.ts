@@ -18,24 +18,13 @@ import { resolveImageSpec } from '../../images/image-settings'
 import { enqueueImageJob } from '../../images/image-store'
 import { replay, type ShotBinding, type Story } from '../../interactive-story/index'
 import { activeShot, shotJobMatches, shotKey, shotTables } from './bindings'
-import { illustrationModel, illustrationSizes, referenceCapacity, referenceLimit } from './illustrationSizes'
+import { illustrationChoice, referenceLimit } from './illustrationSizes'
 import { planShots, shotRequestId, type ShotPlan } from './shots'
 
 function selectedModel(settings: ImageSettings, override: string, ratio?: string) {
-  const model = illustrationModel(settings, override)
-  if (!model || !modelTasks(model).some(task => task.endsWith('-image'))) {
-    if (override) throw new Error('The Visual Novel image model is missing from this Book’s image profile. Check the selected alias in Settings.')
-    throw new Error('Choose an image model in the Book’s image profile to enable illustrations.')
-  }
-  if (model.provider === 'novelai') throw new Error('Generate NovelAI illustrations individually in Images. Choose another model for automatic illustrations.')
-  const credentials = captureImageCredentials(model.provider)
-  if (!(typeof credentials === 'string' ? credentials : credentials.key && credentials.gatewayUrl)) {
-    throw new Error('Set up the ' + model.provider + ' connection in Settings to enable illustrations.')
-  }
-  const size = ratio ? illustrationSizes(model).get(ratio)?.value : model.defaultSize
-  if (!size) throw new Error(`No enabled ${ratio} size for ${model.alias}. Change the Visual Novel aspect ratio or enable a matching size in Images.`)
-  const options = [model.provider, model.id, ratio === size ? undefined : ratio, size, model.quality].filter(Boolean).join(' · ')
-  return { model, size, label: model.alias + ' (' + options + ') · ' + referenceCapacity(referenceLimit(model)) }
+  const choice = illustrationChoice(settings, override, ratio)
+  if (choice.error !== undefined) throw new Error(choice.error)
+  return choice
 }
 
 export async function imageModelLabel(book: string | Awaited<ReturnType<typeof readNovelProfiles>>) {

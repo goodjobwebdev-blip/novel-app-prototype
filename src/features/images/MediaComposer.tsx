@@ -288,6 +288,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     } finally { lock.current = false; if (mounted.current) setReading(false) }
   }
 
+  // A NovelAI base changes the picture, never the editable Studio description.
+  const characterSources = native ? [] : resolved.sources
   let requestPreview: ReturnType<typeof composeRequest> | undefined
   let reason = settings.error || (settings.loading ? 'Loading profiles…' : '')
   if (bookId && draft.direction === undefined) reason ||= catalog.error || (!catalog.data ? 'Loading art direction…' : '')
@@ -295,14 +297,15 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   if (styleIds.length) reason ||= stills.error || (!styleRows.length ? 'Loading style stills…' : '')
   if ((!skipStyleImages && direction?.missing) || (styleIds.length && styleRows.some(row => !row))) reason ||= 'A style still is missing. Edit art direction or skip this time.'
   if (styleConflict) reason ||= 'Choose Book style text only or skip the Book style to use NovelAI.'
-  reason ||= characters.error || problem || baseState.issue || referenceIssue
+  const basePrompt = native && requiresBase && !sources.length && !conflict ? 'Choose one base image' : ''
+  reason ||= characters.error || basePrompt || problem || baseState.issue || referenceIssue
   if (!vibeStatus.valid) reason ||= vibeStatus.issue
   if (!reason) {
     try {
       const chosen = draft.sceneContext && { ...draft.sceneContext,
         included: draft.sceneContext.included?.filter(item => !draft.cast?.some(member => member.entryId === item.id)) }
       requestPreview = composeRequest(resolved, settings, selectedContext(chosen, info), direction?.style, sources.length,
-        castText(characters.cast, resolved.sources), baseState.prepared)
+        castText(characters.cast, characterSources), baseState.prepared)
     }
     catch (e) { reason = e instanceof Error ? e.message : 'Check generation settings.' }
   }
@@ -352,7 +355,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       await enqueueImageJob(spec, { bookId, sceneTarget: target,
         novelAiReview: billing && { fingerprint: billing.fingerprint, allowed: billing.allowed,
           base: base && baseSignature(spec), reference: reference && referenceSignature(spec) } }, draft.derive, approval?.value,
-        draft.cast?.length ? { members: draft.cast, text: castText(characters.cast, resolved.sources) } : undefined)
+        draft.cast?.length ? { members: draft.cast, text: castText(characters.cast, characterSources) } : undefined)
       if (count > 1 || draft.direction !== undefined || draft.explicitFraming) onQueued?.(draft)
       if (mounted.current) {
         setJustQueued(true)
@@ -519,7 +522,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     </div>
     <div className="media-submit">
       {error && !sheet && <p role="alert">{error}</p>}
-      <span className="image-queue-status" role="status">{reading ? 'Reading references…' : reason || status}</span>
+      {basePrompt && reason === basePrompt && !reading
+        ? <Button size="large" onClick={() => pickBase()}>{basePrompt}</Button>
+        : <span className="image-queue-status" role="status">{reading ? 'Reading references…' : reason || status}</span>}
       <div className="media-destination">
         <span title={bookTitle}>{destination}</span>
         {spec?.novelaiVibe && <span>Encoded Vibe</span>}

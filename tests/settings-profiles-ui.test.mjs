@@ -1944,3 +1944,73 @@ test('a shared Text profile can route Writing and Chat to independent catalogs w
   assert.doesNotMatch(JSON.stringify(saved), /writing-private|chat-private/)
   assert.equal(ai.loadAiSettings().provider, 'fake')
 })
+
+test('Visual Novel checks the draft against each linked Book and preserves unavailable choices across Save and reopen', async t => {
+  let mounted
+  preserveLocalStorage(t, () => mounted)
+  const network = t.mock.method(globalThis, 'fetch', () => assert.fail('Compatibility must stay local'))
+  const settings = media.loadImageSettings()
+  media.saveImageSettings({ ...settings, keys: { ...settings.keys, openai: 'local-example' } })
+  const favorite = (id, alias) => ({ ...media.imageFavorite(media.documentedImageModels.find(model => model.id === id), []), alias })
+  const create = (kind, name, ...favorites) => profiles.saveSettingsProfile({
+    ...profiles.createSettingsProfile(kind, name), media: { favorites, defaultAlias: favorites[0].alias },
+  })
+  const scene = favorite('gpt-image-1', 'Scene')
+  const still = favorite('gpt-image-1-mini', 'Still')
+  const first = create('image', 'Landscape', scene, still, favorite('gpt-image-1', 'Trailer'), favorite('gpt-image-1', 'Solo'))
+  const second = create('image', 'Ink', favorite('nai-diffusion-5-full', 'Scene'), { ...still, enabledSizes: ['1024x1024'] })
+  const video = create('video', 'Clips', favorite('p-video', 'Trailer'))
+  create('image', 'Unrelated', favorite('gpt-image-1', 'Unused'))
+  const visual = profiles.createSettingsProfile('visualNovel', 'Shared illustrations')
+  profiles.saveSettingsProfile({ ...visual, visualNovel: { ...visual.visualNovel, imageAlias: 'Retired', illustrationRatio: '9:16', automaticIllustrations: true } })
+  for (const [title, image] of [['Crossing', first], ['Station', second]]) {
+    const { book } = await persistence.createBook(ai.initialAiSettings, title)
+    t.after(() => persistence.deleteEntityTree(book.id))
+    await persistence.saveBookProfileSelections(book.id, { ...defaults(), visualNovel: visual.id, image: image.id,
+      ...(image === second && { video: video.id }) })
+  }
+
+  async function open() {
+    mounted = await mount(t, Panel, panelProps({ initialProfileId: visual.id }))
+    assert.equal(await waitForProfileUsage(mounted.host), 'Used in 2 books')
+    const model = field(mounted.host, 'Illustration model')
+    const ratio = field(mounted.host, 'Illustration aspect ratio')
+    assert.equal(model.value, 'Retired')
+    assert.equal(ratio.value, '9:16')
+    assert.equal(field(mounted.host, 'Illustrate new turns automatically').checked, true)
+    assert.doesNotMatch(model.textContent, /Unused/)
+    assert.match(mounted.host.querySelector('.vn-illustration-check').textContent, /Retired.*missing/)
+    return { model, ratio }
+  }
+  await open()
+  await change(field(mounted.host, 'Turn length'), 'short')
+  await click(button(mounted.host, 'Save profile'))
+  await waitForProfileSave(mounted.host)
+  await mounted.close()
+  const { model, ratio } = await open()
+  const result = title => [...mounted.host.querySelectorAll('.vn-illustration-result')]
+    .find(row => row.textContent.includes(title))?.textContent ?? ''
+  await change(model, 'Scene')
+  assert.equal(ratio.value, '9:16', 'Changing an alias never resets the ratio')
+  assert.match(result('Crossing'), /Landscape.*No enabled 9:16 size/)
+  assert.match(result('Station'), /Ink.*NovelAI.*manual-only/)
+  await change(ratio, '2:3')
+  assert.match(result('Crossing'), /OpenAI.*gpt-image-1.*1024x1536.*Ready/)
+  await change(model, 'Still')
+  assert.match(result('Station'), /No enabled 2:3 size.*enable a matching size/)
+  await change(model, 'Trailer')
+  assert.match(result('Station'), /video-only/)
+  await change(model, 'Solo')
+  assert.match(result('Station'), /Solo.*missing/)
+  await change(model, '')
+  assert.match(result('Station'), /Scene.*NovelAI.*manual-only/)
+  await change(model, 'Still')
+  await change(ratio, '1:1')
+  assert.match(result('Station'), /OpenAI.*1024x1024.*Ready/)
+  assert.equal(profile(visual.id).visualNovel.imageAlias, 'Retired')
+  await mounted.close()
+  mounted = await mount(t, BookProfilesPanel, { library: library(), selections: { ...defaults(), visualNovel: visual.id, image: first.id },
+    busy: false, error: '', onChange() {}, onEdit() {}, onRetry() {} })
+  assert.match(mounted.host.textContent, /Retired.*missing/)
+  assert.equal(network.mock.callCount(), 0)
+})

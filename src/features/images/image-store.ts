@@ -293,7 +293,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
     if (edit) await checkReferenceSource(db, origin.bookId, edit.source, undefined, 'base')
     if (base) await checkReferenceSource(db, origin.bookId, base.source, undefined, 'base')
     if (reference) await checkReferenceSource(db, origin.bookId, reference.source, origin.sceneTarget)
-    if (cast) await verifyCast(db, origin.bookId!, cast, origin.sceneTarget, clean.sources!)
+    if (cast) await verifyCast(db, origin.bookId!, cast, origin.sceneTarget, novelAi ? [] : clean.sources!)
     if (verify && !base && !edit) await checkSelectedSources(db, origin.bookId, clean.sources!)
     const book = origin.bookId ? await db.table('entities').get(origin.bookId) : undefined
     if (origin.bookId && book?.type !== 'book') throw new Error('This book no longer exists.')

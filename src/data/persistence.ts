@@ -1013,10 +1013,16 @@ export async function saveBookProfileSelections(bookId: string, value: BookProfi
   })
 }
 
-export async function listSettingsProfileUsage(profileId: string): Promise<Array<{ id: string; title: string }>> {
+export type SettingsProfileUsage = {
+  id: string
+  title: string
+  media?: Pick<BookProfileSelections, 'image' | 'video'>
+}
+
+export async function listSettingsProfileUsage(profileId: string): Promise<SettingsProfileUsage[]> {
   const db = await database()
   const books: Array<BookEntity | WorldEntity> = [...await listBooks(), ...await db.table('entities').where('type').equals('world').toArray()]
-  const used: Array<{ id: string; title: string }> = []
+  const used: SettingsProfileUsage[] = []
   for (const book of books) {
     let selections: BookProfileSelections
     try { selections = await getBookProfileSelections(book.id) } catch (error) {
@@ -1025,7 +1031,13 @@ export async function listSettingsProfileUsage(profileId: string): Promise<Array
     }
     const library = loadSettingsProfiles(), text = library.profiles.find(profile => profile.id === selections.text)!
     if (!text) throw new Error('The selected text profile is unavailable.')
-    if (Object.values(selections).includes(profileId) || [text.settings.chatPromptPresetId ?? library.defaults.chat, text.settings.characterPromptPresetId ?? library.defaults.character].includes(profileId)) used.push({ id: book.id, title: book.title })
+    if (Object.values(selections).includes(profileId) || [text.settings.chatPromptPresetId ?? library.defaults.chat, text.settings.characterPromptPresetId ?? library.defaults.character].includes(profileId)) {
+      // Reuse this read for the illustration preview. Worlds count for deletion,
+      // but only Books can play a scene.
+      const { image, video } = selections
+      used.push({ id: book.id, title: book.title,
+        ...(book.type === 'book' && selections.visualNovel === profileId && { media: { image, video } }) })
+    }
   }
   return used
 }
