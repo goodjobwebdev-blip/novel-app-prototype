@@ -22,7 +22,7 @@ import './studio.css'
 
 type Props = {
   bookId: string; initial?: string; draft: StandaloneDraft; attach?: boolean; suggested?: string[]
-  close: () => void; apply: (draft: StandaloneDraft, fresh: boolean) => void
+  close: () => void; apply: (draft: StandaloneDraft, park: boolean) => void
 }
 const shortcuts = builtins.filter(row => ['portrait','figure','turnaround','expression','outfit','scene','animate'].includes(row.id))
 
@@ -73,7 +73,15 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
   const hero = preview(look)
   const lines = visualText(entry.visualIdentity, look)
   const scene = scenes.find(item => item.id === destination?.sceneId)
-  const changeScene = (value?: SceneTarget) => { setDestination(value); select(undefined) }
+  // Pin even an automatic Look while reviewing. A deleted Look must require a new choice.
+  function review(next: StudioAction) {
+    select(look?.id ?? '')
+    prepare(next)
+  }
+  function changeScene(next?: SceneTarget) {
+    prepare(undefined)
+    setDestination(next)
+  }
   const styles = attach ? draft.direction : undefined
   return <div className="studio media-sheet-body">
     <div className="studio-heading"><h3>{entry.title}</h3><small>{entry.worldId ? 'World' : 'Book'}</small></div>
@@ -95,7 +103,7 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
     </div>
     {issue && <small role="alert">{issue}</small>}
     {look?.anchor && <small>{scenes.find(item => item.id === look.anchor?.sceneId)?.title ?? 'Missing scene · Edit this Look'}</small>}
-    {attach ? <Button variant="primary" disabled={!!issue} onClick={() => prepare({ target: destination })}>Consistency & references</Button>
+    {attach ? <Button variant="primary" disabled={!!issue} onClick={() => review({ target: destination })}>Consistency & references</Button>
       : <Button variant="primary" leadingIcon={<Sparkles />} onClick={() => showActions(true)}>Create artwork</Button>}
     {look && <div className="studio-actions">
       <Button leadingIcon={<Pencil />} onClick={() => edit(look)}>Edit Look</Button>
@@ -128,7 +136,7 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
         }} />
       </div>
     </IllustrationModal>}
-    {actions && !action && <IllustrationModal title="Create artwork" onClose={() => showActions(false)}>
+    {actions && (!action || issue) && <IllustrationModal title="Create artwork" onClose={() => { prepare(undefined); showActions(false) }}>
       <div className="studio media-sheet-body">
         <Select label="Scene context (optional)" value={destination?.sceneId ?? ''} onChange={e => {
           const next = scenes.find(item => item.id === e.target.value)
@@ -137,18 +145,19 @@ function Overview({ id, bookId, draft, apply, attach }: Props & { id: string }) 
         {scene && scene.drafts.length > 1 && <Select label="Draft" value={destination?.draftId} onChange={e => changeScene({ sceneId: scene.id, draftId: e.target.value })}>
           {scene.drafts.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
         </Select>}
-        <Select label={'Look · ' + reason} value={issue ? 'choose' : look?.id ?? ''} onChange={e => select(e.target.value)}>
+        <Select label={'Look · ' + reason} value={issue ? 'choose' : look?.id ?? ''} onChange={e => { prepare(undefined); select(e.target.value) }}>
           {issue && <option disabled value="choose">Choose a Look</option>}
           <option value="">Base identity</option>
           {eligible.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </Select>
         {issue && <small role="alert">{issue}</small>}
         {shortcuts.map(preset => <Button key={preset.id} disabled={!!issue} trailingIcon={<ChevronRight />}
-          onClick={() => prepare({ preset, target: destination })}>{preset.id === 'scene' ? 'Place in a scene' : preset.id === 'animate' ? 'Animate portrait' : preset.name}</Button>)}
+          onClick={() => review({ preset, target: destination })}>{preset.id === 'scene' ? 'Place in a scene' : preset.id === 'animate' ? 'Animate portrait' : preset.name}</Button>)}
       </div>
     </IllustrationModal>}
-    {action && !issue && <Prepare record={record} look={look} art={available} action={action} draft={draft}
-      styleIds={styles === 'skip' ? [] : (styles ?? catalog.data?.artDirection)?.stills ?? []}
+    {action && !issue && catalog.error && <p role="alert">{catalog.error}</p>}
+    {action && !issue && catalog.data && <Prepare record={record} look={look} art={available} action={action} draft={draft}
+      direction={styles === 'skip' ? undefined : styles ?? catalog.data.artDirection}
       close={() => prepare(undefined)} apply={apply} />}
   </div>
 }
