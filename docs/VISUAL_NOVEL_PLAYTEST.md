@@ -105,6 +105,22 @@ I restored a backup of a disposable Book with two drafts, simulated turns, nine 
 - In a second tab I replaced the open landscape with a portrait under the same asset ID and a newer timestamp. Zoom reset, the details changed and the download matched the new 832 × 1216 original. Deleting that binding and picture dismissed the viewer and focused **Close history**. The reader kept its unsent reply.
 - In the production preview I opened a finished scene at 320 × 640. Both dialogs offered all six pictures from the active draft. A 3,200-character prompt wrapped without horizontal overflow. After I scrolled to the end and changed pictures, the new details started at the top.
 
+## Illustration versions
+
+**Decision for #572 and #642.** Keep the active picture and the one it displaced. Two versions let a writer undo a replacement after comparing the originals. Each successful generation moves Current to Previous and removes the older private picture. To keep a favorite longer, make it current and choose **Save to Gallery**. Switching back restores its saved indicator. A held picture on another line never counts as a previous version for this line.
+
+| Chromium 158, simulated providers | Current · NovelAI | Previous · OpenAI |
+| --- | --- | --- |
+| Phone | [390 × 844](vn-viewer/versions-current-390.png) | [320 × 568](vn-viewer/versions-previous-320.png) |
+| Desktop with details | [1366 × 900](vn-viewer/versions-current-desktop.png) | [1366 × 900](vn-viewer/versions-previous-desktop.png) |
+
+1. In a disposable live scene, generate an OpenAI sunset, save a Gallery copy, then use **Illustrate this moment** for a NovelAI night view of the same harbor. The viewer offered comparison only after the second delivery.
+2. Type an unsent reply and open History. Open Scene gallery in a second tab. Compare by touch or with the arrow keys on the selector. The prompts and dimensions followed the inspected picture. Both downloads matched the original PNGs byte for byte.
+3. Choose **Use this version** on the sunset. The reader, History thumbnail, Gallery preview and second viewer all showed the sunset. The unsent reply and reading position stayed intact. The only provider traffic was the two approved generation POSTs and a NovelAI subscription check.
+4. Reload, then export and import into a fresh browser profile. Both private pictures, the active choice and a single independent Gallery copy survived with zero device jobs. The screenshots use emulated viewports and simulated PNGs. No physical phone or paid provider was used.
+
+**Storage impact.** With the same saved Gallery copy, the Book backup grew from 1,029,121 to 1,345,519 bytes. The extra 316,398 bytes comprised a 311,981-byte PNG, a 3,720-byte thumbnail and 697 bytes of metadata. Actual growth depends on the displaced image. A line adds at most one private original and thumbnail. The queue checks browser storage before submission. The 20 MiB limit per still or thumbnail, 20,000 Gallery records, 64 MiB manifest and 2 GB archive limits still apply. A write failure rolls back the rotation.
+
 ## Automated checks
 
 Follow [AGENTS.md](../AGENTS.md). Run each command to completion in a supported environment. The full suite uses the same guard as the focused checks.
