@@ -61,7 +61,7 @@ export function illustrationChoice(settings: Omit<ImageSettings, 'keys'>, overri
     return { model, error: `“${model.alias}” is video-only. Choose an image favorite in Images.` }
   }
   if (model.provider === 'novelai') {
-    return { model, error: 'NovelAI is manual-only in Media. Choose another model for automatic illustrations.' }
+    return { model, error: 'NovelAI is manual-only. Choose another model for automatic illustrations.' }
   }
   const limit = referenceLimit(model)
   const needsReference = !tasks.includes('text-to-image')

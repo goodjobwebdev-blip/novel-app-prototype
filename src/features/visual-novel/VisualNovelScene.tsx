@@ -25,6 +25,7 @@ import { TurnInspector, type TurnAttempt } from './TurnInspector'
 import { resolveVisualNovelSetup, VisualNovelSetup } from './setup/index'
 import { IllustrationOptions, useIllustrationOptions } from './media/IllustrationOptions'
 import { queueTurnShots } from './media/queue'
+import { IllustrateMoment } from './media/IllustrateMoment'
 import { SceneGallery } from './media/SceneGallery'
 import { readSceneGallery } from './media/gallery'
 import { useSceneArt } from './media/useSceneArt'
@@ -412,6 +413,8 @@ function PlayDraft(props: Props) {
         <p>{first ? 'Try replying “' + exampleReply + '” or choose Continue.' : 'End of demo. Finish to save this ending locally.'}</p>}
       {error && <p role="alert">{error}</p>}
       <VisualNovelPlayer image={image?.status === 'pending' ? { ...image, status: undefined } : image} title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
+        illustrate={liveStory ? (turnId, index) => <IllustrateMoment key={JSON.stringify([state.revision, turnId, index])}
+          state={state} turnId={turnId} elementIndex={index} busy={busy} /> : undefined}
         review={review} onReview={position => setLookback(position && { head: view.turn.id, position })} readPictures={readPictures}
         status={busy ? 'pending' : finished ? 'finished' : retry ? 'failed' : 'idle'} canExtend={live || first}
         onNext={() => run(() => advancePlay(state), 'turn')}

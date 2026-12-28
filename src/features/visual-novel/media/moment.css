@@ -1,0 +1,26 @@
+.vn-header .vn-illustrate { margin-inline-start: auto; color: var(--accent); }
+@container reader (max-width: 34rem) {
+  .vn-illustrate-detail { display: none; }
+  .vn-header:has(.vn-illustrate) { gap: 0; }
+  .vn-header:has(.vn-illustrate) .arc-button { padding-inline: var(--space-2); }
+}
+@container reader (max-width: 22rem) {
+  .vn-illustrate + .vn-history-toggle > :last-child { display: none; }
+}
+.vn-moment.media-sheet-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  gap: 12px;
+  font-size: 14px;
+}
+.vn-moment-position { display: flex; justify-content: space-between; gap: 8px; color: var(--accent-bright); }
+.vn-moment-position span, .vn-moment small { font-size: 13px; color: var(--soft); }
+.vn-moment .arc-input { min-width: 0; padding-block: 8px; resize: vertical; line-height: 1.4; }
+.vn-moment-options { display: grid; grid-template-columns: minmax(0, 1fr) 10rem; gap: 10px; }
+.vn-moment .arc-select { text-overflow: ellipsis; }
+@media (max-width: 480px) {
+  .vn-moment.media-sheet-body { gap: 8px; }
+  .vn-moment-options { grid-template-columns: minmax(0, 1fr); }
+  .vn-moment :is(.arc-input, .arc-select) { font-size: 16px; }
+}
