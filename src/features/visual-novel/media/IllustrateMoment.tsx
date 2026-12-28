@@ -14,31 +14,17 @@ import './moment.css'
 
 type Props = { state: PlayState; turnId: string; elementIndex: number }
 
-function restore(preview: MomentPreview, edits?: MomentPreview | ImageJob): MomentPreview {
-  if (!edits) return preview
-  const alias = 'modelAlias' in edits ? edits.modelAlias : edits.alias
-  const size = 'modelAlias' in edits ? edits.size.value : edits.size
-  const options = preview.models.find(item => item.alias === alias)
-  return {
-    ...preview, prompt: edits.prompt,
-    character: 'character' in edits ? edits.character : edits.novelaiCharacters?.[0]?.positive ?? '',
-    negative: 'negative' in edits ? edits.negative : edits.novelaiNegativePrompt ?? '',
-    ...(options && { alias, size: options.sizes.some(item => item.value === size) ? size : options.defaultSize }),
-  }
-}
-
 function MomentEditor({ state, turnId, elementIndex, attempt, close }: Props & { attempt?: ImageJob; close: () => void }) {
   const [draft, setDraft] = useState<MomentPreview>()
   const [failed, setFailed] = useState(false)
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
   const locked = useRef(false)
-  const initial = useRef(attempt)
   const review = draft && reviewMoment(draft)
   useEffect(() => {
     let active = true
     openMoment(state, turnId, elementIndex).then(value => {
-      if (active) setDraft(restore(value, initial.current))
+      if (active) setDraft(value)
     }).catch(() => { if (active) setFailed(true) })
     return () => { active = false }
   }, [state, turnId, elementIndex])
@@ -49,7 +35,7 @@ function MomentEditor({ state, turnId, elementIndex, attempt, close }: Props & {
     setWorking(true)
     try {
       if (error) {
-        setDraft(restore(await openMoment(state, turnId, elementIndex), draft))
+        setDraft(await openMoment(state, turnId, elementIndex, draft))
         setError('')
       } else {
         await confirmMoment(draft, review)
