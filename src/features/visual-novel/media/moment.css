@@ -25,3 +25,28 @@
   .vn-moment-options { grid-template-columns: minmax(0, 1fr); }
   .vn-moment :is(.arc-input, .arc-select) { font-size: 16px; }
 }
+.vn-moment-approval { display: grid; gap: inherit; }
+@media (max-width: 720px) {
+  .vn-demo-bar, .vn-stage { --icon-button-size: var(--control-height-large); }
+  .vn-demo-bar .vn-play-toggle, .vn-header .arc-button, .vn-progress .arc-button, .vn-latest {
+    min-height: var(--control-height-large);
+    min-width: var(--control-height-large);
+  }
+  .vn-moment :is(.arc-input, .arc-select) { min-height: var(--control-height-large); }
+  .vn-moment-approval {
+    position: sticky;
+    bottom: 0;
+    background: var(--surface);
+    box-shadow: 0 -5px 0 var(--surface);
+  }
+  .image-modal-content:has(.vn-moment-approval) { scroll-padding-bottom: 10rem; }
+}
+@media (max-width: 480px) and (max-height: 720px) {
+  .image-modal-panel:has(.vn-moment) .image-modal-header { padding-block: 4px; }
+  .image-modal-content:has(.vn-moment) { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .vn-moment.media-sheet-body { gap: 6px; line-height: 1.35; padding-block: 0; }
+  .vn-moment .arc-field { gap: 2px; }
+  .vn-moment .arc-input { padding-block: 4px; }
+  .vn-moment .arc-input[rows="3"] { height: calc(2lh + 10px); }
+  .vn-moment-options { gap: 6px; }
+}
