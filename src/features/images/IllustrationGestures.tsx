@@ -65,14 +65,21 @@ export default function IllustrationGestures({ src, alt, image, value, onChange,
     event.preventDefault()
   }
 
-  // Browsing shortcuts also work from the toolbar. When the focused picture
-  // is replaced, move focus to its successor so the next key stays in the dialog.
+  // Focus can leave the dialog when changing pictures or disabling a zoom
+  // button at its limit. Keep the following keystrokes on the artwork.
   useEffect(() => {
     if (!onBrowse) return
     const element = surface.current!
     const dialog = element.closest('dialog')
+    const focused = document.activeElement
+    if (dialog?.open && (!dialog.contains(focused) || focused?.matches(':disabled'))) element.focus({ preventScroll: true })
+  }, [onBrowse, value.zoom])
+
+  // In a browsing dialog shortcuts also work from the toolbar.
+  useEffect(() => {
+    if (!onBrowse) return
+    const dialog = surface.current!.closest('dialog')
     if (!dialog) return
-    if (dialog.open && !dialog.contains(document.activeElement)) element.focus({ preventScroll: true })
     dialog.addEventListener('keydown', key)
     return () => dialog.removeEventListener('keydown', key)
   }, [disabled, onBrowse, image, viewport, crop, onChange])

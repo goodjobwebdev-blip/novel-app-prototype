@@ -84,6 +84,26 @@ A fresh 1366 × 900 session imported the phone backup with the same line, image,
 
 **Observed in Chromium.** The 360 × 640 layout showed only line 1 until line 3 was reached. The original survived an error, and a successful replacement updated the player without another story request. The gallery fit at 320 × 568. A backup from 390 × 844 opened on desktop at 1366 × 900 with two full-resolution Gallery copies, the private scene pictures and zero queued jobs. Deleting the turn removed its private images and left both 1024 × 1536 copies in Gallery. Provider responses were simulated.
 
+## Full-screen illustration viewer
+
+Open the large preview in [Scene gallery](vn-viewer/gallery-320.png) or a thumbnail in [History](vn-viewer/history-320.png). The arrows browse revealed pictures in reading order. At 100% the whole picture fits. Pinch or press **+** and **−** to zoom, then drag or use the arrow keys to pan. **Reset** or **0** returns to fit. **Escape** closes just the viewer.
+
+| Chromium 158 | Whole picture | Generation details |
+| --- | --- | --- |
+| 320 × 640 | [Portrait](vn-viewer/viewer-320.png) · [Pinch and pan](vn-viewer/pan-320.png) | [Scroll below the artwork](vn-viewer/details-320.png) |
+| 390 × 844 | [Portrait](vn-viewer/viewer-390.png) | [Landscape](vn-viewer/details-390.png) |
+| 1366 × 900 | [Landscape](vn-viewer/viewer-desktop.png) | [Side panel](vn-viewer/details-desktop.png) |
+
+### Walkthrough on 28 December 2026
+
+I restored a backup of a disposable Book with two drafts, simulated turns, nine private PNGs and zero local image jobs. I used Chromium phone emulation and a desktop viewport. The lighthouse pictures are simulated fixtures. No physical phone or live provider was involved.
+
+- At turn 2, line 1, only four of the nine pictures were available. Repeated Right presses stopped there. The two later lines and three pictures from the alternate draft stayed hidden. Opening, browsing, inspecting and closing produced zero network requests, zero jobs and zero Book Gallery copies.
+- At 320 × 640, two touch points zoomed the portrait to 196%. Dragging panned it and Reset restored the full 832 × 1216 frame. After browsing, Gallery returned to the selected turn 1, line 2 preview at the same 60 px scroll offset.
+- After reading to line 3, I typed “Leave the lantern on.” and opened History. Closing the viewer restored the thumbnail focus and both scroll positions, 412 px in History and 11 px in the reader. The reply and reading position survived. Repeated keyboard navigation also worked after focusing the artwork.
+- Details showed the saved OpenAI prompt and provider revision, or the NovelAI prompt, character and negative prompts, seed and sampling settings. Downloaded portrait and landscape PNGs matched the saved originals byte for byte.
+- In a second tab I replaced the open landscape with a portrait under the same asset ID and a newer timestamp. Zoom reset, the details changed and the download matched the new 832 × 1216 original. Deleting that binding and picture dismissed the viewer and focused **Close history**. The reader kept its unsent reply.
+
 ## Automated checks
 
 Follow [AGENTS.md](../AGENTS.md). Run each command to completion in a supported environment. The full suite uses the same guard as the focused checks.

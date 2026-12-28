@@ -136,9 +136,12 @@ function GalleryDialog({ story, busy, onClose }: Props & { onClose: () => void }
       : <div className="vn-gallery-content">
         {item.asset ? <button type="button" className="vn-gallery-preview" aria-haspopup="dialog"
           aria-label={`View illustration for turn ${item.turn}, line ${item.line} full screen`}
-          onClick={event => open(item, event.currentTarget)}>
+          onClick={event => {
+            setSelected(item.shot.requestId)
+            open(item, event.currentTarget)
+          }}>
           {url && <img src={url} alt="" />}
-          <Maximize2 aria-hidden="true" />
+          <Maximize2 size={32} aria-hidden="true" />
         </button> : <div className="vn-gallery-preview">
           {item.pending ? <LoaderCircle aria-hidden="true" /> : <ImageOff aria-hidden="true" />}
         </div>}
