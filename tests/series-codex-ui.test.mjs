@@ -132,7 +132,8 @@ test('Workspace moves and edits World canon directly, copies independently, and 
   const source = await p.getEntity(local.id)
   assert.equal(source.id, local.id); assert.equal(source.bookId, world.id); assert.equal(source.parentId, world.id)
   assert.equal(source.content, 'Dirty prose flushed by move')
-  assert.match(document.querySelector('.codex-owner-notice').textContent, /saved directly to World.*shared with all linked Books/)
+  await settle(() => document.querySelector('.codex-article-owner')?.textContent === 'UI shared world · 2 linked Books')
+  assert.match(document.querySelector('.codex-owner-notice').textContent, /World “UI shared world” · 2 linked Books.*one shared article/)
   await setBody('Direct canonical edit')
   await settle(async () => (await p.getEntity(source.id))?.content === 'Direct canonical edit' && document.querySelector('.save-state')?.textContent.trim() === 'Saved')
   dom.window.prompt = () => 'Shared renamed tower'

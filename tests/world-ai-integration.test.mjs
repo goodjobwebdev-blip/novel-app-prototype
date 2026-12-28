@@ -330,6 +330,6 @@ test('World template messaging describes direct canonical saves', async t => {
   assert.equal(picker().open, false)
   await React.act(async () => picker().querySelector('summary').click())
   assert.equal(picker().open, true)
-  assert.match(document.body.textContent, /saved directly to the World/)
+  assert.match(picker().textContent, /Note in Book “Requesting AI Book” into the shared article in World “AI canonical World”/)
   assert.doesNotMatch(document.body.textContent, /Save series changes|inheriting books/)
 })

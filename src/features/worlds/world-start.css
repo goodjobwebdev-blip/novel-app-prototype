@@ -1,0 +1,26 @@
+.world-start {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, 340px);
+  margin: clamp(12px, 12svh, 128px) auto 0;
+  gap: var(--space-3);
+  font: 14px/1.5 var(--input-font-family, system-ui);
+  color: var(--soft);
+}
+.world-start .arc-input { font: 500 24px/1.25 var(--serif); min-height: 48px; }
+.world-start .arc-button { min-height: 44px; }
+.world-start > p { margin: 0; text-align: center; }
+.world-start > div { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
+.world-start > [role="alert"] > span { width: 100%; overflow-wrap: anywhere; }
+.world-article-types {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+  gap: var(--space-2);
+}
+.world-article-types .arc-button {
+  padding: var(--space-2);
+  font-size: 14px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
