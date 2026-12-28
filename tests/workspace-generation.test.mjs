@@ -56,6 +56,10 @@ async function openWorkspace(t, settings, beforeRender) {
   await assignBookTestProfiles({ persistence: p, ai, profiles }, book.id, settings, ['text', 'story', 'ui'])
   await p.saveDocumentContent(scene.id, 'Original scene.')
   if (beforeRender) await beforeRender(book)
+  const root = await mountBook(t, book)
+  return { root, scene, book }
+}
+async function mountBook(t, book) {
   const root = createRoot(document.getElementById('root'))
   t.after(async () => { await act(async () => root.unmount()) })
   await act(async () => root.render(React.createElement(React.StrictMode, null, React.createElement(Workspace))))
@@ -64,7 +68,7 @@ async function openWorkspace(t, settings, beforeRender) {
   await click(bookButton())
   await settle(() => document.querySelector('.cm-editor') && generateButton())
   await act(async () => view().dispatch({ selection: { anchor: view().state.doc.length } }))
-  return { root, scene, book }
+  return root
 }
 async function waitSaved(sceneId, content) {
   for (let i = 0; i < 100; i++) {
@@ -556,6 +560,69 @@ test('Arc preserves drafts across collapse, saves presets, and inserts without g
   assert.equal(calls.mock.callCount(), 0)
 })
 
+async function openArticle(entry) {
+  await click(button('Open book workspace'))
+  await click([...document.querySelectorAll('.book-panel nav button')].find(item => item.textContent.trim() === 'codex'))
+  const row = () => [...document.querySelectorAll('.codex-dashboard-entry')].find(item => item.querySelector('strong')?.textContent === entry.title)
+  await settle(row)
+  await click(row().querySelector('.arc-resource-row__open, .codex-dashboard-open'))
+  await settle(() => document.querySelector('.document-titlebar h1')?.textContent === entry.title && generateButton())
+}
+
+const originalArticle = 'A coastal village.'
+const partialArticle = originalArticle + '\n\nFog rolls in. '
+async function startCodexStream(t, withOutput = true) {
+  let stream, entry, other
+  t.after(async () => { await act(async () => stream?.error(new Error('Test stream cleanup'))) })
+  const requests = t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) { stream = controller },
+  })))
+  const { book, root } = await openWorkspace(t, settings(), async book => {
+    entry = await p.createCodexEntry(book.id, 'Salt Harbor', 'Place')
+    await p.saveDocumentContent(entry.id, originalArticle)
+    other = await p.createCodexEntry(book.id, 'The lighthouse', 'Place')
+  })
+  await openArticle(entry)
+  assert.equal(view().state.doc.toString(), originalArticle)
+  assert.ok(document.querySelector('.save-state.saved'))
+  await act(async () => view().dispatch({ selection: { anchor: view().state.doc.length } }))
+  await click(generateButton())
+  await settle(() => stream && stopButton())
+  if (withOutput) {
+    for (const content of ['Fog ', 'rolls in. ']) {
+      await act(async () => stream.enqueue(encoder.encode(event({ content }))))
+      await settle(() => view().state.doc.toString().endsWith(content))
+    }
+    assert.equal(view().state.doc.toString(), partialArticle)
+  }
+  return { book, root, entry, other, stream, requests }
+}
+
+for (const end of ['Stop', 'disconnect']) {
+  test(`Codex ${end} keeps both chunks through immediate navigation and a fresh Workspace`, async t => {
+    const { book, root, entry, other, stream, requests } = await startCodexStream(t)
+    const savedWhileStreaming = Boolean(document.querySelector('.save-state.saved'))
+    if (end === 'Stop') await click(stopButton())
+    else await act(async () => stream.error(new Error('Simulated disconnect')))
+    await settle(() => !stopButton())
+    const status = document.querySelector('.workspace-composer-header [role="status"]')?.textContent
+    assert.equal(view().state.doc.toString(), partialArticle)
+    // Leave as soon as Stop clears, without waiting for autosave.
+    await openArticle(other)
+    const stored = (await p.getEntity(entry.id)).content
+    await openArticle(entry)
+    const reopened = view().state.doc.toString()
+    await act(async () => root.unmount())
+    await mountBook(t, book)
+    await openArticle(entry)
+    const reloaded = view().state.doc.toString()
+    assert.deepEqual({ stored, reopened, reloaded }, { stored: partialArticle, reopened: partialArticle, reloaded: partialArticle })
+    assert.equal(savedWhileStreaming, false)
+    assert.match(status, end === 'Stop' ? /^Stopped/ : /^Failed/)
+    assert.equal(requests.mock.callCount(), 1)
+  })
+}
+
 for (const dedicated of [true, false]) {
   test(`Codex generation uses the ${dedicated ? 'dedicated' : 'fallback Main'} model's own context length`, async t => {
     const config = {
@@ -579,12 +646,7 @@ for (const dedicated of [true, false]) {
       entry = await p.createCodexEntry(book.id, 'Salt Harbor', 'Place')
       await p.saveDocumentContent(entry.id, 'A coastal village.')
     })
-    await click(button('Open book workspace'))
-    await click([...document.querySelectorAll('.book-panel nav button')].find(item => item.textContent.trim() === 'codex'))
-    const row = () => [...document.querySelectorAll('.codex-dashboard-entry')].find(item => item.querySelector('strong')?.textContent === entry.title)
-    await settle(row)
-    await click(row().querySelector('.arc-resource-row__open, .codex-dashboard-open'))
-    await settle(() => document.querySelector('.document-titlebar h1')?.textContent === entry.title && generateButton())
+    await openArticle(entry)
     await click(generateButton())
     await settle(() => requests.length && !stopButton() && view().state.doc.toString().includes('New lore.'))
     await waitSaved(entry.id, view().state.doc.toString())
