@@ -1,7 +1,7 @@
 import { assertAreaEdit } from './area-pixels'
 import { documentedImageModels, imageRatio, imageSize, prunaImageModels } from './image-settings'
 import { generationTask, modelTasks, outputKind, type GenerationSource, type ImageJob, type ImageModel, type ImageProvider, type ImageSize } from './image-generation-types'
-import { assertImageFile, makeThumbnail } from './illustration-image'
+import { assertImageFile, makeThumbnail, MAX_IMAGE_PIXELS, MAX_UPLOAD_BYTES, MAX_VIDEO_BYTES } from './illustration-image'
 import { generateNovelAiImage } from './novelai-image.ts'
 import { generateLeonardo } from './leonardo-adapter'
 export type ImageOutput = ProviderResult & { thumbnail: Blob; width: number; height: number; mediaDurationMs?: number }
@@ -9,7 +9,6 @@ export type ProviderResult = { novelaiRecipe?: import('./novelai-recipe').NovelA
 export type ImageProviderCredentials = string | { key: string; gatewayUrl: string }
 const PRUNA = 'https://api.pruna.ai'
 const NANO = 'https://nano-gpt.com'
-const MB = 1024 * 1024
 export function safeImageError(error: unknown, key = '') {
   const text = error instanceof Error ? error.message : 'Media generation failed.'
   return (key ? text.split(key).join('[redacted]') : text).slice(0, 1000)
@@ -123,7 +122,7 @@ function deliveryUrl(value: string, provider: ImageProvider) {
 }
 async function boundedResponse(response: Response, kind: 'image' | 'video') {
   if (!response.ok) throw new Error(`The generated ${kind} could not be downloaded (${response.status}).`)
-  const limit = kind === 'video' ? 200 * MB : 20 * MB
+  const limit = kind === 'video' ? MAX_VIDEO_BYTES : MAX_UPLOAD_BYTES
   const declared = Number(response.headers.get('content-length'))
   if (declared > limit) throw new Error(`Generated ${kind} exceeds the ${kind === 'video' ? 200 : 20} MB limit.`)
   const reader = response.body?.getReader()
@@ -145,7 +144,7 @@ function base64Blob(encoded: string, type: string, limit: number) {
   return new Blob([bytes], { type })
 }
 async function assertVideoFile(video: Blob) {
-  if (!video.size || video.size > 200 * MB) throw new Error('Generated video is empty or exceeds the 200 MB limit.')
+  if (!video.size || video.size > MAX_VIDEO_BYTES) throw new Error('Generated video is empty or exceeds the 200 MB limit.')
   const bytes = new Uint8Array(await video.slice(0, 12).arrayBuffer())
   const mp4 = bytes.length >= 8 && String.fromCharCode(...bytes.slice(4, 8)) === 'ftyp'
   const webm = bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3
@@ -164,7 +163,7 @@ async function decodeOutput(data: any, provider: ImageProvider, key: string, sig
   const item = provider === 'pruna' ? data : data.data?.[0] ?? data
   let media: Blob
   const encoded = kind === 'image' ? item?.b64_json : item?.b64_json ?? item?.video_base64
-  if (typeof encoded === 'string') media = base64Blob(encoded, kind === 'image' ? 'image/png' : 'video/mp4', kind === 'image' ? 20 * MB : 200 * MB)
+  if (typeof encoded === 'string') media = base64Blob(encoded, kind === 'image' ? 'image/png' : 'video/mp4', kind === 'image' ? MAX_UPLOAD_BYTES : MAX_VIDEO_BYTES)
   else {
     const rawUrl = outputUrl(data, kind, provider)
     if (typeof rawUrl !== 'string') throw new Error(`The provider returned no downloadable ${kind}.`)
@@ -324,11 +323,18 @@ async function prepareVideo(video: Blob) {
     return { width, height, mediaDurationMs: Number.isFinite(element.duration) ? Math.round(element.duration * 1000) : undefined, thumbnail }
   } finally { URL.revokeObjectURL(url) }
 }
-export async function prepareGeneratedImage(output: ProviderResult): Promise<ImageOutput> {
+export async function prepareGeneratedImage(output: ProviderResult, area?: Pick<GenerationSource, 'width' | 'height'>): Promise<ImageOutput> {
   if (output.kind === 'video') return { ...output, ...(await prepareVideo(output.image)), kind: 'video' }
+  if (output.image.size > MAX_UPLOAD_BYTES) {
+    if (!area || output.image.type !== 'image/png') throw new Error('The generated image exceeds 20 MiB.')
+    // Both compositors encode at the validated original dimensions. Keep
+    // the exact local PNG available even if a second large decode would
+    // fail. Queue previews already fall back to the image without a thumbnail.
+    return { ...output, kind: 'image', width: area.width, height: area.height, thumbnail: new Blob() }
+  }
   const bitmap = await createImageBitmap(output.image)
   try {
-    if (bitmap.width * bitmap.height > 40_000_000) throw new Error('Generated image exceeds 40 megapixels.')
+    if (bitmap.width * bitmap.height > MAX_IMAGE_PIXELS) throw new Error('Generated image exceeds 40 megapixels.')
     return { ...output, kind: 'image', width: bitmap.width, height: bitmap.height, thumbnail: await makeThumbnail(output.image) }
   } finally { bitmap.close() }
 }

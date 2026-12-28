@@ -20,6 +20,16 @@ See the [mobile walkthrough and audit](media-phase-4/README.md) for updated layo
 
 Open a saved still in **Gallery → Edit area**. Choose a V4.5 Full, V4.5 Curated or V5 Full favorite, paint what should change and describe the result. Raise **Inpainting Strength** for a bigger change. Review the selection and estimated Anlas charge before approving. Hold the edited image to see the original. **Keep** saves a new version at the original dimensions. See the [illustrated walkthrough and provider evidence](media-phase-12b/README.md).
 
+## Area edits and Book backups
+
+**Keep**, Book export and import allow up to **20 MiB (20,971,520 bytes)** per still or thumbnail, including the exact limit. The 40-megapixel limit still applies. The size that matters for an area edit is the final PNG at the original dimensions, after restoring the pixels outside the brush. A small JPEG can expand past the limit.
+
+Before a paid edit, Arc checks the full-size PNG of the original. OpenAI uses the normalized PNG prepared for submission. NovelAI checks the local full-resolution encoding, even though it sends a smaller fitted image. If this baseline is already too large, choose another image or prepare a separate smaller copy yourself. This is conservative because the new pixels can change compression in either direction. Arc also checks estimated free space for the full-resolution result when the browser reports it. Storage can still run out during a request.
+
+If the finished PNG crosses the limit, choose **Download full PNG** in the editor, Queue or Review. This saves the exact local result without sending another request. The original stays untouched. Closing the editor or choosing **Decide later** leaves the result on this device. It cannot be kept in a Book or synced. Download and verify the file before discarding it, clearing the queue or deleting the Book.
+
+An oversized picture saved by an older version blocks Book export and sync. In **Gallery**, look for **Over 20 MiB**. If versions are grouped, select the flagged version, then choose **More → Download image**. Verify your separate copy before deciding whether to remove it. Existing references can prevent deletion. Import also rejects an oversized backup before installing the Book. Retain the backup and use the original device to recover the artwork. Arc never shrinks or omits a saved picture to make a backup fit.
+
 ## NovelAI variations
 
 Choose **Gallery → Make variation** or select one base image from **Gallery**, **Codex** or **Upload** in **Media → Create**. Use a V4.5 or V5 Full or Curated favorite. Tap the prepared PNG to inspect its framing. Higher **Strength** allows greater changes. Adjust **Noise** in **Advanced settings**. Every base image requires spending permission and approval, including on Opus. See the [illustrated walkthrough, pricing and provider evidence](media-phase-12a/README.md).
@@ -196,7 +206,7 @@ Workspace starts and owns the in-browser queue coordination while the app is ope
 
 Keep the app open while generating. Mobile OS suspension or closing the browser can interrupt network activity; there is no server worker or background completion promise. Queued jobs resume on return. With a saved provider ticket, **Check existing result** checks the same request. Interrupted synchronous requests are **not** automatically resubmitted: **Retry as new generation** is an explicit new request that may incur another charge. **Stop waiting** aborts local waiting; it cannot guarantee provider cancellation or a refund. Provider IDs, keys, and pending requests are not included in book backups.
 
-Provider errors remain visible with explicit retry controls and key redaction. Storage headroom is checked before starting a request, and jobs/results commit with ownership checks so a late response cannot restore a cancelled/deleted job. PNG/JPEG/WebP outputs are bounded to 20 MB and 40 megapixels. MP4/WebM outputs are bounded to 200 MB and receive a locally generated poster thumbnail. Storage estimates cannot guarantee that a later write will succeed.
+Provider errors remain visible with explicit retry controls and key redaction. Storage headroom is checked before starting a request, and jobs/results commit with ownership checks so a late response cannot restore a cancelled/deleted job. PNG/JPEG/WebP provider downloads are bounded to 20 MiB and 40 megapixels. MP4/WebM outputs are bounded to 200 MiB and receive a locally generated poster thumbnail. Storage estimates cannot guarantee that a later write will succeed.
 
 ## Gallery, deletion, and backups
 

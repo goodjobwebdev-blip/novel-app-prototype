@@ -1,3 +1,4 @@
+import { assertKeepableMedia } from './illustration-image'
 import { releaseBatch } from './media-batch'
 import { database } from '../../data/persistence'
 import type { GalleryImage, ImageJob } from './image-generation-types'
@@ -29,6 +30,7 @@ export async function finishMediaReview(decisions: ReviewDecision[]) {
       if (!asset || asset.kept) continue
       await releaseBatch(db, job)
       if (action === 'keep') {
+        assertKeepableMedia(asset)
         await assets.update(assetId, { kept: true })
         await linkKeptMedia(db, job, asset)
         await jobs.update(jobId, { decision: 'kept', sceneTarget: undefined, sources: undefined })

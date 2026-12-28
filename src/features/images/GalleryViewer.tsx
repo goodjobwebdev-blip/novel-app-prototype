@@ -17,6 +17,7 @@ import GeneratedMedia from './GeneratedMedia'
 import IllustrationModal from './IllustrationModal'
 import { MediaDetails, MediaDownload } from './ImageResults'
 import { centeredImageView } from './image-gestures'
+import { oversizedStill } from './illustration-image'
 import { useImageUrl } from './image-hooks'
 import { deleteGalleryImage } from './image-store'
 import type { GalleryImage, MediaGenerationDraft } from './image-generation-types'
@@ -103,6 +104,7 @@ function ViewerItem({ group, assets, showBatch, select, catalog, asset: initial,
       {url && <GeneratedMedia asset={asset} url={url} view={view} onChange={next => { if (next.zoom !== 1) cancel(); setView(next) }} />}
       {video && <div className="gallery-video-swipe">Swipe to browse</div>}
     </div>
+    {oversizedStill(asset) && <p role="alert">This image exceeds 20 MiB and blocks Book backup. Use More → Download image to save a copy.</p>}
     <MediaVersions group={group} active={initial} catalog={catalog} select={select} />
     {recipe && <GalleryRecipe asset={asset} bookId={bookId} draft={draft} onUse={onUse} close={() => setRecipe(false)} />}
     {more && <GalleryActions inspect={canInspect ? () => { setMore(false); setRecipe(true) } : undefined} assets={assets} showBatch={showBatch} group={group} catalog={catalog} draft={draft} onUse={onUse} asset={asset} url={url} bookId={bookId} onClose={() => setMore(false)} onDone={onDone} />}
@@ -149,7 +151,7 @@ function GalleryActions({ inspect, group, assets, showBatch, catalog, asset, url
       <MediaDetails asset={asset} />
       {url && <MediaDownload asset={asset} url={url} />}
       {kind === 'image' && <>
-        <AreaEditButton bookId={bookId} disabled={busy} source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height,
+        <AreaEditButton bookId={bookId} disabled={busy || oversizedStill(asset)} source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height,
           name: catalog.labels.get(asset.id)?.name, gallery: asset.kept ? { owner: asset.bookId, createdAt: asset.createdAt } : undefined }} />
         {bookId && asset.bookId === bookId && !asset.entryId && asset.kept && <SaveToLook bookId={bookId} asset={asset} done={onDone} />}
         {bookId && <Button disabled={busy} onClick={() => setCodex(true)}>Use in Codex</Button>}

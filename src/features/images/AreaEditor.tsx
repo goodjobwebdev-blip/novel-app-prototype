@@ -5,7 +5,8 @@ import type { ImageGenerationSpec } from './image-generation-types'
 import { modelTasks } from './image-generation-types'
 import { useImageQuery, useImageSettings, useImageUrl } from './image-hooks'
 import { decideImageJob, enqueueImageJob, getGalleryImage, getImageJob } from './image-store'
-import { assertImageFile, MAX_IMAGE_PIXELS } from './illustration-image'
+import OversizedEdit from './OversizedEdit'
+import { assertImageFile, MAX_IMAGE_PIXELS, MAX_UPLOAD_BYTES } from './illustration-image'
 import { resolveImageSpec } from './image-settings'
 import { areaInputs, supportsInpainting, type AreaSource } from './area-pixels'
 import { InpaintControls, InpaintReview, validEditSeed, type EditSettings } from './NovelAiArea'
@@ -167,6 +168,7 @@ function AreaEditor({ source, bookId, initialAlias, initialPrompt, onClose }: Pr
   }
 
   const reviewing = Boolean(edited && original)
+  const oversized = current?.image && current.image.size > MAX_UPLOAD_BYTES
   return <IllustrationModal fullScreen title={reviewing ? 'Review edit' : 'Edit area'} onClose={() => { if (!locked.current) onClose() }}>
     <section className="area-editor">
       <div className="area-editor-work" hidden={reviewing}>
@@ -199,11 +201,14 @@ function AreaEditor({ source, bookId, initialAlias, initialPrompt, onClose }: Pr
       </div>
       {original && edited && <>
         <Compare original={original} edited={edited} />
-        <p>Keep saves a new image. Regenerate leaves this version in the Queue.</p>
+        {oversized ? <OversizedEdit url={edited} />
+          : <p>Keep saves a new image. Regenerate leaves this version in the Queue.</p>}
         <div className="area-decisions">
           <Button variant="danger" disabled={busy} onClick={() => void act(() => decide(false))}>Discard</Button>
-          <Button disabled={busy} onClick={() => void act(() => generate(true))}>Regenerate</Button>
-          <Button variant="primary" disabled={busy} onClick={() => void act(() => decide(true))}>Keep</Button>
+          {!oversized && <>
+            <Button disabled={busy} onClick={() => void act(() => generate(true))}>Regenerate</Button>
+            <Button variant="primary" disabled={busy} onClick={() => void act(() => decide(true))}>Keep</Button>
+          </>}
         </div>
       </>}
       {approval && <InpaintReview spec={approval.spec} valid={valid} busy={busy} error={error}

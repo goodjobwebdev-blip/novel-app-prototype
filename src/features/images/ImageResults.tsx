@@ -4,6 +4,8 @@ import NovelAiRetry, { novelAiOutcome } from './NovelAiRetry'
 import Button from '../../shared/ui/Button'
 import IllustrationModal from './IllustrationModal'
 import AreaEditButton from './AreaEditor'
+import OversizedEdit from './OversizedEdit'
+import { oversizedStill } from './illustration-image'
 import GeneratedMedia from './GeneratedMedia'
 import ChatImageActions from './ChatImageActions'
 import type { ChatImageAttach } from './chat-image-types'
@@ -33,7 +35,7 @@ export function GeneratedImageViewer({ asset, onClose, actions }: { asset: Galle
     {url && <GeneratedMedia asset={asset} url={url} view={view} onChange={setView} />}
     <div className="image-viewer-actions">
       {url && <MediaDownload asset={asset} url={url} />}
-      {kind === 'image' && <AreaEditButton bookId={asset.bookId}
+      {kind === 'image' && !oversizedStill(asset) && <AreaEditButton bookId={asset.bookId}
         source={{ id: asset.id, data: asset.image, width: asset.width, height: asset.height,
           gallery: asset.kept ? { owner: asset.bookId, createdAt: asset.createdAt } : undefined }} />}
       {actions}
@@ -53,10 +55,27 @@ function JobResult({ job, chat, onAttach }: { job: ImageJob; chat: boolean; onAt
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const action = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn() } catch (e) { setError(e instanceof Error ? e.message : 'Image action failed.') } finally { setBusy(false) } }
   const kind = job.task?.endsWith('video') ? 'video' : 'image'
+  const oversized = asset && oversizedStill(asset)
+  const download = useImageUrl(oversized && !job.decision ? asset.image : undefined)
   if (job.decision === 'discarded') return <p className="image-help">{kind === 'video' ? 'Video' : 'Image'} discarded</p>
   const preview = asset && <ImageAssetPreview asset={asset} renderViewerActions={close =>
     chat && onAttach && <ChatImageActions asset={asset} jobId={job.id} onAttach={onAttach} onClose={close} />} />
-  return <div className="image-job-result">{preview ?? <p className="image-job-placeholder">{loadError || `Loading ${kind}…`}</p>}<div className="image-actions">{!job.decision && asset && <><button disabled={busy} type="button" onClick={() => { void action(() => decideImageJob(job.id, true)) }}>Keep {kind}</button><button disabled={busy} type="button" onClick={() => { void action(async () => { await decideImageJob(job.id, false); if (!chat) await clearImageQueue([job.id]) }) }}>Discard</button></>}{job.decision === 'kept' && <span>Saved to gallery</span>}{chat && <button disabled={busy} type="button" onClick={() => { void action(() => hideImageFromChat(job.id)) }}><Trash2 size={16} /> Remove from chat</button>}</div>{error && <p role="alert">{error}</p>}</div>
+  return <div className="image-job-result">
+    {preview ?? <p className="image-job-placeholder">{loadError || `Loading ${kind}…`}</p>}
+    {download && <OversizedEdit url={download} />}
+    <div className="image-actions">
+      {!job.decision && asset && <>
+        {!oversized && <button disabled={busy} type="button" onClick={() => { void action(() => decideImageJob(job.id, true)) }}>Keep {kind}</button>}
+        <button disabled={busy} type="button" onClick={() => { void action(async () => {
+          await decideImageJob(job.id, false)
+          if (!chat) await clearImageQueue([job.id])
+        }) }}>Discard</button>
+      </>}
+      {job.decision === 'kept' && <span>Saved to gallery</span>}
+      {chat && <button disabled={busy} type="button" onClick={() => { void action(() => hideImageFromChat(job.id)) }}><Trash2 size={16} /> Remove from chat</button>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+  </div>
 }
 export default function ImageJobs({ proposalId, messageId, direct = false, showPrompt = false, onAttach, onReview }: { onReview?: (items?: ReviewItem[]) => void; proposalId?: string; messageId?: string; direct?: boolean; showPrompt?: boolean; onAttach?: ChatImageAttach }) {
   const { data: jobs, error } = useImageQuery(listQueueRequests, [], [])

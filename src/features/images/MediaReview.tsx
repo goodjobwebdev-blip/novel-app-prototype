@@ -1,3 +1,5 @@
+import OversizedEdit from './OversizedEdit'
+import { oversizedStill } from './illustration-image'
 import BatchOverview from './BatchOverview'
 import { useGestureInterruption } from './useGestureInterruption'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
@@ -47,6 +49,7 @@ function ReviewStage({ asset, url, decide }: {
     if (!origin || origin.id !== event.pointerId) return
     if (view.zoom !== 1) return cancel()
     const action = direction(event.clientX - origin.x, event.clientY - origin.y, release ? 56 : 12)
+    if (action === 'keep' && oversizedStill(asset)) return cancel()
     if (!release) return setFeedback(action)
     cancel()
     if (action) decide(action)
@@ -195,7 +198,7 @@ export default function MediaReview({ batch: snapshot, onClose, onFinished, scop
     {current ? <>
       <Button disabled={!url} leadingIcon={<ArrowLeft />} onClick={() => decide('discard')}>Discard</Button>
       <Button leadingIcon={<ArrowUp />} onClick={() => decide('later')}>Decide later</Button>
-      <Button disabled={!url} trailingIcon={<ArrowRight />} onClick={() => decide('keep')}>Keep</Button>
+      <Button disabled={!url || !asset || oversizedStill(asset)} trailingIcon={<ArrowRight />} onClick={() => decide('keep')}>Keep</Button>
     </> : <Button variant="primary" loading={saving} onClick={() => void finish()}>Finish review</Button>}
   </div>
   return <IllustrationModal title="Review" fullScreen headerActions={header} footer={controls} onClose={() => { if (!saving) history.length ? setLeaving(!leaving) : scoped ? setOverview(true) : onClose() }}>
@@ -204,6 +207,7 @@ export default function MediaReview({ batch: snapshot, onClose, onFinished, scop
       {asset.modelAlias && asset.model && asset.modelAlias !== asset.model && <span> · {asset.model}</span>}
       <p>{asset.prompt}</p>
     </div>}
+    {!leaving && asset && url && oversizedStill(asset) && <OversizedEdit url={url} />}
     {leaving ? null : current ? asset && url
       ? <Comparison key={current.jobId} asset={asset} url={url} current={current} decide={decide} />
       : !error && <p role="status">Loading result…</p>

@@ -12,7 +12,7 @@ import { maySpendAnlas, novelAiFreeSteps, novelAiSampling } from './novelai-usag
 import { validateNovelAiImage } from './novelai-image.ts'
 import { verifyCast, type CastCheck } from '../studio/studio-service'
 import { hydrateBatch, insertBatch, releaseBatch, seedFor, seedLimit, setSeed, type Approval } from './media-batch'
-import { checkStorageHeadroom } from './illustration-image'
+import { assertKeepableMedia, checkStorageHeadroom } from './illustration-image'
 import { hasManuscriptTarget, linkKeptMedia } from './scene-media'
 import { readCatalog, writeCatalog } from './media-catalog'
 import { checkSelectedSources } from './codex-media'
@@ -492,6 +492,9 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
       provider: job.provider, model: job.model, modelAlias: job.modelAlias, requestedSize: job.size.value,
       createdAt: Date.now(), durationMs: Date.now() - (job.startedAt ?? job.createdAt),
     }
+    // Only undecided area results can exceed the Book limit. They stay
+    // local for download and cannot be promoted by either Keep path.
+    if (current.vnShot || !(current.editMask || current.novelaiInpaint)) assertKeepableMedia(asset)
     if (current.vnShot) await deliverShot(db, current, asset)
     else await db.table('galleryImages').add(asset)
     await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id,
@@ -511,6 +514,7 @@ export async function decideImageJob(id: string, keep: boolean) {
     const asset = await db.table('galleryImages').get(job.assetId)
     if (!asset) throw new Error('This image is no longer available.')
     if (keep) {
+      assertKeepableMedia(asset)
       await db.table('galleryImages').update(asset.id, { kept: true })
       await linkKeptMedia(db, job, asset)
     } else await db.table('galleryImages').delete(asset.id)
