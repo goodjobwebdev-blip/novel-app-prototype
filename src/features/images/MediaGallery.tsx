@@ -5,6 +5,7 @@ import { collapseVersions, emptyOrganization, matchMedia, organization, versionG
 import { Collections, OrganizationFilters } from './MediaOrganization'
 import Input from '../../shared/ui/Input'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
+import { oversizedStill } from './illustration-image'
 import { useImageQuery } from './image-hooks'
 import { listGalleryImages } from './image-store'
 import type { GalleryImage } from './image-generation-types'
@@ -230,6 +231,8 @@ function GalleryGrid({ bookId, state, onStateChange, selection, setSelection, vi
             {selection && <span className="media-check">{checked && <Check />}</span>}
           </button>
           <p>{name}</p>
+          {(oversizedStill(asset) || (grouped && groups.get(versionKey(asset))?.some(oversizedStill))) &&
+            <small>Over 20 MiB · Backup blocked</small>}
           {origin && <small>{origin}</small>}
         </article>
       })}

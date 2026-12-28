@@ -2,7 +2,7 @@ import { compositeInpaint } from './novelai-inpaint'
 import { NOVELAI_IMAGE } from '../../shared/ai/novelai'
 import { maySpendAnlas } from './novelai-usage'
 import { compositeArea } from './area-pixels'
-import { checkStorageHeadroom } from './illustration-image'
+import { areaPngBudget, checkStorageHeadroom, MAX_UPLOAD_BYTES, MAX_VIDEO_BYTES } from './illustration-image'
 import { IMAGE_PROVIDERS } from './image-settings'
 import { assertImageJobConnection, captureImageCredentials, imageConnectionFingerprint } from './image-connection'
 import { claimImageJob, completeImageJob, getEntity, IMAGE_STORE_CHANGED, listActiveImageJobs, markNovelAiSubmission, notifyImageStore, patchOwnedImageJob, recoverImageJobs } from './image-store'
@@ -46,7 +46,10 @@ async function runClaimedImageJob(job: ImageJob, owner: string, deps: ImageQueue
   try {
     if (job.messageId && !await getEntity(job.messageId)) throw new Error('The source chat message was deleted.')
     const video = generationTask(job).endsWith('video')
-    await checkStorageHeadroom((video ? 200 : 20) * 1024 * 1024)
+    const area = job.editMask || job.novelaiInpaint ? job.sources?.[0] : undefined
+    // Allow space for a local recovery PNG, including straight 16-bit samples.
+    const localBytes = area ? areaPngBudget(area, !!job.novelaiInpaint && area.mime === 'image/png') : 0
+    await checkStorageHeadroom(video ? MAX_VIDEO_BYTES : Math.max(MAX_UPLOAD_BYTES, localBytes))
     const resolved = await deps.key(job)
     // Copy once so edits to connections cannot change submission, polling or delivery mid-operation.
     const credentials = typeof resolved === 'string' ? resolved : { ...resolved }
@@ -67,7 +70,7 @@ async function runClaimedImageJob(job: ImageJob, owner: string, deps: ImageQueue
       output.image = await compositeArea(job.sources![0], job.editMask, output.image)
       controller.signal.throwIfAborted()
     }
-    await completeImageJob(job, await deps.prepare(output))
+    await completeImageJob(job, await deps.prepare(output, area))
   } catch (error) {
     await patchOwnedImageJob(job.id, owner, { status: controller.signal.aborted ? 'interrupted' : 'failed', completedAt: Date.now(), error: safeImageError(error, key) }).catch(() => undefined)
   } finally { clearInterval(heartbeat); active.delete(job.id) }

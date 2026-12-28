@@ -17,13 +17,13 @@ The current implementation also exposes a rendered request preview in Context Ma
 3. The drawer input retains the same appearance but has type-specific meaning:
    - Scene: instructions for continuing the story.
    - Codex: instructions for creating or revising the lore entry.
-4. Codex generation replaces only the entry's Markdown body.
+4. Generate inserts a passage at the cursor in the entry's Markdown body. Regenerate can replace the latest unchanged, completed passage.
 5. The entry title and category never change during generation.
 6. Generated text streams directly into the editor.
 7. Generate and Regenerate do not show confirmation dialogs.
-8. One completed generation is one undoable editor-history operation.
-9. Undo restores the complete pre-generation body. Redo restores the generated body.
-10. Stop or failure restores the complete pre-generation body and does not save partial output.
+8. One generation is one undoable editor-history operation, including any partial output retained after an interruption.
+9. Undo restores the pre-generation body. Redo restores the inserted text.
+10. Stop or a connection failure keeps visible text and saves it through the usual revision check. Stopping before the first insertion leaves the entry unchanged.
 
 ## AI settings
 
@@ -151,7 +151,8 @@ The preview is diagnostic UI; the actual generation code remains the source of t
 - Neither drawer contains the old context picker.
 - Codex output streams into the editor and changes only the entry body.
 - A successful generation can be undone and redone as one operation.
-- Stop and failure restore the exact pre-generation body.
+- After Stop or a disconnect, the editor distinguishes partial output from a completed generation. Saved text survives navigation and reload.
+- If saving fails, the writer can recover the draft for copying. A conflicting revision blocks navigation and protects the other editor's changes.
 - Scene and Codex context choices remain independent within the same book.
 - Reopening each editor type restores its matching context profile.
 - Codex defaults to the last-opened Scene and allows it to be disabled.

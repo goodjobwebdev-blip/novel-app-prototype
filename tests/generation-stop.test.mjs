@@ -195,7 +195,7 @@ for (const [name, run] of [['chat', streamChatCompletion], ['writing', streamTex
 }
 
 for (const provider of ['nanogpt', 'litellm']) {
-  for (const task of ['summary', 'autotitle']) {
+  for (const task of ['codex', 'summary', 'autotitle']) {
     test(`${provider} requires a complete ${task} stream even after receiving text`, async t => {
       const abort = new AbortController()
       t.after(() => abort.abort())

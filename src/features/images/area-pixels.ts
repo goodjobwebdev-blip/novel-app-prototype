@@ -1,6 +1,6 @@
 import { inpaintModel } from './novelai-capabilities.ts'
 import type { GenerationSource, ImageGenerationSpec } from './image-generation-types'
-import { MAX_IMAGE_PIXELS } from './illustration-image'
+import { assertAreaBaseline, MAX_IMAGE_PIXELS } from './illustration-image'
 
 export type AreaSource = Pick<GenerationSource, 'id' | 'data' | 'width' | 'height' | 'name' | 'gallery'>
 
@@ -36,6 +36,7 @@ export async function assertAreaEdit(spec: ImageGenerationSpec) {
     throw new Error('Area editing requires one PNG source image up to 40 megapixels.')
   }
   await checkPng(source.data, source.width, source.height, false)
+  assertAreaBaseline(source.data)
   await checkPng(spec.editMask, source.width, source.height, true)
 }
 

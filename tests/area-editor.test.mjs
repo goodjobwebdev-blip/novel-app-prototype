@@ -72,7 +72,11 @@ stub('features/images/image-store', `
     return job
   }
   export async function getImageJob(id) { return jobs.find(job => job.id === id) }
-  export async function getGalleryImage(id) { return { id, image: new Blob([id], { type: 'image/png' }) } }
+  export async function getGalleryImage(id) {
+    const job = jobs.find(row => row.assetId === id)
+    const bytes = job.spec.prompt === 'Large edit' ? new Uint8Array(20 * 1024 * 1024 + 1) : id
+    return { id, image: new Blob([bytes], { type: 'image/png' }) }
+  }
   export async function decideImageJob(id, keep) { (await getImageJob(id)).decision = keep ? 'kept' : 'discarded' }
 `)
 
@@ -164,4 +168,29 @@ test('oversized uploads are rejected before allocating a selection canvas', asyn
   await click('Edit area')
   assert.match(document.querySelector('[role=alert]').textContent, /40 megapixels/)
   assert.ok(!document.querySelector('canvas'))
+})
+
+test('review offers the oversized PNG directly and leaves it in the Queue on close', async t => {
+  const source = { id: 'shore', data: original, width: 1, height: 1 }
+  const before = jobs.length
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(createElement(AreaEditButton, {
+    source, initialAlias: 'openai/gpt-image-1', initialPrompt: 'Large edit',
+  })))
+  await click('Edit area')
+  await waitFor(() => document.querySelector('.area-canvas-stage'), 'Ready to paint')
+  const stage = document.querySelector('.area-canvas-stage')
+  await pointer(stage, 'pointerdown')
+  await pointer(stage, 'pointerup')
+  await waitFor(() => button('Generate')?.disabled === false, 'Ready to generate')
+  await click('Generate')
+  const download = () => document.querySelector('a[download][href^="blob:"]')
+  await waitFor(download, 'Local recovery available')
+  assert.equal(download().href, document.querySelector('.area-compare img').src)
+  assert.match(document.querySelector('dialog[open]').textContent, /20 MiB/)
+  assert.ok(!button('Keep') && !button('Regenerate'))
+  await click('Close review edit')
+  assert.equal(jobs.length, before + 1)
+  assert.equal(jobs.at(-1).decision, undefined)
 })
