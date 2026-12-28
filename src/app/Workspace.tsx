@@ -22,6 +22,7 @@ import { ImagePlus } from 'lucide-react'
 import CodexTemplates from '../features/codex/CodexTemplates'
 import { LoreTypeSelect, LoreTypesManager } from '../features/codex/LoreTypesControls'
 import { WorldsHomeSection, WorldWorkspacePanel } from '../features/worlds/WorldBuilding'
+import { WorldArticlePicker, WorldStart } from '../features/worlds/WorldStart'
 import BookWorldSelector from '../features/worlds/BookWorldSelector'
 import { codexTriggerConflicts, listWorldEntries, changeBookWorld as applyBookWorldChange, getBookWorldChangeImpact } from '../features/worlds/world-service'
 import NoteRoleControls from '../features/editor/NoteRoleControls'
@@ -436,6 +437,9 @@ export default function Workspace() {
   const attentionImageJobs = visibleImageJobs.filter(imageJobNeedsAttention).length
   const [creatingBook, setCreatingBook] = useState(false)
   const creatingCodexRef = useRef(false)
+  const worldNameSave = useRef<() => Promise<boolean>>(null)
+  const [articlePickerOwner, setArticlePickerOwner] = useState<string>()
+  const [newWorldArticleId, setNewWorldArticleId] = useState<string>()
   const [currentBook, setCurrentBook] = useState<WorkspaceOwner | null>(null)
   // Quick actions affect this reading session without editing a shared UI profile.
   useEffect(() => setBeatVisibility(undefined), [currentBook?.id, uiSettings.sceneBeats])
@@ -1566,7 +1570,8 @@ export default function Workspace() {
     latestGenerationRequestRef.current = null
     setSaveState('saved')
     setRightTab('codex')
-    setRightOpen(!article)
+    // With only archived articles, the dashboard already offers View archive.
+    setRightOpen(!article && content.codexEntries.length > 0)
     setScreen('editor')
   }
 
@@ -2160,8 +2165,15 @@ export default function Workspace() {
     }
   }
 
-  async function addCodexEntry() {
+  async function addCodexEntry(typeId?: string) {
     if (!currentBook || creatingCodexRef.current) return
+    if (currentBook.type === 'world' && !typeId) {
+      const ready = !worldNameSave.current || await worldNameSave.current()
+      if (currentBookIdRef.current !== currentBook.id) return
+      if (ready) setArticlePickerOwner(currentBook.id)
+      else setRightOpen(false)
+      return
+    }
     creatingCodexRef.current = true
     try {
       await beforeWorldCodexChange()
@@ -2171,10 +2183,10 @@ export default function Workspace() {
       if (currentBookIdRef.current !== sourceBookId) return
       let title = 'Untitled Entry', suffix = 2
       while (existingTitles.has(title.toLocaleLowerCase())) title = `Untitled Entry ${suffix++}`
-      const entry = await createCodexEntry(sourceBookId, title)
+      const entry = await createCodexEntry(sourceBookId, title, typeId)
       await reloadBookContent(sourceBookId)
       if (currentBookIdRef.current !== sourceBookId) return
-      await loadDocument(entry.id)
+      if (await loadDocument(entry.id) && currentBook.type === 'world') setNewWorldArticleId(entry.id)
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Could not create the Codex entry.')
     } finally {
@@ -3718,7 +3730,8 @@ export default function Workspace() {
         <article ref={manuscript} data-typewriter={typewriterSpace} className={`story-editor ${isReferenceDocument ? 'story-editor--reference' : ''}`}>
         {activeDocument?.type === 'scene' && visit?.bookId === sessionBookId && visit?.state.gallery.storyboard?.anchor === activeDocument.id &&
           <Button className="storyboard-return" variant="ghost" size="large" leadingIcon={<CornerUpLeft />} onClick={() => { void openImages('editor') }}>Return to storyboard</Button>}
-        {pageLabel && <small className="page-number">{pageLabel}</small>}<p className="document-path">{documentPath || 'No document selected'}</p>{drafts.selector}
+        {pageLabel && <small className="page-number">{pageLabel}</small>}
+        {(!isWorldWorkspace || activeDocument) && <p className="document-path">{documentPath || 'No document selected'}</p>}{drafts.selector}
         {activeDocument?.type === 'scene' && currentBook && <><CodexEntryTitle key={`title-${activeDocument.id}`} kind="scene" headingClassName="scene-title" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /><SceneWritingSettings key={activeDocument.id} scene={activeDocument} book={toBookPromptValues(currentBook, seriesList)} disabled={generationActive} onSave={async (patch, before) => {
           const id = activeDocument.id
           await applyChatManagementChange(currentBook.id, id, { kind: 'scene_metadata', patch, before })
@@ -3735,7 +3748,13 @@ export default function Workspace() {
             {activeCodexArchived && <Button size="small" variant="secondary" leadingIcon={<ArchiveRestore />} onClick={() => { void restoreCodex(activeDocument) }}>Restore</Button>}
             {!activeCodexArchived && <IconButton className="document-icon-action autotitle-trigger" variant="secondary" onClick={() => { void startAutotitle(activeDocument) }} aria-label={`Rename ${activeDocument.title} with AI`} title="Rename with AI"><WandSparkles /></IconButton>}
             <SummaryIcon state={summaryStates[activeDocument.id] ?? 'missing'} kind="codex" onOpen={() => { void openSummary(activeDocument) }} />
-          </>}><CodexEntryTitle key={activeDocument.id} title={activeDocument.title} readOnly={activeCodexArchived} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></CodexIllustration> : <><div><small>Note</small><CodexEntryTitle key={activeDocument.id} kind="note" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></div><div className="document-title-actions"><IconButton className="document-icon-action autotitle-trigger" variant="secondary" onClick={() => { void startAutotitle(activeDocument) }} aria-label={`Autotitle ${activeDocument.title}`} title="Autotitle"><WandSparkles /></IconButton></div></>}
+          </>}><CodexEntryTitle key={activeDocument.id} title={activeDocument.title} readOnly={activeCodexArchived}
+            disabled={generationActive || articleIssue?.documentId === activeDocument.id}
+            onEditRequested={newWorldArticleId === activeDocument.id ? () => setNewWorldArticleId(undefined) : undefined}
+            onEnter={isWorldWorkspace ? () => {
+              if (activeDocumentIdRef.current === activeDocument.id) editorRef.current?.focus()
+            } : undefined}
+            onSave={title => saveDocumentTitle(activeDocument, title)} /></CodexIllustration> : <><div><small>Note</small><CodexEntryTitle key={activeDocument.id} kind="note" title={activeDocument.title} readOnly={false} disabled={generationActive || articleIssue?.documentId === activeDocument.id} onSave={title => saveDocumentTitle(activeDocument, title)} /></div><div className="document-title-actions"><IconButton className="document-icon-action autotitle-trigger" variant="secondary" onClick={() => { void startAutotitle(activeDocument) }} aria-label={`Autotitle ${activeDocument.title}`} title="Autotitle"><WandSparkles /></IconButton></div></>}
         </div>}
         {activeDocument?.type === 'note' && activeDocument.sourceChat && <NoteSourceLink key={activeDocument.id} note={activeDocument}
           onOpen={source => { void openChat(source.chatId, undefined, false, source) }} />}
@@ -3780,7 +3799,12 @@ export default function Workspace() {
                     const context = editorRef.current?.captureGenerationContext()
                     if (context) setSettingsCaret(current => current?.documentId === activeDocument.id && current.position === context.insertionPosition ? current : { documentId: activeDocument.id, position: context.insertionPosition })
                   }
-                }} bookId={activeDocument.bookId} showBeats={showBeats} highlightDialogue={activeDocument.type === 'scene' && highlightDialogue} onBeatAction={actOnBeat} onEditBlock={editBlock} value={storyMarkdown} onChange={handleStoryChange} onHistoryChange={setEditorHistory} ariaLabel={`${activeDocument.title} Markdown editor`} readOnly={activeCodexArchived || activeSummarySourceArchived || (articleIssue?.documentId === activeDocument.id && articleIssue.kind === 'access')} mentionTerms={activeDocument.type === 'scene' ? codexMentionIndex : []} onMentionClick={activeDocument.type === 'scene' ? openLoreMention : undefined} /> : <div className="empty-editor"><FileText aria-hidden="true" /><strong>No document selected</strong><p>{isWorldWorkspace ? 'Create a Codex article to start building this World. Books are optional.' : 'Choose a Scene, Note, Codex entry, or Summary from the book workspace.'}</p>{isWorldWorkspace && <Button onClick={() => { void addCodexEntry() }}>Create first article</Button>}<button type="button" onClick={() => setRightOpen(true)}>{isWorldWorkspace ? 'Open World Workspace' : 'Open Book Workspace'}</button></div>}</div>
+                }} bookId={activeDocument.bookId} showBeats={showBeats} highlightDialogue={activeDocument.type === 'scene' && highlightDialogue} onBeatAction={actOnBeat} onEditBlock={editBlock} value={storyMarkdown} onChange={handleStoryChange} onHistoryChange={setEditorHistory} ariaLabel={`${activeDocument.title} Markdown editor`} readOnly={activeCodexArchived || activeSummarySourceArchived || (articleIssue?.documentId === activeDocument.id && articleIssue.kind === 'access')} mentionTerms={activeDocument.type === 'scene' ? codexMentionIndex : []} onMentionClick={activeDocument.type === 'scene' ? openLoreMention : undefined} /> :
+          currentBook?.type === 'world' ? codexEntries.length === 0 ?
+            <WorldStart key={currentBook.id} world={currentBook} saveRef={worldNameSave} beforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace}
+              onCreate={() => { void addCodexEntry() }} onOpen={tab => { setRightOpen(true); void changeBookPanel(tab) }} /> :
+            <div className="empty-editor"><Button onClick={() => { setRightTab('codex'); setRightOpen(true) }}>Browse Codex</Button></div> :
+          <div className="empty-editor"><FileText aria-hidden="true" /><strong>No document selected</strong><p>Choose a Scene, Note, Codex entry, or Summary from the book workspace.</p><button type="button" onClick={() => setRightOpen(true)}>Open Book Workspace</button></div>}</div>
         {characterSetupEntry && currentBook && <CharacterChatSetup bookId={currentBook.id} initialEntryId={characterSetupEntry} currentSceneId={activeSceneId || undefined} onClose={() => setCharacterSetupEntry(null)} onOpen={openChat} />}
       </article></div> : currentBook ? <ChatView
         onOpenNote={id => { void loadDocument(id) }}
@@ -3825,6 +3849,9 @@ export default function Workspace() {
         />
       </aside>}
 
+      {currentBook?.type === 'world' && articlePickerOwner === currentBook.id &&
+        <WorldArticlePicker worldId={currentBook.id} onClose={() => setArticlePickerOwner(undefined)}
+          onChoose={typeId => { setArticlePickerOwner(undefined); void addCodexEntry(typeId) }} />}
       {rightOpen && <aside className="book-panel">
         <header><div><small>{formatSeries(currentBook, seriesList)}</small><strong>{currentBook?.title ?? 'Untitled Book'}</strong></div><div className="book-panel-header-actions">{(origin === 'editor' && characterTimeline.returnAction) || (activeSceneId && <IconButton type="button" onClick={() => { void loadScene(activeSceneId) }} aria-label="Return to Scene" title="Return to Scene"><CornerUpLeft aria-hidden="true" /></IconButton>)}<IconButton type="button" onClick={() => { void changeBookPanel() }} aria-label={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'} title={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'}><X aria-hidden="true" /></IconButton></div></header>
         <nav>{([['book', Settings2], ['outline', BookOpenText], ['notes', NotebookPen], ['codex', WandSparkles], ['chat', MessageCircle]] as const).map(([tab, Icon]) => <button type="button" className={rightTab === tab ? 'active' : ''} onClick={() => { void changeBookPanel(tab) }} key={tab}><Icon aria-hidden="true" /><span>{isWorldWorkspace ? tab === 'book' ? 'World' : tab === 'outline' ? 'Books' : tab[0].toUpperCase() + tab.slice(1) : tab}</span></button>)}</nav>
