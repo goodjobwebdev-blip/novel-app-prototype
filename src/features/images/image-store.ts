@@ -3,7 +3,8 @@ import { inpaintApproval, inpaintSignature } from './novelai-pricing'
 import Dexie from 'dexie'
 import { baseApproval, baseSignature, checkedBase, verifyBaseImage } from './novelai-base'
 import { cachedVibe, checkedVibe, vibeKey } from './novelai-vibe.ts'
-import { playTables } from '../../data/visual-novel-tables'
+import type { ShotBinding } from '../interactive-story/types'
+import { playTables, shotAssetIds } from '../../data/visual-novel-tables'
 import { forgetMomentApproval, verifyMomentSubmission, assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals, renewNovelAiApprovals } from './novelai-approval'
 import { checkReferenceSource } from './novelai-artwork'
 import { checkedReference, referenceApproval, referenceSignature } from './novelai-reference'
@@ -196,7 +197,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
     throw new Error('Character Reference requires NovelAI in Media.')
   }
   if (spec.provider !== 'novelai' && spec.novelaiCharacters !== undefined) throw new Error('Character prompts require NovelAI.')
-  if (origin.vnShot?.manual) throw new Error('Review this line in Illustrate first.')
+  if (origin.vnShot?.manual && !replaceShot) throw new Error('Review this line in Illustrate first.')
   if (spec.provider === 'novelai' && (batch || origin.vnShot)) throw new Error('Generate NovelAI illustrations individually in Images.')
   const directRetry = retry?.directUserMessageId ? retry : undefined
   const novelaiSampling = spec.provider === 'novelai' ? validateNovelAiImage(spec) : undefined
@@ -385,8 +386,15 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
       // Unrevealed images and directions must not appear in the general queue.
       record.hiddenInQueue = true
       record.hiddenInChat = true
-      if (replaceShot) await reserveReplacement(db, shot, record.id)
-      else await db.table('vnShots').add({ ...shot, jobId: record.id })
+      if (replaceShot) {
+        // The reviewed automatic direction may currently show a manual still.
+        // Never turn a manual-only line into an automatic request.
+        if (shot.manual) {
+          record.vnShot = { ...shot, manual: undefined }
+          if (!await activeShot(db, record.vnShot, 'display')) throw new Error('Use Illustrate on this line.')
+        }
+        await reserveReplacement(db, shot, record.id)
+      } else await db.table('vnShots').add({ ...shot, jobId: record.id })
     }
     if (batch) {
       const members = await insertBatch(db, record, batch)
@@ -589,7 +597,7 @@ export async function clearImageQueue(ids: string[]) {
 export async function deleteGalleryImage(id: string) {
   const db = await database()
   await db.transaction('rw', db.table('galleryImages'), db.table('imageJobs'), db.table('entities'), db.table('snapshots'), db.table('vnShots'), db.table('meta'), async () => {
-    if (await db.table('vnShots').filter((shot: { assetId?: string }) => shot.assetId === id).first()) throw new Error('This image belongs to a Visual Novel draft.')
+    if (await db.table('vnShots').filter((shot: ShotBinding) => shotAssetIds(shot).includes(id)).first()) throw new Error('This image belongs to a Visual Novel draft.')
     // Check durable references under the same lock as deletion, including history.
     // Use the backup inventory so alternate scene drafts also protect their images.
     const entity = await db.table('entities').filter((entry: ArcEntity) => referencedBookAssets([entry], []).has(id)).first()

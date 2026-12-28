@@ -5,7 +5,7 @@ import { mediaDraftKeys } from '../features/images/media-draft-keys'
 import type { ReferenceSlot, VisualReference } from '../features/codex/visual-references.ts'
 import type { IllustrationTiming } from '../features/settings/visual-novel-profile-schema.ts'
 import type { IllustrationReferences } from '../features/settings/illustration-references.ts'
-import { playSchema, playTables, clearPlayOwners } from './visual-novel-tables.ts'
+import { playSchema, playTables, clearPlayOwners, shotAssetIds } from './visual-novel-tables.ts'
 import { forgetBookActivity } from '../features/chat/chat-activity.ts'
 import { clearChatRecovery } from '../features/chat/chat-recovery.ts'
 import { clearDraft, draftKey } from '../features/chat/chat-drafts.ts'
@@ -2257,7 +2257,7 @@ export type BookArchiveData = {
 // A retained private still must never become a public Gallery item.
 export async function readBookArchiveMedia(db: Dexie, book: BookEntity, entries: ArcEntity[], snapshots: DocumentSnapshot[]) {
   const visualNovel = await readVisualNovelArchive(db, book.id, entries)
-  const shots = new Set(visualNovel?.shots.flatMap(row => row.assetId ? [row.assetId] : []))
+  const shots = new Set(visualNovel?.shots.flatMap(shotAssetIds))
   const visualReferences = await db.table<VisualReference>('visualReferences').where('entryId')
     .anyOf(entries.filter(entry => entry.type === 'codexEntry').map(entry => entry.id)).toArray()
   const referenced = referencedBookAssets(entries, snapshots)

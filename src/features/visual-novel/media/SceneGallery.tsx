@@ -91,7 +91,7 @@ function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
           : 'Text only. No reference images will be sent.'}</small>
       </>}
       <span>Generating one image may cost credits.{item.asset && ' This replaces the current image only if generation succeeds.'}</span>
-      {item.asset && !item.saved && <small>To keep the original, cancel and choose Save to Gallery first.</small>}
+      {item.asset && <small>The current picture will become Previous.{item.previous && ' The older picture will be removed.'}</small>}
       <div className="vn-gallery-buttons">
         <Button disabled={working} onClick={() => { setEditing(false); setError(''); setDirection('') }}>Cancel</Button>
         <Button variant="primary" disabled={disabled || !review} onClick={() => void run('regenerate')}>Generate image</Button>
@@ -99,8 +99,8 @@ function PictureActions({ item, busy }: { item: ScenePicture; busy: boolean }) {
     </> : <div className="vn-gallery-buttons">
       {item.asset && <Button leadingIcon={item.saved ? <Check /> : <Plus />} disabled={disabled || item.saved}
         onClick={() => void run('save')}>{item.saved ? 'Saved to Gallery' : 'Save to Gallery'}</Button>}
-      {item.shot.manual && !item.pending && <small>Use Illustrate on this line to make a new picture.</small>}
-      {!item.shot.manual && !item.pending && <Button leadingIcon={<RotateCcw />} disabled={disabled}
+      {item.shot.manual && !item.pending && <small>Use Illustrate on this line for NovelAI.</small>}
+      {item.canRegenerate && !item.pending && <Button leadingIcon={<RotateCcw />} disabled={disabled}
         onClick={() => { setError(''); setReview(undefined); setEditing(true) }}>Regenerate image</Button>}
     </div>}
   </div>
@@ -145,7 +145,7 @@ function GalleryDialog({ story, busy, onClose }: Props & { onClose: () => void }
         </button> : <div className="vn-gallery-preview">
           {item.pending ? <LoaderCircle aria-hidden="true" /> : <ImageOff aria-hidden="true" />}
         </div>}
-        <PictureActions key={JSON.stringify([item.shot.requestId, item.shot.jobId, item.shot.replacementJobId])}
+        <PictureActions key={JSON.stringify([item.shot.requestId, item.shot.jobId, item.shot.previousAssetId, item.shot.replacementJobId])}
           item={item} busy={busy} />
         <div className="vn-gallery-grid" role="group" aria-label="Revealed illustrations">
           {rows.map(row => <Thumbnail key={row.shot.requestId} item={row} selected={row === item}

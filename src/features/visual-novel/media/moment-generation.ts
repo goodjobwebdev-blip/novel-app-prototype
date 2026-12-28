@@ -33,7 +33,7 @@ async function displayedPicture(db: Dexie, slot: MomentDraft['slot']) {
   if (!shot?.assetId) return
   const asset = await db.table<GalleryImage>('galleryImages').get(shot.assetId)
   if (asset?.kept !== false || asset.bookId !== shot.bookId) throw new Error('The displayed picture is unavailable.')
-  const version = { requestId: shot.requestId, assetId: shot.assetId, jobId: shot.jobId, createdAt: asset.createdAt }
+  const version = { requestId: shot.requestId, assetId: shot.assetId, jobId: shot.jobId, previousAssetId: shot.previousAssetId, createdAt: asset.createdAt }
   return { version, asset }
 }
 
@@ -131,6 +131,7 @@ export async function confirmMoment(preview: MomentPreview, displayed: ReturnTyp
   const record = await db.transaction('rw', [db.table('entities'), db.table('meta'), ...playCleanupTables(db)], async () => {
     const { spec, title } = await checkMoment(db, draft, reviewed)
     const vnShot: ShotBinding = { bookId, sceneId, draftId, turnId, elementIndex, requestId, manual: true,
+      ...(own?.previousAssetId && { previousAssetId: own.previousAssetId }),
       ...(own?.jobId && { jobId: own.jobId }), ...(own?.assetId && { assetId: own.assetId }) }
     const now = Date.now()
     const job: ImageJob = {

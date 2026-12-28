@@ -43,6 +43,15 @@ test('the portable shot inventory preserves completed and unavailable requests w
   assert.throws(() => check([{ ...ready, requestId: pending.requestId }]), /request/i)
   assert.throws(() => check([{ ...shotFor(key, 'v1', 0), assetId: image.id }]), /request/i)
   assert.throws(() => check([ready, { ...pending, assetId: ready.assetId }]), /private/i)
+  const previous = { ...image, id: 'previous', createdAt: image.createdAt - 1 }
+  const pair = { ...ready, previousAssetId: previous.id }
+  check([pair], [image, previous])
+  assert.throws(() => check([pair]), /missing/i)
+  assert.throws(() => check([pair, { ...pending, assetId: previous.id }], [image, previous]), /private/i)
+  assert.throws(() => check([{ ...pending, previousAssetId: previous.id }], [previous]), /previous/i)
+  for (const patch of [{ kept: true }, { bookId: 'other' }, { provider: 'novelai' }, { createdAt: image.createdAt }]) {
+    assert.throws(() => check([pair], [image, { ...previous, ...patch }]), /private|manual|previous/i)
+  }
   assert.throws(() => check(local), /field/i)
   assert.throws(() => check(undefined, undefined, [{ vnShot: pending }]), /job/i)
   assert.throws(() => check(undefined, undefined, [{ assetId: image.id }]), /job/i)

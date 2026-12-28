@@ -253,6 +253,10 @@ function validateShots({ state, shots }: Story, byId: Map<string, TurnRecord>) {
     sameDraft(state, shot)
     nonEmpty(shot.requestId)
     if (shot.assetId !== undefined) nonEmpty(shot.assetId)
+    if (shot.previousAssetId !== undefined) {
+      nonEmpty(shot.previousAssetId)
+      check(shot.assetId && shot.assetId !== shot.previousAssetId, 'Invalid previous illustration')
+    }
     if (shot.jobId !== undefined) nonEmpty(shot.jobId)
     if (shot.replacementJobId !== undefined) nonEmpty(shot.replacementJobId)
     const turn = byId.get(shot.turnId)

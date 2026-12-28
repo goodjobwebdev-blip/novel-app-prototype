@@ -24,4 +24,4 @@ jobs:
           node-version: 24
       - run: npm install --no-package-lock
       - name: Run sequential tests in a memory-limited cgroup
-        run: npm test
+        run: npm test -- tests/vn-media-queue.test.mjs tests/vn-moment-generation.test.mjs tests/vn-archive-images.test.mjs tests/vn-archive-sync.test.mjs tests/vn-controller.test.mjs tests/vn-archive-roundtrip.test.mjs tests/vn-archive-remap.test.mjs

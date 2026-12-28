@@ -400,6 +400,7 @@ function bookArchiveParts(data: BookArchiveData) {
   }
   const images: StoredImage[] = data.illustrations.map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
   const mediaCatalog = archiveCatalog(data)
+  if ((data.galleryImages?.length ?? 0) > 20_000) throw new Error('This backup exceeds the 20,000 image Gallery limit.')
   const gallery: StoredGalleryImage[] = portableVersions(data.galleryImages ?? [], data.illustrations).map(row => {
     const { image, thumbnail, ...rest } = row
     if (rest.novelaiRecipe) rest.novelaiRecipe = checkedRecipe(row)
@@ -790,10 +791,13 @@ function remapBook(data: BookArchiveData, newId: () => string = () => crypto.ran
   for (const asset of data.galleryImages ?? []) ids.set(asset.id, `generated-${newId()}`)
   // Keep the Saved to Gallery indicator after importing a Book under new IDs.
   const keptIds = new Set(data.galleryImages?.filter(asset => asset.kept).map(asset => asset.id))
+  // Both deliveries were saved from the same stable discovery ID.
+  const current = new Map(data.visualNovel?.shots.map(shot => [shot.previousAssetId, shot.assetId]))
   for (const asset of data.galleryImages ?? []) {
     if (asset.kept) continue
-    const copy = galleryCopyId(asset.id, asset.createdAt)
-    if (keptIds.has(copy)) ids.set(copy, galleryCopyId(ids.get(asset.id)!, asset.createdAt))
+    const line = current.get(asset.id) ?? asset.id
+    const copy = galleryCopyId(line, asset.createdAt)
+    if (keptIds.has(copy)) ids.set(copy, galleryCopyId(ids.get(line)!, asset.createdAt))
   }
   for (const job of data.imageJobs ?? []) ids.set(job.id, `image-job-${newId()}`)
   for (const image of data.illustrations) ids.set(image.id, `image-${newId()}`)

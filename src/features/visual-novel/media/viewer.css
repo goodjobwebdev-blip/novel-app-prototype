@@ -34,6 +34,20 @@
 .vn-viewer-nav .image-download:hover { background: var(--surface-2); }
 .vn-viewer-nav .image-download svg { width: 20px; height: 20px; }
 .vn-viewer-nav .image-download:focus-visible, .vn-viewer-details:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.vn-viewer-versions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px 6px;
+  gap: 8px;
+}
+.image-modal .vn-viewer-versions .arc-button {
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.vn-viewer-error { color: var(--danger); font-size: 13px; text-align: center; padding: 4px; }
 .vn-viewer {
   display: flex;
   flex: 1;

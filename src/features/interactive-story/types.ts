@@ -123,6 +123,8 @@ export type ShotBinding = DraftKey & {
   /** Local work only. The current image/job pair remains valid until delivery. */
   replacementJobId?: string
   assetId?: string
+  /** The displaced private still. A fresh ID on each rotation also versions jobless bindings. */
+  previousAssetId?: string
 }
 
 // A snapshot of eligible entry identities and types, independent of later

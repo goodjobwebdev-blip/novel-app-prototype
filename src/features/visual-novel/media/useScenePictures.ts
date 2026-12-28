@@ -14,11 +14,12 @@ export function useScenePictures(read?: ReadPictures) {
       next: rows => setResult(previous => {
         // Keep object URLs stable across job updates with unchanged image bytes.
         const priorRows = previous?.read === read ? previous.rows : undefined
-        const assets = new Map(priorRows?.map(row => [row.asset?.id, row.asset]))
-        return { read, rows: rows.map(row => {
-          const prior = assets.get(row.asset?.id)
-          return prior && prior.createdAt === row.asset?.createdAt ? { ...row, asset: prior } : row
-        }) }
+        const assets = new Map(priorRows?.flatMap(row => [row.asset, row.previous].map(asset => [asset?.id, asset] as const)))
+        function stable(asset: ScenePicture['asset']) {
+          const prior = assets.get(asset?.id)
+          return prior && prior.createdAt === asset?.createdAt ? prior : asset
+        }
+        return { read, rows: rows.map(row => ({ ...row, asset: stable(row.asset), previous: stable(row.previous) })) }
       }),
       error: () => setResult({ read, failed: true }),
     })

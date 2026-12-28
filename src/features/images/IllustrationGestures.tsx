@@ -49,6 +49,7 @@ export default function IllustrationGestures({ src, alt, image, value, onChange,
   const zoom = (amount: number) => update(moveImage(image, viewport, crop, latest.current, { x: 0, y: 0 }, latest.current.zoom + amount))
   function key(event: KeyboardEvent) {
     if (disabled || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
+    if ((event.target as Element).closest('[role="radiogroup"]')) return
     const steps: Record<string, Point> = {
       ArrowLeft: { x: -24, y: 0 }, ArrowRight: { x: 24, y: 0 },
       ArrowUp: { x: 0, y: -24 }, ArrowDown: { x: 0, y: 24 },

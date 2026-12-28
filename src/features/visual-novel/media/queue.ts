@@ -17,7 +17,7 @@ import {
 import { resolveImageSpec } from '../../images/image-settings'
 import { enqueueImageJob } from '../../images/image-store'
 import { replay, type ShotBinding, type Story } from '../../interactive-story/index'
-import { activeShot, shotJobMatches, shotKey, shotTables } from './bindings'
+import { activeShot, sameVersion, shotJobMatches, shotKey, shotTables } from './bindings'
 import { illustrationChoice, referenceLimit } from './illustrationSizes'
 import { planShots, shotRequestId, type ShotPlan } from './shots'
 
@@ -77,7 +77,7 @@ export async function readShotMedia(shot: ShotBinding, inspect?: { showPrompt: b
   return db.transaction('r', [db.table('imageJobs'), db.table('galleryImages'), ...shotTables(db)], async (): Promise<ShotMedia> => {
     const stored = await db.table<ShotBinding>('vnShots').get(shotKey(shot))
     if (!stored || stored.requestId !== shotRequestId(shot, shot.turnId, shot.elementIndex)
-      || stored.jobId !== shot.jobId || stored.assetId !== shot.assetId || !await activeShot(db, stored, 'display')) return failed
+      || !sameVersion(shot, stored) || !await activeShot(db, stored, 'display')) return failed
 
     const jobs = db.table<ImageJob>('imageJobs')
     const job = stored.jobId ? await jobs.get(stored.jobId) : undefined
@@ -207,9 +207,6 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
 
 async function prepareRegeneration(shot: ShotBinding, approvedModel?: string) {
   const { story } = await readPlay(shot)
-  if (story?.shots.some(row => row.requestId === shot.requestId && row.manual)) {
-    throw new Error('Use Illustrate on this line to make a new picture.')
-  }
   if (!story || story.opening.inputRevision === 'script-1'
     || !replay(story).shots.some(row => row.requestId === shot.requestId)) {
     throw new Error('This illustration is no longer in the current playthrough.')
