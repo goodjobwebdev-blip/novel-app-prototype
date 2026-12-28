@@ -25,6 +25,7 @@ export function novelAiApprovalOwner() {
       session = name
       resolve(name)
       await new Promise<void>(release => window.addEventListener('pagehide', () => {
+        moments.clear()
         ready = session = undefined
         release()
       }, { once: true }))
@@ -75,7 +76,7 @@ export function momentProviderRequest(job: ImageJob) {
 export function ownsNovelAiApproval(job: ImageJob) {
   return !!session && job.owner === session && job.novelAiSubmitted === false &&
     !job.batch && !job.providerJobId && !job.novelAiRetryId &&
-    (job.vnShot ? job.vnShot.manual && job.hiddenInQueue && moments.has(job.id) : !job.hiddenInQueue)
+    (job.vnShot ? !!job.vnShot.manual && !!job.hiddenInQueue && moments.has(job.id) : !job.hiddenInQueue)
 }
 
 // The worker may be busy with a long generation. Keep the other approvals

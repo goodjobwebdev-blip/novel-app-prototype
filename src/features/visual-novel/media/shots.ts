@@ -159,6 +159,7 @@ export function visibleShot(story: Story, through?: ReviewPosition) {
       const own = shotRequestId(story.state, turn.id, index)
       const binding = snapshot.get(own)
       // An empty reservation must not displace a held/reused picture.
+      if (binding?.manual && !binding.assetId && line.shot?.reuse === undefined) continue
       const manual = binding?.manual && binding.assetId
       if (!manual && (!line.shot || index > limit)) continue
       const prior = target && snapshot.get(target)

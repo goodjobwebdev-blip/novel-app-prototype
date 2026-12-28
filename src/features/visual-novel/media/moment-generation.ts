@@ -28,7 +28,7 @@ async function pictureVersion(db: Dexie, slot: MomentDraft['slot']) {
   if (!shot?.assetId) return
   const asset = await db.table<GalleryImage>('galleryImages').get(shot.assetId)
   if (asset?.kept !== false || asset.bookId !== shot.bookId) throw new Error('The displayed picture is unavailable.')
-  return JSON.stringify([shot.requestId, shot.assetId, shot.jobId, asset.createdAt])
+  return { requestId: shot.requestId, assetId: shot.assetId, jobId: shot.jobId, createdAt: asset.createdAt }
 }
 
 // No account lookups or provider requests while browsing. Only the digest
@@ -49,7 +49,7 @@ function changed(): never {
 
 // At reservation and again at the POST boundary, hold the story, profile,
 // image and queue locks together. No external work inside this transaction.
-async function checkMoment(db: Dexie, draft: MomentPreview, job?: ImageJob) {
+async function checkMoment(db: Dexie, draft: MomentPreview, reviewed: string, job?: ImageJob) {
   const { bookId, turnId, elementIndex } = draft.target
   const { session: { story }, book } = await loadPlay(db, draft.target)
   if (!story || story.opening.inputRevision === 'script-1') changed()
@@ -58,7 +58,8 @@ async function checkMoment(db: Dexie, draft: MomentPreview, job?: ImageJob) {
     cursor?.turnId !== draft.target.cursor?.turnId || cursor?.elementIndex !== draft.target.cursor?.elementIndex) changed()
   const { turnIndex } = revealedMoment(story, turnId, elementIndex)
   const slot = momentSlot(story, turnId, turnIndex, elementIndex)
-  if (slot.requestId !== draft.slot.requestId || await pictureVersion(db, slot) !== draft.version) changed()
+  if (slot.requestId !== draft.slot.requestId || turnIndex !== draft.turnIndex ||
+    JSON.stringify(await pictureVersion(db, slot)) !== JSON.stringify(draft.version)) changed()
   if (job) {
     if (slot.own?.replacementJobId !== job.id || !await ownsShot(db, job)) changed()
   } else if (JSON.stringify(slot.own) !== JSON.stringify(draft.slot.own)) changed()
@@ -67,14 +68,16 @@ async function checkMoment(db: Dexie, draft: MomentPreview, job?: ImageJob) {
   const models = bookMomentModels(selections)
   const current = reviewMoment({ ...draft, models })
   if (!current?.spec || selections.image !== draft.profileId || JSON.stringify(models) !== JSON.stringify(draft.models)
-    || JSON.stringify(current) !== JSON.stringify(reviewMoment(draft))) changed()
+    || JSON.stringify(current) !== reviewed) changed()
   if (!draft.fingerprint || maySpendAnlas(draft.fingerprint) !== draft.allowed) changed()
   return { spec: current.spec, title: book.title }
 }
 
 // The only writer of manual NovelAI reservations. The caller supplies the
 // displayed fields, never a job, arbitrary request options or image inputs.
-export async function confirmMoment(preview: MomentPreview) {
+export async function confirmMoment(preview: MomentPreview, displayed: ReturnType<typeof reviewMoment>) {
+  if (!displayed?.spec) changed()
+  const reviewed = JSON.stringify(displayed)
   const draft = structuredClone(preview)
   const credentials = captureImageCredentials('novelai')
   if (!credentials || draft.fingerprint !== await imageConnectionFingerprint('novelai', credentials)) {
@@ -85,12 +88,13 @@ export async function confirmMoment(preview: MomentPreview) {
   const { bookId, sceneId, draftId, turnId, elementIndex } = draft.target
   const { requestId, own } = draft.slot
   const record = await db.transaction('rw', [db.table('entities'), db.table('meta'), ...playCleanupTables(db)], async () => {
-    const { spec, title } = await checkMoment(db, draft)
+    const { spec, title } = await checkMoment(db, draft, reviewed)
     const vnShot: ShotBinding = { bookId, sceneId, draftId, turnId, elementIndex, requestId, manual: true,
-      jobId: own?.jobId, assetId: own?.assetId }
+      ...(own?.jobId && { jobId: own.jobId }), ...(own?.assetId && { assetId: own.assetId }) }
     const now = Date.now()
     const job: ImageJob = {
-      ...spec, id: imageId('image-job'), vnShot, bookId, bookTitle: title, submissionId: requestId,
+      ...spec, id: imageId('image-job'), bookId, bookTitle: title, submissionId: requestId,
+      vnShot: own?.assetId ? { ...vnShot, previousVersion: draft.version?.createdAt } : vnShot,
       owner, status: 'queued', createdAt: now, heartbeat: now, novelAiSubmitted: false,
       hiddenInChat: true, hiddenInQueue: true, localConnectionFingerprint: draft.fingerprint,
       ...(draft.allowed && { localAnlasAuthorization: true }),
@@ -103,7 +107,7 @@ export async function confirmMoment(preview: MomentPreview) {
     await assignImageRequestNumbers([job.id])
     return job
   })
-  registerMomentApproval(record, async db => { await checkMoment(db, draft, record) })
+  registerMomentApproval(record, async db => { await checkMoment(db, draft, reviewed, record) })
   notifyImageStore()
   return record.id
 }

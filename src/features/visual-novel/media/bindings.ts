@@ -79,7 +79,7 @@ export async function currentIllustration(db: Dexie, shot: ShotBinding) {
 
 export async function reserveReplacement(db: Dexie, shot: ShotBinding, id: string) {
   const { saved } = await currentIllustration(db, shot)
-  if (saved.replacementJobId !== shot.replacementJobId) throw new Error('This illustration has a newer request.')
+  if (saved.manual !== shot.manual || saved.replacementJobId !== shot.replacementJobId) throw new Error('This illustration has a newer request.')
   if (saved.replacementJobId) {
     const jobs = db.table<ImageJob>('imageJobs')
     const prior = await jobs.get(saved.replacementJobId)
@@ -97,6 +97,9 @@ export async function deliverShot(db: Dexie, job: ImageJob, asset: GalleryImage)
   const key = shotKey(shot)
   if ((await shots.get(key))?.replacementJobId === job.id) {
     const { saved, asset: original } = await currentIllustration(db, shot)
+    if (shot.manual && original?.createdAt !== shot.previousVersion) {
+      throw new Error('This picture changed while generating. The new result was discarded.')
+    }
     // Finished-scene discoveries point at this ID. Replace only the private
     // bytes and metadata, never a saved Gallery copy or the scene result.
     if (original) {

@@ -9,21 +9,22 @@ const { advancePlay, choosePlayer, readPlay, removeTurns } = await import('../sr
 const { previewDeletion } = await import('../src/features/interactive-story/engine.ts')
 const { decodeBookArchive, encodeBookArchive, prepareBookCopy } = await import('../src/data/book-archive.ts')
 const { initialAiSettings, saveAiSettings } = await import('../src/shared/ai/ai-settings.ts')
-const { imageFavorite, documentedImageModels, resolveImageKey } = await import('../src/features/images/image-settings.ts')
+const { IMAGE_SETTINGS_KEY, imageFavorite, documentedImageModels, resolveImageKey } = await import('../src/features/images/image-settings.ts')
 const { generateProviderImage } = await import('../src/features/images/image-providers.ts')
 const { runImageQueue } = await import('../src/features/images/image-queue.ts')
 const { NOVELAI_ANLAS_PERMISSION } = await import('../src/features/images/novelai-usage.ts')
-const { cancelImageJob, enqueueImageJob, listGalleryImages, retryImageJob } = await import('../src/features/images/image-store.ts')
+const { cancelImageJob, deleteGalleryImage, enqueueImageJob, listGalleryImages, retryImageJob } = await import('../src/features/images/image-store.ts')
 const { createSettingsProfile, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
 const { changeSceneDrafts, sceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
 const { playLiveTurn } = await import('../src/features/visual-novel/live/play.ts')
 const { reviewMoment } = await import('../src/features/visual-novel/media/moment.ts')
-const { openMoment, confirmMoment, momentAttempt } = await import('../src/features/visual-novel/media/moment-generation.ts')
+const { openMoment, confirmMoment: approve, momentAttempt } = await import('../src/features/visual-novel/media/moment-generation.ts')
 const { readSceneGallery, saveToGallery } = await import('../src/features/visual-novel/media/gallery.ts')
 const { imageModelLabel, queueTurnShots } = await import('../src/features/visual-novel/media/queue.ts')
 const { planShots, visibleShot } = await import('../src/features/visual-novel/media/shots.ts')
 const { resolveReferences } = await import('../src/features/visual-novel/media/references.ts')
 
+const confirmMoment = draft => approve(draft, reviewMoment(draft))
 const connect = apiKey => saveAiSettings({ ...initialAiSettings, provider: 'novelai', apiKey })
 const token = 'SIMULATED_TOKEN'
 const jobs = db.table('imageJobs')
@@ -93,6 +94,9 @@ test('one confirmed text-only POST across concurrent reviews, earlier and held l
   const { open, read, bookId, state, run, reads, posts } = await fixture(t)
   await assert.rejects(open(1), /unavailable/)
   const stale = await open()
+  const reviewed = reviewMoment(stale)
+  await assert.rejects(approve({ ...stale, character: 'new' }, reviewed), /changed/)
+  await assert.rejects(approve(stale, { ...reviewed, estimate: { ...reviewed.estimate, paid: 0 } }), /changed/)
   const latest = await advancePlay(state)
   await assert.rejects(confirmMoment(stale), /changed/)
   const draft = { ...await open(), prompt: 'platform, snow', character: 'blue coat', negative: 'blur' }
@@ -136,6 +140,9 @@ test('one confirmed text-only POST across concurrent reviews, earlier and held l
   assert.equal(await saveToGallery(row.shot), copy)
   const archive = encodeBookArchive(await p.readBookArchive(bookId))
   await p.deleteEntityTree(bookId)
+  // Removing a Book clears private images. Kept copies outlive their Book.
+  assert.deepEqual(await db.table('galleryImages').toCollection().primaryKeys(), [copy])
+  await deleteGalleryImage(copy)
   assert.equal(await db.table('galleryImages').count(), 0)
   const { bookId: restored, data } = await prepareBookCopy(await decodeBookArchive(archive))
   await p.writeBookArchive(data)
@@ -257,3 +264,47 @@ for (const change of ['cancel', 'delete', 'regenerate']) {
     assert.ok(!(await read()).story.shots.some(shot => shot.assetId))
   })
 }
+
+test('automatic OpenAI uses its original model and never uploads a manual replacement on a later turn', async t => {
+  const { open, read, state, run, posts, bookId } = await fixture(t, true)
+  const selections = await p.getBookProfileSelections(bookId)
+  const image = createSettingsProfile('image', 'Two providers', selections.image)
+  const auto = imageFavorite(documentedImageModels.find(row => row.id === 'gpt-image-1'), [])
+  const manual = imageFavorite(documentedImageModels.find(row => row.id === 'nai-diffusion-4-5-full'), [])
+  const media = { defaultAlias: auto.alias, favorites: [auto, manual] }
+  localStorage.setItem(IMAGE_SETTINGS_KEY, JSON.stringify({ ...media, keys: { openai: 'fake-openai' } }))
+  t.after(() => localStorage.removeItem(IMAGE_SETTINGS_KEY))
+  saveSettingsProfile({ ...image, media })
+  await p.saveBookProfileSelections(bookId, { ...selections, image: image.id })
+  const label = await imageModelLabel(bookId)
+  const sent = []
+  const render = async story => {
+    await queueTurnShots(story, label)
+    await runImageQueue('openai', {
+      key: async () => resolveImageKey('openai'), generate: generateProviderImage,
+      prepare: async output => ({ ...output, thumbnail: output.image, width: 1, height: 1 }),
+      fetcher: async (url, init) => {
+        sent.push({ url, body: typeof init.body === 'string' ? JSON.parse(init.body) : 'multipart' })
+        const { images } = await success().json()
+        return Response.json({ data: [{ b64_json: images[0].image }] })
+      },
+    })
+  }
+  await render((await read()).story)
+  assert.equal(sent.length, 2)
+  const latest = await advancePlay((await advancePlay(state)).state)
+  for (const i of [0, 1]) {
+    await confirmMoment({ ...await open(i), prompt: 'private tags' })
+    await run()
+  }
+  assert.equal(posts.length, 2)
+  assert.equal((await readSceneGallery((await read()).story)).filter(row => row.asset?.provider === 'novelai').length, 2)
+  const next = await turn(latest.state, 'continue', [{ speaker: 'anna', text: 'All aboard.' }])
+  await render(next.story)
+  assert.equal(sent.length, 3)
+  const request = sent.at(-1)
+  assert.equal(request.url, 'https://api.openai.com/v1/images/generations')
+  assert.deepEqual([request.body.model, request.body.size, request.body.n], ['gpt-image-1', '1024x1024', 1])
+  assert.doesNotMatch(JSON.stringify(request.body), /private tags|base64|novelai/i)
+  assert.equal(posts.length, 2)
+})

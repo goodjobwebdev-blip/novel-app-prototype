@@ -34,6 +34,7 @@ function MomentEditor({ state, turnId, elementIndex, attempt, close }: Props & {
   const [working, setWorking] = useState(false)
   const locked = useRef(false)
   const initial = useRef(attempt)
+  const review = draft && reviewMoment(draft)
   useEffect(() => {
     let active = true
     openMoment(state, turnId, elementIndex).then(value => {
@@ -51,7 +52,7 @@ function MomentEditor({ state, turnId, elementIndex, attempt, close }: Props & {
         setDraft(restore(await openMoment(state, turnId, elementIndex), draft))
         setError('')
       } else {
-        await confirmMoment(draft)
+        await confirmMoment(draft, review)
         close()
       }
     } catch (reason) {
@@ -65,37 +66,37 @@ function MomentEditor({ state, turnId, elementIndex, attempt, close }: Props & {
   if (failed) return <p role="alert">This line is unavailable. Reopen the scene to check the latest draft.</p>
   if (!draft) return <p role="status">Preparing local preview…</p>
   const model = draft.models.find(item => item.alias === draft.alias)
-  const review = reviewMoment(draft)
   const estimate = review?.estimate
+  const pending = attempt?.status === 'queued' || attempt?.status === 'running'
   return <div className="media-sheet-body vn-moment">
     <div className="vn-moment-position">
       <strong>Turn {draft.turnIndex + 1} · Line {elementIndex + 1}</strong>
       <span>{draft.slot.own?.assetId ? 'Replace picture' : 'Private illustration'}</span>
     </div>
-    {attempt && <div className="vn-moment-warning" role="alert">
-      {attempt.error || 'Illustration stopped.'}
+    {pending ? <span role="status">This line is already being illustrated.</span> : attempt && <div className="vn-moment-warning" role="alert">
+      <div>{attempt.error === 'Failed to fetch' ? 'The connection was interrupted.' : attempt.error || 'Illustration stopped.'}</div>
       {attempt.novelAiSubmitted && <strong> NovelAI may have charged you. Check usage before trying again.</strong>}
     </div>}
     <label className="arc-field">
       <span className="arc-field__label">Scene tags</span>
-      <textarea className="arc-input" rows={2} maxLength={32000} value={draft.prompt}
+      <textarea disabled={working} className="arc-input" rows={2} maxLength={32000} value={draft.prompt}
         onChange={event => setDraft({ ...draft, prompt: event.target.value })} />
     </label>
     <label className="arc-field">
       <span className="arc-field__label">Character prompt (optional)</span>
-      <textarea className="arc-input" rows={3} maxLength={32000} value={draft.character}
+      <textarea disabled={working} className="arc-input" rows={3} maxLength={32000} value={draft.character}
         placeholder="Describe one character or leave blank" aria-label="Character prompt"
         onChange={event => setDraft({ ...draft, character: event.target.value })} />
       {draft.source && <small>{draft.source}</small>}
     </label>
     <label className="arc-field">
       <span className="arc-field__label">Negative prompt</span>
-      <textarea className="arc-input" rows={1} maxLength={32000} value={draft.negative}
+      <textarea disabled={working} className="arc-input" rows={1} maxLength={32000} value={draft.negative}
         onChange={event => setDraft({ ...draft, negative: event.target.value })} />
     </label>
     {model ? <>
       <div className="vn-moment-options">
-        <Select label="NovelAI model" value={model.alias} onChange={event => {
+        <Select disabled={working} label="NovelAI model" value={model.alias} onChange={event => {
           const next = draft.models.find(item => item.alias === event.target.value)!
           setDraft({ ...draft, alias: next.alias, size: next.defaultSize })
         }}>
@@ -103,7 +104,7 @@ function MomentEditor({ state, turnId, elementIndex, attempt, close }: Props & {
             {item.name}{draft.models.length > 1 && ' · ' + item.alias}
           </option>)}
         </Select>
-        <Select label="Resolution" value={draft.size} onChange={event => setDraft({ ...draft, size: event.target.value })}>
+        <Select disabled={working} label="Resolution" value={draft.size} onChange={event => setDraft({ ...draft, size: event.target.value })}>
           {model.sizes.map(size => <option key={size.value} value={size.value}>{size.width} × {size.height}</option>)}
         </Select>
       </div>
@@ -113,19 +114,19 @@ function MomentEditor({ state, turnId, elementIndex, attempt, close }: Props & {
     </> : <div role="status">Add a NovelAI favorite with an enabled size to this Book’s Images profile to estimate Anlas.</div>}
     {model && !draft.fingerprint && <small>Connect NovelAI in Settings to generate a picture.</small>}
     {model && draft.fingerprint && <small>
-      {draft.allowed ? 'NovelAI will receive only these prompts and settings.' : 'Anlas protection is on. Only generate if NovelAI reports a free allowance.'}
+      {draft.allowed ? 'NovelAI will receive only these prompts and settings.' : 'Anlas protection is on. Generation requires a free allowance.'}
       {draft.slot.own?.assetId && ' The current picture stays until the new one is ready.'}
     </small>}
     {error && <span role="alert" className="vn-moment-warning">{error}</span>}
     {(error || (model && draft.fingerprint)) && <Button variant="primary" loading={working}
-      disabled={!error && !estimate} onClick={() => void submit()}>
+      disabled={pending || (!error && !estimate)} onClick={() => void submit()}>
       {error ? 'Review updated request' : 'Generate 1 image'}
     </Button>}
   </div>
 }
 
 export function IllustrateMoment({ busy, ...props }: Props & { busy: boolean }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<'progress' | 'edit'>()
   const [attempt, setAttempt] = useState<ImageJob>()
   const { state, turnId, elementIndex } = props
   useEffect(() => {
@@ -135,15 +136,18 @@ export function IllustrateMoment({ busy, ...props }: Props & { busy: boolean }) 
     return () => sub.unsubscribe()
   }, [state, turnId, elementIndex])
   const pending = attempt?.status === 'queued' || attempt?.status === 'running'
-  const close = () => setOpen(false)
+  const close = () => setOpen(undefined)
+  useEffect(() => {
+    if (open === 'progress' && !pending) setOpen(attempt ? 'edit' : undefined)
+  }, [open, attempt, pending])
   return <>
     <Button className="vn-illustrate" variant="ghost" aria-haspopup="dialog"
       leadingIcon={pending ? <LoaderCircle /> : attempt ? <CircleAlert /> : <Brush />}
-      aria-label="Illustrate this moment" disabled={busy} onClick={() => setOpen(true)}>
+      aria-label="Illustrate this moment" disabled={busy} onClick={() => setOpen(pending ? 'progress' : 'edit')}>
       <span aria-live="polite">{pending ? 'Illustrating…' : attempt ? 'Review' : <>Illustrate<span className="vn-illustrate-detail"> this moment</span></>}</span>
     </Button>
     {open && <IllustrationModal title="Illustrate this moment" onClose={close}>
-      {pending ? <div className="media-sheet-body vn-moment">
+      {open === 'progress' && pending ? <div className="media-sheet-body vn-moment">
         <strong role="status">{attempt.status === 'queued' ? 'Waiting for NovelAI…' : 'Generating one image…'}</strong>
         <small>You can close this window and keep reading. Stopping after submission may still cost Anlas.</small>
         <Button onClick={() => void cancelImageJob(attempt.id)}>Stop generation</Button>

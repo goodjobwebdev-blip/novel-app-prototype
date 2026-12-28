@@ -4,7 +4,7 @@ import Dexie from 'dexie'
 import { baseApproval, baseSignature, checkedBase, verifyBaseImage } from './novelai-base'
 import { cachedVibe, checkedVibe, vibeKey } from './novelai-vibe.ts'
 import { playTables } from '../../data/visual-novel-tables'
-import { verifyMomentSubmission, assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals, renewNovelAiApprovals } from './novelai-approval'
+import { forgetMomentApproval, verifyMomentSubmission, assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals, renewNovelAiApprovals } from './novelai-approval'
 import { checkReferenceSource } from './novelai-artwork'
 import { checkedReference, referenceApproval, referenceSignature } from './novelai-reference'
 import { verifyReferenceImage } from './novelai-fit'
@@ -543,6 +543,7 @@ export async function cancelImageJob(id: string) {
     const job = await db.table('imageJobs').get(id)
     if (job && ['queued', 'running'].includes(job.status)) await db.table('imageJobs').update(id, { status: 'cancelled', completedAt: Date.now(), localAnlasAuthorization: undefined })
   })
+  forgetMomentApproval(id)
   notifyImageStore()
 }
 export async function hideImageFromChat(id: string) {
