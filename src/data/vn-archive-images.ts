@@ -1,3 +1,4 @@
+import { checkedRecipe } from '../features/images/novelai-recipe.ts'
 import { shotRequestId } from '../features/interactive-story/result.ts'
 import type { ShotBinding } from '../features/interactive-story/types.ts'
 import { check, fields } from '../features/interactive-story/validation.ts'
@@ -12,9 +13,9 @@ export function galleryCopyId(id: string, createdAt: number) {
 // A binding without a completed image remains unavailable on the destination.
 // Keep its request key so opening the archive can never retry a paid request.
 export function portableShots(shots: ShotBinding[]): ShotBinding[] {
-  return shots.map(({ bookId, sceneId, draftId, turnId, elementIndex, requestId, assetId }) => ({
+  return shots.map(({ bookId, sceneId, draftId, turnId, elementIndex, requestId, manual, assetId }) => ({
     bookId, sceneId, draftId, turnId, elementIndex, requestId,
-    ...(assetId !== undefined && { assetId }),
+    ...(manual && { manual }), ...(assetId !== undefined && { assetId }),
   }))
 }
 
@@ -25,9 +26,10 @@ export function validateShotAssets(data: BookArchiveData): void {
   const gallery = new Map(data.galleryImages?.map(asset => [asset.id, asset]))
   const bound = new Set<string>()
   for (const shot of data.visualNovel?.shots ?? []) {
-    fields(shot, 'bookId', 'sceneId', 'draftId', 'turnId', 'elementIndex', 'requestId', 'assetId')
+    fields(shot, 'bookId', 'sceneId', 'draftId', 'turnId', 'elementIndex', 'requestId', 'assetId', 'manual')
+    const line = turns.get(shot.turnId)?.elements[shot.elementIndex]
     check(shot.requestId === shotRequestId(shot, shot.turnId, shot.elementIndex)
-      && turns.get(shot.turnId)?.elements[shot.elementIndex]?.shot, 'Invalid Visual Novel shot request.')
+      && line && (shot.manual === undefined ? line.shot : shot.manual === true), 'Invalid Visual Novel shot request.')
     if (shot.assetId === undefined) continue
     const asset = gallery.get(shot.assetId)
     check(asset && asset.bookId === shot.bookId && asset.kept === false && !bound.has(asset.id)
@@ -36,7 +38,12 @@ export function validateShotAssets(data: BookArchiveData): void {
     'Missing or invalid private Visual Novel image.')
     fields(asset, 'id', 'bookId', 'bookTitle', 'prompt', 'provider', 'model', 'modelAlias', 'requestedSize',
       'width', 'height', 'createdAt', 'durationMs', 'seed', 'cost', 'revisedPrompt', 'kept',
-      'image', 'thumbnail', 'kind', 'task', 'mediaDurationMs', 'sourceIds')
+      'image', 'thumbnail', 'kind', 'task', 'mediaDurationMs', 'sourceIds', 'novelaiRecipe')
+    if (shot.manual) {
+      const recipe = checkedRecipe(asset)
+      check(asset.task === 'text-to-image' && recipe && recipe.characters.length <= 1
+        && !recipe.vibe && !recipe.reference && !recipe.base && !recipe.inpaint, 'Invalid manual illustration.')
+    } else check(asset.provider !== 'novelai' && asset.novelaiRecipe === undefined, 'Invalid automatic illustration.')
     bound.add(asset.id)
   }
   for (const asset of gallery.values()) {

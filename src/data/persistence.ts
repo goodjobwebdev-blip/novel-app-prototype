@@ -910,6 +910,16 @@ function makeBookProfileSelectionsEntity(bookId: string, value: BookProfileSelec
   return { id: bookProfilesId(bookId), type: 'settings', settingsType: 'profiles-book', bookId, parentId: bookId, value, createdAt: now, updatedAt: now }
 }
 
+// Read already installed selections under the caller's entities lock.
+// A provider dispatch must never migrate or install a profile.
+export async function installedBookProfiles(db: Dexie, bookId: string) {
+  const row = await db.table<BookProfileSelectionsEntity>('entities').get(bookProfilesId(bookId))
+  if (row?.settingsType !== 'profiles-book' || row.bookId !== bookId || row.definitions !== undefined) {
+    throw new Error('Reopen the Book to review its profile selections.')
+  }
+  return row.value
+}
+
 async function readBookProfileSelectionsEntity(bookId: string): Promise<BookProfileSelectionsEntity> {
   return profileMigrationQueue.run(bookId, async () => {
     const db = await database()

@@ -3,7 +3,8 @@ import { inpaintApproval, inpaintSignature } from './novelai-pricing'
 import Dexie from 'dexie'
 import { baseApproval, baseSignature, checkedBase, verifyBaseImage } from './novelai-base'
 import { cachedVibe, checkedVibe, vibeKey } from './novelai-vibe.ts'
-import { assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals, renewNovelAiApprovals } from './novelai-approval'
+import { playTables } from '../../data/visual-novel-tables'
+import { forgetMomentApproval, verifyMomentSubmission, assertNovelAiOrigin, interruptedNovelAi, novelAiApprovalOwner, ownsNovelAiApproval, recoverNovelAiApprovals, renewNovelAiApprovals } from './novelai-approval'
 import { checkReferenceSource } from './novelai-artwork'
 import { checkedReference, referenceApproval, referenceSignature } from './novelai-reference'
 import { verifyReferenceImage } from './novelai-fit'
@@ -195,6 +196,7 @@ async function queueImageJob(spec: ImageGenerationSpec, { replaceShot, novelAiRe
     throw new Error('Character Reference requires NovelAI in Media.')
   }
   if (spec.provider !== 'novelai' && spec.novelaiCharacters !== undefined) throw new Error('Character prompts require NovelAI.')
+  if (origin.vnShot?.manual) throw new Error('Review this line in Illustrate first.')
   if (spec.provider === 'novelai' && (batch || origin.vnShot)) throw new Error('Generate NovelAI illustrations individually in Images.')
   const directRetry = retry?.directUserMessageId ? retry : undefined
   const novelaiSampling = spec.provider === 'novelai' ? validateNovelAiImage(spec) : undefined
@@ -433,11 +435,13 @@ export async function claimImageJob(provider: ImageProvider, owner: string): Pro
 export async function markNovelAiSubmission(job: ImageJob, owner: string) {
   const db = await database()
   const artwork = job.novelaiInpaint || job.novelaiBase || job.novelaiReference || job.novelaiVibe ? ['meta', 'galleryImages', 'illustrations', 'visualReferences'].map(name => db.table(name)) : []
-  await db.transaction('rw', db.table('imageJobs'), db.table('entities'), ...artwork, async () => {
+  await db.transaction('rw', db.table('imageJobs'), db.table('entities'), ...artwork,
+    ...(job.vnShot ? [...playTables(db), db.table('galleryImages')] : []), async () => {
     const current: ImageJob | undefined = await db.table('imageJobs').get(job.id)
     if (!current || current.status !== 'running' || current.owner !== owner || current.novelAiSubmitted !== false ||
         !current.localConnectionFingerprint || current.localAnlasAuthorization !== job.localAnlasAuthorization ||
-        !sameNovelAiAttempt(current, job)) throw new Error('This generation was stopped, changed or already submitted.')
+        (!job.vnShot && !sameNovelAiAttempt(current, job))) throw new Error('This generation was stopped, changed or already submitted.')
+    if (job.vnShot) await verifyMomentSubmission(db, current, job)
     if (current.novelaiInpaint) {
       if (!current.localAnlasAuthorization || !maySpendAnlas(current.localConnectionFingerprint) ||
           current.localReferenceApproval !== await Dexie.waitFor(inpaintApproval(current))) {
@@ -502,6 +506,9 @@ export async function completeImageJob(job: ImageJob, output: ImageOutput) {
     // Only undecided area results can exceed the Book limit. They stay
     // local for download and cannot be promoted by either Keep path.
     if (current.vnShot || !(current.editMask || current.novelaiInpaint)) assertKeepableMedia(asset)
+    if (job.vnShot?.manual && (!current.novelAiSubmitted || current.vnShot?.requestId !== job.vnShot.requestId)) {
+      throw new Error('Missing submission for this line.')
+    }
     if (current.vnShot) await deliverShot(db, current, asset)
     else await db.table('galleryImages').add(asset)
     await db.table('imageJobs').update(job.id, { status: 'completed', completedAt: Date.now(), assetId: asset.id,
@@ -536,6 +543,7 @@ export async function cancelImageJob(id: string) {
     const job = await db.table('imageJobs').get(id)
     if (job && ['queued', 'running'].includes(job.status)) await db.table('imageJobs').update(id, { status: 'cancelled', completedAt: Date.now(), localAnlasAuthorization: undefined })
   })
+  forgetMomentApproval(id)
   notifyImageStore()
 }
 export async function hideImageFromChat(id: string) {

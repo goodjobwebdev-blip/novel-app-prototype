@@ -31,6 +31,7 @@ export async function activeShot(db: Dexie, shot: ShotBinding, mode: 'enqueue' |
     const turn: TurnRecord | undefined = await db.table<TurnRecord>('vnTurns').get(id)
     if (!turn || !sameDraft(turn, shot)) return false
     if (turn.id === shot.turnId) {
+      if (shot.manual) return mode !== 'enqueue' && !!turn.elements[shot.elementIndex]
       const direction = turn.elements[shot.elementIndex]?.shot
       return !!direction && direction.reuse === undefined && shot.elementIndex <= lastShotIndex(turn)
     }
@@ -78,11 +79,11 @@ export async function currentIllustration(db: Dexie, shot: ShotBinding) {
 
 export async function reserveReplacement(db: Dexie, shot: ShotBinding, id: string) {
   const { saved } = await currentIllustration(db, shot)
-  if (saved.replacementJobId !== shot.replacementJobId) throw new Error('This illustration has a newer request.')
+  if (saved.manual !== shot.manual || saved.replacementJobId !== shot.replacementJobId) throw new Error('This illustration has a newer request.')
   if (saved.replacementJobId) {
     const jobs = db.table<ImageJob>('imageJobs')
     const prior = await jobs.get(saved.replacementJobId)
-    if (!prior || !shotJobMatches(prior, shot) || !['failed', 'interrupted', 'cancelled'].includes(prior.status)) {
+    if (!prior || !shotJobMatches(prior, shot) || !['failed', 'interrupted', 'cancelled', 'awaiting-confirmation'].includes(prior.status)) {
       throw new Error('This illustration is already being generated.')
     }
     await jobs.delete(prior.id)
@@ -96,6 +97,9 @@ export async function deliverShot(db: Dexie, job: ImageJob, asset: GalleryImage)
   const key = shotKey(shot)
   if ((await shots.get(key))?.replacementJobId === job.id) {
     const { saved, asset: original } = await currentIllustration(db, shot)
+    if (shot.manual && original?.createdAt !== shot.previousVersion) {
+      throw new Error('This picture changed while generating. The new result was discarded.')
+    }
     // Finished-scene discoveries point at this ID. Replace only the private
     // bytes and metadata, never a saved Gallery copy or the scene result.
     if (original) {
@@ -103,7 +107,7 @@ export async function deliverShot(db: Dexie, job: ImageJob, asset: GalleryImage)
       asset.createdAt = Math.max(asset.createdAt, original.createdAt + 1)
     }
     if (saved.jobId) await db.table('imageJobs').delete(saved.jobId)
-    await shots.update(key, { jobId: job.id, replacementJobId: undefined, assetId: asset.id })
+    await shots.update(key, { ...(shot.manual && { manual: true }), jobId: job.id, replacementJobId: undefined, assetId: asset.id })
     if (original) return db.table('galleryImages').put(asset)
   } else {
     await shots.update(key, { assetId: asset.id })

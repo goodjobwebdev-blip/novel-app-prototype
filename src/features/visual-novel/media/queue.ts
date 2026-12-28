@@ -207,6 +207,9 @@ export async function queueTurnShots(accepted: Story, approvedModel: string | nu
 
 async function prepareRegeneration(shot: ShotBinding, approvedModel?: string) {
   const { story } = await readPlay(shot)
+  if (story?.shots.some(row => row.requestId === shot.requestId && row.manual)) {
+    throw new Error('Use Illustrate on this line to make a new picture.')
+  }
   if (!story || story.opening.inputRevision === 'script-1'
     || !replay(story).shots.some(row => row.requestId === shot.requestId)) {
     throw new Error('This illustration is no longer in the current playthrough.')

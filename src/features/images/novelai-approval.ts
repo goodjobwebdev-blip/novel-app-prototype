@@ -25,6 +25,7 @@ export function novelAiApprovalOwner() {
       session = name
       resolve(name)
       await new Promise<void>(release => window.addEventListener('pagehide', () => {
+        moments.clear()
         ready = session = undefined
         release()
       }, { once: true }))
@@ -33,9 +34,49 @@ export function novelAiApprovalOwner() {
   return ready
 }
 
+// A manual line reservation is inert on disk. Only the approving document
+// holds this exact request and its final transactional eligibility check.
+type MomentApproval = { signature: string; check: (db: Dexie) => Promise<void> }
+const moments = new Map<string, MomentApproval>()
+
+function signature(job: ImageJob) {
+  const { status, owner, heartbeat, startedAt, error, ...request } = job
+  return JSON.stringify(request)
+}
+
+export function registerMomentApproval(job: ImageJob, check: MomentApproval['check']) {
+  moments.set(job.id, { signature: signature(job), check })
+}
+
+export function forgetMomentApproval(id: string) {
+  moments.delete(id)
+}
+
+function approvalFor(job: ImageJob) {
+  const approval = moments.get(job.id)
+  if (!approval || !job.vnShot?.manual || approval.signature !== signature(job)) {
+    throw new Error('The illustration changed. Review this line again.')
+  }
+  return approval
+}
+
+export async function verifyMomentSubmission(db: Dexie, current: ImageJob, claimed: ImageJob) {
+  approvalFor(claimed)
+  await approvalFor(current).check(db)
+}
+
+// Keep the general pricing and adapter allowlists closed to *all* VN jobs.
+// Only the approved worker can project a manual job onto the text-only path.
+export function momentProviderRequest(job: ImageJob) {
+  approvalFor(job)
+  const { vnShot, ...request } = job
+  return request
+}
+
 export function ownsNovelAiApproval(job: ImageJob) {
-  return !!session && job.owner === session && job.novelAiSubmitted === false && !job.vnShot &&
-    !job.batch && !job.providerJobId && !job.novelAiRetryId && !job.hiddenInQueue
+  return !!session && job.owner === session && job.novelAiSubmitted === false &&
+    !job.batch && !job.providerJobId && !job.novelAiRetryId &&
+    (job.vnShot ? !!job.vnShot.manual && !!job.hiddenInQueue && moments.has(job.id) : !job.hiddenInQueue)
 }
 
 // The worker may be busy with a long generation. Keep the other approvals

@@ -124,7 +124,7 @@ export type ChatImageProposal = {
 }
 export type ImageJob = ImageGenerationSpec & {
   sceneTarget?: import('./media-catalog').SceneTarget
-  vnShot?: ShotBinding
+  vnShot?: ShotBinding & { previousVersion?: number }
   directUserMessageId?: string
   id: string; bookId?: string; bookTitle?: string; chatId?: string; messageId?: string; proposalId?: string; submissionId?: string
   status: 'awaiting-confirmation' | 'queued' | 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled'

@@ -117,6 +117,8 @@ export type ShotBinding = DraftKey & {
   turnId: string
   elementIndex: number
   requestId: string
+  /** A private image for this exact line, independent of automatic directions. */
+  manual?: true
   jobId?: string
   /** Local work only. The current image/job pair remains valid until delivery. */
   replacementJobId?: string

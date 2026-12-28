@@ -1,8 +1,39 @@
 # Illustrate this moment
 
+## Generate a private picture · Phase 15B
+
+In a live scene, choose **Illustrate** beside History. Check the turn and line, edit the scene tags, optionally describe one character and review the negative prompt. Choose a NovelAI favorite and an enabled size from the Book’s Images profile. **Generate 1 image** approves those fields and settings once. Automatic illustrations can stay off.
+
+The estimate shows paid Anlas before allowances. With **Prevent spending Anlas** on, the adapter checks the current subscription after confirmation and blocks generation unless it expects zero cost. With spending allowed, the request may cost Anlas. A price estimate cannot guarantee what the provider will charge.
+
+Keep reading while **Illustrating…** is visible. Open it to stop the attempt. A submitted request may still cost Anlas even if the result never arrives. After a failure, choose **Review** on the same line. Check usage before confirming another request. Failed attempts retain the edited prompts on this device. Closing an unsent preview discards its edits.
+
+A successful picture belongs to this line in this draft. A held or repeated portrait from another line stays intact. To keep an independent copy before replacing a picture, use **Scene gallery → Save to Gallery**. History and the scene gallery show revealed pictures only.
+
+### Disposable Book walkthrough
+
+I used Chromium 158 with two tabs and a disposable, two-draft Book. All provider responses were intercepted. The solid colors are simulated PNG results. The phone views use browser emulation.
+
+| View | Observation |
+| --- | --- |
+| [Desktop](confirm-desktop.png) · [320 × 640](confirm-320.png) · [390 × 844](confirm-390.png) | With automatic art off and an unsent reply on line 2, I went back to line 1 and edited the tags. There was no network activity for preview. The 320 px sheet scrolls vertically. |
+| [Generating](progress-320.png) · [Reader](delivered-390.png) · [History](history-390.png) | Two simultaneous approvals produced one subscription GET and one image POST. The response appeared on the earlier line. Return to latest preserved the reply. |
+| [Independent copy](saved-390.png) · [Interrupted replacement](retry-390.png) | I saved the blue picture, interrupted a replacement after submission, then checked the edited tags and charge warning. Double-clicking the explicit retry sent one POST. The purple result replaced the private still and the blue copy survived. |
+| [Restored scene gallery](import-390.png) | A permission change invalidated a pending review. After a fresh review I illustrated the held line in green. Importing the backup in a separate, empty Library restored two line bindings, three pictures with recipes and zero jobs. |
+
+The intercepted first request used NovelAI Diffusion V4.5 Full at 1216 × 832, 28 steps, guidance 5, one sample and one character. The scene tags were `game cg, train station, dusk, rain, warm lighting`. The later green picture had empty character captions. Neither request sent image input.
+
+### Storage and approval
+
+- The reviewed target includes the saved cursor and the displayed line. A write transaction checks the active path and reserves the line’s own request ID, even when there was no planned shot. A replacement leaves the previous job and asset intact until successful delivery.
+- The approving document keeps a one-use request snapshot in memory. The worker checks it against the persistent job and revalidates under the submission lock. A reload cannot replay it. Automatic NovelAI jobs remain blocked. A saved cursor change before dispatch requires a new review. After submission the reader may move on, but a deleted or replaced branch cannot receive the result.
+- Backups and sync carry the manual line marker and the validated picture recipe. Device jobs and approvals stay local. Both previous-picture and discovery lookups exclude private NovelAI assets from automatic references.
+
+## Local preview · Phase 15A
+
 [Phase 15A](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/653) adds a local preview to the live reader. Choose **Illustrate** beside **History**, edit the three fields and close with × or Escape. Clear the character field to omit it. Closing discards the preview. The reply box stays mounted.
 
-## Walkthrough
+### Original walkthrough
 
 On 28 December 2026 I used Chromium 158 with a disposable Book, *Signal at Dusk*. The live turn service received simulated replies. The first line had a private one-pixel placeholder. The blue background in the screenshots is that still. External requests were blocked. No physical phone or live provider was used.
 
@@ -17,7 +48,7 @@ I repeated the preview with automatic illustrations off and with OpenAI selected
 
 The fixture started Mara in a blue blouse, then applied a tan coat and red scarf in the Original draft of *Last train*. The Detour draft supplied a purple suit instead. With the Looks removed, the base white shirt returned. Two equally specific Looks left a manual field. The fixture seeded these timeline records directly. Studio's existing manuscript picker is unchanged.
 
-## Example suggestions
+### Example suggestions
 
 | Turn and line | Scene tags | Character prompt |
 | --- | --- | --- |
@@ -28,9 +59,7 @@ The fixture started Mara in a blue blouse, then applied a tan coat and red scarf
 
 The suggested negative prompt was `lowres, blurry, text, watermark`. NovelAI Diffusion V4.5 Full at 1216 × 832 showed an estimated 20 Anlas before allowances. The actual cost remained unknown because preparation never reads subscription status.
 
-## Limits and handoff to #654
+### Suggestion limits
 
 - Suggestions use structured visual phrases. They can be sparse and are not checked against a tag dictionary. During a remote connection the preview skips free-form camera directions to avoid describing a caller.
 - Studio anchors apply to scenes and drafts. The preview cannot infer a mid-turn wardrobe change from narrative text. It uses the current eligible visual identity and Look, with the displayed speaker's expression and pose taking precedence.
-- `prepareMoment` checks the saved playthrough against the reader. `reviewMoment` returns a line target, text-only spec and local estimate for valid edits. This preview carries no approval. [#654](https://github.com/goodjobwebdev-blip/novel-app-prototype/issues/654) should re-read the exact revealed target, current slot, model, enabled size, sampling, connection, spending permission and price before accepting a separate explicit confirmation. Any change requires review.
-- Add a manual approval and private delivery path with atomic deduplication and stale-result checks. The automatic planner, active-shot checks, story validation and archive rules currently assume a planned shot. An empty line or reused still needs its own line identity. Preserve the old binding until success and keep Gallery copying explicit.

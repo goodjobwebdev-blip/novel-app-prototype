@@ -1,3 +1,4 @@
+import { shotRequestId, visibleShot } from './shots'
 import { getBookProfileSelections } from '../../../data/persistence'
 import { readPlay } from '../../../data/visual-novel-read'
 import { modelTasks, type ImageSettings } from '../../images/image-generation-types'
@@ -44,8 +45,7 @@ export function momentModels(settings: Omit<ImageSettings, 'keys'>) {
   }).sort((a, b) => Number(b.alias === preferred) - Number(a.alias === preferred))
 }
 
-async function readModels(bookId: string) {
-  const selections = await getBookProfileSelections(bookId)
+export function bookMomentModels(selections: Awaited<ReturnType<typeof getBookProfileSelections>>) {
   return momentModels(profileMedia(loadSettingsProfiles(), selections))
 }
 
@@ -72,6 +72,16 @@ async function characterSuggestion({ state, entries }: Story, { line, situation,
   return { character, source: [title, source].filter(Boolean).join(' · ') }
 }
 
+// Keep both the line's own reservation and the still the reader sees.
+// A held or reused picture belongs to a different request.
+export function momentSlot(story: Story, turnId: string, turnIndex: number, elementIndex: number) {
+  const requestId = shotRequestId(story.state, turnId, elementIndex)
+  const own = story.shots.find(row => row.requestId === requestId)
+  const view = visibleShot(story, { turnIndex, elementIndex })
+  const current = story.shots.find(row => row.requestId === view?.target)
+  return { requestId, own, displayed: current?.assetId ? current : view?.fallback }
+}
+
 export async function prepareMoment(expected: PlayState, turnId: string, elementIndex: number) {
   const { story } = await readPlay(expected, { expected })
   if (!story || story.opening.inputRevision === 'script-1') throw new Error('Open a live Visual Novel first.')
@@ -82,15 +92,19 @@ export async function prepareMoment(expected: PlayState, turnId: string, element
     : discoveries.find(item => item.localId === location?.localId)?.title
   // Free-form camera directions may describe the other end of a call.
   const direction = situation.remote?.length ? undefined : line.shot?.direction
-  const [suggestion, models] = await Promise.all([
-    characterSuggestion(story, moment), readModels(expected.bookId).catch(() => []),
+  const [suggestion, profile] = await Promise.all([
+    characterSuggestion(story, moment),
+    getBookProfileSelections(expected.bookId).then(selections =>
+      ({ id: selections.image, models: bookMomentModels(selections) })).catch(() => undefined),
   ])
+  const models = profile?.models ?? []
   // A single reveal moves the cursor without changing the revision. Retain
   // both the saved position and the line under review for a later recheck.
   const { bookId, sceneId, draftId, revision, headTurnId, contextId, cursor } = story.state
   return {
     target: { bookId, sceneId, draftId, contextId, headTurnId, revision, cursor, turnId, elementIndex },
-    turnIndex, models, alias: models[0]?.alias, size: models[0]?.defaultSize,
+    slot: momentSlot(story, turnId, turnIndex, elementIndex),
+    turnIndex, profileId: profile?.id, models, alias: models[0]?.alias, size: models[0]?.defaultSize,
     prompt: tags('game cg', place, time, direction), ...suggestion,
     negative: 'lowres, blurry, text, watermark',
   }
