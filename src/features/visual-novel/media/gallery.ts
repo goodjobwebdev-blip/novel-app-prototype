@@ -25,7 +25,7 @@ export type ScenePicture = {
 export async function restoreIllustration(shot: ShotBinding) {
   const db: Dexie = await database()
   await db.transaction('rw', [db.table('galleryImages'), db.table('imageJobs'), ...shotTables(db)],
-    () => swapIllustration(db, shot, imageId('generated')))
+    async () => await swapIllustration(db, shot, imageId('generated')))
   // Dexie updates the reader and both dialogs. Schedule sync without waking the queue.
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('arc-illustrations-changed'))
 }
