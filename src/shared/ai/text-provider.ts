@@ -58,8 +58,9 @@ export async function streamTextProviderCompletion(
       onThoughts: lifecycle.onThoughts,
     }, signal)
   }
-  // A partial stream is not a finished replacement for an existing summary, title or prompt.
-  const requireComplete = request.task === 'autocomplete' || request.task === 'character-voice' || request.task === 'summary' || request.task === 'autotitle' || request.task === 'enhancement'
+  // Codex keeps inserted text on failure, but a truncated stream must not
+  // count as a successful generation or trigger completion-only actions.
+  const requireComplete = request.task === 'codex' || request.task === 'autocomplete' || request.task === 'character-voice' || request.task === 'summary' || request.task === 'autotitle' || request.task === 'enhancement'
   if (request.provider === 'nanogpt') {
     const metadata = await streamNanoGPTCompletion({ ...request, requireComplete }, onChunk, signal, lifecycle)
     return { toolCalls: [], finishReason: requireComplete ? metadata.finishReason : 'stop' }

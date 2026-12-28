@@ -20,7 +20,7 @@ Current implementation includes the following. Settings/profile entries were rec
 - one Text profile containing **Main, Support, Codex, Chat, and Character chat**, with per-role thinking and Main/Codex context caps in their model cards; Codex/Chat/Character model selection can fall back to Main;
 - shared profile/preset drafts with explicit **Save**, linked-book warnings and confirmation, Duplicate, and protected defaults; Story/Codex/Summary response length belongs to the preset, while text reveal speed belongs to the UI profile;
 - opt-in scene-end autocomplete in the shared Text profile, with ghost text, Tab/button acceptance, isolated Undo/Redo, configurable delay, explicit model selection without Main fallback, and cancellation of stale requests;
-- Scene continuation, summary generation, and whole-body Codex generation;
+- Scene continuation, summary generation, and undoable Codex passages that survive Stop or a disconnect.
 - generation-type-specific Context Management with automatic context, explicit additional context, model-budget checks, and a rendered request preview for Story, Codex, and Chat;
 - per-role thinking-effort defaults (Provider default, Minimal, Low, Medium, High, Extra high) and per-chat overrides under Generation settings; higher effort may take longer and use more tokens, and supported levels depend on the model;
 - persisted book Chat with streaming responses, Stop, edit, Save & regenerate, assistant regenerate/delete/fork/read-aloud actions, per-chat model/system prompt/context settings, and approval-based workspace edit proposals;
