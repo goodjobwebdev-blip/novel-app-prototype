@@ -80,7 +80,7 @@ export function DashboardControls({ browser, types, onCreate, onMap, mapDisabled
     {!filtersOpen && back && <Button className="codex-dashboard-back" variant="ghost" leadingIcon={<ArrowLeft />} onClick={browser.returnToResults}>Back to results</Button>}
     {!filtersOpen && active && activePage !== currentPage && <div className="codex-dashboard-outside">
       <span><b>{active.title}</b> {activePage < 0 ? 'is outside these results' : `is on page ${activePage + 1}`}</span>
-      <Button onClick={browser.showArticle}>Show article</Button>
+      <Button ref={browser.showButton} onClick={browser.showArticle}>Show article</Button>
     </div>}
   </div>
 }

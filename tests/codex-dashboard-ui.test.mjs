@@ -339,6 +339,7 @@ test('tide clock survives New, reveal, closing the panel, return and one-step re
   await act(async () => root.render(null))
   await act(async () => root.render(h(Dashboard, { ...props, entries: [iona, quay], activeId: quay.id })))
   await click('Back to results')
+  assert.ok(document.activeElement === button('Show article'), 'Focus returns to the reveal control')
   assert.equal(document.querySelector('[aria-label="Search Codex"]').value, 'tide clock')
   assert.equal(document.querySelector('.codex-dashboard-entry strong').textContent, 'Iona Vale')
   await searchCodex('no matches')

@@ -98,6 +98,7 @@ function BookCodexDashboard({ ownerKind = 'book', currentSceneId, bookId, entrie
   useEffect(closeActions, [currentPage, prefs, closeActions])
   const entryIds = useMemo(() => new Set(visibleEntries.map(entry => entry.id)), [visibleEntries])
   const worldEntries = useMemo(() => visibleEntries.filter(entry => entry.worldId && !entry.hiddenInBook), [visibleEntries])
+  const archiveOnly = !visible.length && results.length > 0 && results.every(entry => entry.archivedAt)
   const hiddenEntries = currentData?.allEntries.filter(entry => entry.worldId && hiddenIds.has(entry.id)) ?? []
   const run = async (id: string, action: () => Promise<unknown>) => {
     if (running.current) return
@@ -112,86 +113,92 @@ function BookCodexDashboard({ ownerKind = 'book', currentSceneId, bookId, entrie
     } catch (reason) { if (alive.current) setError((reason as Error).message) }
     finally { running.current = false; if (alive.current) setBusy('') }
   }
-  return <section className="codex-dashboard" aria-label="Codex browser">
+  return <section className="codex-dashboard" aria-label="Codex browser" aria-busy={!ready}>
     <DashboardControls browser={browser} types={types} onCreate={onCreate}
       mapDisabled={!!busy || (ownerKind === 'book' && !currentData)}
       onMap={() => setMapOwner(ownerKind === 'world' ? 'world' : currentData?.book)} />
     <DashboardFilters browser={browser} world={ownerKind === 'world'} types={types} management={management} />
     <div className="codex-dashboard-scroll" ref={browser.scroll}>
-    <div className={`codex-dashboard-results ${prefs.view}`}>
-      {visible.map(entry => {
-        if (entry.vnDiscovery) {
-          const source = discoveries.titles.get(entry.vnDiscovery.sceneId) || 'Visual Novel'
-          return <Disclosure key={entry.id} className="codex-dashboard-entry codex-discovery"
-            title={entry.title} eyebrow={entry.category + ' · Draft'} description={'From ' + source + ' · Read only'}>
-            {entry.content}
-          </Disclosure>
-        }
-        const isWorld = Boolean(entry.worldId), scope = isWorld ? 'World' : 'Book-only'
-        const status = entry.archivedAt ? 'Archived' : entry.codexStatus === 'draft' ? 'Draft' : 'Active'
-        const globalLabel = isWorld ? ' in World' : ''
-        const conflicts = isWorld ? [] : conflictingCodexTriggers(entry, worldEntries)
-        const warning = conflicts.length > 0 && <span className="codex-trigger-conflict"> · Trigger conflict: {conflicts.map(conflict => `“${conflict.trigger}” with World entry “${conflict.title}”`).join('; ')}. Active Book-only entries take automatic priority.</span>
-        const actions: CodexAction[] = []
-        const addAction = (label: string, icon: ReactNode, onSelect: () => void, disabled = false) => actions.push({ label, icon, onSelect, disabled: Boolean(busy) || disabled })
-        if (!prefs.archived) {
-          if (onPreview) addAction('Preview', <BookOpenText />, () => onPreview(entry))
-          addAction(`Rename${globalLabel}`, <Pencil />, () => onRename(entry))
-          addAction(`Autotitle${globalLabel}`, <WandSparkles />, () => onAutotitle(entry))
-          addAction(`${entry.codexStatus === 'draft' ? 'Activate' : 'Set draft'}${globalLabel}`, <Pencil />, () => { void run(entry.id, () => setCodexEntryStatus(entry.id, entry.codexStatus === 'draft' ? 'active' : 'draft')) })
-        }
-        const check = transferCheck?.id === entry.id && transferCheck.data === currentData ? transferCheck : undefined
-        const checkedConflicts = check?.conflicts
-        const destination = isWorld ? 'Book' : 'World'
-        if (ownerKind === 'book') {
-        addAction(isWorld ? 'Copy to Book' : 'Link to World', isWorld ? <Copy /> : <Link />, () => {
-          void run(entry.id, () => isWorld ? copyWorldEntryToBook(bookId, entry.id) : moveEntryToWorld(bookId, entry.id))
-        }, !currentData?.book.worldId || !checkedConflicts || checkedConflicts.length > 0)
-        addAction(`View trigger conflicts with ${destination}`, <Search />, () => {
-          setConflictDialog({ title: `Trigger conflicts with ${destination} — ${entry.title}`, conflicts: checkedConflicts! })
-        }, !currentData?.book.worldId || !checkedConflicts)
-        if (isWorld) addAction('Hide in this Book', <EyeOff />, () => { void run(entry.id, () => setWorldEntryHidden(bookId, entry.id, true)) }, !currentData)
-        }
-        addAction(`${prefs.archived ? 'Restore' : 'Archive'}${globalLabel}`, prefs.archived ? <ArchiveRestore /> : <Archive />, () => prefs.archived ? onRestore(entry) : onArchive(entry))
-        addAction(`Delete${globalLabel}`, <Trash2 />, () => onDelete(entry))
-        const menu = <CodexActionsMenu title={entry.title} open={actionsId === entry.id} onToggle={() => setActionsId(current => current === entry.id ? null : entry.id)} onClose={closeActions} actions={actions} />
-        const current = activeId === entry.id
-        const icon = <DashboardThumbnail entry={entry} />
-        const meta = <>{current && <b>Current · </b>}{entry.category} · {scope} · {status}</>
-        if (prefs.view === 'list') return <ResourceListRow key={entry.id} className="codex-dashboard-entry" selected={current}
-          icon={icon} title={entry.title} meta={<>{meta}{warning}</>} onOpen={() => onOpen(entry.id)} actions={menu} />
+      <div className={`codex-dashboard-results ${prefs.view}`}>
+        {visible.map(entry => {
+          if (entry.vnDiscovery) {
+            const source = discoveries.titles.get(entry.vnDiscovery.sceneId) || 'Visual Novel'
+            return <Disclosure key={entry.id} className="codex-dashboard-entry codex-discovery"
+              title={entry.title} eyebrow={entry.category + ' · Draft'} description={'From ' + source + ' · Read only'}>
+              {entry.content}
+            </Disclosure>
+          }
+          const isWorld = Boolean(entry.worldId), scope = isWorld ? 'World' : 'Book-only'
+          const status = entry.archivedAt ? 'Archived' : entry.codexStatus === 'draft' ? 'Draft' : 'Active'
+          const globalLabel = isWorld ? ' in World' : ''
+          const conflicts = isWorld ? [] : conflictingCodexTriggers(entry, worldEntries)
+          const warning = conflicts.length > 0 && <span className="codex-trigger-conflict"> · Trigger conflict: {conflicts.map(conflict => `“${conflict.trigger}” with World entry “${conflict.title}”`).join('; ')}. Active Book-only entries take automatic priority.</span>
+          const actions: CodexAction[] = []
+          const addAction = (label: string, icon: ReactNode, onSelect: () => void, disabled = false) => actions.push({ label, icon, onSelect, disabled: Boolean(busy) || disabled })
+          if (!prefs.archived) {
+            if (onPreview) addAction('Preview', <BookOpenText />, () => onPreview(entry))
+            addAction(`Rename${globalLabel}`, <Pencil />, () => onRename(entry))
+            addAction(`Autotitle${globalLabel}`, <WandSparkles />, () => onAutotitle(entry))
+            addAction(`${entry.codexStatus === 'draft' ? 'Activate' : 'Set draft'}${globalLabel}`, <Pencil />, () => { void run(entry.id, () => setCodexEntryStatus(entry.id, entry.codexStatus === 'draft' ? 'active' : 'draft')) })
+          }
+          const check = transferCheck?.id === entry.id && transferCheck.data === currentData ? transferCheck : undefined
+          const checkedConflicts = check?.conflicts
+          const destination = isWorld ? 'Book' : 'World'
+          if (ownerKind === 'book') {
+            addAction(isWorld ? 'Copy to Book' : 'Link to World', isWorld ? <Copy /> : <Link />, () => {
+              void run(entry.id, () => isWorld ? copyWorldEntryToBook(bookId, entry.id) : moveEntryToWorld(bookId, entry.id))
+            }, !currentData?.book.worldId || !checkedConflicts || checkedConflicts.length > 0)
+            addAction(`View trigger conflicts with ${destination}`, <Search />, () => {
+              setConflictDialog({ title: `Trigger conflicts with ${destination} — ${entry.title}`, conflicts: checkedConflicts! })
+            }, !currentData?.book.worldId || !checkedConflicts)
+            if (isWorld) addAction('Hide in this Book', <EyeOff />, () => { void run(entry.id, () => setWorldEntryHidden(bookId, entry.id, true)) }, !currentData)
+          }
+          addAction(`${prefs.archived ? 'Restore' : 'Archive'}${globalLabel}`, prefs.archived ? <ArchiveRestore /> : <Archive />, () => prefs.archived ? onRestore(entry) : onArchive(entry))
+          addAction(`Delete${globalLabel}`, <Trash2 />, () => onDelete(entry))
+          const menu = <CodexActionsMenu title={entry.title} open={actionsId === entry.id} onToggle={() => setActionsId(current => current === entry.id ? null : entry.id)} onClose={closeActions} actions={actions} />
+          const current = activeId === entry.id
+          const icon = <DashboardThumbnail entry={entry} />
+          const meta = <>{current && <b>Current · </b>}{entry.category} · {scope} · {status}</>
+          if (prefs.view === 'list') return <ResourceListRow key={entry.id} className="codex-dashboard-entry" selected={current}
+            icon={icon} title={entry.title} meta={<>{meta}{warning}</>} onOpen={() => onOpen(entry.id)} actions={menu} />
 
-        const preview = cardExcerpt(browser.textFor(entry), prefs.query)
-        const related = dependencies.filter(edge => edge.sourceId === entry.id)
-        const unplaced = world ? (entry.checkpoints ?? []).filter(point => !checkpointPlaced(point, world)).length : 0
-        const broken = related.filter(edge => !entryIds.has(edge.targetId)).length
-        const metadata = [
-          entry.autoIncludeTriggers?.length && countLabel(entry.autoIncludeTriggers.length, 'trigger'),
-          related.length && countLabel(related.length, 'relationship'),
-          entry.checkpoints?.length && countLabel(entry.checkpoints.length, 'checkpoint'),
-          (unplaced || broken) && countLabel(unplaced + broken, 'unavailable reference'),
-        ].filter(Boolean).join(' · ')
-        return <article key={entry.id} className={`codex-dashboard-entry ${current ? 'selected' : ''}`}>
-          <button className="codex-dashboard-open" type="button" aria-current={current ? 'true' : undefined} onClick={() => onOpen(entry.id)}>
-            {icon}
-            <span className="codex-dashboard-heading"><strong>{entry.title}</strong><small>{meta}</small></span>
-            <span className="codex-dashboard-preview">{preview.before}{preview.match && <mark>{preview.match}</mark>}{preview.after}</span>
-          </button>
-          <div className="codex-dashboard-entry-actions">{menu}</div>
-          <footer>{metadata}{warning}</footer>
-        </article>
-      })}
-    </div>
-    {!visible.length && ready && <div className="codex-dashboard-empty">
-      <span>{results.length ? 'No matching entries' : 'No entries yet'}</span>
-      {Boolean(results.length || prefs.query || prefs.archived || prefs.typeId || prefs.scope !== 'all' || prefs.summary !== 'all' || prefs.status !== 'all' || prefs.triggers !== 'all') &&
-        <Button onClick={() => browser.update({ ...defaultCodexDashboard, view: prefs.view, sort: prefs.sort })}>Clear search and filters</Button>}
-    </div>}
-    {pages > 1 && <nav className="codex-pagination" aria-label="Codex pages"><Button size="small" disabled={currentPage === 0} onClick={() => goTo(currentPage - 1)}>Previous page</Button><span>{currentPage + 1} / {pages}</span><Button size="small" disabled={currentPage + 1 >= pages} onClick={() => goTo(currentPage + 1)}>Next page</Button></nav>}
-    {hiddenEntries.length > 0 && <Disclosure title={`Hidden World entries (${hiddenEntries.length})`} description="Hidden only in this Book; restore to browse or edit.">
-      {hiddenEntries.map(entry => <div key={entry.id}><span>{entry.title} · World</span><Button size="small" variant="ghost" disabled={Boolean(busy)} onClick={() => { void run(entry.id, () => setWorldEntryHidden(bookId, entry.id, false)) }}>Restore {entry.title} in this Book</Button></div>)}
-    </Disclosure>}
-    {worldEntries.length > 0 && <p className="codex-sharing-note">Editing World lore affects every linked Book.{ownerKind === 'book' && ' Hiding affects only this Book.'}</p>}
+          const preview = cardExcerpt(browser.textFor(entry), prefs.query)
+          const related = dependencies.filter(edge => edge.sourceId === entry.id)
+          const unplaced = world ? (entry.checkpoints ?? []).filter(point => !checkpointPlaced(point, world)).length : 0
+          const broken = related.filter(edge => !entryIds.has(edge.targetId)).length
+          const metadata = [
+            entry.autoIncludeTriggers?.length && countLabel(entry.autoIncludeTriggers.length, 'trigger'),
+            related.length && countLabel(related.length, 'relationship'),
+            entry.checkpoints?.length && countLabel(entry.checkpoints.length, 'checkpoint'),
+            (unplaced || broken) && countLabel(unplaced + broken, 'unavailable reference'),
+          ].filter(Boolean).join(' · ')
+          return <article key={entry.id} className={`codex-dashboard-entry ${current ? 'selected' : ''}`}>
+            <button className="codex-dashboard-open" type="button" aria-current={current ? 'true' : undefined} onClick={() => onOpen(entry.id)}>
+              {icon}
+              <span className="codex-dashboard-heading"><strong>{entry.title}</strong><small>{meta}</small></span>
+              <span className="codex-dashboard-preview">{preview.before}{preview.match && <mark>{preview.match}</mark>}{preview.after}</span>
+            </button>
+            <div className="codex-dashboard-entry-actions">{menu}</div>
+            <footer>{metadata}{warning}</footer>
+          </article>
+        })}
+      </div>
+      {!visible.length && ready && <div className="codex-dashboard-empty">
+        <span>{!results.length ? 'No entries yet' : archiveOnly && !prefs.archived ? 'No unarchived entries' : 'No matching entries'}</span>
+        {(results.length > 0 || prefs.query || prefs.archived || prefs.typeId || prefs.scope !== 'all' || prefs.summary !== 'all' || prefs.status !== 'all' || prefs.triggers !== 'all') &&
+          <Button onClick={() => browser.update({ ...defaultCodexDashboard, view: prefs.view, sort: prefs.sort, archived: archiveOnly })}>
+            {archiveOnly && !prefs.archived ? 'View archive' : 'Clear search and filters'}
+          </Button>}
+      </div>}
+      {pages > 1 && <nav className="codex-pagination" aria-label="Codex pages">
+        <Button size="small" disabled={currentPage === 0} onClick={() => goTo(currentPage - 1)}>Previous page</Button>
+        <span>{currentPage + 1} / {pages}</span>
+        <Button size="small" disabled={currentPage + 1 >= pages} onClick={() => goTo(currentPage + 1)}>Next page</Button>
+      </nav>}
+      {hiddenEntries.length > 0 && <Disclosure title={`Hidden World entries (${hiddenEntries.length})`} description="Hidden only in this Book; restore to browse or edit.">
+        {hiddenEntries.map(entry => <div key={entry.id}><span>{entry.title} · World</span><Button size="small" variant="ghost" disabled={Boolean(busy)} onClick={() => { void run(entry.id, () => setWorldEntryHidden(bookId, entry.id, false)) }}>Restore {entry.title} in this Book</Button></div>)}
+      </Disclosure>}
+      {worldEntries.length > 0 && <p className="codex-sharing-note">Editing World lore affects every linked Book.{ownerKind === 'book' && ' Hiding affects only this Book.'}</p>}
     </div>
     {actionsId && currentData?.book.worldId && (!transferCheck || transferCheck.id !== actionsId || transferCheck.data !== currentData) && <p role="status">Checking transfer trigger conflicts…</p>}
     {transferCheck && transferCheck.id === actionsId && transferCheck.data === currentData && transferCheck.error && <p role="alert">Could not check trigger conflicts: {transferCheck.error}</p>}

@@ -9,12 +9,13 @@ type Position = { prefs: CodexDashboardPreferences; page: number; scrollTop: num
 type BrowserState = Position & { back?: Position }
 
 function position(value: Partial<Position>, world: boolean): Position {
+  const { page = 0, scrollTop = 0 } = value
   const prefs = dashboardPreferences(value.prefs)
   if (world) prefs.scope = 'all'
   return {
     prefs,
-    page: Number.isSafeInteger(value.page) && value.page! > 0 ? value.page! : 0,
-    scrollTop: Number.isFinite(value.scrollTop) && value.scrollTop! > 0 ? value.scrollTop! : 0,
+    page: Number.isSafeInteger(page) && page > 0 ? page : 0,
+    scrollTop: Number.isFinite(scrollTop) && scrollTop > 0 ? scrollTop : 0,
   }
 }
 
@@ -42,7 +43,8 @@ export function useCodexBrowser(bookId: string, world: boolean, entries: CodexEn
   const filtersId = useId()
   const [filtersOpen, setFiltersOpen] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
-  const pending = useRef<number | 'current' | 'first' | null>(state.scrollTop)
+  const showButton = useRef<HTMLButtonElement>(null)
+  const pending = useRef<'restore' | 'return' | 'current' | 'first' | null>('restore')
   const textFor = useMemo(dashboardTextCache, [])
   const filtered = useMemo(() => queryCodexDashboard(entries, prefs, summaries, textFor), [entries, prefs, summaries, textFor])
   const pages = Math.max(1, Math.ceil(filtered.length / CODEX_PAGE_SIZE))
@@ -71,23 +73,25 @@ export function useCodexBrowser(bookId: string, world: boolean, entries: CodexEn
   }, [key, state])
 
   useLayoutEffect(() => {
-    if (!ready) return
+    if (!ready || filtersOpen) return
     if (page !== currentPage) setState(value => ({ ...value, page: currentPage }))
     const target = pending.current
     const panel = scroll.current!
-    if (typeof target === 'number') panel.scrollTop = target
-    else if (target) {
+    if (target === 'restore' || target === 'return') {
+      panel.scrollTop = state.scrollTop
+      if (target === 'return') showButton.current?.focus({ preventScroll: true })
+    } else if (target) {
       const row = panel.querySelector<HTMLElement>(target === 'current' ? '[aria-current="true"]' : '.codex-dashboard-entry :is(button, summary)')
       if (target === 'first') panel.scrollTop = 0
       row?.focus({ preventScroll: true })
       row?.scrollIntoView({ block: 'nearest' })
     }
     pending.current = null
-  }, [state, currentPage, page, ready])
+  }, [state, currentPage, page, ready, filtersOpen])
 
   const update = (patch: Partial<CodexDashboardPreferences>) => {
     const viewOnly = Object.keys(patch).every(key => key === 'view')
-    pending.current = 0
+    pending.current = 'restore'
     setState({ prefs: { ...prefs, ...patch }, page: viewOnly ? currentPage : 0, scrollTop: 0, back: viewOnly ? back : undefined })
   }
   const goTo = (page: number) => {
@@ -105,13 +109,13 @@ export function useCodexBrowser(bookId: string, world: boolean, entries: CodexEn
   }
   const returnToResults = () => {
     if (!back) return
-    pending.current = back.scrollTop
+    pending.current = 'return'
     setFiltersOpen(false)
     setState(back)
   }
 
   return {
     prefs, saveError, filtersId, filtersOpen, setFiltersOpen, currentPage, pages, count: filtered.length,
-    visible, textFor, scroll, update, goTo, active, activePage, showArticle, back, returnToResults,
+    visible, textFor, scroll, update, goTo, active, activePage, showButton, showArticle, back, returnToResults,
   }
 }

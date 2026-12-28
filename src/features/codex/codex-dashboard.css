@@ -58,7 +58,7 @@ section.codex-dashboard {
 .codex-dashboard-empty { display: grid; justify-items: center; gap: 10px; padding-block: 20px; font-size: 14px; }
 .codex-dashboard-scroll .codex-pagination { margin: 10px 0; }
 .codex-dashboard-scroll .codex-sharing-note { margin: 12px 2px; color: var(--soft); font-size: 12px; line-height: 1.4; }
-.codex-dashboard-scroll .arc-disclosure { overflow-wrap: anywhere; }
+.codex-dashboard-scroll > .arc-disclosure { margin-top: 10px; overflow-wrap: anywhere; }
 .codex-dashboard-scroll .arc-disclosure .arc-button { white-space: normal; }
 .codex-dashboard > p { margin: 4px 0; font-size: 13px; }
 
