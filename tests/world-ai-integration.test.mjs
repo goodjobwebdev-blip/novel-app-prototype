@@ -315,13 +315,21 @@ test('character selections merge World summaries and resolve only requesting-Boo
 
 test('World template messaging describes direct canonical saves', async t => {
   const f = await fixture()
+  const note = await p.createNote(f.current.book.id, 'Character template')
+  await p.saveDocumentContent(note.id, '## Background')
+  const { setNoteTemplateOptions } = await moduleAt('features/codex/codex-templates')
+  await setNoteTemplateOptions(f.current.book.id, note.id, { useAsCodexTemplate: true, compatibleLoreTypeIds: [f.entry.typeId] })
   const root = createRoot(document.getElementById('root'))
   t.after(async () => { await React.act(async () => root.unmount()) })
   await React.act(async () => {
     root.render(React.createElement(CodexTemplates, { bookId: f.current.book.id, targetId: f.entry.id, typeId: f.entry.typeId, body: '', editor: { current: null } }))
-    await new Promise(resolve => setTimeout(resolve, 20))
   })
-  for (let i = 0; i < 100 && !document.body.textContent.includes('saved directly to the World'); i++) await React.act(async () => new Promise(resolve => setTimeout(resolve, 5)))
+  const picker = () => document.querySelector('.codex-templates')
+  for (let i = 0; i < 100 && !picker(); i++) await React.act(async () => new Promise(resolve => setTimeout(resolve, 5)))
+  assert.ok(picker(), 'A compatible template is available for the shared article')
+  assert.equal(picker().open, false)
+  await React.act(async () => picker().querySelector('summary').click())
+  assert.equal(picker().open, true)
   assert.match(document.body.textContent, /saved directly to the World/)
   assert.doesNotMatch(document.body.textContent, /Save series changes|inheriting books/)
 })
