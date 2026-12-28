@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { Fragment, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { ChevronLeft, ChevronRight, Info } from 'lucide-react'
 import { IconButton } from '../../../shared/ui/Button'
 import GeneratedMedia from '../../images/GeneratedMedia'
@@ -24,20 +24,22 @@ function pictureRecipe(asset: GalleryImage) {
 
 function GenerationDetails({ asset, id }: { asset: GalleryImage; id: string }) {
   const recipe = pictureRecipe(asset)
+  const requested = asset.requestedSize
+  const differentSize = requested && requested !== `${asset.width}x${asset.height}`
   return <aside className="vn-viewer-details" id={id} aria-label="Generation details" tabIndex={0}>
     <h3>Generation details</h3>
     <dl>
       <dt>Prompt</dt><dd>{asset.prompt || 'Not recorded'}</dd>
       {asset.revisedPrompt && <><dt>Provider prompt</dt><dd>{asset.revisedPrompt}</dd></>}
-      {recipe?.characters.map((character, i) => <div key={i}>
+      {recipe?.characters.map((character, i) => <Fragment key={i}>
         <dt>Character prompt{recipe.characters.length > 1 && ` ${i + 1}`}</dt><dd>{character.positive}</dd>
         {character.negative && <><dt>Character negative prompt</dt><dd>{character.negative}</dd></>}
-      </div>)}
+      </Fragment>)}
       {recipe && <><dt>Negative prompt</dt><dd>{recipe.negative || 'None'}</dd></>}
       {asset.provider && <><dt>Provider</dt><dd>{imageProviderNames[asset.provider]}</dd></>}
       <dt>Model</dt><dd>{asset.modelAlias || asset.model || 'Not recorded'}
         {asset.modelAlias && asset.model && asset.model !== asset.modelAlias && ` (${asset.model})`}</dd>
-      <dt>Dimensions</dt><dd>{asset.width} × {asset.height}{asset.requestedSize && ` (requested ${asset.requestedSize})`}</dd>
+      <dt>Dimensions</dt><dd>{asset.width} × {asset.height}{differentSize && ` (requested ${requested})`}</dd>
       {asset.seed !== undefined && <><dt>Seed</dt><dd>{asset.seed}</dd></>}
       {recipe && <>
         {recipe.submittedSeed !== asset.seed && <><dt>Submitted seed</dt><dd>{recipe.submittedSeed}</dd></>}
@@ -87,8 +89,8 @@ export function useSceneViewer(rows: ScenePicture[] | undefined, parent: RefObje
   useLayoutEffect(() => {
     if (request && !asset) close()
     if (!asset && opener.current) {
-      const button = opener.current.isConnected ? opener.current : parent.current?.querySelector('header button')
-      if (button instanceof HTMLElement) button.focus({ preventScroll: true })
+      const button = opener.current.isConnected ? opener.current : parent.current?.querySelector<HTMLButtonElement>('header button')
+      button?.focus({ preventScroll: true })
       opener.current = null
     }
   }, [request, asset, parent])
@@ -106,7 +108,7 @@ export function useSceneViewer(rows: ScenePicture[] | undefined, parent: RefObje
     <div className="vn-viewer">
       {url && <Artwork key={url} asset={asset} url={url} browse={browse}
         alt={`Illustration for turn ${picture.turn}, line ${picture.line}`} />}
-      {details && <GenerationDetails key={asset.createdAt + asset.id} id={detailsId} asset={asset} />}
+      {details && <GenerationDetails key={JSON.stringify([asset.id, asset.createdAt])} id={detailsId} asset={asset} />}
     </div>
   </IllustrationModal>
   return { open, viewer }

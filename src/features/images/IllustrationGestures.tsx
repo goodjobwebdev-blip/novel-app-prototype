@@ -47,32 +47,42 @@ export default function IllustrationGestures({ src, alt, image, value, onChange,
   }
   const end = (event: PointerEvent) => { points.current.delete(event.pointerId) }
   const zoom = (amount: number) => update(moveImage(image, viewport, crop, latest.current, { x: 0, y: 0 }, latest.current.zoom + amount))
-  // In a browsing dialog keep shortcuts available from the toolbar as well.
-  useEffect(() => {
-    const element = surface.current!
-    const target: HTMLElement = (onBrowse && element.closest('dialog')) || element
-    function key(event: KeyboardEvent) {
-      if (disabled || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
-      const steps: Record<string, Point> = {
-        ArrowLeft: { x: -24, y: 0 }, ArrowRight: { x: 24, y: 0 },
-        ArrowUp: { x: 0, y: -24 }, ArrowDown: { x: 0, y: 24 },
-      }
-      if (onBrowse && latest.current.zoom === 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-        onBrowse(event.key === 'ArrowLeft' ? -1 : 1)
-      } else if (event.key === '+' || event.key === '=') zoom(.25)
-      else if (event.key === '-') zoom(-.25)
-      else if (event.key === '0' && onBrowse) update(centeredImageView)
-      else if (steps[event.key] && (!onBrowse || (latest.current.zoom > 1 && !(event.target as Element).closest('aside')))) {
-        update(moveImage(image, viewport, crop, latest.current, steps[event.key]))
-      } else return
-      event.preventDefault()
+  function key(event: KeyboardEvent) {
+    if (disabled || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
+    const steps: Record<string, Point> = {
+      ArrowLeft: { x: -24, y: 0 }, ArrowRight: { x: 24, y: 0 },
+      ArrowUp: { x: 0, y: -24 }, ArrowDown: { x: 0, y: 24 },
     }
-    target.addEventListener('keydown', key)
-    return () => target.removeEventListener('keydown', key)
+    if (onBrowse && latest.current.zoom === 1 && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      onBrowse(event.key === 'ArrowLeft' ? -1 : 1)
+    } else if (event.key === '+' || event.key === '=') zoom(.25)
+    else if (event.key === '-') zoom(-.25)
+    else if (event.key === '0' && onBrowse) update(centeredImageView)
+    else if (steps[event.key]) {
+      if (onBrowse && (latest.current.zoom === 1 || (event.target as Element).closest('aside'))) return
+      update(moveImage(image, viewport, crop, latest.current, steps[event.key]))
+    } else return
+    event.preventDefault()
+  }
+
+  // Browsing shortcuts also work from the toolbar. When the focused picture
+  // is replaced, move focus to its successor so the next key stays in the dialog.
+  useEffect(() => {
+    if (!onBrowse) return
+    const element = surface.current!
+    const dialog = element.closest('dialog')
+    if (!dialog) return
+    if (dialog.open && !dialog.contains(document.activeElement)) element.focus({ preventScroll: true })
+    dialog.addEventListener('keydown', key)
+    return () => dialog.removeEventListener('keydown', key)
   }, [disabled, onBrowse, image, viewport, crop, onChange])
 
+  const label = crop ? 'Thumbnail crop. Drag to position; pinch or use zoom buttons. Arrow keys move the image.'
+    : onBrowse ? 'Image viewer. Left and right browse pictures. Pinch or use plus and minus to zoom, then drag or use arrows to pan. Press 0 to reset.'
+    : 'Image viewer. Pinch or use zoom buttons; drag to pan. Arrow keys move the image.'
   return <div className={`image-gesture ${crop ? 'image-gesture-crop' : 'image-gesture-view'}`}>
-    <div ref={surface} className="image-gesture-surface" tabIndex={disabled ? -1 : 0} role="group" aria-label={crop ? 'Thumbnail crop. Drag to position; pinch or use zoom buttons. Arrow keys move the image.' : onBrowse ? 'Image viewer. Left and right browse pictures. Pinch or use plus and minus to zoom, then drag or use arrows to pan. Press 0 to reset.' : 'Image viewer. Pinch or use zoom buttons; drag to pan. Arrow keys move the image.'}
+    <div ref={surface} className="image-gesture-surface" tabIndex={disabled ? -1 : 0} role="group" aria-label={label}
+      onKeyDown={onBrowse ? undefined : event => key(event.nativeEvent)}
       onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
       <img src={src} alt={alt} draggable={false} style={{ width: frame.width, height: frame.height, transform: `translate(-50%, -50%) translate(${frame.panX}px, ${frame.panY}px) scale(${value.zoom})` }} />
       {crop && <span className="image-crop-grid" aria-hidden="true" />}
