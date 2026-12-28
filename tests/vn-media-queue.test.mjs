@@ -899,3 +899,98 @@ test('speaker mode binds two local portraits, returns to the first, and restores
   assert.equal(await readShotStatus(restored[0].shot), 'ready')
   assert.equal(await db.table('imageJobs').where('bookId').equals(bookId).count(), 0)
 })
+
+test('manual NovelAI review uses the revealed line, eligible Look and only enabled Book sizes', async t => {
+  const { prepareMoment, reviewMoment } = await import('../src/features/visual-novel/media/moment.ts')
+  const { writeCatalog } = await import('../src/features/images/media-catalog.ts')
+  const { story, key, alternate, kate, jobs } = await fixture(t)
+  const { bookId, sceneId, draftId } = key
+  const turnId = story.state.headTurnId
+  const network = t.mock.method(globalThis, 'fetch', () => assert.fail('Preparation must stay local'))
+  const first = await prepareMoment(story.state, turnId, 0)
+  assert.equal(first.prompt, 'game cg, dusk')
+  assert.equal(first.character, '')
+  assert.equal(reviewMoment(first), undefined, 'No NovelAI favorite in the Book')
+  await assert.rejects(prepareMoment(story.state, turnId, 1), /unavailable/)
+  const both = await changeSceneDrafts(alternate, { type: 'create', format: 'visualNovel', name: 'Detour' })
+  const sibling = both.sceneDrafts.alternatives.at(-1).id
+  const later = await p.createStructuralEntity('scene', bookId, alternate.parentId, 'Later')
+  await db.table('entities').update(kate.id, { visualIdentity: {
+    eyes: 'Green', hair: 'Brown', clothes: 'Shirt', accessories: 'Hat', expression: 'Grin',
+  } })
+  const outfit = (name, anchor) => ({ id: name, name, anchor, changes: { clothes: name, accessories: '' },
+    references: ['private image'], preview: 'private preview' })
+  const current = outfit('Red coat', { scope: 'draft', sceneId, draftId })
+  const others = [outfit('Blue dress', { scope: 'from', sceneId: later.id }),
+    outfit('Black suit', { scope: 'draft', sceneId, draftId: sibling })]
+  const dress = looks => writeCatalog(db, bookId, { labels: [], collections: [], wardrobes: [{ entryId: kate.id, looks }] })
+  await dress([...others, current])
+
+  const favorite = id => imageFavorite(documentedImageModels.find(row => row.id === id), [])
+  const auto = favorite('gpt-image-1')
+  const manual = { ...favorite('nai-diffusion-4-5-full'), defaultSize: '1216x832', enabledSizes: ['1216x832'] }
+  const media = { defaultAlias: auto.alias, favorites: [auto, manual] }
+  const image = createSettingsProfile('image', 'Two providers')
+  const visual = createSettingsProfile('visualNovel', 'Automatic OpenAI')
+  saveSettingsProfile({ ...image, media })
+  saveSettingsProfile({ ...visual, visualNovel: { ...visual.visualNovel, automaticIllustrations: true, imageAlias: auto.alias } })
+  await p.saveBookProfileSelections(bookId, { ...await p.getBookProfileSelections(bookId), image: image.id, visualNovel: visual.id })
+  const approved = await imageModelLabel(bookId)
+  const { state } = await finishReading(story)
+  await assert.rejects(prepareMoment(story.state, turnId, 0), /changed/)
+  const draft = await prepareMoment(state, turnId, 2)
+  assert.equal(draft.prompt, 'game cg, station café, dusk')
+  assert.equal(draft.character, 'green eyes, brown hair, red coat, wry smile')
+  assert.doesNotMatch(JSON.stringify(draft), /Blue dress|Black suit|private|sugars|Leaning closer/i)
+  assert.deepEqual(draft.models.map(item => item.alias), [manual.alias])
+  assert.equal(reviewMoment({ ...draft, size: '1024x1024' }), undefined)
+  const { target, spec, estimate } = reviewMoment(draft)
+  assert.deepEqual(target, { ...key, turnId, elementIndex: 2, headTurnId: turnId, revision: state.revision, contextId: state.contextId })
+  assert.equal(spec.size.value, '1216x832')
+  assert.equal(estimate.kind, 'unknown')
+  assert.equal(estimate.paid, 20)
+  assert.deepEqual(spec.novelaiCharacters, [{ positive: draft.character, negative: '' }])
+  assert.equal(spec.sources, undefined)
+  assert.equal(reviewMoment({ ...draft, character: ' ' }).spec.novelaiCharacters, undefined)
+  assert.match(reviewMoment({ ...draft, character: 'one|two' }).error, /separate character/)
+  await dress([...others, current, outfit('Tie', current.anchor)])
+  assert.equal((await prepareMoment(state, turnId, 2)).character, '')
+  await dress(others)
+  assert.match((await prepareMoment(state, turnId, 2)).character, /shirt, hat/)
+  assert.equal(await imageModelLabel(bookId), approved)
+  assert.match(illustrationChoice(media, manual.alias).error, /manual-only/)
+  assert.equal((await jobs()).length, 0)
+  assert.equal(network.mock.callCount(), 0)
+})
+
+test('a remote line cannot supply the caller, a future setting or an inactive branch to a preview', async t => {
+  const { prepareMoment } = await import('../src/features/visual-novel/media/moment.ts')
+  const { story, script } = await fixture(t)
+  const opening = await finishReading(story)
+  const old = await commitTurn(opening.state, opening, continueStory(opening), crypto.randomUUID(), script.second)
+  const request = regenerate(old.story)
+  const friend = story.opening.referenceMap.friend
+  const player = story.opening.referenceMap.player
+  const phone = { speaker: friend, speakerLabel: 'Kate', text: 'Secret', channel: 'phone',
+    expression: 'Caller smile', pose: 'Caller pose' }
+  const elements = [phone, { ...phone, shot: { focus: player, direction: 'Caller in the distance' } },
+    { speaker: 'narrator', speakerLabel: 'Narrator', text: 'Future' }]
+  const call = { location: null, present: [player], time: 'Noon', remote: [{ character: friend, channel: 'phone' }] }
+  const changes = [{ atElement: 0, value: { kind: 'situation', value: call } },
+    { atElement: 2, value: { kind: 'situation', value: { ...call, time: 'Midnight' } } }]
+  const { state } = await commitTurn(old.state, old.story, request, crypto.randomUUID(), {
+    schemaVersion: 1, assistantJson: '{}', elements, changes,
+  })
+  await assert.rejects(prepareMoment(state, old.state.headTurnId, 0), /unavailable/)
+  await assert.rejects(prepareMoment(state, state.headTurnId, 1), /unavailable/)
+  const saved = await finishReading((await readPlay(state)).story)
+  for (const index of [0, 1]) {
+    const draft = await prepareMoment(saved.state, state.headTurnId, index)
+    assert.equal(draft.character, '')
+    assert.equal(draft.prompt, 'game cg, noon')
+    assert.doesNotMatch(JSON.stringify(draft), /caller|secret|midnight|Kate|Nina/i)
+  }
+  const earlier = await prepareMoment(saved.state, opening.state.headTurnId, 1)
+  assert.match(earlier.prompt, /station café, dusk, rain-streaked window/)
+  assert.equal(earlier.target.turnId, opening.state.headTurnId)
+})

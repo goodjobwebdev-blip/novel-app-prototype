@@ -71,6 +71,20 @@ function facts(story: Story, path: TurnRecord[], lastIndex?: number): StoryFacts
   return result
 }
 
+// Rereading can point into an earlier turn. Bound the facts by that line, not
+// just by the saved cursor, and never resolve an inactive version by ID alone.
+export function revealedMoment(story: Story, turnId: string, elementIndex: number) {
+  const { path } = validateStory(story)
+  const turnIndex = path.findIndex(turn => turn.id === turnId)
+  const turn = path[turnIndex]
+  const { cursor } = story.state
+  check(turn && cursor && Number.isSafeInteger(elementIndex) && elementIndex >= 0
+    && elementIndex < turn.elements.length && (turnId !== cursor.turnId || elementIndex <= cursor.elementIndex),
+    'This line is unavailable.')
+  const { situation, discoveries } = facts(story, path.slice(0, turnIndex + 1), elementIndex)
+  return structuredClone({ turnIndex, line: turn.elements[elementIndex], situation, discoveries })
+}
+
 // No raw assistant JSON or directions in the reading view. The full size of
 // the current turn is separate from the visible prefix in history.
 export function replay(story: Story): Replay {

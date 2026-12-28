@@ -2,7 +2,7 @@ import type Dexie from 'dexie'
 import { database, type ArcEntity, type CodexEntryEntity, type BookEntity } from '../../data/persistence.ts'
 import { entityAvailableInBook } from '../worlds/world-service.ts'
 import { visibleTimelineOutline } from '../codex/codex-timeline.ts'
-import { readDrafts } from '../scene-drafts/drafts.ts'
+import { draftFormat, readDrafts, type DraftFormat } from '../scene-drafts/drafts.ts'
 import { readCatalog, writeCatalog, type SceneTarget } from '../images/media-catalog.ts'
 import type { GalleryImage, GenerationSource } from '../images/image-generation-types'
 import { characterPrompt, cleanIdentity, cleanWardrobe, resolveLook, role, studioCharacter,
@@ -25,19 +25,42 @@ async function readRecords(db: Dexie, bookId: string, ids: string[]) {
   return { records, catalog }
 }
 
-async function positions(db: Dexie, bookId: string, target?: SceneTarget) {
+async function positions(db: Dexie, bookId: string, target?: SceneTarget, format: DraftFormat = 'manuscript') {
   const rows: ArcEntity[] = await db.table('entities').where('bookId').equals(bookId)
     .filter(row => ['act','chapter','scene'].includes(row.type) || row.settingsType === 'context-book').toArray()
-  const { outline, limited } = visibleTimelineOutline(bookId, rows, { currentSceneId: target?.sceneId })
+  const { outline, limited } = visibleTimelineOutline(bookId, rows, {
+    currentSceneId: target?.sceneId, asOf: format === 'visualNovel',
+  })
   const titles = new Map(outline.map(row => [row.id, row.title]))
   const scenes: Position[] = outline.flatMap(row => {
     if (row.type !== 'scene' || row.worldId) return []
-    const drafts = readDrafts(row)?.filter(draft => draft.format !== 'visualNovel')
+    // Earlier scenes of either format can start a timeline Look. A reader
+    // target itself must be a playable draft, never its manuscript sibling.
+    const drafts = readDrafts(row)?.filter(draft =>
+      (format === 'visualNovel' && row.id !== target?.sceneId) || draftFormat(draft) === format)
     if (!drafts?.length) return []
     return [{ id: row.id, title: [titles.get(row.parentId), row.title].filter(Boolean).join(' · '),
       drafts: drafts.map(({ id, name }) => ({ id, name })) }]
   })
   return { scenes, limited }
+}
+
+// A separate text projection keeps the manuscript and artwork pickers scoped
+// as before. Neither other Looks nor any image links leave this read.
+export async function readerAppearance(bookId: string, entryId: string, target: SceneTarget) {
+  const db: Dexie = await database()
+  return db.transaction('r', ['entities', 'meta'], async () => {
+    const { records: [record] } = await readRecords(db, bookId, [entryId])
+    if (!record) return
+    const { scenes } = await positions(db, bookId, target, 'visualNovel')
+    if (!scenes.some(scene => scene.id === target.sceneId && scene.drafts.some(d => d.id === target.draftId))) return
+    const { look, issue } = resolveLook(record.wardrobe, scenes, target)
+    if (issue) return { ambiguous: true } as const
+    return {
+      ambiguous: false, name: look?.name, description: look?.description,
+      identity: { ...record.entry.visualIdentity, ...look?.changes },
+    } as const
+  })
 }
 
 export async function studioData(bookId: string, entryId: string, target?: SceneTarget) {

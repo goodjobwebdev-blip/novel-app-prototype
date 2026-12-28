@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, History, RotateCcw } from 'lucide-react'
 import Button, { IconButton } from '../../../shared/ui/Button'
 import { LiveReplies, type LiveControls } from './LiveReplies'
@@ -39,6 +39,7 @@ export type VisualNovelPlayerProps = {
   review?: ReviewPosition
   onReview: (position?: ReviewPosition) => void
   readPictures?: ReadPictures
+  illustrate?: (turnId: string, elementIndex: number) => ReactNode
   image?: PlayerImage
   /** Acknowledge each command with a status or position change, even on failure. */
   status?: 'idle' | 'pending' | 'failed' | 'finished'
@@ -161,7 +162,8 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
       <div className="vn-scene">
         <header className="vn-header">
           <h2>{title}</h2>
-          <Button variant="ghost" leadingIcon={<History />} aria-haspopup="dialog"
+          {props.illustrate?.(shown.id, index)}
+          <Button className="vn-history-toggle" variant="ghost" leadingIcon={<History />} aria-label="History" aria-haspopup="dialog"
             onClick={() => setShowHistory(true)}>History</Button>
         </header>
         {(unavailable || image?.status === 'pending') && <small className="vn-art-state" role="status">

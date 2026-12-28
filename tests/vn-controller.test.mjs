@@ -26,6 +26,7 @@ buildSync({
   stdin: { resolveDir: fileURLToPath(new URL('../src', import.meta.url)), contents: `
     export { default as Scene } from './features/visual-novel/VisualNovelScene'
     export { readSceneSetup } from './features/visual-novel/session'
+    export { playLiveTurn } from './features/visual-novel/live/play'
     export { playDemoTurn } from './features/visual-novel/scripted-demo'
     export { changeSceneDrafts, sceneDraftKey, sceneDrafts } from './features/scene-drafts/drafts'
     export { createBook, createStructuralEntity, database, getBookProfileSelections, saveBookProfileSelections } from './data/persistence'
@@ -801,4 +802,68 @@ test('play controls explain the visible line, inspect actual requests and keep u
   assert.ok(!find('.vn-request'), 'Private text request details do not survive reload')
   assert.equal(requests.length, 2)
   assert.equal((await jobs()).length, 2)
+})
+
+test('Illustrate this moment edits local tags on the displayed line without disturbing a pending reply or Media', async t => {
+  const { key, read, click, select, perform, render } = await mount(t, 320)
+  await select('John')
+  assert.ok(!button('Illustrate this moment'))
+  await render(null)
+  const { bookId } = key
+  const refs = await app.getBookProfileSelections(bookId)
+  const visual = app.createSettingsProfile('visualNovel', 'Manual only', refs.visualNovel)
+  app.saveSettingsProfile({ ...visual, visualNovel: { ...visual.visualNovel, automaticIllustrations: false } })
+  const favorite = app.imageFavorite(app.documentedImageModels.find(row => row.id === 'nai-diffusion-5-full'), [])
+  const image = app.createSettingsProfile('image', 'Manual reader', refs.image)
+  app.saveSettingsProfile({ ...image, media: { defaultAlias: favorite.alias, favorites: [favorite] } })
+  await app.saveBookProfileSelections(bookId, { ...refs, visualNovel: visual.id, image: image.id })
+  const media = { key: 'media-draft-v2:book:' + bookId, value: { alias: favorite.alias, size: favorite.defaultSize, prompt: 'Keep this' } }
+  await db.table('meta').put(media)
+  const elements = [
+    { speaker: 'guest', text: 'Good evening.', expression: 'Smile', changes: [
+      { kind: 'introduce', alias: 'guest', loreType: 'character', title: 'Ada', description: 'Guest', appearance: 'Red scarf' },
+      { kind: 'situation', location: null, present: ['player', 'guest'], time: 'Dusk' },
+    ] },
+    { speaker: 'narrator', text: 'The moon rose.', changes: [
+      { kind: 'situation', location: null, present: ['player'], time: 'Night' },
+    ] },
+  ]
+  await app.playLiveTurn((await read()).state, { kind: 'start' }, new AbortController().signal, {
+    fits: () => true, generate: async () => ({ raw: JSON.stringify({ schemaVersion: 2, elements }) }),
+  })
+  await render()
+  await click('Next')
+  const { state } = await read()
+  await click('Say')
+  const type = (input, value) => perform(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await type(find('.vn-composer textarea'), 'Wait for me.')
+  await click('Back')
+  const open = async () => {
+    await click('Illustrate this moment')
+    await waitFor(() => find('.vn-moment textarea'), 'Local prompt editor')
+    return [...document.querySelectorAll('.vn-moment textarea')]
+  }
+  const fields = await open()
+  assert.deepEqual(fields.map(item => item.value), ['game cg, dusk', 'red scarf, smile', 'lowres, blurry, text, watermark'])
+  assert.match(find('.vn-moment').textContent, /Turn 1 · Line 1.*Anlas/)
+  assert.equal(document.querySelectorAll('dialog[open] button').length, 1, 'Only Close, no submission')
+  await type(fields[0], 'café, rain')
+  await type(fields[1], '')
+  await type(fields[2], 'blur')
+  assert.deepEqual(fields.map(item => item.value), ['café, rain', '', 'blur'])
+  await click('Close illustrate this moment')
+  assert.equal(line(), 'Good evening.')
+  await click('Return to latest')
+  const current = await open()
+  assert.equal(current[0].value, 'game cg, night')
+  assert.equal(current[1].value, '')
+  await perform(() => find('dialog[open]').dispatchEvent(new Event('cancel', { cancelable: true })))
+  assert.equal(find('.vn-composer textarea').value, 'Wait for me.')
+  assert.equal(line(), 'The moon rose.')
+  assert.deepEqual((await read()).state, state)
+  assert.deepEqual(await db.table('meta').get(media.key), media)
+  assert.equal(await db.table('imageJobs').where('bookId').equals(bookId).count(), 0)
 })
