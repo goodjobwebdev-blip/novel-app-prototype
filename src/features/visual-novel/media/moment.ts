@@ -22,7 +22,7 @@ function tags(...parts: (string | undefined)[]) {
 
 function visualTags(identity: Identity) {
   return fields.map(field => {
-    const value = identity[field]
+    const value = identity[field]?.replaceAll('_', ' ')
     if (field === 'eyes' && value && !/\beyes?\b/i.test(value)) return value + ' eyes'
     if (field === 'hair' && value && !/\bhair\b/i.test(value)) return value + ' hair'
     return value
@@ -85,9 +85,11 @@ export async function prepareMoment(expected: PlayState, turnId: string, element
   const [suggestion, models] = await Promise.all([
     characterSuggestion(story, moment), readModels(expected.bookId).catch(() => []),
   ])
-  const { bookId, sceneId, draftId, revision, headTurnId, contextId } = story.state
+  // A single reveal moves the cursor without changing the revision. Retain
+  // both the saved position and the line under review for a later recheck.
+  const { bookId, sceneId, draftId, revision, headTurnId, contextId, cursor } = story.state
   return {
-    target: { bookId, sceneId, draftId, contextId, headTurnId, revision, turnId, elementIndex },
+    target: { bookId, sceneId, draftId, contextId, headTurnId, revision, cursor, turnId, elementIndex },
     turnIndex, models, alias: models[0]?.alias, size: models[0]?.defaultSize,
     prompt: tags('game cg', place, time, direction), ...suggestion,
     negative: 'lowres, blurry, text, watermark',
@@ -102,6 +104,9 @@ export function reviewMoment(draft: MomentDraft) {
   const model = draft.models.find(item => item.alias === draft.alias)
   const size = model?.sizes.find(item => item.value === draft.size)
   if (!model || !size) return
+  if ([draft.prompt, draft.character, draft.negative].some(value => value.includes('|'))) {
+    return { error: 'Use commas instead of |. This preview supports one character.' }
+  }
   const spec = {
     provider: 'novelai', model: model.id, modelAlias: model.alias, size, task: 'text-to-image',
     prompt: draft.prompt, novelaiNegativePrompt: draft.negative,

@@ -916,7 +916,7 @@ test('manual NovelAI review uses the revealed line, eligible Look and only enabl
   const sibling = both.sceneDrafts.alternatives.at(-1).id
   const later = await p.createStructuralEntity('scene', bookId, alternate.parentId, 'Later')
   await db.table('entities').update(kate.id, { visualIdentity: {
-    eyes: 'Green', hair: 'Brown', clothes: 'Shirt', accessories: 'Hat', expression: 'Grin',
+    eyes: 'Green', hair: 'brown_hair', clothes: 'Shirt', accessories: 'Hat', expression: 'Grin',
   } })
   const outfit = (name, anchor) => ({ id: name, name, anchor, changes: { clothes: name, accessories: '' },
     references: ['private image'], preview: 'private preview' })
@@ -945,14 +945,15 @@ test('manual NovelAI review uses the revealed line, eligible Look and only enabl
   assert.deepEqual(draft.models.map(item => item.alias), [manual.alias])
   assert.equal(reviewMoment({ ...draft, size: '1024x1024' }), undefined)
   const { target, spec, estimate } = reviewMoment(draft)
-  assert.deepEqual(target, { ...key, turnId, elementIndex: 2, headTurnId: turnId, revision: state.revision, contextId: state.contextId })
+  assert.deepEqual(target, { ...key, turnId, elementIndex: 2, headTurnId: turnId,
+    revision: state.revision, contextId: state.contextId, cursor: state.cursor })
   assert.equal(spec.size.value, '1216x832')
   assert.equal(estimate.kind, 'unknown')
   assert.equal(estimate.paid, 20)
   assert.deepEqual(spec.novelaiCharacters, [{ positive: draft.character, negative: '' }])
   assert.equal(spec.sources, undefined)
   assert.equal(reviewMoment({ ...draft, character: ' ' }).spec.novelaiCharacters, undefined)
-  assert.match(reviewMoment({ ...draft, character: 'one|two' }).error, /separate character/)
+  assert.match(reviewMoment({ ...draft, character: 'one|two' }).error, /one character/)
   await dress([...others, current, outfit('Tie', current.anchor)])
   assert.equal((await prepareMoment(state, turnId, 2)).character, '')
   await dress(others)
@@ -967,8 +968,9 @@ test('a remote line cannot supply the caller, a future setting or an inactive br
   const { prepareMoment } = await import('../src/features/visual-novel/media/moment.ts')
   const { story, script } = await fixture(t)
   const opening = await finishReading(story)
-  const old = await commitTurn(opening.state, opening, continueStory(opening), crypto.randomUUID(), script.second)
-  const request = regenerate(old.story)
+  const previous = await commitTurn(opening.state, opening, continueStory(opening), crypto.randomUUID(), script.second)
+  const old = await finishReading(previous.story)
+  const request = regenerate(old)
   const friend = story.opening.referenceMap.friend
   const player = story.opening.referenceMap.player
   const phone = { speaker: friend, speakerLabel: 'Kate', text: 'Secret', channel: 'phone',
@@ -978,12 +980,13 @@ test('a remote line cannot supply the caller, a future setting or an inactive br
   const call = { location: null, present: [player], time: 'Noon', remote: [{ character: friend, channel: 'phone' }] }
   const changes = [{ atElement: 0, value: { kind: 'situation', value: call } },
     { atElement: 2, value: { kind: 'situation', value: { ...call, time: 'Midnight' } } }]
-  const { state } = await commitTurn(old.state, old.story, request, crypto.randomUUID(), {
-    schemaVersion: 1, assistantJson: '{}', elements, changes,
+  const replacement = await commitTurn(old.state, old, request, crypto.randomUUID(), {
+    schemaVersion: 1, assistantJson: JSON.stringify({ elements, changes }), elements, changes,
   })
+  const { state } = replacement
   await assert.rejects(prepareMoment(state, old.state.headTurnId, 0), /unavailable/)
   await assert.rejects(prepareMoment(state, state.headTurnId, 1), /unavailable/)
-  const saved = await finishReading((await readPlay(state)).story)
+  const saved = await finishReading(replacement.story)
   for (const index of [0, 1]) {
     const draft = await prepareMoment(saved.state, state.headTurnId, index)
     assert.equal(draft.character, '')
