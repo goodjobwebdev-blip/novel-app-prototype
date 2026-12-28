@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { WORLD_ARCHIVE_CHANGED } from '../../data/world-archive'
+import Disclosure from '../../shared/ui/Disclosure'
 import WorldSyncPanel from './WorldSyncPanel'
 import { listDeletedWorldSyncStates, WORLD_SYNC_CHANGED, type WorldSyncState } from './world-sync-service'
 import { SYNC_SETTINGS_EVENT } from './sync-settings'
@@ -29,13 +30,14 @@ export function DeletedWorldSync({ onRemoteApplied }: DeletedWorldSyncProps = {}
   }, [])
   if (!states.length && !error) return null
   return <section aria-label="Deleted Worlds cloud sync">
-    <h3>Deleted Worlds</h3>
-    <p>Deletion tombstones remain connected until you disconnect them. Retry failed uploads or explicitly resolve preserved versions; deleted identities cannot be resurrected.</p>
     {error && <p role="alert">{error}</p>}
-    {states.map(state => <div key={state.worldId}>
-      <h4>Deleted World · {state.worldId}</h4>
-      <WorldSyncPanel worldId={state.worldId} beforeSync={noSaveNeeded} onRemoteApplied={() => onRemoteApplied?.(state.worldId) ?? Promise.resolve()} />
-    </div>)}
+    {states.length > 0 && <Disclosure title={`Deleted Worlds · ${states.length}`} description="Review sync and recover preserved archives">
+      <p>Deleted Worlds stay connected until you disconnect them. You can retry uploads or download preserved versions. Deleted identities cannot be restored.</p>
+      {states.map(state => <div key={state.worldId}>
+        <h4>Deleted World · {state.worldId}</h4>
+        <WorldSyncPanel worldId={state.worldId} beforeSync={noSaveNeeded} onRemoteApplied={() => onRemoteApplied?.(state.worldId) ?? Promise.resolve()} />
+      </div>)}
+    </Disclosure>}
   </section>
 }
 export default DeletedWorldSync

@@ -20,7 +20,7 @@ import CharacterVoiceSheet from '../features/character-voice/CharacterVoiceSheet
 import { ImagePlus } from 'lucide-react'
 import CodexTemplates from '../features/codex/CodexTemplates'
 import { LoreTypeSelect, LoreTypesManager } from '../features/codex/LoreTypesControls'
-import WorldBuilding, { WorldsHomeSection, WorldWorkspacePanel } from '../features/worlds/WorldBuilding'
+import { WorldsHomeSection, WorldWorkspacePanel } from '../features/worlds/WorldBuilding'
 import BookWorldSelector from '../features/worlds/BookWorldSelector'
 import { codexTriggerConflicts, listWorldEntries, changeBookWorld as applyBookWorldChange, getBookWorldChangeImpact } from '../features/worlds/world-service'
 import NoteRoleControls from '../features/editor/NoteRoleControls'
@@ -67,6 +67,7 @@ import { studioCharacter } from '../features/studio/character'
 import ImageWorkspace from '../features/images/ImageWorkspace'
 import ActionMenu, { type ActionMenuItem } from '../shared/ui/ActionMenu'
 import Button, { IconButton } from '../shared/ui/Button'
+import Tabs from '../shared/ui/Tabs'
 import Toast, { type ToastVariant } from '../shared/ui/Toast'
 import { useImageQuery } from '../features/images/image-hooks'
 import { imageJobNeedsAttention } from '../features/images/image-generation-types'
@@ -79,6 +80,7 @@ import {
   ArchiveRestore,
   Bot,
   BookOpenText,
+  Globe2,
   Brackets,
   Check,
   ChevronDown,
@@ -252,10 +254,10 @@ import '../features/codex/codex-triggers.css'
 import '../features/codex/codex-mentions.css'
 import '../features/codex/codex-dependencies.css'
 
-type Screen = 'home' | 'editor' | 'chat' | 'plan' | 'images' | 'settings' | 'worlds'
+type Screen = 'home' | 'editor' | 'chat' | 'plan' | 'images' | 'settings'
 // Browser tabs and history may be visible outside the app. Use only fixed UI labels.
 const screenLabels: Record<Screen, string> = {
-  home: 'Library', editor: 'Editor', chat: 'Chat', plan: 'Plan', images: 'Media', settings: 'Settings', worlds: 'Worlds',
+  home: 'Library', editor: 'Editor', chat: 'Chat', plan: 'Plan', images: 'Media', settings: 'Settings',
 }
 const mediaTabLabels = { gallery: 'Gallery', generate: 'Create', review: 'Review' } as const
 type ContentScreen = 'home' | 'editor' | 'chat'
@@ -348,7 +350,7 @@ function matchingDraft(scene: StructuralEntity, location?: DraftLocation) {
 export default function Workspace() {
   const [screen, setScreen] = useState<Screen>('home')
   const [planContent, setPlanContent] = useState<LoadedBookContent | null>(null)
-  const [selectedWorldId, setSelectedWorldId] = useState<string>()
+  const [libraryTab, setLibraryTab] = useState<'books' | 'worlds'>('books')
   const [uiKitOpen, setUiKitOpen] = useState(false)
   const [settingsInitialTab, setSettingsInitialTab] = useState<'ai' | 'profiles' | 'images' | 'sync'>('ai')
     const [settingsInitialProfileId, setSettingsInitialProfileId] = useState<string>()
@@ -665,7 +667,7 @@ export default function Workspace() {
     const refresh = async () => {
       const version = ++revision
       try {
-        const bookId = !uiKitOpen && screen !== 'home' && screen !== 'worlds' && !(screen === 'images' && imageReturnScreen === 'home') ? currentBook?.id : undefined
+        const bookId = !uiKitOpen && screen !== 'home' && !(screen === 'images' && imageReturnScreen === 'home') ? currentBook?.id : undefined
         const selections = bookId ? await getBookProfileSelections(bookId) : undefined
         if (!cancelled && version === revision) setActiveUiSettings(resolveProfileUiSettings(selections))
       } catch (error) {
@@ -1880,6 +1882,7 @@ export default function Workspace() {
     if (generationAbortRef.current || generationPreflightRef.current) { showToast('Stop generation before leaving the workspace.'); return }
     if (!await saveBeforeNavigation()) { showToast('Could not save. Retry before leaving the workspace.'); return }
     bookRefreshIntentRef.current.invalidate()
+    setLibraryTab(currentBook?.type === 'world' ? 'worlds' : 'books')
     setLeftOpen(false); setRightOpen(false); setScreen('home')
   }
 
@@ -1895,9 +1898,9 @@ export default function Workspace() {
       catch (error) { showToast(error instanceof Error ? error.message : 'The World could not be opened. Retry without clearing your data.') }
       return
     }
-    setSelectedWorldId(undefined)
+    setLibraryTab('worlds')
     setRightOpen(false)
-    setScreen('worlds')
+    setScreen('home')
   }
 
   async function saveBookMetadata(metadata: BookMetadata, seriesLorePolicy: 'keep' | 'remove' = 'keep') {
@@ -3514,8 +3517,6 @@ export default function Workspace() {
         storageError={visit.error} state={visit.state} onStateChange={mediaDraft.update}
         onBack={exitMedia} onSettings={(kind = 'image') => { void openSettings('images', 'images', kind) }} />)
 
-  if (screen === 'worlds') return <WorldBuilding key={selectedWorldId ?? 'all-worlds'} initialWorldId={selectedWorldId} onOpen={openWorldBuilding} onHome={() => setScreen('home')} />
-
   const origin = screen === 'images' || screen === 'settings' ? imageReturnScreen : screen
   if (origin === 'home') return (
     <>{responseToast}{mediaSurface}<main inert={inMedia} className="library-screen">
@@ -3523,21 +3524,33 @@ export default function Workspace() {
       {workspaceToast}
       <header className="library-top"><div className="arc-brand"><Feather aria-hidden="true" /> ARC</div><IconButton className="ui-kit-entry" type="button" onClick={() => setUiKitOpen(true)} aria-label="Open UI Kit" title="UI Kit"><Palette aria-hidden="true" /></IconButton><IconButton className="image-destination-button" type="button" onClick={() => { void openImages('home') }} aria-label="Open Media" title="Media"><ImageIcon aria-hidden="true" /><ImageActivityBadge active={activeImageJobs} review={reviewImageJobs} attention={attentionImageJobs} /></IconButton><IconButton type="button" onClick={() => openSettings('home')} aria-label="Open default settings"><Settings2 aria-hidden="true" /></IconButton></header>
       <section className="library-content">
-        <div className="library-title"><div><small>Your library</small><h1>Books</h1></div></div>
-        {libraryState === 'ready' && lastBook && <ContinueWriting key={lastBook.id} book={lastBook} lastDocumentId={lastBookLocation?.documentId} onContinue={sceneId => {
-          void openBook(lastBook.id, sceneId, { focusScene: true }).catch(error => showToast(error instanceof Error ? error.message : 'Could not open the last scene.'))
-        }} />}
-        <div className="library-primary-action"><Button variant="primary" size="large" aria-label="New book" disabled={libraryState !== 'ready' || creatingBook} onClick={() => { void makeBook() }} leadingIcon={<Plus aria-hidden="true" />}>{creatingBook ? 'Creating…' : 'New book'}</Button></div>
-        {!aiReady && <div className="setup-warning"><Bot aria-hidden="true" /><div><strong>Text AI is not set up</strong><p>Choose a provider and models before using generation or chat.</p></div><button type="button" onClick={() => openSettings('home')}>Set up AI <ChevronRight aria-hidden="true" /></button></div>}
+        <div className="library-title library-navigation">
+          <h1>Library</h1>
+          <Tabs label="Library" value={libraryTab} onChange={setLibraryTab} items={[
+            { value: 'books', label: 'Books', icon: <BookOpenText aria-hidden="true" />, id: 'books-tab', panelId: 'books-panel' },
+            { value: 'worlds', label: 'Worlds', icon: <Globe2 aria-hidden="true" />, id: 'worlds-tab', panelId: 'worlds-panel' },
+          ]} />
+        </div>
         {libraryState === 'loading' && <div className="library-storage-status" role="status"><p>Loading your books…</p>{librarySlow && <><p>Storage is taking longer to open. Close other tabs or windows of this app so a pending update can finish. Keep this tab open and do not clear browser data.</p><button type="button" onClick={() => window.location.reload()}>Reload app</button></>}</div>}
         {libraryError && <div className="library-storage-status" role="alert"><strong>{libraryState === 'error' ? 'Your library could not be loaded' : 'Your books loaded, but series information could not be updated'}</strong><p>{libraryError}</p><p>Keep your browser data. This error does not mean your books were deleted.</p><button type="button" onClick={retryLibrary}>Retry loading books</button><button type="button" onClick={() => window.location.reload()}>Reload app</button></div>}
-        {libraryState === 'ready' && !bookList.length && <p>Your library is empty. Create a new book or import a backup.</p>}
-        <div className="library-import-actions"><BookBackupImport onImported={importedBook} /><LocalBookSync books={bookList} beforeSync={prepareBookExport} onConfigure={() => openSettings('home', 'sync')} onRemoteApplied={importedBook} /><CloudBookImport onImported={importedBook} /></div>
-        <div className="library-grid">{bookList.map((book, index) => <article className="library-book-card" key={book.id}>
-          <button type="button" className="library-book" onClick={() => { void openBook(book.id).catch((error) => showToast(error instanceof Error ? error.message : 'Could not open the book.')) }}><i className={`mock-cover ${['tide', 'orchard', 'fires'][index % 3]}`}>{book.title.slice(0,1)}</i><span><small>{formatSeries(book, seriesList)}</small><strong>{book.title}</strong><em>{formatEdited(book.updatedAt)}</em></span></button>
-          <div className="library-book-actions"><IconButton className="library-book-action autotitle-trigger" variant="ghost" onClick={() => { void startAutotitle(book) }} aria-label={`Autotitle ${book.title}`} title="Autotitle"><WandSparkles aria-hidden="true" /></IconButton><IconButton className="library-book-action" variant="ghost" onClick={() => { void editBookTitle(book) }} aria-label={`Rename ${book.title}`}><Pencil aria-hidden="true" /></IconButton><IconButton className="library-book-action" variant="danger" onClick={() => { void removeBook(book) }} aria-label={`Delete ${book.title}`}><Trash2 aria-hidden="true" /></IconButton></div>
-        </article>)}</div>
-        {libraryState === 'ready' && <WorldsHomeSection onViewAll={() => { void openWorldBuilding() }} onOpen={openWorldBuilding} />}
+        <div role="tabpanel" id="books-panel" aria-labelledby="books-tab" hidden={libraryTab !== 'books'}>
+          {libraryTab === 'books' && <>
+            {libraryState === 'ready' && lastBook && <ContinueWriting key={lastBook.id} book={lastBook} lastDocumentId={lastBookLocation?.documentId} onContinue={sceneId => {
+              void openBook(lastBook.id, sceneId, { focusScene: true }).catch(error => showToast(error instanceof Error ? error.message : 'Could not open the last scene.'))
+            }} />}
+            <div className="library-primary-action"><Button variant="primary" size="large" aria-label="New book" disabled={libraryState !== 'ready' || creatingBook} onClick={() => { void makeBook() }} leadingIcon={<Plus aria-hidden="true" />}>{creatingBook ? 'Creating…' : 'New book'}</Button></div>
+            {!aiReady && <div className="setup-warning"><Bot aria-hidden="true" /><div><strong>Text AI is not set up</strong><p>Choose a provider and models before using generation or chat.</p></div><button type="button" onClick={() => openSettings('home')}>Set up AI <ChevronRight aria-hidden="true" /></button></div>}
+            {libraryState === 'ready' && !bookList.length && <p>Your library is empty. Create a new book or import a backup.</p>}
+            <div className="library-import-actions"><BookBackupImport onImported={importedBook} /><LocalBookSync books={bookList} beforeSync={prepareBookExport} onConfigure={() => openSettings('home', 'sync')} onRemoteApplied={importedBook} /><CloudBookImport onImported={importedBook} /></div>
+            <div className="library-grid">{bookList.map((book, index) => <article className="library-book-card" key={book.id}>
+              <button type="button" className="library-book" onClick={() => { void openBook(book.id).catch((error) => showToast(error instanceof Error ? error.message : 'Could not open the book.')) }}><i className={`mock-cover ${['tide', 'orchard', 'fires'][index % 3]}`}>{book.title.slice(0,1)}</i><span><small>{formatSeries(book, seriesList)}</small><strong>{book.title}</strong><em>{formatEdited(book.updatedAt)}</em></span></button>
+              <div className="library-book-actions"><IconButton className="library-book-action autotitle-trigger" variant="ghost" onClick={() => { void startAutotitle(book) }} aria-label={`Autotitle ${book.title}`} title="Autotitle"><WandSparkles aria-hidden="true" /></IconButton><IconButton className="library-book-action" variant="ghost" onClick={() => { void editBookTitle(book) }} aria-label={`Rename ${book.title}`}><Pencil aria-hidden="true" /></IconButton><IconButton className="library-book-action" variant="danger" onClick={() => { void removeBook(book) }} aria-label={`Delete ${book.title}`}><Trash2 aria-hidden="true" /></IconButton></div>
+            </article>)}</div>
+          </>}
+        </div>
+        <div role="tabpanel" id="worlds-panel" aria-labelledby="worlds-tab" hidden={libraryTab !== 'worlds'}>
+          {libraryTab === 'worlds' && libraryState === 'ready' && <WorldsHomeSection onOpen={openWorldBuilding} onConfigure={() => openSettings('home', 'sync')} />}
+        </div>
       </section>
     </main></>
   )

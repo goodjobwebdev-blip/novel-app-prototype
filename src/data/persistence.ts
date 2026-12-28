@@ -1356,12 +1356,16 @@ export async function saveOwnerWorkspaceState(ownerId: string, value: Partial<Ow
     if (!owner || !['book', 'world'].includes(owner.type)) throw new Error('This workspace owner no longer exists.')
     const current = await getOwnerWorkspaceState(ownerId)
     const next = { ...current, ...snapshot }
+    // A title is not indexed separately from its Markdown. Keep an optional,
+    // revision-bound label alongside the existing World navigation preference.
+    let articleLabel
     if (next.lastOpenedCodexEntryId) {
       const entry = await db.table('entities').get(next.lastOpenedCodexEntryId)
       if (entry?.type !== 'codexEntry' || (owner.type === 'world' ? entry.bookId !== ownerId || entry.worldId !== ownerId : !entityAvailableInBook(entry, owner))) throw new Error('This article is not available in the current owner.')
+      if (owner.type === 'world') articleLabel = { id: entry.id, title: entry.title, updatedAt: entry.updatedAt }
     }
     const id = `settings-workspace-${ownerId}`, previous = await db.table('entities').get(id), now = Date.now()
-    await db.table('entities').put({ id, type: 'settings', settingsType: 'workspace-owner', bookId: ownerId, ...(owner.type === 'world' ? { worldId: ownerId } : {}), parentId: ownerId, value: next, createdAt: previous?.createdAt ?? now, updatedAt: Math.max(now, Number(previous?.updatedAt ?? 0) + 1) })
+    await db.table('entities').put({ id, type: 'settings', settingsType: 'workspace-owner', bookId: ownerId, ...(owner.type === 'world' ? { worldId: ownerId } : {}), parentId: ownerId, value: next, ...(articleLabel && { articleLabel }), createdAt: previous?.createdAt ?? now, updatedAt: Math.max(now, Number(previous?.updatedAt ?? 0) + 1) })
     return next
   })
 }

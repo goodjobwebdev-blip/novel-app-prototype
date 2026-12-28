@@ -107,6 +107,7 @@ async function home() {
   await settle(() => labeledButton('Back to library'))
   await click(labeledButton('Back to library'))
   await settle(() => document.querySelector('.library-screen'))
+  await click(button('Books'))
 }
 test('Workspace moves and edits World canon directly, copies independently, and hides only in the viewing Book; Series stays organizational', async t => {
   const world = await w.createWorld('UI shared world'), series = await p.createSeries('UI organization')

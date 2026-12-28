@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, BookOpen, Copy, Globe2, Pencil, Plus, Search, Trash2, WandSparkles } from 'lucide-react'
-import { listBooks, type BookEntity, type CodexEntryEntity } from '../../data/persistence'
+import { BookOpen, Copy, Globe2, Pencil, Plus, Trash2, WandSparkles } from 'lucide-react'
+import { getWorld, listBooks, type BookEntity, type CodexEntryEntity } from '../../data/persistence'
 import { deleteWorldWithTombstone } from '../../data/world-archive'
 import WorldSyncPanel from '../sync/WorldSyncPanel'
 import CloudWorldImport from '../sync/CloudWorldImport'
@@ -8,13 +8,15 @@ import DeletedWorldSync from '../sync/DeletedWorldSync'
 import { loadAiSettings } from '../../shared/ai/ai-settings'
 import ActionMenu from '../../shared/ui/ActionMenu'
 import Button from '../../shared/ui/Button'
+import Disclosure from '../../shared/ui/Disclosure'
+import { listWorldLibrary } from './world-library'
 import Input from '../../shared/ui/Input'
 import PanelHeader from '../../shared/ui/PanelHeader'
 import ResourceListRow from '../../shared/ui/ResourceListRow'
 import IllustrationModal from '../images/IllustrationModal'
 import { loadSettingsProfiles, resolveProfileSettings } from '../settings/settings-profiles'
 import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleRequest } from '../writing/autotitle-service'
-import { copyWorldEntryToAllBooksAndRemove, createWorld, createBookInWorld, changeBookWorld, getBookWorldChangeImpact, getWorldDeletionImpact, listWorldEntries, listWorlds, renameWorld, worldDemotionConflicts, type WorldDeletionImpact, type WorldEntity, type WorldTriggerConflict } from './world-service'
+import { copyWorldEntryToAllBooksAndRemove, createWorld, createBookInWorld, changeBookWorld, getBookWorldChangeImpact, getWorldDeletionImpact, listWorldEntries, renameWorld, worldDemotionConflicts, type WorldDeletionImpact, type WorldEntity, type WorldTriggerConflict } from './world-service'
 import TriggerConflictsDialog from './TriggerConflictsDialog'
 import '../images/illustrations.css'
 import './worlds.css'
@@ -25,7 +27,12 @@ type WorldRecord = { world: WorldEntity; entries: CodexEntryEntity[]; books: Boo
 export function WorldWorkspacePanel({ world, tab, beforeChange, onOpenBook, onRefresh, onHome }: {
   world: WorldEntity; tab: 'world' | 'books'; beforeChange: () => Promise<void>; onOpenBook: (id: string) => void; onRefresh: () => Promise<void>; onHome: () => void
 }) {
-  const { records, loading, error: loadError, reload } = useWorldLibrary()
+  const loadWorld = useCallback(async () => {
+    const [current, books] = await Promise.all([getWorld(world.id), listBooks()])
+    if (!current) return []
+    return [{ world: current, entries: await listWorldEntries(world.id), books: books.filter(book => book.worldId === world.id), impact: await getWorldDeletionImpact(world.id) }]
+  }, [world.id])
+  const { records, loading, error: loadError, reload } = useWorldLibrary(loadWorld)
   const record = records.find(item => item.world.id === world.id)
   const [books, setBooks] = useState<BookEntity[]>([])
   const [selectedBook, setSelectedBook] = useState('')
@@ -73,8 +80,8 @@ export function WorldWorkspacePanel({ world, tab, beforeChange, onOpenBook, onRe
 }
 
 // These views are mounted only after the parent has finished main-library startup.
-function useWorldLibrary() {
-  const [records, setRecords] = useState<WorldRecord[]>([])
+function useWorldLibrary<T>(load: () => Promise<T[]>) {
+  const [records, setRecords] = useState<T[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const request = useRef(0)
@@ -83,15 +90,14 @@ function useWorldLibrary() {
     setLoading(true)
     setError('')
     try {
-      const [worlds, books] = await Promise.all([listWorlds(), listBooks()])
-      const next = await Promise.all(worlds.map(async world => ({ world, entries: await listWorldEntries(world.id), books: books.filter(book => book.worldId === world.id), impact: await getWorldDeletionImpact(world.id) })))
+      const next = await load()
       if (token === request.current) setRecords(next)
     } catch (reason) {
       if (token === request.current) setError(message(reason))
     } finally {
       if (token === request.current) setLoading(false)
     }
-  }, [])
+  }, [load])
   useEffect(() => {
     let live = true, queued = false
     // One World mutation can notify every linked Book; coalesce that event burst.
@@ -124,7 +130,7 @@ function NewWorldButton({ onOpen, disabled = false }: { onOpen: (id: string) => 
     setBusy(true); setError('')
     try {
       const world = await createWorld()
-      if (live.current) onOpen(world.id)
+      if (live.current) await onOpen(world.id)
     } catch (reason) {
       if (live.current) setError(message(reason))
     } finally {
@@ -132,23 +138,33 @@ function NewWorldButton({ onOpen, disabled = false }: { onOpen: (id: string) => 
       if (live.current) setBusy(false)
     }
   }
-  return <div className="world-new-action"><Button size="small" leadingIcon={<Plus />} loading={busy} disabled={disabled} onClick={() => { void add() }}>New world</Button>{error && <p role="alert">{error}</p>}</div>
+  return <div className="library-primary-action world-new-action"><Button variant="primary" size="large" leadingIcon={<Plus />} loading={busy} disabled={disabled} onClick={() => { void add() }}>New World</Button>{error && <p role="alert">{error}</p>}</div>
 }
 
-const counts = ({ books, entries }: WorldRecord) => `${entries.length} Codex ${entries.length === 1 ? 'entry' : 'entries'} · ${books.length} linked ${books.length === 1 ? 'Book' : 'Books'}`
-
-export function WorldsHomeSection({ onViewAll, onOpen }: { onViewAll: () => void; onOpen: (worldId: string) => void | Promise<void> }) {
-  const { records, loading, error, reload } = useWorldLibrary()
+export function WorldsHomeSection({ onOpen, onConfigure }: {
+  onOpen: (worldId: string) => void | Promise<void>
+  onConfigure: () => void
+}) {
+  const { records, loading, error, reload } = useWorldLibrary(listWorldLibrary)
+  const empty = !loading && !error && !records.length
   const imported = async (worldId: string) => { await reload(); await onOpen(worldId) }
-  return <section className="worlds-home-section" aria-label="Worlds">
-    <PanelHeader eyebrow="Shared knowledge" title="Worlds" actions={<><Button size="small" onClick={onViewAll}>View all</Button><NewWorldButton disabled={loading || Boolean(error)} onOpen={onOpen} /></>} />
-    <p className="world-help">Shared Codex lore for linked Books.</p>
-    <CloudWorldImport onImported={imported} />
-    <DeletedWorldSync onRemoteApplied={async () => { await reload() }} />
+  return <section className="worlds-home-section" aria-label="World library">
+    <NewWorldButton disabled={loading || Boolean(error)} onOpen={onOpen} />
     {loading && <p role="status">Loading Worlds…</p>}
     {error && <p className="world-error" role="alert">{error} <Button size="small" onClick={() => { void reload() }}>Retry</Button></p>}
-    {!loading && !error && !records.length && <p className="world-empty">No Worlds yet. Create a World to share lore between Books.</p>}
-    {records.slice(0, 4).map(record => <ResourceListRow key={record.world.id} icon={<Globe2 />} title={record.world.title} meta={counts(record)} onOpen={() => onOpen(record.world.id)} />)}
+    {empty && <div className="world-library-empty">
+      <h2>No Worlds yet</h2>
+      <p>Start with a character, a place or an idea. Books are optional. You can link them later.</p>
+    </div>}
+    <Disclosure className="world-library-import" title="Import from archive or cloud" open={empty}>
+      <CloudWorldImport onImported={imported} onConfigure={onConfigure} />
+    </Disclosure>
+    <DeletedWorldSync onRemoteApplied={reload} />
+    {records.map(({ id, title, articleCount, bookCount, resume }) =>
+      <ResourceListRow key={id} icon={<Globe2 />} title={title} onOpen={() => onOpen(id)} meta={<>
+        {articleCount} {articleCount === 1 ? 'article' : 'articles'} · {bookCount} linked {bookCount === 1 ? 'Book' : 'Books'}
+        {resume && <span className="world-library-resume">{resume.title ? `Continue with ${resume.title}` : 'Continue last article'}</span>}
+      </>} />)}
   </section>
 }
 
@@ -332,44 +348,4 @@ function WorldEntryRow({ entry, worldId, books, disabled, beforeChange }: { entr
       {reason && <p className="world-help">{reason}</p>}{error && <p className="world-error" role="alert">{error}</p>}
     </IllustrationModal>}
   </article>
-}
-
-function WorldDetail({ record, disabled, onOpen }: { record: WorldRecord; disabled: boolean; onOpen: (id: string) => void }) {
-  const [query, setQuery] = useState('')
-  const normalized = query.trim().toLocaleLowerCase()
-  const entries = record.entries.filter(entry => !normalized || `${entry.title} ${entry.category}`.toLocaleLowerCase().includes(normalized)).sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
-  return <section className="world-detail" aria-label={`World Codex · ${record.world.title}`}>
-    <PanelHeader eyebrow="World Building" title={record.world.title} actions={<WorldActions record={record} disabled={disabled} />} />
-    <p className="world-help">{counts(record)}{record.books.length > 0 && `: ${record.books.map(book => book.title).join(', ')}`}</p>
-    <Button disabled={disabled} onClick={() => onOpen(record.world.id)}>Open World workspace</Button>
-    {record.entries.length > 0 && <p className="world-help">Delete World is unavailable: only an empty World can be deleted.</p>}
-    <Input type="search" leadingIcon={<Search />} aria-label="Search World Codex" placeholder="Search title or type" value={query} onChange={event => setQuery(event.target.value)} />
-    <div className="world-entry-list" aria-label="World Codex entries">
-      {entries.map(entry => <WorldEntryRow key={entry.id} entry={entry} worldId={record.world.id} books={record.books} disabled={disabled} />)}
-      {!entries.length && <p className="world-empty">{query ? 'No matching Codex entries.' : 'No Codex entries in this World. Move entries here from a linked Book.'}</p>}
-    </div>
-  </section>
-}
-
-export default function WorldBuilding({ initialWorldId, onHome, onOpen }: { initialWorldId?: string; onHome: () => void; onOpen: (id: string) => void | Promise<void> }) {
-  const { records, loading, error, reload } = useWorldLibrary()
-  const imported = async (worldId: string) => { await reload(); await onOpen(worldId) }
-  const [selectedId, setSelectedId] = useState(initialWorldId ?? '')
-  useEffect(() => { setSelectedId(initialWorldId ?? '') }, [initialWorldId])
-  const selected = records.find(record => record.world.id === selectedId)
-  return <main className="world-building" aria-label="World Building">
-    <header className="world-building-header"><Button leadingIcon={<ArrowLeft />} onClick={onHome}>Home</Button><h1>World Building</h1></header>
-    <div className="world-building-layout">
-      <section className="world-library" aria-label="World library">
-        <PanelHeader eyebrow="Library" title="Worlds" actions={<NewWorldButton disabled={loading || Boolean(error)} onOpen={onOpen} />} />
-        <CloudWorldImport onImported={imported} />
-        <DeletedWorldSync onRemoteApplied={async () => { await reload() }} />
-        {loading && <p role="status">Loading Worlds…</p>}
-        {error && <p className="world-error" role="alert">{error} <Button size="small" onClick={() => { void reload() }}>Retry</Button></p>}
-        {!loading && !error && !records.length && <p className="world-empty">No Worlds yet.</p>}
-        {records.map(record => <ResourceListRow key={record.world.id} icon={<Globe2 />} title={record.world.title} meta={counts(record)} selected={record.world.id === selectedId} onOpen={() => onOpen(record.world.id)} />)}
-      </section>
-      {selected ? <WorldDetail key={selected.world.id} record={selected} disabled={loading || Boolean(error)} onOpen={onOpen} /> : <section className="world-detail world-empty"><p>{loading ? 'Loading World…' : selectedId ? 'This World is no longer available. Select another World.' : 'Select a World to browse its Codex entries.'}</p></section>}
-    </div>
-  </main>
 }

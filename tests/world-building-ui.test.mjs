@@ -53,7 +53,7 @@ const ai = await moduleAt('shared/ai/ai-settings')
 const profiles = await moduleAt('features/settings/settings-profiles')
 const autotitle = await moduleAt('features/writing/autotitle-service')
 const fake = await moduleAt('shared/ai/fake-provider')
-const { default: WorldBuilding, WorldsHomeSection } = await moduleAt('features/worlds/WorldBuilding')
+const { WorldWorkspacePanel, WorldsHomeSection } = await moduleAt('features/worlds/WorldBuilding')
 const { TriggerConflictsDialog } = await moduleAt('features/worlds/TriggerConflictsDialog')
 await p.ensurePrototypeSeed('Ready before mounting World views')
 
@@ -104,7 +104,7 @@ async function settle(predicate) {
   assert.ok(predicate(), document.body.textContent)
 }
 function worldIdle() {
-  return !document.body.textContent.includes('Loading Worlds…') && [...document.querySelectorAll('.world-entry-controls .arc-button')].every(item => !item.disabled)
+  return !document.body.textContent.includes('Loading World') && [...document.querySelectorAll('.world-entry-controls .arc-button')].every(item => !item.disabled)
 }
 async function setInput(label, value) {
   const input = document.querySelector(`input[aria-label="${label}"]`)
@@ -125,11 +125,15 @@ async function fixture({ linked = 2, entry = true } = {}) {
   if (codex) await (await p.database()).table('entities').update(codex.id, { content: 'SECRET_BODY_NOT_A_VIEWER', autoIncludeTriggers: ['Sky city'] })
   return { world, books, entry: codex }
 }
+function settingsPanel(world) {
+  return h(WorldWorkspacePanel, { world, tab: 'world', beforeChange: async () => {}, onRefresh: async () => {}, onHome() {}, onOpenBook() {} })
+}
 async function mountWorld(t, f) {
   const root = rootFor(t)
-  await act(async () => root.render(h(WorldBuilding, { initialWorldId: f.world.id, onHome() {} })))
-  await settle(() => document.querySelector('.world-detail h2')?.textContent === f.world.title && !document.body.textContent.includes('Loading Worlds…'))
-  await settle(worldIdle)
+  await act(async () => root.render(settingsPanel(f.world)))
+  await settle(() => labeledButton(`Actions for ${f.world.title}`) && worldIdle())
+  const transfer = document.querySelector('.world-workspace-panel > details > summary')
+  if (transfer) await act(async () => transfer.click())
   return root
 }
 const copyLabel = 'Copy to all linked books and remove from World'
@@ -143,31 +147,38 @@ function configureGlobalDefault() {
   return profiles.resolveProfileSettings(profiles.loadSettingsProfiles().defaults)
 }
 
-test('Home lists only the first four Worlds, counts members, opens existing/new Worlds and views all', async t => {
+test('Library lists every World and opens the chosen or newly created World directly', async t => {
   const f = await fixture()
   for (const title of ['A', 'B', 'C', 'D', 'Z']) await worlds.createWorld(title)
-  let opened = '', all = 0
+  await p.saveOwnerWorkspaceState(f.world.id, { lastOpenedCodexEntryId: f.entry.id })
+  const table = (await p.database()).table('entities')
+  let articleReads = 0
+  const track = record => {
+    if (record?.type === 'codexEntry') articleReads++
+    return record
+  }
+  table.hook('reading').subscribe(track)
+  t.after(() => table.hook('reading').unsubscribe(track))
+  const opened = []
   const root = rootFor(t)
-  await act(async () => root.render(h(WorldsHomeSection, { onOpen: id => { opened = id }, onViewAll: () => { all++ } })))
-  await settle(() => document.querySelectorAll('.worlds-home-section .arc-resource-row').length === 4)
-  assert.equal(document.querySelectorAll('.worlds-home-section .arc-resource-row').length, 4)
-  assert.ok(!document.querySelector('.worlds-home-section').textContent.includes('Shared skies'))
-  await click('View all'); assert.equal(all, 1)
-  const firstWorld = (await worlds.listWorlds())[0]
-  await act(async () => document.querySelector('.worlds-home-section .arc-resource-row__open').click())
-  assert.equal(opened, firstWorld.id)
-  opened = ''
-  await click('New world')
-  await settle(() => Boolean(opened) && worldIdle())
-  assert.equal((await p.getEntity(opened)).type, 'world')
-  const createdId = opened
-  await act(async () => root.render(h(WorldBuilding, { initialWorldId: f.world.id, onHome() {} })))
-  await settle(() => document.querySelector('.world-detail')?.textContent.includes('2 linked Books') && worldIdle())
-  assert.match(document.querySelector('.world-detail').textContent, /1 Codex entry/)
-  assert.ok((await worlds.listWorlds()).some(world => world.id === createdId))
+  await act(async () => root.render(h(WorldsHomeSection, { onOpen: id => opened.push(id), onConfigure() {} })))
+  const rows = () => [...document.querySelectorAll('.worlds-home-section .arc-resource-row')]
+  await settle(() => rows().length === 6)
+  const shared = rows().find(row => row.querySelector('strong').textContent === f.world.title)
+  assert.match(shared.textContent, /1 article · 2 linked Books/)
+  assert.match(shared.textContent, /Continue with Sky city/)
+  assert.equal(articleReads, 0)
+  assert.equal(shared.querySelectorAll('button').length, 1)
+  assert.ok(!button('View all'))
+  await act(async () => shared.querySelector('button').click())
+  assert.deepEqual(opened, [f.world.id])
+  await click('New World')
+  await settle(() => opened.length === 2 && worldIdle())
+  assert.equal((await p.getEntity(opened[1])).type, 'world')
+  assert.equal(rows().length, 7)
 })
 
-test('World Codex stays list-only, exposes only the copy menu and a separate conflict action, and prevents nonempty deletion', async t => {
+test('World settings expose only the copy menu and a separate conflict action, and prevent nonempty deletion', async t => {
   const f = await fixture()
   await mountWorld(t, f)
   assert.ok(!document.body.textContent.includes('SECRET_BODY_NOT_A_VIEWER'))
@@ -182,15 +193,13 @@ test('World Codex stays list-only, exposes only the copy menu and a separate con
   await act(async () => menu.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   await actions(f.world.title)
   assert.equal(button('Delete World').disabled, true)
-  assert.match(document.body.textContent, /only an empty World can be deleted/)
+  assert.match(document.body.textContent, /Only an empty World can be deleted/)
 })
 
 test('copy is disabled with no linked Books and while conflict checking; conflict popup names trigger, entry and Book', async t => {
   const f = await fixture({ linked: 0 })
   const root = await mountWorld(t, f)
-  await actions(f.entry.title)
-  assert.equal(button(copyLabel).disabled, true)
-  assert.match(document.body.textContent, /Connect at least one Book/)
+  assert.ok(!labeledButton(`Actions for ${f.entry.title}`), 'Without linked Books the transfer is unavailable')
   await act(async () => root.unmount())
   const { book } = await p.createBook(ai.initialAiSettings, 'Conflicting Book')
   await worlds.setBookWorld(book.id, f.world.id)
@@ -198,8 +207,9 @@ test('copy is disabled with no linked Books and while conflict checking; conflic
   await (await p.database()).table('entities').update(local.id, { autoIncludeTriggers: [' sky CITY '] })
   worlds.controls.holdConflicts = true
   const next = rootFor(t)
-  await act(async () => next.render(h(WorldBuilding, { initialWorldId: f.world.id, onHome() {} })))
+  await act(async () => next.render(settingsPanel(f.world)))
   await settle(() => worlds.controls.conflicts.length > 0)
+  await act(async () => document.querySelector('.world-workspace-panel > details > summary').click())
   await actions(f.entry.title)
   assert.equal(button(copyLabel).disabled, true)
   assert.match(document.body.textContent, /Checking linked Books/)
@@ -270,13 +280,13 @@ test('World rename and empty deletion are explicit; deletion explains Book disco
   await mountWorld(t, f)
   await actions(f.world.title); await click('Rename')
   await setInput('World title', 'New skies'); await click('Save title')
-  await settle(() => document.querySelector('.world-detail h2')?.textContent === 'New skies' && !document.querySelector('dialog'))
+  await settle(() => labeledButton('Actions for New skies') && !document.querySelector('dialog'))
   assert.equal((await p.getEntity(f.world.id)).title, 'New skies')
   await actions('New skies'); await click('Delete World')
   assert.match(document.querySelector('dialog').textContent, /2 linked Books will be disconnected/)
   assert.match(document.querySelector('dialog').textContent, /World-owned history and media/)
   await click('Delete empty World')
-  await settle(() => document.body.textContent.includes('This World is no longer available'))
+  await settle(() => !labeledButton('Actions for New skies'))
   assert.equal(await p.getEntity(f.world.id), undefined)
   for (const book of f.books) assert.equal((await p.getEntity(book.id)).worldId, undefined)
 })
@@ -300,7 +310,7 @@ test('World autotitle uses the global default text profile, previews, regenerate
   await click('Regenerate')
   await settle(() => !button('Use title').disabled)
   await click('Use title')
-  await settle(() => !document.querySelector('dialog') && document.querySelector('.world-detail h2')?.textContent === 'Fake Test Title' && worldIdle())
+  await settle(() => !document.querySelector('dialog') && labeledButton('Actions for Fake Test Title') && worldIdle())
   assert.equal((await p.getEntity(f.world.id)).title, 'Fake Test Title')
 })
 
@@ -345,7 +355,7 @@ test('library errors can retry and an older held load cannot replace a newer eve
   const f = await fixture({ entry: false })
   const root = rootFor(t)
   worlds.controls.failLibrary = true
-  await act(async () => root.render(h(WorldBuilding, { initialWorldId: f.world.id, onHome() {} })))
+  await act(async () => root.render(h(WorldsHomeSection, { onOpen() {}, onConfigure() {} })))
   await settle(() => document.body.textContent.includes('World library read failed'))
   worlds.controls.failLibrary = false
   worlds.controls.holdLibrary = true
@@ -353,7 +363,7 @@ test('library errors can retry and an older held load cannot replace a newer eve
   await settle(() => worlds.controls.library.length === 1)
   worlds.controls.holdLibrary = false
   await act(async () => { await worlds.renameWorld(f.world.id, 'Newer World snapshot') })
-  await settle(() => document.querySelector('.world-detail h2')?.textContent === 'Newer World snapshot')
+  await settle(() => document.querySelector('.worlds-home-section .arc-resource-row strong')?.textContent === 'Newer World snapshot')
   await act(async () => worlds.controls.library.splice(0).forEach(resolve => resolve()))
   assert.equal(document.querySelector('.world-detail h2').textContent, 'Newer World snapshot')
   worlds.controls.holdLibrary = true
