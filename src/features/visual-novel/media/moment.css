@@ -25,3 +25,30 @@
   .vn-moment-options { grid-template-columns: minmax(0, 1fr); }
   .vn-moment :is(.arc-input, .arc-select) { font-size: 16px; }
 }
+.vn-moment-fields, .vn-moment-approval {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: inherit;
+}
+@media (max-width: 720px) {
+  .vn-moment :is(.arc-input, .arc-select) { min-height: var(--control-height-large); }
+  /* Keep the price and confirmation together. Leave enough room to edit
+     fields when the phone keyboard reduces the visual viewport. */
+  .image-modal-content:has(.vn-moment-fields) { display: grid; grid-template-rows: minmax(0, 1fr); }
+  .vn-moment:has(.vn-moment-fields) { grid-template-rows: minmax(8rem, 1fr) auto; }
+  .vn-moment-fields { overflow: auto; }
+}
+@media (max-width: 480px) and (max-height: 720px) {
+  .image-modal-panel:has(.vn-moment) .image-modal-header { padding-block: 4px; }
+  .image-modal-content:has(.vn-moment-fields) { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .vn-moment.media-sheet-body { gap: 6px; line-height: 1.35; padding-block: 0; }
+  .vn-moment .arc-field { gap: 2px; }
+  .vn-moment .arc-input { padding-block: 4px; }
+  .vn-moment .arc-input[rows="3"] { height: calc(2lh + 10px); }
+  .vn-moment .arc-field:has(> small) { grid-template-columns: auto minmax(0, 1fr); }
+  .vn-moment .arc-field > small { grid-area: 1 / 2; text-align: end; }
+  .vn-moment .arc-field > textarea { grid-column: 1 / -1; }
+  .vn-moment-options { gap: 6px; }
+  .vn-moment-options .arc-field:last-child { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
+  .vn-moment-warning { padding-block: 2px; font-size: 13px; }
+}

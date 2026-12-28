@@ -83,7 +83,7 @@ function PlayDraft(props: Props) {
   const review = lookback && lookback.head === session?.state.headTurnId ? lookback.position : undefined
   const liveStory = live ? session?.story : undefined
   const readPictures = useMemo(() => liveStory ? () => readSceneGallery(liveStory) : undefined, [liveStory])
-  const { image, request: imageRequest } = useSceneArt(liveStory ?? null, panelOpen && showDetails, review)
+  const { image, request: imageRequest, attempt, held } = useSceneArt(liveStory ?? null, panelOpen && showDetails, review)
   const active = useRef(false)
   const pending = useRef<Promise<boolean> | null>(null)
   const [retry, setRetry] = useState<{ command: Command; message: string }>()
@@ -305,13 +305,19 @@ function PlayDraft(props: Props) {
   const reviewId = live && continuity?.noticeId
 
   const last = lastTurn?.approval === approval && lastTurn.head === state.headTurnId ? lastTurn : undefined
-  const imageError = artError?.head === state.headTurnId ? artError.message : undefined
-  const imageActivity = imageRequest?.status === 'queued' ? 'queued'
-    : imageRequest?.status === 'running' || image?.status === 'pending' ? 'visualizing' : undefined
+  const illustrating = image?.status === 'pending'
+  const imageError = !illustrating && !attempt && !review && artError?.head === state.headTurnId ? artError.message : undefined
+  // Manual progress lives on the button that opens Stop generation. Only
+  // automatic work needs the play bar's activity timer.
+  const imageActivity = !illustrating || attempt ? undefined : imageRequest?.status === 'queued' ? 'queued' : 'visualizing'
   const imageStatus = imageActivity === 'queued' ? 'Image queued'
     : imageActivity === 'visualizing' ? 'Generating image'
-    : imageRequest?.replacement ? 'Replacement failed'
+    : illustrating ? 'Illustrating…'
+    : attempt?.status === 'cancelled' ? 'Image stopped'
+    : attempt && !attempt.vnShot?.assetId ? 'Image failed'
+    : attempt || imageRequest?.replacement ? 'Replacement failed'
     : image?.status === 'unavailable' ? 'Image failed'
+    : held ? 'Previous image'
     : image?.src ? 'Image ready'
     : preparing && preparing === state.headTurnId ? 'Preparing images'
     : imageError ? 'Image failed' : 'No image'
@@ -339,7 +345,7 @@ function PlayDraft(props: Props) {
       label={view ? 'Playing as ' + (selected?.title ?? 'unavailable character') : 'Play settings'}
       progress={progress}
       activity={stage ?? imageActivity}
-      hint={live && view ? !finished && modelError ? 'Set up AI' : !finished && art.enabled && art.error ? 'Art paused' : imageStatus : undefined}
+      hint={live && view && !illustrating ? !finished && modelError ? 'Set up AI' : !finished && art.enabled && art.error ? 'Art paused' : imageStatus : undefined}
       gallery={live && session.story && <SceneGallery story={session.story} busy={busy} />}
       illustrated={!finished && art.enabled && !!art.model} discoveryCount={discoveries.length}
       open={panelOpen} onChange={open => setPanel(open ? 'settings' : undefined)}>{leave => <>
@@ -390,8 +396,7 @@ function PlayDraft(props: Props) {
     </>}</PlayControls>}
     {live && !view && modelError && <p role="alert">{modelError}</p>}
     {live && !view && art.enabled && art.error && <p role="status">Illustrations paused. Check play settings.</p>}
-    {artError && artError.head === state.headTurnId &&
-      <p role="status">Text saved. {artError.message}</p>}
+    {imageError && <p role="status">Text saved. {imageError}</p>}
     {!characters && <p role="alert">Could not load the characters. You can still read saved lines.</p>}
     {!characters && <Button disabled={busy} onClick={() => setCharacterReload(value => value + 1)}>Reload characters</Button>}
     {!view ? <>
@@ -412,9 +417,9 @@ function PlayDraft(props: Props) {
       {!live && !finished && !review && view.elementIndex === view.turn.elementCount - 1 &&
         <p>{first ? 'Try replying “' + exampleReply + '” or choose Continue.' : 'End of demo. Finish to save this ending locally.'}</p>}
       {error && <p role="alert">{error}</p>}
-      <VisualNovelPlayer image={image?.status === 'pending' ? { ...image, status: undefined } : image} title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
+      <VisualNovelPlayer image={image} title={title} history={view.history} turn={view.turn} elementIndex={view.elementIndex}
         illustrate={liveStory ? (turnId, index) => <IllustrateMoment key={JSON.stringify([state.revision, turnId, index])}
-          state={state} turnId={turnId} elementIndex={index} busy={busy} /> : undefined}
+          state={state} turnId={turnId} elementIndex={index} attempt={attempt} busy={busy} /> : undefined}
         review={review} onReview={position => setLookback(position && { head: view.turn.id, position })} readPictures={readPictures}
         status={busy ? 'pending' : finished ? 'finished' : retry ? 'failed' : 'idle'} canExtend={live || first}
         onNext={() => run(() => advancePlay(state), 'turn')}

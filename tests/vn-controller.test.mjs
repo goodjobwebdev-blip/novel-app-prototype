@@ -33,6 +33,7 @@ buildSync({
     export { initialAiSettings, saveAiSettings } from './shared/ai/ai-settings'
     export { createSettingsProfile, saveSettingsProfile } from './features/settings/settings-profiles'
     export { IMAGE_SETTINGS_KEY, imageFavorite, documentedImageModels } from './features/images/image-settings'
+    export { claimImageJob, markNovelAiSubmission, completeImageJob, patchOwnedImageJob } from './features/images/image-store'
     export { advancePlay, readPlay } from './data/visual-novel'
     export { replay } from './features/interactive-story'
   ` },
@@ -804,8 +805,9 @@ test('play controls explain the visible line, inspect actual requests and keep u
   assert.equal((await jobs()).length, 2)
 })
 
-test('Illustrate this moment edits local tags on the displayed line without disturbing a pending reply or Media', async t => {
-  const { key, read, click, select, perform, render } = await mount(t, 320)
+async function manualReader(t) {
+  const reader = await mount(t, 320)
+  const { key, select, render } = reader
   await select('John')
   assert.ok(!button('Illustrate this moment'))
   await render(null)
@@ -817,6 +819,11 @@ test('Illustrate this moment edits local tags on the displayed line without dist
   const image = app.createSettingsProfile('image', 'Manual reader', refs.image)
   app.saveSettingsProfile({ ...image, media: { defaultAlias: favorite.alias, favorites: [favorite] } })
   await app.saveBookProfileSelections(bookId, { ...refs, visualNovel: visual.id, image: image.id })
+  return { ...reader, favorite }
+}
+
+test('Illustrate this moment edits local tags on the displayed line without disturbing a pending reply or Media', async t => {
+  const { key: { bookId }, read, click, perform, render, favorite } = await manualReader(t)
   const media = { key: 'media-draft-v2:book:' + bookId, value: { alias: favorite.alias, size: favorite.defaultSize, prompt: 'Keep this' } }
   await db.table('meta').put(media)
   const elements = [
@@ -866,4 +873,112 @@ test('Illustrate this moment edits local tags on the displayed line without dist
   assert.deepEqual((await read()).state, state)
   assert.deepEqual(await db.table('meta').get(media.key), media)
   assert.equal(await db.table('imageJobs').where('bookId').equals(bookId).count(), 0)
+})
+
+test('one manual status follows the displayed line through read-ahead, stop, review and replacement', async t => {
+  const { read, click, perform, render } = await manualReader(t)
+  app.saveAiSettings({ ...app.initialAiSettings, provider: 'novelai', apiKey: 'SIMULATED_TOKEN' })
+  const elements = [
+    { speaker: 'narrator', text: 'The train arrives.', shot: { focus: 'player', direction: 'Train at dusk.' } },
+    { speaker: 'narrator', text: 'The doors open.' },
+  ]
+  await app.playLiveTurn((await read()).state, { kind: 'start' }, new AbortController().signal, {
+    fits: () => true, generate: async () => ({ raw: JSON.stringify({ schemaVersion: 2, elements }) }),
+  })
+  await render()
+  const still = () => find('.vn-still')?.src
+  const progress = () => find('.vn-illustrate').textContent === 'Illustrating…'
+  const ready = () => button('Illustrate this moment')
+  const checkPending = () => {
+    assert.ok(progress())
+    assert.doesNotMatch(find('.vn-demo-bar').textContent, /Visualizing|Image queued|ready|failed|No image|Previous image/)
+    assert.ok(!find('.vn-art-state'))
+  }
+  const approve = async () => {
+    if (!find('.vn-moment')) await perform(() => find('.vn-illustrate').click())
+    await waitFor(() => button('Generate 1 image'), 'Show a fresh local review')
+    await click('Generate 1 image')
+    await waitFor(() => progress() && !find('.vn-moment'), 'Show the queued request on its own line')
+    checkPending()
+  }
+  // Hold each simulated provider response after the normal submission guard.
+  const submit = async () => {
+    let job
+    await act(async () => {
+      job = await app.claimImageJob('novelai', 'simulation')
+      assert.ok(job)
+      await app.markNovelAiSubmission(job, job.owner)
+    })
+    return job
+  }
+  const deliver = async (job, text) => {
+    const image = new Blob([text], { type: 'image/png' })
+    await act(async () => app.completeImageJob(job, { image, thumbnail: image, width: 1, height: 1 }))
+  }
+  await approve()
+  const first = await submit()
+  await perform(() => find('.vn-play-toggle').click())
+  await waitFor(() => find('.vn-inspector').textContent.includes('Illustrating'), 'Inspector follows the pending job')
+  checkPending()
+  await click('Close play controls')
+  await click('Next')
+  await click('Say')
+  await perform(() => {
+    const input = find('.vn-composer textarea')
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(input, 'Wait!')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await approve()
+  await click('Back')
+  await waitFor(progress, 'Revisit running first line')
+  await click('Return to latest')
+  await waitFor(progress, 'Return to queued second line')
+  await deliver(first, 'first')
+  await click('Back')
+  await waitFor(() => ready() && still(), 'Late completion belongs to the first line')
+  await click('Return to latest')
+  await waitFor(progress, 'The second line is still queued')
+  checkPending()
+  await perform(() => find('.vn-illustrate').click())
+  await click('Stop generation')
+  await waitFor(() => find('.vn-moment-warning'), 'Review the stopped queue entry against the newly held picture')
+  assert.doesNotMatch(find('.vn-moment-warning').textContent, /may have charged/)
+  await approve()
+  const second = await submit()
+  await perform(() => find('.vn-illustrate').click())
+  await waitFor(() => find('.vn-moment')?.textContent.includes('Generating one image'), 'Only the second job is active')
+  assert.match(find('.vn-moment').textContent, /may still cost Anlas/)
+  await click('Stop generation')
+  await waitFor(() => find('.vn-moment-warning')?.textContent.includes('may have charged'), 'Warn before retrying')
+  await deliver(second, 'cancelled')
+  await approve()
+  await deliver(await submit(), 'second')
+  await waitFor(() => ready() && still(), 'Deliver the undirected line')
+  const original = still()
+  assert.equal(await resolveObjectURL(original).text(), 'second')
+  await click('Back')
+  await waitFor(() => ready() && still() && still() !== original, 'The first picture is separate')
+  await approve()
+  const earlier = await submit()
+  await click('Return to latest')
+  await waitFor(() => ready() && still(), 'The earlier replacement does not claim the latest line')
+  const held = still()
+  await approve()
+  await deliver(earlier, 'late replacement')
+  const replacement = await submit()
+  checkPending()
+  assert.equal(still(), held)
+  await act(async () => { await app.patchOwnedImageJob(replacement.id, replacement.owner, { status: 'failed', error: 'Timed out' }) })
+  await waitFor(() => button('Review illustration'), 'Offer review after failure')
+  await click('Review illustration')
+  await waitFor(() => find('.vn-moment-warning'), 'Keep the uncertain charge warning')
+  assert.match(find('.vn-moment-warning').textContent, /Timed out.*may have charged/)
+  assert.equal(still(), held)
+  await approve()
+  assert.equal(still(), held)
+  await deliver(await submit(), 'replacement')
+  await waitFor(() => ready() && still() && still() !== held, 'Refresh the previous picture only after success')
+  assert.equal(await resolveObjectURL(still()).text(), 'replacement')
+  assert.equal(find('.vn-composer textarea').value, 'Wait!')
+  assert.equal((await read()).state.cursor.elementIndex, 1)
 })

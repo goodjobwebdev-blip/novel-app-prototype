@@ -67,7 +67,9 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
   const broken = !!image?.src && image.src === brokenSrc
   const hasArt = !!image?.src && !broken
   const [artOnly, setArtOnly] = useState(false)
-  const unavailable = broken || image?.status === 'unavailable'
+  // The live scene reports job status in its controls. A failed image decode
+  // is local to this player and should never interrupt a pending replacement.
+  const artStatus = broken && image?.status !== 'pending' ? 'unavailable' : !props.illustrate && image?.status
   const [showHistory, setShowHistory] = useState(false)
   const [editTurn, setEditTurn] = useState<string>()
   const [submitted, setSubmitted] = useState(false)
@@ -166,8 +168,8 @@ export function VisualNovelPlayer(props: VisualNovelPlayerProps) {
           <Button className="vn-history-toggle" variant="ghost" leadingIcon={<History />} aria-label="History" aria-haspopup="dialog"
             onClick={() => setShowHistory(true)}>History</Button>
         </header>
-        {(unavailable || image?.status === 'pending') && <small className="vn-art-state" role="status">
-          {unavailable ? 'Illustration unavailable' : 'Illustrating…'}
+        {artStatus && <small className="vn-art-state" role="status">
+          {artStatus === 'unavailable' ? 'Illustration unavailable' : 'Illustrating…'}
         </small>}
         {canRead && <button className="vn-tap" type="button" aria-label={more ? 'Read more of this line' : 'Read next line'}
           data-next="" tabIndex={-1} onClick={tap} />}

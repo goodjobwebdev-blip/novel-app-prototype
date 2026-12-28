@@ -10,13 +10,29 @@ Keep reading while **Illustrating…** is visible. Open it to stop the attempt. 
 
 A successful picture belongs to this line in this draft. A held or repeated portrait from another line stays intact. To keep an independent copy before replacing a picture, use **Scene gallery → Save to Gallery**. History and the scene gallery show revealed pictures only.
 
-### Disposable Book walkthrough
+### Reading while an illustration is pending
+
+The **Illustrating…** button belongs to the line on screen. Use **Back** to revisit an earlier request or **Return to latest** to resume a reply. The previous picture can stay on screen while a different line is being illustrated.
+
+| Chromium viewport | Review a replacement | While the provider waits |
+| --- | --- | --- |
+| 320 × 640 | [Approval](approval-320.png) · [Review after interruption](retry-320.png) | [Reader](pending-320.png) |
+| 390 × 844 | [Approval](approval-390.png) | [Reader](pending-390.png) |
+| 1366 × 900 | [Approval](approval-desktop.png) | [Reader](pending-desktop.png) |
+
+The walkthrough used a disposable Book with automatic illustrations off, simulated provider responses and phone emulation. At 320 × 640 the full **Generate 1 image** button was visible without scrolling, even with the warning about a possible charge. Longer form content can scroll above the estimate and confirmation.
+
+- Delaying the first picture and its replacement showed one progress label. Interrupting the replacement kept the same picture. A fresh review and successful retry replaced it.
+- Reading ahead and typing a reply left the earlier request on its own line. When a late replacement changed the picture used for a queued review, the new line required fresh approval before submission. Stopping after submission kept the picture, reply and charge warning.
+- With keyboard focus in the desktop reader, Right moved to the next line and Left returned to the pending request.
+
+### Original Phase 15B walkthrough
 
 I used Chromium 158 with two tabs and a disposable, two-draft Book. All provider responses were intercepted. The solid colors are simulated PNG results. The phone views use browser emulation.
 
 | View | Observation |
 | --- | --- |
-| [Desktop](confirm-desktop.png) · [320 × 640](confirm-320.png) · [390 × 844](confirm-390.png) | With automatic art off and an unsent reply on line 2, I went back to line 1 and edited the tags. There was no network activity for preview. The 320 px sheet scrolls vertically. |
+| [Desktop](confirm-desktop.png) · [320 × 640](confirm-320.png) · [390 × 844](confirm-390.png) | With automatic art off and an unsent reply on line 2, I went back to line 1 and edited the tags. There was no network activity for preview. This earlier 320 px sheet required vertical scrolling. |
 | [Generating](progress-320.png) · [Reader](delivered-390.png) · [History](history-390.png) | Two simultaneous approvals produced one subscription GET and one image POST. The response appeared on the earlier line. Return to latest preserved the reply. |
 | [Independent copy](saved-390.png) · [Interrupted replacement](retry-390.png) | I saved the blue picture, interrupted a replacement after submission, then checked the edited tags and charge warning. Double-clicking the explicit retry sent one POST. The purple result replaced the private still and the blue copy survived. |
 | [Restored scene gallery](import-390.png) | A permission change invalidated a pending review. After a fresh review I illustrated the held line in green. Importing the backup in a separate, empty Library restored two line bindings, three pictures with recipes and zero jobs. |
