@@ -56,6 +56,50 @@ function renderBeat(container: HTMLElement, item: LocatedBlock, state: BeatState
   return container
 }
 
+function renderImage(container: HTMLElement, item: LocatedBlock, bookId: string, readOnly: boolean,
+  edit: (item: LocatedBlock) => void) {
+  const { assetId, alt, caption } = item.block
+  // Keep the control aligned with the actual photo, even for a narrow portrait.
+  const photo = document.createElement('div')
+  photo.className = 'editor-image-photo'
+  const status = document.createElement('p')
+  status.textContent = 'Loading image…'
+  photo.append(status)
+  container.append(photo)
+  if (!readOnly) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = '⋯'
+    button.title = 'Edit image'
+    button.setAttribute('aria-label', 'Edit image')
+    button.setAttribute('aria-haspopup', 'dialog')
+    button.onclick = () => edit(item)
+    photo.append(button)
+  }
+  if (caption) {
+    const text = document.createElement('p')
+    text.textContent = caption
+    container.append(text)
+  }
+  void getGalleryImage(assetId || '').then(asset => {
+    if (!container.isConnected) return
+    if (!asset || asset.bookId !== bookId || asset.kind === 'video') {
+      status.textContent = readOnly ? 'Image unavailable.' : 'Image unavailable. Choose a replacement.'
+      return
+    }
+    const image = document.createElement('img')
+    image.alt = alt || ''
+    image.onerror = () => {
+      status.textContent = 'Image could not be loaded.'
+      image.replaceWith(status)
+    }
+    container.dataset.objectUrl = URL.createObjectURL(asset.image)
+    image.src = container.dataset.objectUrl
+    status.replaceWith(image)
+  }).catch(() => { status.textContent = 'Image could not be loaded.' })
+  return container
+}
+
 class BlockWidget extends WidgetType {
   constructor(readonly item: LocatedBlock, readonly bookId: string, readonly edit: (item: LocatedBlock) => void, readonly readOnly: boolean, readonly beatAction: BeatAction, readonly beatState?: BeatState) { super() }
   eq(other: BlockWidget) { return this.beatState === other.beatState && JSON.stringify(this.item) === JSON.stringify(other.item) && this.bookId === other.bookId && this.readOnly === other.readOnly }
@@ -64,21 +108,11 @@ class BlockWidget extends WidgetType {
     container.className = `editor-block editor-block-${this.item.block.type}`
     const block = this.item.block
     if (block.type === 'beat') return renderBeat(container, this.item, this.beatState ?? 'pending', this.readOnly, this.edit, this.beatAction)
+    if (block.type === 'image') return renderImage(container, this.item, this.bookId, this.readOnly, this.edit)
     const label = document.createElement('small')
-    label.textContent = block.type === 'comment' ? 'Private comment · excluded from AI and read aloud' : 'Image · excluded from AI and read aloud'
+    label.textContent = 'Private comment · excluded from AI and read aloud'
     container.append(label)
-    if (block.type !== 'image') {
-      const text = document.createElement('p'); text.textContent = block.text || 'Empty comment'; container.append(text)
-    } else {
-      const image = document.createElement('img'); image.alt = block.alt || ''; container.append(image)
-      const status = document.createElement('p'); status.textContent = 'Loading image…'; container.append(status)
-      void getGalleryImage(block.assetId || '').then((asset) => {
-        if (!container.isConnected) return
-        if (!asset || asset.bookId !== this.bookId || asset.kind === 'video') { status.textContent = 'Image unavailable. Choose a replacement.'; image.remove(); return }
-        const url = URL.createObjectURL(asset.image); image.src = url; container.dataset.objectUrl = url; status.remove()
-      }).catch(() => { status.textContent = 'Image could not be loaded.' })
-      if (block.caption) { const caption = document.createElement('p'); caption.textContent = block.caption; container.append(caption) }
-    }
+    const text = document.createElement('p'); text.textContent = block.text || 'Empty comment'; container.append(text)
     if (!this.readOnly) {
       const button = document.createElement('button'); button.type = 'button'; button.textContent = `Edit ${block.type}`
       button.onclick = () => this.edit(this.item); container.append(button)
