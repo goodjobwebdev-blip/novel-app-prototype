@@ -151,9 +151,11 @@ function MediaSurface({ initialCharacter, onStudioOpened, onOpenScene, onCreateS
     </header>
     {bookId && studio !== undefined && <CharacterStudio bookId={bookId} initial={studio || undefined} draft={state.draft}
       close={() => { setStudio(undefined); if (fromEntry && studio) onBack() }}
-      apply={draft => {
+      apply={(draft, park) => {
+        if (latest.current.state.draft !== state.draft) throw new Error('Your draft changed. Review it before continuing.')
         setStudio(undefined)
-        switchDraft({ ...state, draft, tab: 'generate', fromGallery: !fromEntry && state.tab === 'gallery', parked: parkDraft(state.draft, state.parked) })
+        switchDraft({ ...state, draft, tab: 'generate', fromGallery: !fromEntry && state.tab === 'gallery',
+          parked: park ? parkDraft(state.draft, state.parked) : state.parked })
       }} />}
     {storageError && <div role="alert">{storageError} {onKeepBoth && <Button size="large" onClick={onKeepBoth}>Keep both</Button>}</div>}
     <div className="image-tabs-wrap"><Tabs label="Media workspace" value={state.tab} onChange={selectTab} items={[

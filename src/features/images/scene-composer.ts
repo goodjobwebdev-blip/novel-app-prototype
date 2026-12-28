@@ -17,14 +17,18 @@ export type SceneChoices = {
   included?: { id: string; fingerprint: string }[]
 }
 
+export function hasDraftWork(draft: StandaloneDraft) {
+  return Boolean(draft.novelaiVibe || draft.novelaiReference || draft.novelaiSampling || draft.novelaiNegativePrompt || draft.seedOverride !== undefined || draft.explicitFraming ||
+    draft.novelaiCharacters?.cards.length || draft.cast?.length || draft.preset || selectedMediaPrompt(draft) || draft.sources?.length || draft.enhancementGuidance ||
+    draft.promptHistory?.length || draft.sceneTarget || draft.direction || draft.choices || draft.prompt || draft.enhancedPrompt ||
+    draft.novelaiVariation || draft.recipe || draft.derive || draft.count || draft.seed !== undefined || draft.task && draft.task !== 'text-to-image')
+}
+
 export function parkDraft(draft: StandaloneDraft, others: StandaloneDraft[] = []) {
   // Reopening the exact same untouched selection needs only one recovery slot.
   if (!draft.sources?.length && draft.sceneTarget && others.some(row =>
     !row.sources?.length && JSON.stringify(row) === JSON.stringify(draft))) return others
-  return draft.novelaiVibe || draft.novelaiReference || draft.novelaiSampling || draft.novelaiNegativePrompt || draft.seedOverride !== undefined || draft.explicitFraming ||
-    draft.novelaiCharacters?.cards.length || draft.cast?.length || draft.preset || selectedMediaPrompt(draft) || draft.sources?.length || draft.enhancementGuidance ||
-    draft.promptHistory?.length || draft.sceneTarget || draft.direction || draft.alias || draft.choices
-    ? [draft, ...others] : others
+  return draft.alias || hasDraftWork(draft) ? [draft, ...others] : others
 }
 
 // A selection lives once, as the editable prompt. The source bookmark contains
