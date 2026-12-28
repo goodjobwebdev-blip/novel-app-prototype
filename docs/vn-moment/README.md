@@ -61,5 +61,6 @@ The suggested negative prompt was `lowres, blurry, text, watermark`. NovelAI Dif
 
 ### Suggestion limits
 
-- Suggestions use structured visual phrases. They can be sparse and are not checked against a tag dictionary. During a remote connection the preview skips free-form camera directions to avoid describing a caller.
-- Studio anchors apply to scenes and drafts. The preview cannot infer a mid-turn wardrobe change from narrative text. It uses the current eligible visual identity and Look, with the displayed speaker's expression and pose taking precedence.
+- With automatic art off and an eligible NovelAI favorite in the Book, the story request asks for optional visual directions on meaningful actions and appearance changes when space permits. A line without these details can still have sparse tags. Preparing a preview makes no AI request.
+- A scene-wide Studio Look supplies suggested appearance across the scene or draft. Check clothing after a change and edit the tags as needed. The preview does not track outfits from prose. A focused speaker's pose and expression take precedence, as do a narrator's when the shot explicitly focuses on a physically present character.
+- During a remote connection the preview skips free-form camera directions. A caller's pose and expression never transfer to a local listener.
