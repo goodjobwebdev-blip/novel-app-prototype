@@ -9,6 +9,7 @@ import { JSDOM } from 'jsdom'
 import 'fake-indexeddb/auto'
 
 const dom = new JSDOM('<html><body><div id="root"></div></body></html>', { url: 'https://arc.test/', pretendToBeVisual: true })
+after(() => dom.window.close())
 for (const key of ['window', 'document', 'HTMLElement', 'HTMLDialogElement', 'sessionStorage', 'localStorage', 'Event', 'CustomEvent']) globalThis[key] = dom.window[key]
 dom.window.HTMLElement.prototype.scrollIntoView = function () {}
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -26,6 +27,7 @@ const React = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { act } = React
 const directory = mkdtempSync(new URL('../node_modules/.arc-generation-ui-test-', import.meta.url))
+after(() => rmSync(directory, { recursive: true, force: true }))
 transpileSourceTree(directory)
 const moduleAt = (name) => import(pathToFileURL(`${directory}/${name}.mjs`))
 writeFileSync(`${directory}/features/chat/chat-api.mjs`, `
@@ -45,12 +47,12 @@ export async function streamChatCompletion(request, onChunk, signal) {
 }
 `)
 const p = await moduleAt('data/persistence')
+after(async () => { (await p.database()).close() })
 const ai = await moduleAt('shared/ai/ai-settings')
 const chatService = await moduleAt('features/chat/chat-service')
 const api = await moduleAt('features/chat/chat-api')
 const { ChatView } = await moduleAt('features/chat/ChatFeature')
 const { normalizeChatRoundLimit, validateChatRoundLimit } = await moduleAt('features/chat/chat-round-limit')
-after(async () => { (await p.database()).close(); dom.window.close(); rmSync(directory, { recursive: true, force: true }) })
 const h = React.createElement
 const button = text => [...document.querySelectorAll('button')].find(item => item.textContent.trim() === text || item.getAttribute('aria-label') === text)
 async function click(text) { assert.ok(button(text), `Missing ${text}: ${document.body.textContent}`); await act(async () => button(text).click()) }
@@ -81,103 +83,101 @@ dom.window.Range.prototype.getBoundingClientRect = () => new dom.window.DOMRect(
 
 
 const { default: Dashboard } = await moduleAt('features/codex/CodexDashboard')
-test('dashboard renders one bounded page, preserves selection across views, and remembers book preferences', async () => {
+test('dashboard renders one bounded page, preserves selection across views, and remembers book preferences', async t => {
   const f = await fixture(8)
   const entries = Array.from({ length: 1050 }, (_, i) => ({ id: 'entry-'+i, type: 'codexEntry', bookId: f.book.id, parentId: f.book.id, title: 'Entry '+String(i).padStart(4,'0'), category: 'Character', typeId: 'lore-character', content: 'A compact description', createdAt: i, updatedAt: i }))
   const props = { bookId: f.book.id, entries, activeId: 'entry-42', summaryStates: {}, onCreate() {}, onOpen() {}, onAutotitle() {}, onRename() {}, onArchive() {}, onRestore() {}, onDelete() {}, onBeforeChange: async () => {}, onRefresh: async () => {} }
-  let root = createRoot(document.getElementById('root'))
-  try {
-    await act(async () => root.render(h(Dashboard, props)))
-    assert.equal(document.querySelectorAll('.codex-dashboard-entry').length, 40)
-    assert.equal(document.querySelectorAll('img').length, 0)
-    assert.equal(button('List').getAttribute('aria-checked'), 'true')
-    assert.ok(document.querySelector('.codex-dashboard-results.list'))
-    assert.equal(document.querySelectorAll('.codex-dashboard-results.list .arc-resource-row').length, 40)
-    assert.equal(document.querySelectorAll('.codex-dashboard-results.list .codex-dashboard-preview').length, 0)
-    assert.equal(document.querySelectorAll('.codex-entry-details').length, 0)
-    await click('Next page')
-    assert.match(document.querySelector('.codex-dashboard-entry').textContent, /Entry 0040/)
-    assert.match(document.querySelector('[aria-current="true"]').textContent, /Entry 0042/)
-    await click('Cards')
-    assert.equal(button('Cards').getAttribute('aria-checked'), 'true')
-    assert.equal(button('List').getAttribute('aria-checked'), 'false')
-    assert.ok(document.querySelector('.codex-dashboard-results.cards'))
-    assert.equal(document.querySelectorAll('.codex-dashboard-entry').length, 40)
-    assert.equal(document.querySelectorAll('.codex-dashboard-results.cards .codex-dashboard-preview').length, 40)
-    assert.equal(document.querySelectorAll('.codex-dashboard-results.cards .codex-dashboard-entry > footer').length, 40)
-    assert.match(document.querySelector('.codex-dashboard-entry').textContent, /Entry 0040/)
-    assert.match(document.querySelector('[aria-current="true"]').textContent, /Entry 0042/)
-    await click('List')
-    assert.ok(document.querySelector('.codex-dashboard-results.list'))
-    assert.match(document.querySelector('[aria-current="true"]').textContent, /Entry 0042/)
-    await click('Cards')
-    const search = document.querySelector('[aria-label="Search Codex"]')
-    await act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(search, 'Entry 1049'); search.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
-    assert.equal(document.querySelectorAll('.codex-dashboard-entry').length, 1)
-    await act(async () => root.unmount())
-    root = createRoot(document.getElementById('root'))
-    await act(async () => root.render(h(Dashboard, props)))
-    assert.ok(document.querySelector('.codex-dashboard-results.cards'))
-    assert.equal(document.querySelector('[aria-label="Search Codex"]').value, 'Entry 1049')
-    assert.equal(document.querySelectorAll('.codex-dashboard-entry').length, 1)
-  } finally { await act(async () => root.unmount()) }
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(h(Dashboard, props)))
+  assert.equal(document.querySelectorAll('.codex-dashboard-entry').length, 40)
+  assert.equal(document.querySelectorAll('img').length, 0)
+  assert.equal(button('List').getAttribute('aria-checked'), 'true')
+  assert.ok(document.querySelector('.codex-dashboard-results.list'))
+  assert.equal(document.querySelectorAll('.codex-dashboard-results.list .arc-resource-row').length, 40)
+  assert.equal(document.querySelectorAll('.codex-dashboard-results.list .codex-dashboard-preview').length, 0)
+  assert.equal(document.querySelectorAll('.codex-entry-details').length, 0)
+  await click('Next page')
+  assert.match(document.querySelector('.codex-dashboard-entry').textContent, /Entry 0040/)
+  assert.match(document.querySelector('[aria-current="true"]').textContent, /Entry 0042/)
+  await click('Cards')
+  assert.equal(button('Cards').getAttribute('aria-checked'), 'true')
+  assert.equal(button('List').getAttribute('aria-checked'), 'false')
+  assert.ok(document.querySelector('.codex-dashboard-results.cards'))
+  assert.equal(document.querySelectorAll('.codex-dashboard-entry').length, 40)
+  assert.equal(document.querySelectorAll('.codex-dashboard-results.cards .codex-dashboard-preview').length, 40)
+  assert.equal(document.querySelectorAll('.codex-dashboard-results.cards .codex-dashboard-entry > footer').length, 40)
+  assert.match(document.querySelector('.codex-dashboard-entry').textContent, /Entry 0040/)
+  assert.match(document.querySelector('[aria-current="true"]').textContent, /Entry 0042/)
+  await click('List')
+  assert.ok(document.querySelector('.codex-dashboard-results.list'))
+  assert.match(document.querySelector('[aria-current="true"]').textContent, /Entry 0042/)
+  await click('Cards')
+  const search = document.querySelector('[aria-label="Search Codex"]')
+  await act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(search, 'Entry 1049'); search.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
+  assert.equal(document.querySelectorAll('.codex-dashboard-entry').length, 1)
+  await act(async () => root.render(null))
+  await act(async () => root.render(h(Dashboard, props)))
+  assert.ok(document.querySelector('.codex-dashboard-results.cards'))
+  assert.equal(document.querySelector('[aria-label="Search Codex"]').value, 'Entry 1049')
+  assert.equal(document.querySelectorAll('.codex-dashboard-entry').length, 1)
 })
 
-test('Codex Actions floats outside entries, selects the correct entry, and dismisses without changing selection', async () => {
+test('Codex Actions floats outside entries, selects the correct entry, and dismisses without changing selection', async t => {
   const { book } = await fixture(8)
   const entries = ['Alice', 'Bob'].map(title => ({ id: title, type: 'codexEntry', bookId: book.id, parentId: book.id, title, category: 'Character', typeId: 'lore-character', content: 'An entry', createdAt: 1, updatedAt: 1 }))
   const selected = []
   const props = { bookId: book.id, entries, activeId: 'Alice', summaryStates: {}, onCreate() {}, onOpen() {}, onAutotitle() {}, onRename(entry) { selected.push(entry.id) }, onArchive() {}, onRestore() {}, onDelete() {}, onBeforeChange: async () => {}, onRefresh: async () => {} }
   const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
   const trigger = title => document.querySelector(`button[aria-label="Actions for ${title}"]`)
   const menu = () => document.querySelector('[role="menu"]')
   const open = async title => { await act(async () => trigger(title).click()); assert.ok(menu()) }
-  try {
-    await act(async () => root.render(h(Dashboard, props)))
-    const entryMarkup = document.querySelector('.codex-dashboard-entry').textContent
-    await open('Alice')
-    assert.equal(menu().parentElement, document.body, 'Overlay must be outside the scrolling cards')
-    assert.equal(document.querySelector('.codex-dashboard-entry').textContent, entryMarkup, 'Opening actions must not insert content into the entry')
-    assert.equal(trigger('Alice').getAttribute('aria-expanded'), 'true')
-    assert.equal(document.activeElement.textContent, 'Rename')
-    assert.equal(menu().querySelectorAll('.arc-action-menu__item-icon svg').length, menu().querySelectorAll('[role="menuitem"]').length)
-    assert.equal([...menu().querySelectorAll('[role="menuitem"]')].some(item => /summar/i.test(item.textContent)), false)
-    await act(async () => document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-    assert.equal(document.activeElement.textContent, 'Autotitle')
-    await act(async () => document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    assert.equal(menu(), null)
-    assert.equal(document.activeElement, trigger('Alice'))
-    await open('Alice')
-    await open('Bob')
-    assert.equal(document.querySelectorAll('[role="menu"]').length, 1)
-    assert.equal(trigger('Alice').getAttribute('aria-expanded'), 'false')
-    await click('Rename')
-    assert.deepEqual(selected, ['Bob'])
-    assert.equal(menu(), null)
-    assert.equal(document.activeElement, trigger('Bob'))
-    await open('Alice')
-    await act(async () => document.body.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true })))
-    assert.equal(menu(), null)
-    await open('Alice')
-    await act(async () => menu().dispatchEvent(new dom.window.Event('scroll')))
-    assert.ok(menu(), 'Scrolling inside a long menu should keep it open')
-    await act(async () => document.getElementById('root').dispatchEvent(new dom.window.Event('scroll')))
-    assert.equal(menu(), null, 'Scrolling the underlying list should dismiss the menu')
-    await open('Alice')
-    await click('Cards')
-    assert.equal(menu(), null)
-    assert.match(document.querySelector('[aria-current="true"]').textContent, /Alice/)
-    await open('Bob')
-    await act(async () => root.unmount())
-    assert.equal(menu(), null, 'Closing the dashboard must remove its portal')
-  } finally { await act(async () => root.unmount()) }
+  await act(async () => root.render(h(Dashboard, props)))
+  const entryMarkup = document.querySelector('.codex-dashboard-entry').textContent
+  await open('Alice')
+  assert.ok(menu().parentElement === document.body, 'Overlay must be outside the scrolling cards')
+  assert.equal(document.querySelector('.codex-dashboard-entry').textContent, entryMarkup, 'Opening actions must not insert content into the entry')
+  assert.equal(trigger('Alice').getAttribute('aria-expanded'), 'true')
+  assert.equal(document.activeElement.textContent, 'Rename')
+  assert.equal(menu().querySelectorAll('.arc-action-menu__item-icon svg').length, menu().querySelectorAll('[role="menuitem"]').length)
+  assert.equal([...menu().querySelectorAll('[role="menuitem"]')].some(item => /summar/i.test(item.textContent)), false)
+  await act(async () => document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+  assert.equal(document.activeElement.textContent, 'Autotitle')
+  await act(async () => document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  assert.ok(menu() === null)
+  assert.ok(document.activeElement === trigger('Alice'), 'Escape returns focus to Alice')
+  await open('Alice')
+  await open('Bob')
+  assert.equal(document.querySelectorAll('[role="menu"]').length, 1)
+  assert.equal(trigger('Alice').getAttribute('aria-expanded'), 'false')
+  await click('Rename')
+  assert.deepEqual(selected, ['Bob'])
+  assert.ok(menu() === null)
+  assert.ok(document.activeElement === trigger('Bob'), 'Rename returns focus to Bob')
+  await open('Alice')
+  await act(async () => document.body.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true })))
+  assert.ok(menu() === null)
+  await open('Alice')
+  await act(async () => menu().dispatchEvent(new dom.window.Event('scroll')))
+  assert.ok(menu(), 'Scrolling inside a long menu should keep it open')
+  await act(async () => document.getElementById('root').dispatchEvent(new dom.window.Event('scroll')))
+  assert.ok(menu() === null, 'Scrolling the underlying list should dismiss the menu')
+  await open('Alice')
+  await click('Cards')
+  assert.ok(menu() === null)
+  assert.match(document.querySelector('[aria-current="true"]').textContent, /Alice/)
+  await open('Bob')
+  await act(async () => root.render(null))
+  assert.ok(menu() === null, 'Closing the dashboard must remove its portal')
 })
 
-test('Codex Actions stays within a narrow viewport and flips above low triggers', async () => {
+test('Codex Actions stays within a narrow viewport and flips above low triggers', async t => {
   const { default: ActionsMenu } = await moduleAt('features/codex/CodexActionsMenu')
   const originalRect = dom.window.HTMLElement.prototype.getBoundingClientRect
   const scrollHeight = Object.getOwnPropertyDescriptor(dom.window.HTMLElement.prototype, 'scrollHeight')
   const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
   visualViewport.width = 320
   visualViewport.height = 400
   visualViewport.offsetLeft = 0
@@ -201,7 +201,6 @@ test('Codex Actions stays within a narrow viewport and flips above low triggers'
     assert.equal(parseFloat(panel.style.left), 8)
     assert.ok(parseFloat(panel.style.top) + parseFloat(panel.style.maxHeight) <= 172, 'Constrain tall menus to available screen space')
   } finally {
-    await act(async () => root.unmount())
     dom.window.HTMLElement.prototype.getBoundingClientRect = originalRect
     if (scrollHeight) Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollHeight', scrollHeight)
     else delete dom.window.HTMLElement.prototype.scrollHeight
@@ -295,4 +294,149 @@ test('legacy read-only discoveries appear only after the selected scene and with
       profiles: { ...settings.profiles, codex: { ...settings.profiles.codex, loreAtCurrentScene: true } } })
   })
   await settle(() => !discovery())
+})
+
+function worldRows(bookId, length) {
+  return Array.from({ length }, (_, i) => ({
+    bookId, worldId: bookId, parentId: bookId, type: 'codexEntry', id: 'place-' + i,
+    title: 'Pier ' + String(i).padStart(3, '0'), category: 'Place', typeId: 'lore-place',
+    content: 'Harbor district', createdAt: i, updatedAt: i,
+  }))
+}
+
+async function searchCodex(query) {
+  const input = document.querySelector('[aria-label="Search Codex"]')
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, query)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+const results = () => document.querySelector('.codex-dashboard-scroll')
+const count = () => document.querySelector('.codex-results-count').textContent
+const current = () => document.querySelector('.codex-dashboard [aria-current="true"]')
+
+test('tide clock survives New, reveal, closing the panel, return and one-step recovery', async t => {
+  const bookId = 'world-tide'
+  const [iona, quay] = worldRows(bookId, 2)
+  Object.assign(iona, { title: 'Iona Vale', content: 'Opening. '.repeat(75) + 'Iona keeps the tide clock at Bell Quay.' })
+  quay.title = 'Bell Quay'
+  const props = { ownerKind: 'world', bookId, entries: [iona], activeId: iona.id, summaryStates: {},
+    onCreate: () => root.render(h(Dashboard, { ...props, entries: [iona, quay], activeId: quay.id })) }
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(h(Dashboard, props)))
+  await click('Cards')
+  await searchCodex('tide clock')
+  assert.equal(document.querySelector('.codex-dashboard-preview mark').textContent, 'tide clock')
+  await click('New')
+  assert.match(document.body.textContent, /Bell Quay is outside these results/)
+  assert.equal(count(), '1 entry')
+  assert.ok(!document.querySelector('.codex-pagination'))
+  await click('Show article')
+  assert.equal(current().querySelector('strong').textContent, 'Bell Quay')
+  assert.ok(document.activeElement === current(), 'Focus follows the revealed article')
+  await act(async () => root.render(null))
+  await act(async () => root.render(h(Dashboard, { ...props, entries: [iona, quay], activeId: quay.id })))
+  await click('Back to results')
+  assert.ok(document.activeElement === button('Show article'), 'Focus returns to the reveal control')
+  assert.equal(document.querySelector('[aria-label="Search Codex"]').value, 'tide clock')
+  assert.equal(document.querySelector('.codex-dashboard-entry strong').textContent, 'Iona Vale')
+  await searchCodex('no matches')
+  assert.equal(count(), '0 entries')
+  await click('Clear search and filters')
+  assert.equal(count(), '2 entries')
+  assert.equal(button('Cards').getAttribute('aria-checked'), 'true')
+})
+
+test('81 entries restore page and scroll, reveal through filters and clamp after removal', async t => {
+  const bookId = 'world-piers'
+  const entries = worldRows(bookId, 81)
+  entries[80].title = 'Wharf ' + 'long'.repeat(50)
+  entries[80].content = 'Fishing'
+  entries[80].category = 'Guild'
+  entries[80].typeId = 'custom'
+  const props = { bookId, ownerKind: 'world', entries, activeId: entries[80].id, summaryStates: {} }
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const render = async (changes = {}) => act(async () => root.render(h(Dashboard, { ...props, ...changes })))
+  await render()
+  assert.match(count(), /81 entries · Page 1 of 3/)
+  assert.match(document.querySelector('.codex-dashboard-outside').textContent, /on page 3/)
+  await searchCodex('Harbor')
+  await click('Next page')
+  results().scrollTop = 421
+  await act(async () => root.render(null))
+  await render()
+  assert.match(count(), /80 entries · Page 2 of 2/)
+  assert.equal(results().scrollTop, 421)
+  await click('Show article')
+  assert.match(count(), /Page 3 of 3/)
+  assert.equal(current().querySelector('strong').textContent, entries[80].title)
+  assert.match(current().textContent, /Current · Guild · World · Active/)
+  await click('Back to results')
+  assert.equal(results().scrollTop, 421)
+  assert.match(count(), /Page 2 of 2/)
+  await click('Show article')
+  await render({ entries: entries.slice(0, 80) })
+  assert.match(count(), /Page 2 of 2/)
+  assert.ok(!button('Show article'), 'Deleted target cannot be revealed')
+  await render()
+  assert.match(count(), /Page 2 of 3/, 'Clamped page stays put when another article arrives')
+  await render({ entries: [...entries.slice(0, 80), { ...entries[80], archivedAt: 1 }] })
+  await click('Show article')
+  assert.equal(count(), '1 entry')
+  assert.match(current().textContent, /Archived/)
+  assert.match(document.querySelector('.codex-dashboard-applied').textContent, /Archived/)
+  assert.ok(!document.querySelector('.codex-pagination'))
+})
+
+test('hidden and unrelated articles never supply a reveal target, and a World cannot inherit Book search', async t => {
+  const { book } = await fixture(8)
+  const [local, hidden, unrelated] = worldRows(book.id, 3)
+  delete local.worldId
+  hidden.hiddenInBook = true
+  unrelated.bookId = unrelated.worldId = 'another-world'
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const props = { bookId: book.id, entries: [local, hidden, unrelated], summaryStates: {} }
+  for (const active of [hidden, unrelated]) {
+    await act(async () => root.render(h(Dashboard, { ...props, activeId: active.id })))
+    await searchCodex('No such article')
+    assert.ok(!button('Show article'))
+    assert.ok(!document.body.textContent.includes(active.title))
+  }
+  await act(async () => root.render(h(Dashboard, { ...props, ownerKind: 'world', activeId: unrelated.id })))
+  assert.equal(document.querySelector('[aria-label="Search Codex"]').value, '')
+  assert.equal(count(), '0 entries')
+  assert.ok(!button('Show article'))
+})
+
+test('thumbnail reads start at intersection, use only the small blob and recover from decode errors', async t => {
+  const { book } = await fixture(8)
+  const article = await p.createCodexEntry(book.id, 'Portrait')
+  await p.saveIllustration(article.id, { image: new Blob(['original']), thumbnail: new Blob(['tiny']), width: 10, height: 10 },
+    { cropX: 50, cropY: 50, caption: '', alt: '' })
+  const urls = [], revoked = []
+  t.mock.method(URL, 'createObjectURL', blob => { urls.push(blob.size); return 'blob:thumbnail' })
+  t.mock.method(URL, 'revokeObjectURL', url => revoked.push(url))
+  const original = globalThis.IntersectionObserver
+  t.after(() => { if (original) globalThis.IntersectionObserver = original; else delete globalThis.IntersectionObserver })
+  let intersect
+  globalThis.IntersectionObserver = class {
+    constructor(callback) { intersect = () => callback([{ isIntersecting: true }]) }
+    observe() {}
+    disconnect() {}
+  }
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(h(Dashboard, { bookId: book.id, entries: [article], summaryStates: {} })))
+  assert.equal(urls.length, 0)
+  await act(async () => intersect())
+  await settle(() => Boolean(document.querySelector('.codex-dashboard-thumbnail img')))
+  assert.deepEqual(urls, [4])
+  await act(async () => document.querySelector('.codex-dashboard-thumbnail img').dispatchEvent(new Event('error')))
+  assert.ok(document.querySelector('.codex-dashboard-thumbnail svg'))
+  await searchCodex('elsewhere')
+  assert.deepEqual(revoked, ['blob:thumbnail'])
 })

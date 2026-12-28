@@ -2,7 +2,7 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { queryCodexDashboard, defaultCodexDashboard, dashboardPreferences, CODEX_PAGE_SIZE } from '../src/features/codex/codex-dashboard.ts'
+import { cardExcerpt, dashboardTextCache, queryCodexDashboard, defaultCodexDashboard, dashboardPreferences, CODEX_PAGE_SIZE } from '../src/features/codex/codex-dashboard.ts'
 const entries = Array.from({ length: 1050 }, (_, i) => ({ id: 'entry-'+i, type: 'codexEntry', bookId: 'book', parentId: 'book', title: `Entry ${String(i).padStart(4, '0')}`, category: i % 2 ? 'Character' : 'Place', typeId: i % 2 ? 'character' : 'place', content: `Body ${i}. <!-- PRIVATE_ONLY --> ![SECRET_ALT](image.png)`, createdAt: i, updatedAt: i, autoIncludeTriggers: i % 3 ? ['name'] : [], ...(i % 5 === 0 ? { codexScope: 'inherited' } : {}), ...(i > 1000 ? { archivedAt: 1 } : {}) }))
 test('list and cards share projected search, filters, stable sorts and bounded pages for 1000+ entries', () => {
   const prefs = { ...defaultCodexDashboard, typeId: 'character', scope: 'book', triggers: 'yes', summary: 'current' }
@@ -21,4 +21,20 @@ test('list and cards share projected search, filters, stable sorts and bounded p
 })
 test('saved preferences recover safely from obsolete values', () => {
   assert.deepEqual(dashboardPreferences({ view: 'spreadsheet', sort: 'random', archived: 'yes', scope: 'invalid', summary: 'wrong', triggers: 'maybe', query: 4 }), defaultCodexDashboard)
+})
+
+test('Cards show the matching projected prose even beyond the opening excerpt', () => {
+  const textFor = dashboardTextCache()
+  const iona = { ...entries[1], title: 'Iona Vale', content: 'Harbor. '.repeat(70) + '<!-- private -->Iona keeps the Tide\n  Clock at Bell Quay.' }
+  const prefs = { ...defaultCodexDashboard, query: '  tide clock ' }
+  assert.equal(queryCodexDashboard([iona], prefs, {}, textFor).length, 1)
+  const excerpt = cardExcerpt(textFor(iona), prefs.query)
+  assert.equal(excerpt.match, 'Tide Clock')
+  assert.match(excerpt.before, /^….*Iona keeps the $/)
+  assert.doesNotMatch(excerpt.before, /private/)
+  assert.match(excerpt.after, /Bell Quay/)
+  assert.equal(queryCodexDashboard([iona], { ...prefs, query: 'private' }, {}, textFor).length, 0)
+  assert.equal(cardExcerpt('', '').before, 'No body yet')
+  iona.content = 'Revised'
+  assert.equal(queryCodexDashboard([iona], prefs, {}, textFor).length, 0)
 })

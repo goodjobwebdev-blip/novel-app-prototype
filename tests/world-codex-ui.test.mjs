@@ -96,6 +96,8 @@ async function mount(t, f, overrides = {}) {
     ...overrides,
   }
   await act(async () => root.render(h(Dashboard, props)))
+  // Shared rows are withheld until the current Book confirms visibility.
+  await settle(() => Boolean(document.querySelector('.codex-dashboard[aria-busy="false"]')))
   return { root, props, callbacks }
 }
 
@@ -131,6 +133,18 @@ test('merged Codex labels scopes, warns with conflicting title/trigger, and expo
   assert.match(document.querySelector('[role="dialog"]')?.textContent ?? document.querySelector('dialog')?.textContent, /Book tower/)
 })
 
+
+test('a stale shared article cannot appear in results or reveal after the Book hides it', async t => {
+  const f = await fixture()
+  const shared = await addEntry(f.world.id, 'Hidden harbor')
+  const stale = await w.listBookCodexEntries(f.book.id)
+  await w.setWorldEntryHidden(f.book.id, shared.id, true)
+  await mount(t, f, { entries: stale, activeId: shared.id })
+  assert.equal(rows().length, 0)
+  assert.ok(!button('Show article'))
+  assert.ok(!document.querySelector('.codex-dashboard-outside'))
+  assert.ok(button('Restore Hidden harbor in this Book'), 'The existing hidden-entry manager still offers restore')
+})
 
 test('transfers remain disabled until checked, then flush before atomic move/copy and refresh', async t => {
   const f = await fixture()
