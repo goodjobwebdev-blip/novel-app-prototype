@@ -1337,12 +1337,14 @@ async function saveWorldAiSettings(ownerId: string, settings: AiSettings): Promi
   })
   return getBookAiSettings(ownerId, snapshot.favorites)
 }
+export const ownerWorkspaceStateId = (ownerId: string) => `settings-workspace-${ownerId}`
+
 export async function getOwnerWorkspaceState(ownerId: string): Promise<OwnerWorkspaceState> {
   const db = await database()
   return db.transaction('r', db.table('entities'), async () => {
     const owner = await db.table('entities').get(ownerId) as BookEntity | WorldEntity | undefined
     if (!owner || !['book', 'world'].includes(owner.type)) throw new Error('This workspace owner no longer exists.')
-    const row = await db.table('entities').get(`settings-workspace-${ownerId}`)
+    const row = await db.table('entities').get(ownerWorkspaceStateId(ownerId))
     const entryId = String(row?.value?.lastOpenedCodexEntryId ?? '')
     const entry = entryId ? await db.table('entities').get(entryId) : undefined
     const available = entry?.type === 'codexEntry' && (owner.type === 'world' ? entry.bookId === ownerId && entry.worldId === ownerId : entityAvailableInBook(entry, owner))
@@ -1356,12 +1358,20 @@ export async function saveOwnerWorkspaceState(ownerId: string, value: Partial<Ow
     if (!owner || !['book', 'world'].includes(owner.type)) throw new Error('This workspace owner no longer exists.')
     const current = await getOwnerWorkspaceState(ownerId)
     const next = { ...current, ...snapshot }
+    // A title is not indexed separately from its Markdown. Keep an optional,
+    // revision-bound label alongside the existing World navigation preference.
+    let articleLabel: Pick<CodexEntryEntity, 'id' | 'title' | 'updatedAt'> | undefined
     if (next.lastOpenedCodexEntryId) {
       const entry = await db.table('entities').get(next.lastOpenedCodexEntryId)
       if (entry?.type !== 'codexEntry' || (owner.type === 'world' ? entry.bookId !== ownerId || entry.worldId !== ownerId : !entityAvailableInBook(entry, owner))) throw new Error('This article is not available in the current owner.')
+      if (owner.type === 'world') articleLabel = { id: entry.id, title: entry.title, updatedAt: entry.updatedAt }
     }
-    const id = `settings-workspace-${ownerId}`, previous = await db.table('entities').get(id), now = Date.now()
-    await db.table('entities').put({ id, type: 'settings', settingsType: 'workspace-owner', bookId: ownerId, ...(owner.type === 'world' ? { worldId: ownerId } : {}), parentId: ownerId, value: next, createdAt: previous?.createdAt ?? now, updatedAt: Math.max(now, Number(previous?.updatedAt ?? 0) + 1) })
+    const id = ownerWorkspaceStateId(ownerId), previous = await db.table('entities').get(id), now = Date.now()
+    await db.table('entities').put({
+      id, type: 'settings', settingsType: 'workspace-owner', bookId: ownerId, parentId: ownerId, value: next,
+      ...(owner.type === 'world' && { worldId: ownerId }), ...(articleLabel && { articleLabel }),
+      createdAt: previous?.createdAt ?? now, updatedAt: Math.max(now, Number(previous?.updatedAt ?? 0) + 1),
+    })
     return next
   })
 }

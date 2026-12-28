@@ -1,21 +1,45 @@
-.worlds-home-section { min-width: 0; margin-top: 28px; }
-.worlds-home-section .arc-panel-header { margin-bottom: 12px; }
-.world-help, .world-empty { color: var(--faint); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+/* Library navigation and the Worlds tab */
+.library-screen .library-navigation { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.library-navigation h1 { margin: 0; }
+.library-navigation .arc-tabs { width: auto; }
+.library-navigation .arc-tabs button { flex: 1; font-size: 13px; }
+.library-navigation .arc-tabs button[aria-selected="true"] { color: var(--accent-bright); }
+
+.worlds-home-section { min-width: 0; }
+.world-library-empty { padding: 16px 0 20px; }
+.world-library-empty h2 { margin: 0; font: 500 24px/1.2 var(--serif); }
+.world-library-empty p { margin: 6px 0 0; color: var(--soft); font-size: 14px; line-height: 1.5; }
+.worlds-home-section .arc-disclosure { margin-bottom: 8px; }
+.worlds-home-section .arc-disclosure > summary { min-height: 44px; }
+.worlds-home-section .cloud-book-import { display: block; }
+.worlds-home-section .sync-actions > .arc-button { min-height: 44px; height: auto; white-space: normal; }
+.worlds-home-section [aria-label="Deleted Worlds cloud sync"] { overflow-wrap: anywhere; font-size: 13px; color: var(--soft); }
+.worlds-home-section .arc-resource-row__open { padding: 12px 8px; gap: 12px; border-radius: var(--radius); }
+.worlds-home-section .arc-resource-row__open:hover { background: var(--surface); }
+.worlds-home-section .arc-resource-row__open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.worlds-home-section .arc-resource-row__icon { color: var(--accent); }
+.worlds-home-section .arc-resource-row__icon > svg { width: 20px; height: 20px; }
+.worlds-home-section .arc-resource-row__copy strong,
+.worlds-home-section .arc-resource-row__copy small { white-space: normal; overflow-wrap: anywhere; }
+.worlds-home-section .arc-resource-row__copy strong { font-size: 20px; }
+.worlds-home-section .arc-resource-row__copy small { font-size: 12px; color: var(--soft); line-height: 1.45; }
+.world-library-resume { display: block; color: var(--accent-bright); margin-top: 2px; }
+
+@media (max-width: 520px) {
+  .library-screen .library-content { padding-top: 18px; }
+  .library-navigation .arc-tabs button { padding-inline: 8px; gap: 5px; }
+  .worlds-home-section .cloud-book-import .sync-actions > button { flex: 1 1 auto; }
+}
+@media (max-width: 359px) {
+  .library-navigation h1 { font-size: 32px; }
+  .library-navigation .arc-tabs button { font-size: 12px; padding-inline: 6px; }
+}
+
+.world-help { color: var(--faint); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .world-error { color: var(--danger); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .world-new-action { min-width: 0; }
-.world-library .cloud-book-import, .worlds-home-section .cloud-book-import { margin-bottom: 16px; }
-.world-library .sync-actions, .worlds-home-section .sync-actions { flex-wrap: wrap; }
-.world-library [aria-label="Deleted Worlds cloud sync"], .worlds-home-section [aria-label="Deleted Worlds cloud sync"] { margin: 16px 0; }
 .world-new-action p { max-width: 32ch; color: var(--danger); font-size: 12px; }
 .world-building { min-height: 100dvh; background: var(--surface); color: var(--ink); }
-.world-building-header { display: flex; align-items: center; gap: 18px; padding: 20px 28px; border-bottom: 1px solid var(--line); }
-.world-building-header h1 { margin: 0; font: 500 28px/1.2 var(--serif); }
-.world-building-layout { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); min-height: calc(100dvh - 83px); }
-.world-library { min-width: 0; padding: 24px 18px; border-right: 1px solid var(--line); background: color-mix(in srgb, var(--surface-2) 35%, var(--surface)); }
-.world-detail { min-width: 0; padding: 28px; }
-.world-detail > .arc-panel-header { margin-bottom: 12px; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
-.world-detail > .arc-field { max-width: 640px; margin: 20px 0 12px; }
-.world-entry-list { max-width: 800px; }
 .world-entry { min-width: 0; padding: 12px 4px; border-bottom: 1px solid var(--line); }
 .world-entry-identity { min-width: 0; display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 9px; }
 .world-entry-identity > svg { width: 16px; height: 16px; color: var(--faint); }
@@ -37,11 +61,6 @@
 .world-workspace-panel > label { display: grid; gap: 8px; }
 .world-workspace-panel select { min-width: 0; width: 100%; padding: 10px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 @media (max-width: 720px) {
-  .world-building-header { padding: 16px; gap: 12px; }
-  .world-building-header h1 { font-size: 23px; }
-  .world-building-layout { grid-template-columns: minmax(0, 1fr); }
-  .world-library { padding: 20px 16px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .world-detail { padding: 24px 16px; }
   .world-entry-controls { margin-left: 0; }
   .world-entry-controls .arc-button { min-height: 44px; }
 }
