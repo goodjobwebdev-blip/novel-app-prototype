@@ -17,6 +17,7 @@
   font: 13px/1.45 var(--input-font-family, system-ui);
   color: var(--soft);
 }
+.codex-article-context { container-type: inline-size; }
 .codex-article-context .lore-type-select { flex: none; max-width: 48%; }
 .codex-article-context .arc-select {
   min-width: 0;
@@ -28,7 +29,41 @@
   font-weight: 600;
 }
 .codex-article-context .arc-select-wrap > svg { right: 2px; }
-.codex-article-owner { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.codex-article-context .codex-article-owner {
+  min-width: 0;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  font: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.codex-article-owner > span:first-child { min-width: 0; display: flex; white-space: pre; }
+.codex-owner-name { overflow: hidden; text-overflow: ellipsis; }
+.codex-article-owner .arc-button__icon { flex: none; width: 14px; height: 14px; }
+/* A long category or a status can leave too little room for the name.
+   Use the two baselines that already fit inside the 44px touch target. */
+@container (max-width: 380px) {
+  .codex-article-context:has(.codex-article-owner + span) .lore-type-select { max-width: 34%; }
+  .codex-article-owner > span:first-child { flex-direction: column; text-align: start; line-height: 1.3; }
+  .codex-owner-count { font-size: 12px; }
+  .codex-owner-divider { display: none; }
+}
+.codex-sharing-details { overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.codex-sharing-details p, .codex-sharing-details small { color: var(--soft); }
+.codex-sharing-details ul { margin: 0; padding: 0; list-style: none; }
+.codex-sharing-details li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--space-2);
+  padding-block: var(--space-2);
+  border-top: 1px solid var(--line);
+}
 
 [data-article-editor] .story-editor > .document-titlebar { margin: 0; padding: 0; border: 0; }
 [data-article-editor] .codex-image-identity {
