@@ -436,6 +436,7 @@ export default function Workspace() {
   const attentionImageJobs = visibleImageJobs.filter(imageJobNeedsAttention).length
   const [creatingBook, setCreatingBook] = useState(false)
   const creatingCodexRef = useRef(false)
+  const worldNameSave = useRef<() => Promise<boolean>>(null)
   const [articlePickerOwner, setArticlePickerOwner] = useState<string>()
   const [newWorldArticleId, setNewWorldArticleId] = useState<string>()
   const [currentBook, setCurrentBook] = useState<WorkspaceOwner | null>(null)
@@ -2166,7 +2167,10 @@ export default function Workspace() {
   async function addCodexEntry(typeId?: string) {
     if (!currentBook || creatingCodexRef.current) return
     if (currentBook.type === 'world' && !typeId) {
-      setArticlePickerOwner(currentBook.id)
+      const ready = !worldNameSave.current || await worldNameSave.current()
+      if (currentBookIdRef.current !== currentBook.id) return
+      if (ready) setArticlePickerOwner(currentBook.id)
+      else setRightOpen(false)
       return
     }
     creatingCodexRef.current = true
@@ -3784,7 +3788,7 @@ export default function Workspace() {
                   }
                 }} bookId={activeDocument.bookId} showBeats={showBeats} highlightDialogue={activeDocument.type === 'scene' && highlightDialogue} onBeatAction={actOnBeat} onEditBlock={editBlock} value={storyMarkdown} onChange={handleStoryChange} onHistoryChange={setEditorHistory} ariaLabel={`${activeDocument.title} Markdown editor`} readOnly={activeCodexArchived || activeSummarySourceArchived || (articleIssue?.documentId === activeDocument.id && articleIssue.kind === 'access')} mentionTerms={activeDocument.type === 'scene' ? codexMentionIndex : []} onMentionClick={activeDocument.type === 'scene' ? openLoreMention : undefined} /> :
           currentBook?.type === 'world' ? codexEntries.length === 0 ?
-            <WorldStart key={currentBook.id} world={currentBook} beforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace}
+            <WorldStart key={currentBook.id} world={currentBook} saveRef={worldNameSave} beforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace}
               onCreate={() => { void addCodexEntry() }} onOpen={tab => { setRightOpen(true); void changeBookPanel(tab) }} /> :
             <div className="empty-editor"><Button onClick={() => { setRightTab('codex'); setRightOpen(true) }}>Browse Codex</Button></div> :
           <div className="empty-editor"><FileText aria-hidden="true" /><strong>No document selected</strong><p>Choose a Scene, Note, Codex entry, or Summary from the book workspace.</p><button type="button" onClick={() => setRightOpen(true)}>Open Book Workspace</button></div>}</div>
