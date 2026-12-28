@@ -17,13 +17,47 @@ globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(dom.windo
 dom.window.Range.prototype.getClientRects = () => []
 dom.window.Range.prototype.getBoundingClientRect = () => new dom.window.DOMRect()
 const directory = mkdtempSync(new URL('../node_modules/.editor-block-test-', import.meta.url))
-buildSync({ entryPoints: [new URL('../src/features/editor/MarkdownEditor.tsx', import.meta.url).pathname], jsx: 'automatic', bundle: true, packages: 'external', format: 'esm', outfile: `${directory}/editor.mjs`, loader: { '.css': 'empty' }, logLevel: 'silent' })
+after(() => { dom.window.close(); rmSync(directory, { recursive: true, force: true }) })
+buildSync({
+  stdin: { contents: "export { default } from './MarkdownEditor.tsx'; export { database } from '../../data/persistence.ts'", resolveDir: new URL('../src/features/editor/', import.meta.url).pathname },
+  jsx: 'automatic', bundle: true, packages: 'external', format: 'esm', outfile: `${directory}/editor.mjs`, loader: { '.css': 'empty' }, logLevel: 'silent',
+})
 const React = await import('react')
 const { act } = React
 const { createRoot } = await import('react-dom/client')
-const { default: MarkdownEditor } = await import(pathToFileURL(`${directory}/editor.mjs`))
+const { default: MarkdownEditor, database } = await import(pathToFileURL(`${directory}/editor.mjs`))
 const { encodeDocumentBlock, proseText } = await import('../src/features/editor/document-projection.ts')
-after(() => { dom.window.close(); rmSync(directory, { recursive: true, force: true }) })
+
+test('a story image has one edit control on the photo and keeps its caption in read-only mode', async t => {
+  const db = await database()
+  t.after(() => db.close())
+  const image = new Blob(['photo'], { type: 'image/png' })
+  await db.table('galleryImages').add({ id: 'lake', bookId: 'book-1', image, thumbnail: image, kept: true })
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const value = encodeDocumentBlock({ id: 'scene-photo', type: 'image', assetId: 'lake', alt: 'Lake shore', caption: 'At dusk' })
+  let edited
+  const props = { value, bookId: 'book-1', onChange: () => {}, onEditBlock: item => { edited = item.block.id } }
+  const render = async readOnly => {
+    await act(async () => root.render(React.createElement(MarkdownEditor, { ...props, readOnly })))
+    for (let i = 0; i < 50 && !document.querySelector('.editor-block-image img'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    const block = document.querySelector('.editor-block-image')
+    assert.equal(block.querySelector('img')?.alt, 'Lake shore')
+    assert.equal(block.querySelector('p')?.textContent, 'At dusk')
+    assert.doesNotMatch(block.textContent, /excluded from AI|Edit image/)
+    return block
+  }
+  const block = await render(false)
+  const edit = block.querySelector('img').parentElement.querySelector('button[aria-label="Edit image"]')
+  assert.equal(edit?.textContent, '⋯')
+  assert.equal(edit.getAttribute('aria-haspopup'), 'dialog')
+  assert.equal(block.querySelectorAll('button').length, 1)
+  await act(async () => edit.click())
+  assert.equal(edited, 'scene-photo')
+  assert.equal((await render(true)).querySelectorAll('button').length, 0)
+})
 
 test('private block widgets preserve source, apply edits atomically, undo and reject stale snapshots', async () => {
   const root = createRoot(document.getElementById('root'))

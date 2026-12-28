@@ -97,16 +97,56 @@ for (const replacing of [false, true]) {
   })
 }
 
-test('inserting a Codex illustration creates an independent gallery copy without live Codex identity', async t => {
+test('story picker previews saved stills without displaying prompts and inserts the selected asset', async t => {
   const f = await fixture(t)
-  const editor = { current: { captureSelection: () => ({ editorId: 'editor', revision: 1, document: 'Prose', from: 0, to: 0, text: '' }) } }
+  const prompt = 'A lake at twilight with mountains in the distance. '.repeat(40)
+  const asset = { ...pixels, id: 'lake', bookId: f.book.id, prompt, kept: true, createdAt: Date.now() }
+  await f.db.table('galleryImages').bulkAdd([
+    asset, { ...asset, id: 'movie', kind: 'video' }, { ...asset, id: 'discarded', kept: false },
+    { ...asset, id: 'elsewhere', bookId: 'other' },
+  ])
+  let inserted
+  const editor = { current: {
+    captureSelection: () => ({ document: 'Prose', from: 0, to: 0, text: '' }),
+    replaceRange: (_, value) => { inserted = value; return true },
+  } }
   await act(async () => f.root.render(React.createElement(EditorBlocks, { bookId: f.book.id, editor, disabled: false, editRequest: null, insertImage: true })))
-  await settle(() => document.querySelector(`option[value="codex:${f.illustration.id}"]`))
-  const select = document.querySelector('select')
-  await act(async () => { select.value = `codex:${f.illustration.id}`; select.dispatchEvent(new Event('change', { bubbles: true })) })
-  await settle(() => !select.disabled && select.value.startsWith('editor-image-'))
-  const copy = await store.getGalleryImage(select.value)
+  const grid = () => document.querySelector('[role="radiogroup"][aria-label="Saved images"]')
+  await settle(() => grid()?.querySelectorAll('img[src]').length === 2)
+  assert.equal(grid().querySelectorAll('input').length, 2, 'Kept still and Codex illustration only')
+  assert.equal(document.querySelectorAll('select').length, 0)
+  assert.ok(!document.body.textContent.includes('A lake at twilight'))
+  const apply = button(document, 'Apply')
+  assert.ok(apply.disabled)
+  const choice = grid().querySelector('input[value="lake"]')
+  assert.ok(choice.getAttribute('aria-label').length < 120)
+  await act(async () => choice.click())
+  assert.ok(choice.checked)
+  assert.ok(document.querySelector('.editor-image-preview')?.src.startsWith('blob:'))
+  await act(async () => apply.click())
+  assert.match(inserted, /^\n<!--arc:block .*"assetId":"lake".*-->\n$/)
+  assert.ok(!inserted.includes('A lake at twilight'))
+})
+
+test('only applying a Codex illustration creates a gallery copy without live Codex identity', async t => {
+  const f = await fixture(t)
+  let inserted
+  const editor = { current: {
+    captureSelection: () => ({ editorId: 'editor', revision: 1, document: 'Prose', from: 0, to: 0, text: '' }),
+    replaceRange: (_, value) => { inserted = value; return true },
+  } }
+  await act(async () => f.root.render(React.createElement(EditorBlocks, { bookId: f.book.id, editor, disabled: false, editRequest: null, insertImage: true })))
+  const choice = () => document.querySelector(`input[type="radio"][value="codex:${f.illustration.id}"]`)
+  await settle(choice)
+  await act(async () => choice().click())
+  assert.ok(choice().checked)
+  assert.equal(await f.db.table('galleryImages').count(), 0)
+  await act(async () => button(document, 'Apply').click())
+  await settle(() => Boolean(inserted))
+  const [copy] = await f.db.table('galleryImages').toArray()
   assert.ok(copy, 'Editor persisted an independent image')
+  assert.match(copy.id, /^editor-image-/)
+  assert.ok(inserted.includes(copy.id))
   assert.equal(copy.entryId, undefined)
   assert.equal(copy.illustrationId, undefined)
   assert.equal((await p.getIllustration(f.entry.id)).id, f.illustration.id)
