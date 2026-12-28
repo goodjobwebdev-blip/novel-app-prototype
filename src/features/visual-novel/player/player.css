@@ -229,9 +229,6 @@
   border-radius: var(--radius);
   background: #070b13b8;
 }
-.vn-history-line:has(.vn-history-picture[aria-expanded=true]) { display: block; }
-.vn-history-picture[aria-expanded=true] { display: block; width: 100%; aspect-ratio: auto; cursor: zoom-out; }
-.vn-history-picture[aria-expanded=true] img { height: auto; max-height: 55dvh; object-fit: contain; }
 @container reader (max-width: 34rem) {
   .vn-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vn-choices .arc-button:last-child { margin-left: 0; }

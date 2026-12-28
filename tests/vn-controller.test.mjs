@@ -635,6 +635,7 @@ test('live retry belongs only to the unchanged action, including a one-time dire
 })
 
 test('phone gallery saves private artwork, reviews credit use, and queues only on explicit approval', async t => {
+  viewerLayout(t)
   let calls = 0
   const { key, read, click, select, perform } = await mount(t, 360, async () => {
     calls++
@@ -672,11 +673,16 @@ test('phone gallery saves private artwork, reviews credit use, and queues only o
   const thumb = preview()
   assert.equal(await resolveObjectURL(thumb).text(), 'preview')
   assert.match(find('.vn-history-line').textContent, /At the station/)
+  const list = find('.vn-history ol')
+  list.scrollTop = 51
   await click('Illustration for turn 1, line 1')
-  await waitFor(() => preview() && preview() !== thumb, 'The illustration expands in place')
-  const full = preview()
+  await waitFor(viewerImage, 'Open the original in a viewer above History')
+  const full = viewerImage()
   assert.equal(await resolveObjectURL(full).text(), 'station')
-  await click('Illustration for turn 1, line 1')
+  assert.equal(find('.image-download').href, full)
+  await click('Close illustration')
+  assert.ok(find('.vn-history').open && document.activeElement === find('.vn-history-picture'))
+  assert.equal(list.scrollTop, 51)
   assert.equal(preview(), thumb)
   assert.equal(resolveObjectURL(full), undefined)
   await click('Close history')
@@ -821,6 +827,123 @@ async function manualReader(t) {
   await app.saveBookProfileSelections(bookId, { ...refs, visualNovel: visual.id, image: image.id })
   return { ...reader, favorite }
 }
+
+function viewerLayout(t) {
+  const previous = globalThis.ResizeObserver
+  t.after(() => {
+    if (previous === undefined) delete globalThis.ResizeObserver
+    else globalThis.ResizeObserver = previous
+  })
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} }
+}
+
+const viewerImage = () => find('.vn-viewer img')?.src
+
+test('the viewer follows revealed private lines and live replacements without changing the reader or Gallery', async t => {
+  viewerLayout(t)
+  const { key, read, render, click, perform } = await manualReader(t)
+  const elements = ['The bell rings.', 'A pause.', 'The train arrives.'].map(text => ({ speaker: 'narrator', text }))
+  await app.playLiveTurn((await read()).state, { kind: 'start' }, new AbortController().signal, {
+    fits: () => true, generate: async () => ({ raw: JSON.stringify({ schemaVersion: 2, elements }) }),
+  })
+  const { bookId, sceneId, draftId } = key
+  const turnId = (await read()).state.headTurnId
+  const images = db.table('galleryImages')
+  const recipe = {
+    submittedSeed: 0, seedReturned: false, sampler: 'k_euler_ancestral', noiseSchedule: 'karras',
+    sampling: { steps: 23, scale: 7 }, negative: 'watermark', characters: [{ positive: 'blue coat', negative: 'hat' }],
+  }
+  const blob = text => new Blob([text], { type: 'image/webp' })
+  async function add(elementIndex, prompt, draft = draftId) {
+    const assetId = crypto.randomUUID()
+    const requestId = JSON.stringify([bookId, sceneId, draft, turnId, elementIndex])
+    if (prompt) await images.add({ id: assetId, bookId, kept: false, createdAt: 1, width: 1216, height: 832,
+      provider: 'novelai', task: 'text-to-image', model: 'nai-diffusion-5-full', prompt, seed: 0,
+      image: blob(prompt), thumbnail: blob('thumbnail'), novelaiRecipe: recipe })
+    await db.table('vnShots').add({ ...key, draftId: draft, turnId, elementIndex, requestId, manual: true, assetId })
+    return assetId
+  }
+  await add(0, 'station')
+  await add(1) // No original available
+  const last = await add(2, 'arrival')
+  await add(0, 'other draft', crypto.randomUUID())
+  await render()
+  const preview = () => find('button.vn-gallery-preview')
+  const open = async () => {
+    await click('Scene gallery')
+    await waitFor(preview, 'Revealed image')
+    await perform(() => preview().click())
+    await waitFor(viewerImage, 'Full-resolution image')
+  }
+  const press = key => perform(() => find('.image-modal').dispatchEvent(new window.KeyboardEvent('keydown', {
+    key, cancelable: true, bubbles: true,
+  })))
+  await open()
+  await press('ArrowRight')
+  assert.equal(await resolveObjectURL(viewerImage()).text(), 'station')
+  assert.equal(button('Next illustration').getAttribute('aria-disabled'), 'true')
+  assert.ok(!find('.vn-viewer-details'))
+  await click('Generation details')
+  const details = () => find('.vn-viewer-details')?.textContent
+  assert.match(details(), /station.*blue coat.*hat.*watermark.*nai-diffusion-5-full.*1216 × 832.*Seed0.*k_euler_ancestral/)
+  assert.doesNotMatch(find('.image-modal').textContent, /arrival|other draft|Regenerate|Save to Gallery|Edit|Media/)
+  await click('Generation details')
+  assert.ok(!details())
+  await click('Close illustration')
+  await click('Close scene gallery')
+  await click('Next')
+  await click('Next')
+  const { state } = await read()
+  await click('Say')
+  await perform(() => {
+    const input = find('.vn-composer textarea')
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(input, 'Wait!')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await open()
+  const original = viewerImage()
+  assert.equal(await resolveObjectURL(original).text(), 'arrival')
+  await press('+')
+  await press('ArrowLeft')
+  assert.equal(viewerImage(), original, 'Arrows pan while zoomed')
+  assert.equal(find('.vn-viewer output').textContent, '125%')
+  await press('0')
+  await press('ArrowLeft')
+  assert.equal(await resolveObjectURL(viewerImage()).text(), 'station', 'Skip the missing picture')
+  assert.equal(resolveObjectURL(original), undefined)
+  const gallery = find('.vn-gallery')
+  gallery.scrollTop = 32
+  await perform(() => find('.image-modal').dispatchEvent(new Event('cancel', { cancelable: true })))
+  assert.ok(gallery.open && document.activeElement === preview(), 'Return focus to the open Gallery')
+  assert.equal(gallery.scrollTop, 32)
+  assert.equal(find('.vn-gallery-thumb[aria-pressed=true]').textContent, 'Turn 1 · Line 3')
+  await perform(() => preview().click())
+  await waitFor(viewerImage, 'Reopen the same selection')
+  const old = viewerImage()
+  await click('Zoom in')
+  await click('Generation details')
+  await act(async () => images.update(last, { createdAt: 2, image: blob('new bytes'), prompt: 'replacement',
+    novelaiRecipe: { ...recipe, negative: 'invalid recipe', submittedSeed: -1 } }))
+  await waitFor(() => details()?.includes('replacement') && viewerImage() && viewerImage() !== old, 'Same-ID delivery')
+  assert.equal(resolveObjectURL(old), undefined)
+  assert.equal(find('.vn-viewer output').textContent, '100%')
+  assert.doesNotMatch(details(), /invalid recipe|blue coat|arrival/)
+  const download = find('.vn-viewer-nav a')
+  assert.equal(download.href, viewerImage())
+  assert.match(download.download, /\.webp$/)
+  const replacement = download.href
+  assert.equal(await resolveObjectURL(replacement).text(), 'new bytes')
+  await act(async () => images.delete(last))
+  await waitFor(() => !find('.image-modal'), 'Deletion closes the viewer instead of showing a neighbor')
+  assert.equal(resolveObjectURL(replacement), undefined)
+  assert.ok(gallery.open)
+  await click('Close scene gallery')
+  assert.equal(line(), 'The train arrives.')
+  assert.equal(find('.vn-composer textarea').value, 'Wait!')
+  assert.deepEqual((await read()).state, state)
+  assert.equal(await db.table('imageJobs').where('bookId').equals(bookId).count(), 0)
+  assert.ok((await images.where('bookId').equals(bookId).toArray()).every(row => !row.kept))
+})
 
 test('Illustrate this moment edits local tags on the displayed line without disturbing a pending reply or Media', async t => {
   const { key: { bookId }, read, click, perform, render, favorite } = await manualReader(t)

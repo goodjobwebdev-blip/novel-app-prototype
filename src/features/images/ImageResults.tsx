@@ -1,11 +1,12 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronRight, Download, Expand, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Expand, Trash2 } from 'lucide-react'
 import NovelAiRetry, { novelAiOutcome } from './NovelAiRetry'
 import Button from '../../shared/ui/Button'
 import IllustrationModal from './IllustrationModal'
 import AreaEditButton from './AreaEditor'
 import OversizedEdit from './OversizedEdit'
 import { oversizedStill } from './illustration-image'
+import { MediaDownload } from './MediaDownload'
 import GeneratedMedia from './GeneratedMedia'
 import ChatImageActions from './ChatImageActions'
 import type { ChatImageAttach } from './chat-image-types'
@@ -18,11 +19,6 @@ import { stopBatchJobs, cancelImageJob, clearImageQueue, clearSavedImageJobs, de
 import { assignImageRequestNumbers, listQueueRequests, type QueueRequest } from './image-request-numbers'
 import { imageProviderNames } from './image-settings'
 import type { GalleryImage, ImageJob } from './image-generation-types'
-export function MediaDownload({ asset, url }: { asset: GalleryImage; url: string }) {
-  const kind = asset.kind ?? 'image'
-  const extension = asset.image.type === 'image/jpeg' ? 'jpg' : asset.image.type === 'image/webp' ? 'webp' : asset.image.type === 'video/webm' ? 'webm' : kind === 'video' ? 'mp4' : 'png'
-  return <a className="image-download" href={url} download={`arc-${kind}-${asset.id}.${extension}`}><Download size={18} /> Download {kind}</a>
-}
 export function MediaDetails({ asset }: { asset: GalleryImage }) {
   const kind = asset.kind ?? 'image'
   return <details className="image-result-metadata"><summary>Prompt and {kind} details</summary><p>{asset.prompt || 'Uploaded illustration'}</p>{asset.revisedPrompt && <p>Provider prompt: {asset.revisedPrompt}</p>}<dl><dt>Model</dt><dd>{asset.modelAlias || asset.model || `Uploaded ${kind}`}{asset.provider ? ` · ${imageProviderNames[asset.provider]}` : ''}</dd><dt>Dimensions</dt><dd>{asset.width} × {asset.height}{asset.requestedSize && ` (requested ${asset.requestedSize})`}</dd>{asset.mediaDurationMs !== undefined && <><dt>Video duration</dt><dd>{(asset.mediaDurationMs / 1000).toFixed(1)} s</dd></>}<dt>Created</dt><dd>{new Date(asset.createdAt).toLocaleString()}</dd>{asset.durationMs !== undefined && <><dt>Generation time</dt><dd>{Math.round(asset.durationMs / 1000)} s</dd></>}{asset.seed !== undefined && <><dt>Seed</dt><dd>{asset.seed}</dd></>}{asset.cost !== undefined && <><dt>Provider cost</dt><dd>${asset.cost.toFixed(4)}</dd></>}{asset.bookTitle && <><dt>Book</dt><dd>{asset.bookTitle}</dd></>}</dl></details>
