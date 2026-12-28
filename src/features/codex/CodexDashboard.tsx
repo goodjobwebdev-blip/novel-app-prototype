@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Archive, ArchiveRestore, BookOpenText, Copy, EyeOff, Link, Pencil, Search, Trash2, WandSparkles } from 'lucide-react'
 import CodexActionsMenu, { type CodexAction } from './CodexActionsMenu'
 import { useCodexDiscoveries } from './useCodexDiscoveries'
+import { linkedBookCount, useWorldSharing } from './codex-ownership'
 import { useLoreTypes } from './LoreTypesControls'
 import { copyWorldEntryToBook, entityAvailableInBook, listBookCodexEntries, moveEntryToWorld, setWorldEntryHidden, worldTransferConflicts, type WorldTriggerConflict } from '../worlds/world-service'
 import TriggerConflictsDialog from '../worlds/TriggerConflictsDialog'
@@ -72,6 +73,7 @@ function BookCodexDashboard({ ownerKind = 'book', currentSceneId, bookId, entrie
     return () => { current = false; window.removeEventListener('arc-worlds-changed', changed) }
   }, [bookId, entries, reload, ownerKind])
   const currentData = bookData?.visibleEntries === entries ? bookData : undefined
+  const sharing = useWorldSharing(ownerKind === 'world' ? bookId : currentData?.book.worldId)
   useEffect(() => {
     let current = true
     setTransferCheck(undefined)
@@ -198,7 +200,10 @@ function BookCodexDashboard({ ownerKind = 'book', currentSceneId, bookId, entrie
       {hiddenEntries.length > 0 && <Disclosure title={`Hidden World entries (${hiddenEntries.length})`} description="Hidden only in this Book; restore to browse or edit.">
         {hiddenEntries.map(entry => <div key={entry.id}><span>{entry.title} · World</span><Button size="small" variant="ghost" disabled={Boolean(busy)} onClick={() => { void run(entry.id, () => setWorldEntryHidden(bookId, entry.id, false)) }}>Restore {entry.title} in this Book</Button></div>)}
       </Disclosure>}
-      {worldEntries.length > 0 && <p className="codex-sharing-note">Editing World lore affects every linked Book.{ownerKind === 'book' && ' Hiding affects only this Book.'}</p>}
+      {worldEntries.length > 0 && sharing && sharing.books.length > 0 && <p className="codex-sharing-note">
+        World “{sharing.title}” · {linkedBookCount(sharing.books.length)}. Edits change one shared article.
+        {ownerKind === 'book' && ' Hiding affects only this Book.'}
+      </p>}
     </div>
     {actionsId && currentData?.book.worldId && (!transferCheck || transferCheck.id !== actionsId || transferCheck.data !== currentData) && <p role="status">Checking transfer trigger conflicts…</p>}
     {transferCheck && transferCheck.id === actionsId && transferCheck.data === currentData && transferCheck.error && <p role="alert">Could not check trigger conflicts: {transferCheck.error}</p>}

@@ -54,7 +54,8 @@ section.codex-dashboard {
 .codex-dashboard-filters .arc-select { font-size: 13px; padding-inline: 8px 26px; }
 .codex-dashboard-filters .arc-select-wrap > svg { right: 6px; }
 .codex-dashboard-filters .codex-dashboard-management { margin: 8px 0 0; }
-.codex-dashboard-filters .lore-types-manager article { overflow-wrap: anywhere; }
+.codex-dashboard-filters .lore-types-manager :is(article, .lore-types-owner),
+.codex-dashboard-scroll .codex-sharing-note { overflow-wrap: anywhere; }
 .codex-dashboard-empty { display: grid; justify-items: center; gap: 10px; padding-block: 20px; font-size: 14px; }
 .codex-dashboard-scroll .codex-pagination { margin: 10px 0; }
 .codex-dashboard-scroll .codex-sharing-note { margin: 12px 2px; color: var(--soft); font-size: 12px; line-height: 1.4; }
