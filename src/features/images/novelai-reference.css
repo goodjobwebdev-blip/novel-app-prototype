@@ -48,3 +48,26 @@
 .nai-paid-review .nai-cost { padding-block: 4px; }
 .nai-reference details > small { display: block; margin-bottom: 6px; }
 .nai-ref-selection img.nai-vibe-thumb { width: 28%; max-width: 96px; height: 84px; border-radius: var(--radius); background: var(--deep); }
+
+.nai-picture-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 10px;
+  padding: 9px 10px;
+  background: var(--surface);
+  font-size: 14px;
+}
+.nai-picture-heading small, .nai-pictures .media-context-row small {
+  white-space: normal;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.nai-pictures { grid-template-columns: minmax(0, 1fr); }
+.nai-pictures > .nai-reference:has(.nai-ref-selection) {
+  order: 1;
+  border-inline-start: 3px solid var(--accent);
+}
+.nai-pictures .media-context-row small span { white-space: nowrap; }

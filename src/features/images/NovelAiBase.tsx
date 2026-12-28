@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { database } from '../../data/persistence'
 import Button from '../../shared/ui/Button'
 import { checkSelectedSources } from './codex-media'
@@ -9,31 +9,49 @@ import { prepareBase, type PreparedBase, type Variation } from './novelai-base'
 import { referenceDigest } from './novelai-fit'
 import { Slider } from './NovelAiReference'
 
-// Observe the selected row even while approval is open. A Codex source in
-// the generic draft is a reduced copy, so fit from its pinned original.
-export function usePreparedBase(bookId: string | undefined, model: string | undefined, size: string, source?: GenerationSource): { prepared?: PreparedBase; issue: string } {
+// A Codex draft has a reduced copy. Always fit from its pinned original,
+// both before committing a choice and when observing the saved draft.
+async function loadBase(bookId: string | undefined, model: string, size: string, source: GenerationSource, cached?: PreparedBase) {
+  let original = source.data
+  if (source.gallery || source.codex) {
+    const db = await database()
+    await db.transaction('r', ['entities', 'galleryImages', 'illustrations', 'visualReferences'], async () => {
+      await checkSelectedSources(db, bookId, [source], async image => { original = image })
+    })
+    const digest = await referenceDigest(original)
+    if (digest !== (source.codex ? source.originalDigest : await referenceDigest(source.data))) {
+      throw new Error('Artwork changed. Replace or remove it.')
+    }
+  }
+  return cached ?? prepareBase(model, size, source, original)
+}
+
+export function usePreparedBase(bookId: string | undefined, model: string | undefined, size: string, source?: GenerationSource) {
+  // Reuse the local preview immediately, without rendering a second PNG.
+  // The live query still watches for edits and deletions during approval.
+  const [selection, setSelection] = useState<{ source: GenerationSource; model: string; size: string; bookId?: string; prepared: PreparedBase }>()
+  const cached = selection && selection.source === source && selection.model === model &&
+    selection.size === size && selection.bookId === bookId ? selection.prepared : undefined
+  useEffect(() => { if (!cached) setSelection(undefined) }, [cached])
   const { data, error } = useImageQuery(async () => {
     if (!model || !source) return
     try {
-      let original = source.data
-      if (source.gallery || source.codex) {
-        const db = await database()
-        await db.transaction('r', ['entities', 'galleryImages', 'illustrations', 'visualReferences'], async () => {
-          await checkSelectedSources(db, bookId, [source], async image => { original = image })
-        })
-        if (source.gallery && await referenceDigest(source.data) !== await referenceDigest(original)) {
-          throw new Error('Gallery image changed. Replace or remove it.')
-        }
-      }
-      const prepared = await prepareBase(model, size, source, original)
-      return { bookId, model, size, source, prepared, issue: '' }
+      return { bookId, model, size, source, prepared: await loadBase(bookId, model, size, source, cached), issue: '' }
     } catch (e) {
       return { bookId, model, size, source, issue: e instanceof Error ? e.message : 'Replace or remove the base image.' }
     }
-  }, [bookId, model, size, source], undefined, true)
-  if (!model || !source) return { issue: '' }
-  if (data && data.bookId === bookId && data.model === model && data.size === size && data.source === source) return data
-  return { issue: error || 'Preparing base image…' }
+  }, [bookId, model, size, source, cached], undefined, true)
+  const result = data && data.bookId === bookId && data.model === model && data.size === size && data.source === source
+    ? data : undefined
+  return {
+    prepared: result ? result.prepared : cached,
+    issue: !model || !source ? '' : error || (result ? result.issue : cached ? '' : 'Preparing base image…'),
+    async prepare(candidate: GenerationSource) {
+      if (!model) throw new Error('Choose a NovelAI model first.')
+      const prepared = await loadBase(bookId, model, size, candidate)
+      return () => setSelection({ bookId, model, size, source: candidate, prepared })
+    },
+  }
 }
 
 export function BasePreview({ image, settings }: { image: GenerationSource; settings: Variation }) {

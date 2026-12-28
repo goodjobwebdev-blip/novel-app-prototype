@@ -1,3 +1,4 @@
+import { vibeEncodingCost } from './novelai-pricing'
 import { BasePreview } from './NovelAiBase'
 import { ReferencePreview } from './NovelAiReference'
 import NovelAiReview, { ReviewSection } from './NovelAiReview'
@@ -34,16 +35,23 @@ function Pictures({ included, excluded, blocked }: {
 }
 
 type Props = {
-  count?: number; destination: string; disabled: boolean; spec?: ImageGenerationSpec; cost: string; problem: string
+  vibePending?: boolean; count?: number; destination: string; disabled: boolean; spec?: ImageGenerationSpec; cost: string; problem: string
   composition?: NovelAiComposition; excluded?: ReviewPicture[]; styleMode?: string
 }
 
-export default function RequestPreview({ count = 1, spec, cost, problem, disabled, destination, composition, excluded = [], styleMode }: Props) {
+export default function RequestPreview({ vibePending, count = 1, spec, cost, problem, disabled, destination, composition, excluded = [], styleMode }: Props) {
   const [open, setOpen] = useState(false)
   const video = spec?.video
   const sampling = spec?.provider === 'novelai' ? novelAiSampling(spec.model, spec.novelaiSampling) : undefined
-  const pictures = spec?.novelaiReference || spec?.novelaiBase ? <ReviewSection title="Included and excluded images" open
-    summary={'1 to send · ' + excluded.length + ' local'}>
+  const vibe = spec?.novelaiVibe
+  const pictures = spec?.novelaiReference || spec?.novelaiBase || vibe ? <ReviewSection title="Included and excluded images" open
+    summary={vibe ? vibePending ? 'Needs encoding' : 'Encoded Vibe' : '1 to send · ' + excluded.length + ' local'}>
+    {vibe && <>
+      <strong>Vibe Transfer · {vibe.source.name}</strong>
+      <small>Strength {vibe.strength} · Information Extracted {vibe.extraction}</small>
+      <small>{vibePending ? 'Encode separately for ' + vibeEncodingCost + ' Anlas before generating.'
+        : 'Only the cached encoding is sent. The original picture stays on this device.'}</small>
+    </>}
     {spec.novelaiBase && spec.sources?.[0] && <>
       <strong>Base image · Sent after approval</strong>
       <BasePreview image={spec.sources[0]} settings={spec.novelaiBase} />
@@ -70,7 +78,6 @@ export default function RequestPreview({ count = 1, spec, cost, problem, disable
             video?.duration && video.duration + ' s', video?.aspectRatio, video?.resolution,
             video?.fps && video.fps + ' fps', video?.numFrames && video.numFrames + ' frames',
             seedFor(spec) != null && 'Seeds ' + Array.from({ length: count }, (_, i) => seedFor(spec, i)).join(', '), video?.draft && 'Draft'].filter(Boolean).join(' · ')}</small>
-          {spec.novelaiVibe && <small>Encoded Vibe · {spec.novelaiVibe.source.name} · Strength {spec.novelaiVibe.strength} · Information Extracted {spec.novelaiVibe.extraction}</small>}
           {spec.leonardoOptions && <small>{Object.entries(spec.leonardoOptions).map(([key, value]) => key + ' ' + value).join(' · ')}</small>}
           {spec.provider === 'novelai'
             ? <NovelAiReview parts={composition} spec={spec} styleMode={styleMode}>{pictures}</NovelAiReview>
