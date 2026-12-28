@@ -11,7 +11,7 @@ const { captureSelection } = await import('../src/features/images/novelai-inpain
 const { referenceDigest } = await import('../src/features/images/novelai-fit.ts')
 const { inpaintSignature } = await import('../src/features/images/novelai-pricing.ts')
 const { NOVELAI_ANLAS_PERMISSION } = await import('../src/features/images/novelai-usage.ts')
-const { documentedImageModels, imageFavorite, saveImageSettings } = await import('../src/features/images/image-settings.ts')
+const { documentedImageModels, imageFavorite, IMAGE_SETTINGS_KEY } = await import('../src/features/images/image-settings.ts')
 const { imageConnectionFingerprint } = await import('../src/features/images/image-connection.ts')
 const { generateProviderImage, prepareGeneratedImage } = await import('../src/features/images/image-providers.ts')
 const { runImageQueue } = await import('../src/features/images/image-queue.ts')
@@ -40,7 +40,8 @@ function browser(t) {
   }
   globalThis.document = { createElement: () => createCanvas(1, 1) }
   const library = profiles.loadSettingsProfiles()
-  const { keys, ...media } = saveImageSettings({ keys: { openai: key }, favorites, defaultAlias: favorites[0].alias })
+  const media = { favorites, defaultAlias: favorites[0].alias }
+  localStorage.setItem(IMAGE_SETTINGS_KEY, JSON.stringify({ ...media, keys: { openai: key } }))
   profiles.saveSettingsProfile({ ...library.profiles.find(item => item.id === library.defaults.image), media })
   ai.saveAiSettings({ ...ai.initialAiSettings, provider: 'novelai', apiKey: key })
   localStorage.setItem(NOVELAI_ANLAS_PERMISSION, fingerprint)
