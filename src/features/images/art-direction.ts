@@ -41,6 +41,30 @@ export function directionSources(assets: (GalleryImage | undefined)[], explicit:
   })
 }
 
+export type NovelAiPicture =
+  | { base: GenerationSource }
+  | { reference: NonNullable<StandaloneDraft['novelaiReference']> }
+  | { vibe: NonNullable<StandaloneDraft['novelaiVibe']> }
+
+// Keep the old draft authoritative while a picker is open. Only commit a
+// prepared selection, including the task and source lineage, in one edit.
+export function withNovelAiPicture(draft: StandaloneDraft, settings: ImageSettings, picture?: NovelAiPicture): StandaloneDraft {
+  const sources = picture && 'base' in picture ? [picture.base] : []
+  const next = !sources.length && !draft.sources?.length && draft.task !== 'image-to-image'
+    ? draft : changeInputs(draft, settings, 'image', sources)
+  return { ...next,
+    novelaiReference: picture && 'reference' in picture ? picture.reference : undefined,
+    novelaiVibe: picture && 'vibe' in picture ? picture.vibe : undefined }
+}
+
+export function pictureInputs(draft: StandaloneDraft) {
+  const inputs: ('Base image' | 'Character Reference' | 'Vibe Transfer')[] = []
+  if (draft.sources?.length) inputs.push('Base image')
+  if (draft.novelaiReference) inputs.push('Character Reference')
+  if (draft.novelaiVibe) inputs.push('Vibe Transfer')
+  return inputs
+}
+
 export function composePrompt(prompt: string, context: string[], style?: string) {
   const guidance = style?.trim()
   return [prompt, ...context, guidance && 'Art direction — ' + guidance].filter(Boolean).join('\n\n')
@@ -66,10 +90,9 @@ export function presentation(draft: StandaloneDraft, settings: ImageSettings, ex
   if (model?.provider === 'novelai') {
     if (extra.length) problem = 'Choose Book style text only or skip the Book style to use NovelAI.'
     else if (sources.length > 1) problem = 'NovelAI accepts one base image. Remove extra pictures.'
+    else if (pictureInputs(draft).length > 1) problem = 'Remove extra picture inputs. Choose which one to keep.'
+    else if (!sources.length && draft.preset?.definition.reference === 'required') problem = 'This preset needs a base image.'
     else if (detached) problem = 'Choose a base image or switch to text only.'
-    else if (sources.length && (draft.novelaiReference || draft.novelaiVibe)) {
-      problem = 'Remove the base image or detach Character Reference and Vibe Transfer.'
-    }
   }
   const suggestion = draft.preset?.definition.ratio
   if (!ratio && model && suggestion && !draft.explicitFraming) {

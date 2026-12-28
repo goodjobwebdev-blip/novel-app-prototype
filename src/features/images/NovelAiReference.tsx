@@ -62,9 +62,10 @@ export function Slider({ label, value, max, min = 0, step = 0.05, change }: { la
 
 type Props = {
   bookId?: string; model: string; draft: StandaloneDraft; issue: string
-  change: (next: StandaloneDraft) => void
+  beforePick: () => boolean
+  change: (reference?: PreparedReference) => void
 }
-export default function NovelAiReference({ bookId, model, draft, issue, change }: Props) {
+export default function NovelAiReference({ bookId, model, draft, issue, beforePick, change }: Props) {
   const [sheet, open] = useState<'choose' | 'preview'>()
   const ref = draft.novelaiReference
   const history = draft.recipe?.reference
@@ -76,16 +77,17 @@ export default function NovelAiReference({ bookId, model, draft, issue, change }
     latest.current.active = true
     return () => { latest.current.active = false }
   }, [])
+  useEffect(() => open(undefined), [bookId, draft, model])
   if (!profile) return <small>Character Reference is unavailable. This model’s request format is unverified.</small>
-  const update = (novelaiReference?: PreparedReference) => change({ ...draft, novelaiReference })
+  const choose = () => { if (beforePick()) open('choose') }
   return <>
-    {!ref && <Button className="media-context-row" leadingIcon={<ImagePlus />} trailingIcon={<ChevronRight />} onClick={() => open('choose')}>
-      <strong>Character Reference</strong><small>Optional · +{characterReferenceCost} Anlas</small>
+    {!ref && <Button className="media-context-row" leadingIcon={<ImagePlus />} trailingIcon={<ChevronRight />} onClick={choose}>
+      <strong>Character Reference</strong><small>Guide character appearance · <span>+{characterReferenceCost} Anlas</span></small>
     </Button>}
     {!ref && history && <div className="nai-reference">
       <strong>Previously used · {history.source.name}</strong>
       <small>{description(history)}</small>
-      <span>Text only for now. Choose artwork again to include a reference.</span>
+      <span>Choose artwork again to use this reference.</span>
     </div>}
     {ref && <div className="nai-reference">
       <div className="novelai-billing-row"><strong>Character Reference</strong><span>+{characterReferenceCost} Anlas</span></div>
@@ -99,21 +101,21 @@ export default function NovelAiReference({ bookId, model, draft, issue, change }
             <small>{ref.width} × {ref.height} · {profile.fit === 'pad' ? 'Fit with padding' : 'Center crop'}</small>
           </>}
           <div className="nai-ref-buttons">
-            <Button size="small" onClick={() => open('choose')}>Replace</Button>
-            <Button size="small" variant="ghost" onClick={() => update()}>Remove</Button>
+            <Button size="small" onClick={choose}>Replace</Button>
+            <Button size="small" variant="ghost" onClick={() => change()}>Remove</Button>
           </div>
         </div>
       </div>
       {!issue && <>
-        <Slider label="Strength" max={profile.maxStrength} value={ref.strength} change={strength => update({ ...ref, strength })} />
+        <Slider label="Strength" max={profile.maxStrength} value={ref.strength} change={strength => change({ ...ref, strength })} />
         <details>
           <summary>Reference settings</summary>
           {ref.fidelity !== undefined ? <>
-            <Slider label="Fidelity" max={1} value={ref.fidelity} change={fidelity => update({ ...ref, fidelity })} />
+            <Slider label="Fidelity" max={1} value={ref.fidelity} change={fidelity => change({ ...ref, fidelity })} />
             <small>Higher fidelity makes the reference harder to override with words.</small>
           </> : <label className="arc-choice">
             <input type="checkbox" checked={ref.preferSameOutfit}
-              onChange={event => update({ ...ref, preferSameOutfit: event.target.checked })} />
+              onChange={event => change({ ...ref, preferSameOutfit: event.target.checked })} />
             Prefer same outfit
           </label>}
         </details>
@@ -126,13 +128,15 @@ export default function NovelAiReference({ bookId, model, draft, issue, change }
     {sheet === 'choose' && <NovelAiReferencePicker bookId={bookId} target={draft.sceneTarget} close={() => open(undefined)}
       select={async (source, original) => {
         const image = await prepareReferenceImage(model, original)
+        const previous = issue ? undefined : ref ?? history
+        const prepared = checkedReference(model, { ...image, source, role: 'character', strength: previous?.strength ?? 1,
+          ...(profile.fit === 'pad' ? { fidelity: previous?.fidelity ?? 1 } : { preferSameOutfit: previous?.preferSameOutfit ?? false }) })
+        await verifyReferenceImage(model, prepared)
         const current = latest.current
         if (!current.active || current.draft !== draft || current.model !== model || current.bookId !== bookId) {
           throw new Error('The draft changed. Choose the illustration again.')
         }
-        const previous = issue ? undefined : ref ?? history
-        update({ ...image, source, role: 'character', strength: previous?.strength ?? 1,
-          ...(profile.fit === 'pad' ? { fidelity: previous?.fidelity ?? 1 } : { preferSameOutfit: previous?.preferSameOutfit ?? false }) })
+        change(prepared)
       }} />}
   </>
 }

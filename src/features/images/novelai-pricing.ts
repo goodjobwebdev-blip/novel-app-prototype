@@ -27,6 +27,8 @@ export function novelAiCharges(base: number | undefined, references: ReferenceCo
   return { base, recurring, generation, encoding, total: generation === undefined ? undefined : generation + encoding }
 }
 
+export const vibeEncodingCost = novelAiCharges(0, { preciseReferences: 0, vibes: 1, newEncodings: 1 }).encoding
+
 type CheckedSettings = {
   capabilities: NovelAiCapabilities
   size: { value: string; width: number; height: number }

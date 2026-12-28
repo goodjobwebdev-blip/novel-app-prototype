@@ -876,3 +876,79 @@ test('Gallery recipe inspection and cancelled replacement leave the current work
   assert.equal(result.draft.sources.length, 0)
   assert.equal((await store.listImageJobs()).length, 0)
 })
+
+test('NovelAI keeps the old picture through switch refusal, picker cancellation and failed local preparation', async t => {
+  const { referencePng } = await import('./novelai-png.mjs')
+  const { default: Composer } = await moduleAt('features/images/MediaComposer')
+  const { novelAiImageModels } = await moduleAt('features/images/novelai-image')
+  const { referenceDigest } = await moduleAt('features/images/novelai-fit')
+  const profiles = await moduleAt('features/settings/settings-profiles')
+  const library = profiles.loadSettingsProfiles()
+  const profile = library.profiles.find(item => item.id === library.defaults.image)
+  const model = settings.imageFavorite(novelAiImageModels[0], [])
+  profiles.saveSettingsProfile({ ...profile, media: { favorites: [model], defaultAlias: model.alias } })
+  t.after(() => profiles.saveSettingsProfile(profile))
+  const original = globalThis.createImageBitmap
+  globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} })
+  t.after(() => { globalThis.createImageBitmap = original })
+  const posts = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init.method !== 'GET') posts.push(url)
+    return Response.json({ active: true, tier: 3 })
+  })
+  let accept = false, render
+  const confirm = t.mock.method(window, 'confirm', () => accept)
+  const canvas = window.HTMLCanvasElement.prototype
+  t.mock.method(canvas, 'getContext', () => ({ fillRect() {}, drawImage() {} }))
+  t.mock.method(canvas, 'toBlob', callback => { render = callback })
+  const saved = { alias: model.alias, task: 'text-to-image', size: '1024x1024', prompt: 'Harbor',
+    novelaiCharacters: { custom: false, cards: [{ id: 'one', positive: 'sailor', negative: '' }] },
+    novelaiVibe: { data: png, strength: 0.35, extraction: 0.9,
+      source: { id: 'upload:moon', name: 'Moon', digest: await referenceDigest(png) } } }
+  let draft = saved
+  function Editor() {
+    const [value, setValue] = React.useState(saved)
+    return h(Composer, { draft: value, onChange: next => { draft = next; setValue(next) } })
+  }
+  const root = createRoot(document.getElementById('root'))
+  t.after(() => unmountRoot(root))
+  await act(async () => root.render(h(Editor)))
+  const base = () => document.querySelector('.nai-pictures button strong')
+  await settle(() => base()?.textContent === 'Base image')
+  const choose = () => act(async () => base().click())
+  await choose()
+  assert.match(confirm.mock.calls[0].arguments[0], /Vibe Transfer to Base image/)
+  assert.ok(!document.querySelector('dialog'))
+  accept = true
+  await choose()
+  await click('Close choose base image')
+  assert.ok(draft === saved, 'neither cancellation edits the draft')
+  await choose()
+  const upload = async file => {
+    const field = document.querySelector('input[aria-label="Upload references"]')
+    Object.defineProperty(field, 'files', { configurable: true, value: [file] })
+    await act(async () => field.dispatchEvent(new Event('change', { bubbles: true })))
+  }
+  await upload(new File(['bad'], 'bad.png', { type: 'image/png' }))
+  await settle(() => document.querySelector('dialog [role=alert]'))
+  assert.ok(draft === saved, 'invalid input leaves the Vibe and its settings intact')
+  const file = new File([png], 'Boat.png', { type: 'image/png' })
+  await upload(file)
+  await settle(() => !!render)
+  assert.ok(draft === saved, 'the source is still provisional during canvas rendering')
+  await act(async () => render(null))
+  await settle(() => document.querySelector('dialog [role=alert]')?.textContent.includes('prepare'))
+  assert.ok(draft === saved, 'a failed PNG conversion does not commit a base')
+  render = undefined
+  await upload(file)
+  await settle(() => !!render)
+  await act(async () => render(referencePng(1024, 1024)))
+  await settle(() => draft.task === 'image-to-image')
+  assert.equal(draft.sources[0].name, 'Boat.png')
+  assert.equal(draft.novelaiVibe, undefined)
+  assert.equal(draft.prompt, saved.prompt)
+  assert.deepEqual(draft.novelaiCharacters, saved.novelaiCharacters)
+  assert.match(document.querySelector('.media-destination').textContent, /Est. 10 Anlas/)
+  assert.ok(button('Generate image').disabled)
+  assert.equal(posts.length, 0)
+})

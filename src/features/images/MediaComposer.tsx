@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, BookOpen, Image, Images, SlidersHorizontal, Upload, Video, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, ChevronRight, Image, Images, SlidersHorizontal, Upload, Video, X } from 'lucide-react'
 import Button, { IconButton } from '../../shared/ui/Button'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import Select from '../../shared/ui/Select'
@@ -20,7 +20,7 @@ import { enqueueImageJob } from './image-store'
 import { changeInputs, compatibleModels, videoChoices, withModel, type StandaloneDraft } from './media-composer'
 import type { CodexEntryEntity } from '../../data/persistence'
 import { loadBookCatalog } from './scene-media'
-import { composeRequest, directionSources, presentation, requestStyle, styleStills } from './art-direction'
+import { composeRequest, directionSources, pictureInputs, presentation, requestStyle, styleStills, withNovelAiPicture, type NovelAiPicture } from './art-direction'
 import { sceneSuggestions, selectedContext } from './scene-composer'
 import BookArtDirection, { StyleActions } from './BookArtDirection'
 import { SceneContext } from './SceneContext'
@@ -58,7 +58,7 @@ type Props = {
 
 function Reference({ source, index, count, move, remove, replace, hidden }: {
   hidden?: boolean
-  source: GenerationSource; index: number; count: number; move: (by: number) => void; remove: () => void; replace: () => void
+  source: GenerationSource; index: number; count: number; move: (by: number) => void; remove: () => void; replace?: () => void
 }) {
   const url = useImageUrl(hidden ? undefined : source.data)
   const name = hidden ? 'Review reference ' + (index + 1) : source.name || 'Reference ' + (index + 1)
@@ -70,7 +70,7 @@ function Reference({ source, index, count, move, remove, replace, hidden }: {
     <small>{source.codex ? 'Codex' : source.id.startsWith('upload:') ? 'Upload' : 'Gallery'}</small>
     <div>
       {count > 1 && <IconButton aria-label={`Move reference ${index + 1} earlier`} disabled={!index} onClick={() => move(-1)}><ArrowLeft /></IconButton>}
-      <Button variant="ghost" aria-label={'Replace ' + name} onClick={replace}>Replace</Button>
+      {replace && <Button variant="ghost" aria-label={'Replace ' + name} onClick={replace}>Replace</Button>}
       {count > 1 && <IconButton aria-label={`Move reference ${index + 1} later`} disabled={index + 1 === count} onClick={() => move(1)}><ArrowRight /></IconButton>}
     </div>
   </li>
@@ -147,14 +147,18 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const extra = styleIds.length ? directionSources(styleRows, sources) : []
   const { model, models, resolved, problem } = presentation(draft, settings, extra, direction?.ratio)
   const variation = draft.novelaiVariation ?? defaultVariation
-  const baseMode = model?.provider === 'novelai' && resolved.task === 'image-to-image' && (!!sources.length || draft.task === 'image-to-image')
-  const baseState = usePreparedBase(bookId, baseMode ? model.id : undefined, resolved.size, sources.length === 1 ? sources[0] : undefined)
+  const nativeModel = model?.provider === 'novelai' ? model.id : draft.recipe?.model
+  const native = !!nativeModel
+  const inputs = pictureInputs(draft)
+  const conflict = inputs.length > 1
+  const requiresBase = draft.preset?.definition.reference === 'required'
+  const { novelaiReference, novelaiVibe } = draft
+  const baseMode = native && resolved.task === 'image-to-image' && (!!sources.length || draft.task === 'image-to-image')
+  const baseState = usePreparedBase(bookId, nativeModel, resolved.size, baseMode && sources.length === 1 ? sources[0] : undefined)
   const billing = useNovelAiBilling(model, resolved.size, false, resolved.novelaiSampling, resolved.novelaiReference,
     baseMode ? variation : undefined)
   const fallback = billing?.canSwitch && models.find(item =>
     item.provider === 'novelai' && item.id === model?.id.replace('-5-', '-4-5-'))
-  const nativeModel = model?.provider === 'novelai' ? model.id : draft.recipe?.model
-  const native = !!nativeModel
   const vibeStatus = useVibe(bookId, nativeModel, draft.novelaiVibe, billing?.fingerprint)
   const referenceIssue = useReferenceIssue(bookId, nativeModel, draft)
   const styleConflict = native && !!(styleIds.length || direction?.missing)
@@ -189,8 +193,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const [reading, setReading] = useState(false)
   const lock = useRef(false)
   const mounted = useRef(false)
-  const latest = useRef({ draft, settings, onChange })
-  latest.current = { draft, settings, onChange }
+  const context = { draft, settings, onChange, bookId, nativeModel, size: resolved.size }
+  const latest = useRef(context)
+  latest.current = context
   const upload = useRef<HTMLInputElement>(null)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => {
@@ -211,6 +216,19 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     setStatus('')
     onChange(next)
   }
+  const selectPicture = (picture?: NovelAiPicture) => change(withNovelAiPicture(draft, settings, picture))
+  function beforePick(next: typeof inputs[number]) {
+    const current = inputs[0]
+    return !current || current === next || window.confirm(
+      'Switch from ' + current + ' to ' + next + '? Your current picture stays until the new one is ready. Your prompts will stay the same.')
+  }
+  function pickBase(row?: CodexEntryEntity) {
+    if (native && (conflict || !beforePick('Base image'))) return
+    setError('')
+    setEntry(row)
+    setReplacement(undefined)
+    setSheet(row ? 'codex' : 'replace')
+  }
   const replace = (next: GenerationSource[], output = kind) => change(changeInputs(draft, settings, output, next))
   const replaceAt = (index: number) => { setError(''); setReplacement(index); setSheet('replace') }
   const move = (index: number, by: number) => {
@@ -219,10 +237,15 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     change({ ...draft, sources: ordered, derive: ordered[0]?.id === draft.derive?.parent ? draft.derive : undefined })
   }
   const attached = [...sources.filter((_, i) => i !== replacement).map(source => source.id), ...styleIds]
+  useEffect(() => {
+    if (native && (sheet === 'replace' || sheet === 'codex' || sheet === 'gallery')) {
+      setSheet(undefined)
+      setReplacement(undefined)
+    }
+  }, [draft, bookId, nativeModel])
   const closePicker = () => { if (!reading) { setReplacement(undefined); setSheet(undefined); setError('') } }
   async function add(items: (File | (GalleryImage & { displayName?: string }) | CodexStill)[]) {
     if (lock.current || !items.length) return
-    const initial = draft.sources
     lock.current = true
     setReading(true)
     setError('')
@@ -240,13 +263,23 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         }
       }
       if (!mounted.current) return
-      const { draft, settings, onChange } = latest.current
-      if (draft.sources !== initial) throw new Error('References changed. Choose your images again.')
-      const ordered = [...sources]
-      if (replacement !== undefined) ordered.splice(replacement, 1, ...added)
-      else ordered.push(...added)
-      if (new Set(ordered.map(source => source.id)).size !== ordered.length) throw new Error('That image is already selected.')
-      onChange(changeInputs(draft, settings, outputKind(draft), ordered))
+      const commitPreview = native ? await baseState.prepare(added[0]) : undefined
+      const current = latest.current
+      if (!mounted.current) return
+      if (current.nativeModel !== nativeModel || current.bookId !== bookId ||
+          (native ? current.draft !== draft || current.size !== resolved.size : current.draft.sources !== draft.sources)) {
+        throw new Error('The draft changed. Choose your images again.')
+      }
+      if (commitPreview) {
+        commitPreview()
+        current.onChange(withNovelAiPicture(draft, current.settings, { base: added[0] }))
+      } else {
+        const ordered = [...sources]
+        if (replacement !== undefined) ordered.splice(replacement, 1, ...added)
+        else ordered.push(...added)
+        if (new Set(ordered.map(source => source.id)).size !== ordered.length) throw new Error('That image is already selected.')
+        current.onChange(changeInputs(current.draft, current.settings, outputKind(current.draft), ordered))
+      }
       setReplacement(undefined)
       setStatus('')
       setSheet(undefined)
@@ -262,7 +295,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   if (styleIds.length) reason ||= stills.error || (!styleRows.length ? 'Loading style stills…' : '')
   if ((!skipStyleImages && direction?.missing) || (styleIds.length && styleRows.some(row => !row))) reason ||= 'A style still is missing. Edit art direction or skip this time.'
   if (styleConflict) reason ||= 'Choose Book style text only or skip the Book style to use NovelAI.'
-  reason ||= characters.error || problem || baseState.issue || referenceIssue || vibeStatus.issue
+  reason ||= characters.error || problem || baseState.issue || referenceIssue
+  if (!vibeStatus.valid) reason ||= vibeStatus.issue
   if (!reason) {
     try {
       const chosen = draft.sceneContext && { ...draft.sceneContext,
@@ -272,7 +306,9 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     }
     catch (e) { reason = e instanceof Error ? e.message : 'Check generation settings.' }
   }
-  const spec = requestPreview?.spec
+  // An unencoded Vibe can be reviewed locally but cannot be submitted.
+  reason ||= vibeStatus.issue
+  const spec = reason ? undefined : requestPreview?.spec
   const excluded: ReviewPicture[] = spec ? [] : sources.map((source, i) => (characters.unavailable.has(source.id) || !!baseState.issue)
     ? { id: source.id, name: 'Unavailable reference ' + (i + 1) } : source)
   reviewIds.forEach((id, index) => {
@@ -292,6 +328,10 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
     bookId, target, spec.modelAlias, base ? baseSignature(spec) : referenceSignature(spec), billing.fingerprint, billing.allowed, billing.estimate.cost,
   ]) : undefined
   const signature = count === 1 ? '' : JSON.stringify([bookId, target, spec, count, model?.cost])
+  // Once invalidated, a review cannot become valid again by switching back.
+  useEffect(() => {
+    if (!busy && review && review !== paidSignature) setReview(undefined)
+  }, [busy, review, paidSignature])
   function request() {
     if (base || reference) return setReview(paidSignature)
     if (count === 1) return void generate()
@@ -336,6 +376,10 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
   const generateLabel = count === 1 ? 'Generate ' + kind : 'Generate ' + count + ' ' + kind + 's'
   const effective = model && withModel(resolved, model)
   const summary = video && effective ? [effective.duration + ' s', effective.aspectRatio, effective.resolution].filter(Boolean).join(' · ') : resolved.size.replace('x', ' × ')
+  const pictureHint = requiresBase ? 'This preset needs a base image. Change or remove the preset to use other inputs.'
+    : conflict ? 'Choose one picture to keep.'
+    : inputs.length ? 'One input at a time.'
+    : baseMode ? 'Choose a base or switch to text only.' : 'You can generate from text alone.'
   const setup = <Button size="large" disabled={!onSettings} onClick={() => { setSheet(undefined); onSettings?.(kind) }}>Set up {kind} models</Button>
   const chooseProvider = () => setSheet('providers')
   const chooseForStyle = styleConflict && resolved.sources.length ? chooseProvider : undefined
@@ -392,18 +436,39 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <NovelAiCharacters bookId={model ? bookId : undefined} model={nativeModel} size={resolved.size}
             draft={draft.recipe && model ? { ...draft, alias: model.alias } : draft}
             change={change} cast={characters.cast} suggested={suggested} />
-          {baseMode ? <div className="nai-reference">
-            <small>Base images can’t be combined with Character Reference or Vibe Transfer.</small>
-            {draft.novelaiReference && <Button onClick={() => change({ ...draft, novelaiReference: undefined })}>Remove Character Reference</Button>}
-            {draft.novelaiVibe && <Button onClick={() => change({ ...draft, novelaiVibe: undefined })}>Remove Vibe Transfer</Button>}
-          </div> : <>
-          {draft.novelaiVibe && !draft.novelaiReference
-            ? <small>Remove Vibe Transfer to use Character Reference. NovelAI can’t combine them.</small>
-            : <NovelAiReference bookId={bookId} draft={draft} model={nativeModel} issue={referenceIssue} change={change} />}
-          <NovelAiVibe bookId={bookId} draft={draft} model={nativeModel} styles={styleRows} change={change}
-            status={vibeStatus} allowed={billing?.allowed} fingerprint={billing?.fingerprint} />
-          </>}
         </div>}
+        {nativeModel && <section className="media-context-rows nai-pictures" aria-label="Picture input">
+          <div className="nai-picture-heading">
+            <strong>Picture{!requiresBase && !inputs.length && !baseMode && ' (optional)'}</strong>
+            <small>{pictureHint}</small>
+          </div>
+          {conflict ? <div className="nai-reference">
+            {sources.length === 1 && <Button onClick={() => selectPicture({ base: sources[0] })}>Keep only Base image</Button>}
+            {!requiresBase && novelaiReference && <Button onClick={() => selectPicture({ reference: novelaiReference })}>Keep only Character Reference</Button>}
+            {!requiresBase && novelaiVibe && <Button onClick={() => selectPicture({ vibe: novelaiVibe })}>Keep only Vibe Transfer</Button>}
+            {requiresBase && sources.length !== 1 && <Button onClick={() => selectPicture()}>Remove conflicting pictures</Button>}
+          </div> : <>
+            {!sources.length && <Button className="media-context-row" leadingIcon={<Images />} trailingIcon={<ChevronRight />}
+              onClick={() => pickBase()}>
+              <strong>Base image</strong><small>Make a variation of a picture</small>
+            </Button>}
+            {baseMode && sources.length === 1 && <NovelAiBase prepared={baseState.prepared} issue={baseState.issue}
+              settings={variation} change={novelaiVariation => change({ ...draft, novelaiVariation })}
+              replace={() => replaceAt(0)} remove={() => selectPicture()} />}
+            {baseMode && !sources.length && !requiresBase && <Button onClick={() => selectPicture()}>Switch to text only</Button>}
+            {requiresBase && !sources.length && inputs.length > 0 && <div className="nai-reference">
+              <small>{inputs[0]} stays local until you choose a base or change the preset.</small>
+              <Button onClick={() => selectPicture()}>Remove {inputs[0]}</Button>
+            </div>}
+            {!requiresBase && <>
+              <NovelAiReference bookId={bookId} draft={draft} model={nativeModel} issue={referenceIssue}
+                beforePick={() => beforePick('Character Reference')} change={reference => selectPicture(reference && { reference })} />
+              <NovelAiVibe bookId={bookId} draft={draft} model={nativeModel} styles={styleRows}
+                beforePick={() => beforePick('Vibe Transfer')} change={vibe => selectPicture(vibe && { vibe })}
+                status={vibeStatus} allowed={billing?.allowed} fingerprint={billing?.fingerprint} />
+            </>}
+          </>}
+        </section>}
         {!native && draft.novelaiVibe && <small>Vibe Transfer is inactive and stays local.</small>}
         {!native && draft.novelaiReference && <small>Character Reference is inactive and stays on this device.</small>}
         {!native && !!draft.novelaiCharacters?.cards.length && <small role="status">
@@ -411,7 +476,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         </small>}
         {bookId && <div className="media-context-rows">
           {target && <SceneContext title={bookTitle ?? 'This Book'} info={info} error={scene.error} draft={draft} change={change}
-            capacity={capacity} pick={row => { setError(''); setEntry(row); setSheet('codex') }} />}
+            capacity={native && conflict ? 0 : capacity} pick={pickBase} />}
           {!native && <CastControls bookId={bookId} settings={settings} draft={draft} change={change} cast={characters.cast} suggested={suggested} />}
           <BookArtDirection title={bookTitle ?? 'This Book'} bookId={bookId} defaults={catalog.data?.artDirection} draft={draft} onChange={change}
             chooseProvider={chooseForStyle} />
@@ -420,15 +485,11 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
           <strong>Book pictures stay local with NovelAI</strong>
           <StyleActions original={direction} draft={draft} change={change} chooseProvider={chooseForStyle} />
         </div> : null}
-        {baseMode && sources.length === 1 && <NovelAiBase prepared={baseState.prepared} issue={baseState.issue}
-          settings={variation} change={novelaiVariation => change({ ...draft, novelaiVariation })}
-          replace={() => replaceAt(0)} remove={() => replace([])} />}
-        {baseMode && !sources.length && <Button onClick={() => replace([])}>Switch to text only</Button>}
         {skipStyleImages && !!direction?.stills.length && <small>Only a starting frame can be sent. Style images are excluded.</small>}
-        <div className="media-reference-tools" hidden={native && !!sources.length}>
-          {(!native || !sources.length) && <>
-          <strong>{native ? 'Base image · Make a variation' : video && sources.length === 1 ? 'First frame' : 'References'}
-            {model && !native && !!resolved.sources.length && <small> · {resolved.sources.length} / {model.maxSourceImages}</small>}
+        <div className="media-reference-tools" hidden={native}>
+          {!native && <>
+          <strong>{video && sources.length === 1 ? 'First frame' : 'References'}
+            {model && !!resolved.sources.length && <small> · {resolved.sources.length} / {model.maxSourceImages}</small>}
           </strong>
           {bookId && <Button size="large" variant="ghost" leadingIcon={<BookOpen />} disabled={!capacity} onClick={() => { setError(''); setEntry(undefined); setSheet('codex') }}>Codex</Button>}
           <Button size="large" variant="ghost" leadingIcon={<Images />} aria-label="Choose from gallery" disabled={!capacity} onClick={() => { setError(''); setSheet('gallery') }}>Gallery</Button>
@@ -438,10 +499,10 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
             onChange={event => { void add(Array.from(event.target.files ?? [])); event.target.value = '' }} />
         </div>
         {!!sources.length && (!native || sources.length > 1) && <ol className="media-references" aria-label="Ordered references">
-          {sources.map((source, index) => <Reference hidden={characters.unavailable.has(source.id)} replace={() => replaceAt(index)} key={source.id} source={source} index={index} count={sources.length}
+          {sources.map((source, index) => <Reference hidden={characters.unavailable.has(source.id)} replace={native ? undefined : () => replaceAt(index)} key={source.id} source={source} index={index} count={sources.length}
             move={by => move(index, by)} remove={() => replace(sources.filter(item => item !== source))} />)}
         </ol>}
-        {billing && <NovelAiBilling removeReference={draft.novelaiReference ? () => change({ ...draft, novelaiReference: undefined }) : undefined} billing={billing} onSamplingChange={changeSampling} switchModel={fallback ? () => selectModel(fallback) : undefined} />}
+        {billing && <NovelAiBilling removeReference={draft.novelaiReference && !requiresBase && !conflict ? () => selectPicture() : undefined} billing={billing} onSamplingChange={changeSampling} switchModel={fallback ? () => selectModel(fallback) : undefined} />}
         {!native && !!resolved.sources.length && <small className="media-source-notice">
           {extra.length > 0 && <>{extra.length} style {extra.length === 1 ? 'still' : 'stills'}{sources.length ? ' last' : ''} · </>}{spec ? 'Sent in order only on Generate' : 'All pictures stay local until resolved'}
         </small>}
@@ -461,13 +522,14 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
       <span className="image-queue-status" role="status">{reading ? 'Reading references…' : reason || status}</span>
       <div className="media-destination">
         <span title={bookTitle}>{destination}</span>
+        {spec?.novelaiVibe && <span>Encoded Vibe</span>}
         {(!!excluded.length || !!resolved.sources.length || !!reference) && <span>{reference ? 1 : spec?.sources?.length ?? 0} to send{!!excluded.length && ' · ' + excluded.length + ' local'}</span>}
         <span>{cost}</span>
       </div>
       <div className="media-review-options">
         <RequestPreview composition={requestPreview?.composition} excluded={excluded}
           styleMode={skipped ? 'Skipped' : textOnly ? 'Text only' : draft.direction ? 'Once' : direction ? 'Book' : 'None'}
-          count={count} destination={destination} spec={spec} cost={cost} problem={reason} disabled={reading || busy} />
+          count={count} destination={destination} spec={requestPreview?.spec} vibePending={vibeStatus.valid && !vibeStatus.ready} cost={cost} problem={reason} disabled={reading || busy} />
         <Button variant="primary" size="large" className="image-primary-action" disabled={!spec || billing?.blocked || reading || justQueued} loading={busy} onClick={request}>{generateLabel}</Button>
       </div>
     </div>
@@ -490,7 +552,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
             <ReferencePreview item={reference} />
             {billing.estimate.kind === 'unknown' && <small>With a paid base, expect about {billing.estimate.paid} Anlas in total.</small>}
             <p>Upload this reference to NovelAI and pay the extra {billing.estimate.kind !== 'unsupported' && billing.estimate.charges.recurring} Anlas for one image?</p>
-            <Button variant="ghost" onClick={() => { setReview(undefined); change({ ...draft, novelaiReference: undefined }) }}>
+            <Button variant="ghost" onClick={() => { setReview(undefined); selectPicture() }}>
               Remove reference · Use text only
             </Button>
             </>}
@@ -513,7 +575,7 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         </>}
       </div>
     </IllustrationModal>}
-    {sheet === 'replace' && <IllustrationModal title={native ? 'Replace base image' : 'Replace reference ' + ((replacement ?? 0) + 1)} onClose={closePicker}>
+    {sheet === 'replace' && <IllustrationModal title={native ? replacement === undefined ? 'Choose base image' : 'Replace base image' : 'Replace reference ' + ((replacement ?? 0) + 1)} onClose={closePicker}>
       <div className="image-sheet-actions">
         {bookId && <Button disabled={reading} onClick={() => { setEntry(undefined); setSheet('codex') }}>Codex</Button>}
         <Button disabled={reading} onClick={() => setSheet('gallery')}>Gallery</Button>

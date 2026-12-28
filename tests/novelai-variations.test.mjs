@@ -178,3 +178,77 @@ test('draft retains original, portable recipe keeps lineage and controls but res
   assert.equal(restored.derive.parent, kept.id)
   assert.throws(() => composeSpec(restored, settings, [], undefined, 0), /base image/)
 })
+
+test('every picture switch from a saved draft invalidates the old charge and sends only the new input', async t => {
+  const { pictureInputs, withNovelAiPicture } = await import('../src/features/images/art-direction.ts')
+  const { referenceApproval } = await import('../src/features/images/novelai-reference.ts')
+  const { vibeKey } = await import('../src/features/images/novelai-vibe.ts')
+  const { book: { id } } = await book(t)
+  const pixels = referencePng(1472, 1472)
+  const identity = { id: source.id, name: source.name, digest: originalDigest }
+  const reference = { role: 'character', source: identity, strength: 0.75, fidelity: 0.4,
+    data: pixels, width: 1472, height: 1472, digest: await referenceDigest(pixels) }
+  const vibe = { source: identity, data: original, strength: 0.35, extraction: 0.8 }
+  const inputs = { base: { base: source }, reference: { reference }, vibe: { vibe }, text: undefined }
+  const fingerprint = 'mock-connection'
+  const key = vibeKey(spec.model, vibe, fingerprint)
+  const meta = db.table('meta')
+  t.after(async () => {
+    localStorage.removeItem(NOVELAI_ANLAS_PERMISSION)
+    await meta.delete(key)
+  })
+  await meta.put({ key, value: new Blob(['saved encoding']) })
+  const choose = (current, mode) => withNovelAiPicture(current, settings, inputs[mode])
+  const request = current => composeSpec(current, settings, [], undefined, current.sources?.length ?? 0, [], prepared)
+  const approval = async current => current.novelaiBase ? baseApproval(current)
+    : current.novelaiReference ? referenceApproval(current) : undefined
+  for (const from of Object.keys(inputs)) {
+    await saveMediaWorkspaceDraft({ draft: choose(draft, from), gallery: {} }, id)
+    const restored = (await loadMediaWorkspaceDraft(id)).draft
+    const previous = await approval(request(restored))
+    for (const to of Object.keys(inputs)) {
+      if (from === to) continue
+      const next = choose(restored, to)
+      assert.equal(pictureInputs(next).length, to === 'text' ? 0 : 1)
+      assert.equal(next.task, to === 'base' ? 'image-to-image' : 'text-to-image')
+      assert.equal(next.prompt, draft.prompt)
+      assert.deepEqual(next.novelaiCharacters, draft.novelaiCharacters)
+      assert.deepEqual(next.novelaiSampling, draft.novelaiSampling)
+      assert.equal(next.seedOverride, 0)
+      assert.equal(presentation(next, settings, []).problem, '')
+      const job = { ...request(next), localConnectionFingerprint: fingerprint, localAnlasAuthorization: true }
+      const estimate = evaluateNovelAiRequest(job, { opus: true })
+      assert.equal(estimate.cost, { base: 10, reference: 5, vibe: 0, text: 0 }[to])
+      const approved = await approval(job)
+      localStorage.removeItem(NOVELAI_ANLAS_PERMISSION)
+      const posts = []
+      const intercept = async (url, init) => {
+        posts.push({ url, ...JSON.parse(init.body) })
+        return Response.json({ images: [{ image: 'mock' }] })
+      }
+      if (approved) await assert.rejects(send({ ...job, localReferenceApproval: approved }, intercept), /protection/)
+      localStorage.setItem(NOVELAI_ANLAS_PERMISSION, fingerprint)
+      if (previous || approved) await assert.rejects(send({ ...job, localReferenceApproval: previous }, intercept))
+      assert.equal(posts.length, 0)
+      await send({ ...job, localReferenceApproval: approved }, intercept)
+      assert.equal(posts.length, 1)
+      const [{ url, action, parameters }] = posts
+      assert.equal(url, 'https://image.novelai.net/ai/generate-image')
+      assert.equal(action, to === 'base' ? 'img2img' : 'generate')
+      assert.equal(parameters.v4_prompt.caption.char_captions[0].char_caption, 'sailor')
+      assert.equal('image' in parameters, to === 'base')
+      assert.equal('director_reference_images' in parameters, to === 'reference')
+      assert.deepEqual(parameters.reference_image_multiple, to === 'vibe' ? [btoa('saved encoding')] : undefined)
+      assert.equal(parameters.reference_information_extracted_multiple, undefined)
+    }
+  }
+  assert.equal(await (await meta.get(key)).value.text(), 'saved encoding')
+  const mixed = { ...attached, novelaiReference: reference, novelaiVibe: vibe }
+  assert.match(presentation(mixed, settings, []).problem, /Remove/)
+  assert.match(presentation(choose(mixed, 'reference'), settings, []).problem, /^$/)
+  const preset = { definition: { reference: 'required' } }
+  assert.match(presentation({ ...choose(draft, 'vibe'), preset }, settings, []).problem, /needs a base image/)
+  assert.equal(presentation({ ...attached, preset }, settings, []).problem, '')
+  const v5 = settings.favorites.find(row => row.id === 'nai-diffusion-5-full')
+  assert.throws(() => request(withModel(choose(draft, 'vibe'), v5)), /V4.5/)
+})

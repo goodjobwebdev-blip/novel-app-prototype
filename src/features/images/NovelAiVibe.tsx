@@ -12,11 +12,9 @@ import { inspectStill } from './novelai-fit'
 import { fitImage } from './illustration-image'
 import { selectArtwork } from './novelai-artwork'
 import { encodeVibe, verifyVibeSource } from './novelai-encode'
-import { novelAiCharges } from './novelai-pricing'
-import { cachedVibe, supportsVibe, vibeKey, type VibeDraft } from './novelai-vibe'
+import { vibeEncodingCost } from './novelai-pricing'
+import { cachedVibe, checkedVibe, supportsVibe, vibeKey, type VibeDraft } from './novelai-vibe'
 import { Slider } from './NovelAiReference'
-
-const cost = novelAiCharges(0, { preciseReferences: 0, vibes: 1, newEncodings: 1 }).encoding
 
 export function useVibe(bookId?: string, model?: string, vibe?: VibeDraft, fingerprint?: string): { issue: string; valid?: boolean; key?: string; ready?: boolean } {
   const query = useImageQuery(async () => {
@@ -61,10 +59,11 @@ function StyleChoice({ row, index, choose }: { row: GalleryImage; index: number;
 type Props = {
   bookId?: string; model: string; draft: StandaloneDraft; styles: (GalleryImage | undefined)[]
   fingerprint?: string; allowed?: boolean; status: ReturnType<typeof useVibe>
-  change: (draft: StandaloneDraft) => void
+  beforePick: () => boolean
+  change: (vibe?: VibeDraft) => void
 }
 
-export default function NovelAiVibe({ bookId, draft, model, styles, change, fingerprint, allowed, status }: Props) {
+export default function NovelAiVibe({ bookId, draft, model, styles, beforePick, change, fingerprint, allowed, status }: Props) {
   const vibe = draft.novelaiVibe
   const saved = useBookVibe(bookId)
   const [sheet, open] = useState<'choose' | 'gallery'>()
@@ -81,7 +80,7 @@ export default function NovelAiVibe({ bookId, draft, model, styles, change, fing
     latest.current.bookId === bookId && latest.current.fingerprint === fingerprint
   function update(novelaiVibe?: VibeDraft) {
     setError('')
-    change({ ...draft, novelaiVibe })
+    change(novelaiVibe)
   }
   async function run(label: string, action: () => Promise<void>) {
     setBusy(label)
@@ -90,27 +89,38 @@ export default function NovelAiVibe({ bookId, draft, model, styles, change, fing
     catch (e) { setError(e instanceof Error ? e.message : 'Could not update this Vibe.') }
     finally { setBusy('') }
   }
+  async function select(next: VibeDraft) {
+    checkedVibe(model, next)
+    await verifyVibeSource(await database(), bookId, next)
+    // Header checks alone accept a corrupt raster. Decode locally without
+    // invoking the separately authorized Vibe encoder.
+    const size = await inspectStill(next.data)
+    fitImage(size.width, size.height)
+    const bitmap = await createImageBitmap(next.data)
+    bitmap.close()
+    if (!current()) throw new Error('The draft changed. Choose again.')
+    update(next)
+    open(undefined)
+  }
   function choose(item: File | GalleryImage) {
     void run('Reading…', async () => {
       const { source, original } = await selectArtwork({ item }, bookId, undefined, 'vibe')
-      const size = await inspectStill(original)
-      fitImage(size.width, size.height)
-      if (!current()) throw new Error('The draft changed. Choose again.')
       const history = draft.recipe?.vibe
       const previous = vibe ?? (history?.source.digest === source.digest ? history : undefined)
-      update({ source, data: original, strength: previous?.strength ?? 0.6, extraction: previous?.extraction ?? 1 })
-      open(undefined)
+      await select({ source, data: original, strength: previous?.strength ?? 0.6, extraction: previous?.extraction ?? 1 })
     })
   }
+  useEffect(() => open(undefined), [bookId, draft, model])
   useEffect(() => { if (status.ready) setError('') }, [status.ready])
-  if (!supportsVibe(model) && !vibe) return null
+  const supported = supportsVibe(model)
+  if (!supported && !vibe) return <div className="nai-reference"><small>Vibe Transfer guides visual style on V4.5 only.</small></div>
   const chooseSheet = () => { setError(''); open('choose') }
   const { key, ready, issue } = status
   const encoding = busy === 'Encoding…'
   const valid = status.valid
   return <>
-    {!vibe && <Button className="media-context-row" leadingIcon={<Palette />} trailingIcon={<ChevronRight />} onClick={chooseSheet}>
-      <strong>Vibe Transfer</strong><small>{saved ? 'Book Vibe available' : 'Optional · 2 Anlas to encode'}</small>
+    {!vibe && <Button className="media-context-row" leadingIcon={<Palette />} trailingIcon={<ChevronRight />} onClick={() => { if (beforePick()) chooseSheet() }}>
+      <strong>Vibe Transfer</strong><small>Guide visual style · {saved ? 'Book Vibe available' : vibeEncodingCost + ' Anlas to encode'}</small>
     </Button>}
     {vibe && <div className="nai-reference">
       <div className="novelai-billing-row"><strong>Vibe Transfer</strong><span role="status">{encoding ? busy : valid ? ready ? 'Ready' : 'Unencoded' : issue}</span></div>
@@ -118,7 +128,7 @@ export default function NovelAiVibe({ bookId, draft, model, styles, change, fing
         {url && <img className="nai-vibe-thumb" alt="Vibe source" src={url} />}
         <div><strong>{vibe.source.name}</strong>
           <div className="nai-ref-buttons">
-            <Button size="small" disabled={!!busy} onClick={chooseSheet}>Replace</Button>
+            {supported && <Button size="small" disabled={!!busy} onClick={chooseSheet}>Replace</Button>}
             <Button size="small" disabled={!!busy} variant="ghost" onClick={() => update()}>Remove</Button>
           </div>
         </div>
@@ -127,7 +137,7 @@ export default function NovelAiVibe({ bookId, draft, model, styles, change, fing
       <details>
         <summary>Advanced Vibe settings</summary>
         <Slider label="Information Extracted" max={1} value={vibe.extraction} change={extraction => update({ ...vibe, extraction })} />
-        <small>Each uncached value costs {cost} Anlas to encode. Strength changes are free.</small>
+        <small>Each uncached value costs {vibeEncodingCost} Anlas to encode. Strength changes are free.</small>
         {ready && key && <Button disabled={!!busy} onClick={() => void run('Clearing…', async () => {
           if (window.confirm('Delete this encoding from the device? Re-encoding costs 2 Anlas.')) await (await database()).table('meta').delete(key)
         })}>Delete cached encoding</Button>}
@@ -136,7 +146,7 @@ export default function NovelAiVibe({ bookId, draft, model, styles, change, fing
         <small>{allowed ? 'Only Encode uploads this image to NovelAI.' : 'Prevent spending Anlas blocks encoding.'}</small>
         <Button variant="primary" loading={encoding} disabled={!allowed || !fingerprint || !!busy}
           onClick={() => void run('Encoding…', async () => encodeVibe(await database(), bookId, model, vibe, fingerprint!, current))}>
-          Encode · {cost} Anlas
+          Encode · {vibeEncodingCost} Anlas
         </Button>
       </>)}
       {bookId && valid && <Button disabled={!!busy} onClick={() => void run('Saving…', async () => {
@@ -149,25 +159,19 @@ export default function NovelAiVibe({ bookId, draft, model, styles, change, fing
           ? 'Saved as Book style · This device' : saved ? 'Replace Book Vibe' : 'Save as Book style'}</Button>}
       {error && !sheet && <small role="alert">{error}</small>}
     </div>}
-    {sheet === 'choose' && <IllustrationModal title="Vibe Transfer" onClose={() => open(undefined)}>
+    {sheet === 'choose' && <IllustrationModal title="Vibe Transfer" onClose={() => { if (!busy) open(undefined) }}>
       <fieldset className="media-sheet-body" disabled={!!busy}>
-        {draft.novelaiReference ? <>
-          <p>Vibe Transfer and Precise Reference can’t be combined. Remove Character Reference to choose a Vibe.</p>
-          <Button onClick={() => change({ ...draft, novelaiReference: undefined })}>Remove Character Reference</Button>
-          <Button onClick={() => open(undefined)}>Keep Character Reference</Button>
-        </> : <>
-          <small>Choose one still. Nothing is uploaded until you press Encode.</small>
-          {saved && <Button onClick={() => { update(saved.vibe); open(undefined) }}>Use Book Vibe · {saved.vibe.source.name}</Button>}
-          {styles.map((row, i) => row && <StyleChoice key={row.id} row={row} index={i} choose={choose} />)}
-          <Button onClick={() => open('gallery')}>Gallery</Button>
-          <Button onClick={() => upload.current?.click()}>Upload</Button>
-          <input ref={upload} hidden type="file" aria-label="Upload Vibe" accept="image/png,image/jpeg,image/webp"
-            onChange={e => { const file = e.target.files?.[0]; if (file) choose(file); e.target.value = '' }} />
-          {error && <small role="alert">{error}</small>}
-        </>}
+        <small>Choose one still. Nothing is uploaded until you press Encode.</small>
+        {saved && <Button onClick={() => void run('Reading…', () => select(saved.vibe))}>Use Book Vibe · {saved.vibe.source.name}</Button>}
+        {styles.map((row, i) => row && <StyleChoice key={row.id} row={row} index={i} choose={choose} />)}
+        <Button onClick={() => open('gallery')}>Gallery</Button>
+        <Button onClick={() => upload.current?.click()}>Upload</Button>
+        <input ref={upload} hidden type="file" aria-label="Upload Vibe" accept="image/png,image/jpeg,image/webp"
+          onChange={e => { const file = e.target.files?.[0]; if (file) choose(file); e.target.value = '' }} />
+        {error && <small role="alert">{error}</small>}
       </fieldset>
     </IllustrationModal>}
     {sheet === 'gallery' && <GalleryPicker generation={{ bookId }} capacity={1} busy={!!busy} error={error}
-      confirmLabel="Use as Vibe" onConfirm={([item]) => choose(item)} onClose={chooseSheet} />}
+      confirmLabel="Use as Vibe" onConfirm={([item]) => choose(item)} onClose={() => { if (!busy) chooseSheet() }} />}
   </>
 }
