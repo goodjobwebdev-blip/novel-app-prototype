@@ -1,6 +1,6 @@
 import { convertIndexedToRgb, decode, encode } from 'fast-png'
 import type { GenerationSource, ImageGenerationSpec } from './image-generation-types'
-import { MAX_UPLOAD_BYTES } from './illustration-image.ts'
+import { areaPngBudget, assertAreaBaseline, MAX_UPLOAD_BYTES } from './illustration-image.ts'
 import { inpaintModel } from './novelai-capabilities.ts'
 import { baseLayout, inspectStill, referenceDigest, renderStill } from './novelai-fit.ts'
 import { checkedSource, pngBase64 } from './novelai-reference.ts'
@@ -104,6 +104,12 @@ export async function prepareInpaint(spec: ImageGenerationSpec) {
   const { image, mask, layout } = checkedInpaint(spec)
   await verifyInpaintBytes(spec)
   const fitted = fitSelection(await readSelection(mask, image), image, layout)
+  // The fitted provider input says nothing about the local PNG. Use the
+  // same straight samples and encoder as compositeInpaint. Skip this work
+  // for small rasters, allowing for 16-bit PNGs, scanlines and zlib overhead.
+  if (areaPngBudget(image, image.mime === 'image/png') > MAX_UPLOAD_BYTES) {
+    assertAreaBaseline(png(image, await rgba(image.data, image), 4))
+  }
   const result = await renderStill(image.data, (w, h) => {
     if (w !== image.width || h !== image.height) throw new Error('The oriented image and selection no longer match.')
     return layout
@@ -192,7 +198,6 @@ export async function compositeInpaint(spec: ImageGenerationSpec, result: Blob) 
       for (let c = 0; c < 4; c++) original[pixel * 4 + c] = Math.round(generated[index + c] * scale)
     }
   }
-  const output = png(image, original, 4)
-  if (output.size > MAX_UPLOAD_BYTES) throw new Error('The edited PNG exceeds 20 MB.')
-  return output
+  // A paid result must reach local review even if it cannot be kept.
+  return png(image, original, 4)
 }

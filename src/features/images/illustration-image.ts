@@ -1,8 +1,38 @@
-/** Image processing stays outside database transactions. Only optimized pixels are kept. */
+// Inclusive limits on encoded bytes. Provider downloads and Book media
+// share these caps. A full-size local composite can exceed its input size.
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+export const MAX_VIDEO_BYTES = 200 * 1024 * 1024
 export const MAX_IMAGE_PIXELS = 40_000_000
 export type ImageDetails = { caption: string; alt: string; cropX: number; cropY: number; cropZoom?: number }
 export type ImagePixels = { image: Blob; thumbnail: Blob; width: number; height: number }
+
+export function mediaSizeProblem(imageBytes: number, thumbnailBytes: number, kind = 'image') {
+  if (kind === 'video' && imageBytes > MAX_VIDEO_BYTES) return 'The video exceeds 200 MiB.'
+  if (kind !== 'video' && imageBytes > MAX_UPLOAD_BYTES) return 'The image exceeds 20 MiB.'
+  if (thumbnailBytes > MAX_UPLOAD_BYTES) return 'The thumbnail exceeds 20 MiB.'
+  if (!imageBytes || !thumbnailBytes) return 'The media file or thumbnail is empty.'
+}
+
+export function oversizedStill(asset: { image: Blob; kind?: string }) {
+  return asset.kind !== 'video' && asset.image.size > MAX_UPLOAD_BYTES
+}
+
+export function assertKeepableMedia(asset: Pick<ImagePixels, 'image' | 'thumbnail'> & { kind?: string }) {
+  const problem = mediaSizeProblem(asset.image.size, asset.thumbnail.size, asset.kind)
+  if (problem) throw new Error(problem + ' Download the result from the Queue before discarding it.')
+}
+
+// Estimate peak file storage from RGBA samples plus one filter byte per
+// row. Reserve 1% for PNG and compression overhead, never as a Keep test.
+export function areaPngBudget(size: { width: number; height: number }, allow16Bit: boolean) {
+  return Math.ceil((size.width * (allow16Bit ? 8 : 4) + 1) * size.height * 1.01)
+}
+
+export function assertAreaBaseline(png: Blob) {
+  if (png.size > MAX_UPLOAD_BYTES) {
+    throw new Error('The original already exceeds 20 MiB as a full-size PNG. No edit was sent. Choose another image or make a smaller copy first.')
+  }
+}
 
 export function fitImage(width: number, height: number, longest = 1600) {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || width * height > MAX_IMAGE_PIXELS) {

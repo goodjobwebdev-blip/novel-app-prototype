@@ -7,10 +7,10 @@ import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { p, db, book } = await persistenceTestEnvironment()
-const { areaInputs } = await import('../src/features/images/area-pixels.ts')
-const { captureSelection } = await import('../src/features/images/novelai-inpaint.ts')
+const { areaInputs, compositeArea } = await import('../src/features/images/area-pixels.ts')
+const { captureSelection, compositeInpaint } = await import('../src/features/images/novelai-inpaint.ts')
 const { referenceDigest } = await import('../src/features/images/novelai-fit.ts')
-const { inpaintSignature } = await import('../src/features/images/novelai-pricing.ts')
+const { inpaintSignature, inpaintApproval } = await import('../src/features/images/novelai-pricing.ts')
 const { NOVELAI_ANLAS_PERMISSION } = await import('../src/features/images/novelai-usage.ts')
 const { documentedImageModels, imageFavorite, IMAGE_SETTINGS_KEY } = await import('../src/features/images/image-settings.ts')
 const { imageConnectionFingerprint } = await import('../src/features/images/image-connection.ts')
@@ -75,9 +75,9 @@ async function fixture(t, provider, side) {
   const ctx = canvas.getContext('2d')
   ctx.fillStyle = '#00ff00'
   ctx.fillRect(0, 0, 1024, 1024)
-  const result = canvas.toBuffer('image/png')
+  const result = new Blob([canvas.toBuffer('image/png')], { type: 'image/png' })
   await db.table('galleryImages').add({ id: source.id, bookId, image: data, width: side, height: side,
-    prompt: 'Photo', thumbnail: new Blob([result], { type: 'image/png' }), kept: true, createdAt: 21 })
+    prompt: 'Photo', thumbnail: result, kept: true, createdAt: 21 })
   const paint = createCanvas(side, side)
   paint.getContext('2d').fillRect(0, 0, 16, 16)
   const spec = { provider, model: model.id, modelAlias: model.alias, task: 'image-to-image', size, prompt: 'Paint green' }
@@ -98,11 +98,11 @@ async function fixture(t, provider, side) {
     fetcher: async (_, init) => {
       calls++
       assert.equal(init.method, 'POST')
-      const image = result.toString('base64')
+      const image = Buffer.from(await result.arrayBuffer()).toString('base64')
       return Response.json(provider === 'openai' ? { data: [{ b64_json: image }] } : { images: [{ image }] })
     },
   })
-  return { source, bookId, spec, origin, run, calls: () => calls }
+  return { source, bookId, spec, origin, run, result, calls: () => calls }
 }
 
 // Add a CRC-valid, private ancillary chunk immediately before IEND. This
@@ -132,20 +132,27 @@ async function comparePixels(source, edit) {
 
 for (const provider of ['openai', 'novelai']) {
   test(provider + ' detects a detailed JPEG expanding past 20 MiB before submission', async t => {
-    const { source, bookId, spec, origin, run, calls } = await fixture(t, provider, 3072)
-    const job = await store.enqueueImageJob(spec, origin)
+    const { source, spec, origin, run, result, calls } = await fixture(t, provider, 3072)
+    await assert.rejects(store.enqueueImageJob(spec, origin), /20 MiB/)
     await run()
-    const done = await store.getImageJob(job.id)
-    t.diagnostic('JPEG bytes ' + source.data.size + ', POSTs ' + calls() + ', status ' + done.status + ', error ' + done.error)
-    if (done.status === 'completed') {
-      await store.decideImageJob(job.id, true)
-      const kept = await store.getGalleryImage(done.assetId)
-      const backup = encodeBookArchive(await p.readBookArchive(bookId))
-      t.diagnostic('Kept PNG bytes ' + kept.image.size + ', exported Book bytes ' + backup.size)
-      await decodeBookArchive(backup)
-    }
     assert.equal(calls(), 0)
+    assert.equal(await db.table('imageJobs').count(), 0)
+
+    // Dispatch also protects jobs approved on older clients.
+    const frozen = { ...spec, imageSeed: 0, localConnectionFingerprint: fingerprint, localAnlasAuthorization: true }
+    if (provider === 'novelai') frozen.localReferenceApproval = await inpaintApproval(frozen)
+    let sent = 0
+    await assert.rejects(generateProviderImage(frozen, key, new AbortController().signal, async () => {},
+      async () => { sent++; throw new Error('unexpected POST') }), /20 MiB/)
+    assert.equal(sent, 0)
+
+    // The size check must never throw away an already returned edit.
+    const composite = provider === 'openai' ? await compositeArea(spec.sources[0], spec.editMask, result)
+      : await compositeInpaint(spec, result)
+    assert.ok(composite.size > limit, 'real oversized PNG without padding')
+    assert.equal(await referenceDigest((await store.getGalleryImage(source.id)).image), await referenceDigest(source.data))
   })
+
   for (const bytes of [limit - 1, limit, limit + 1]) {
     test(provider + ' final PNG at ' + bytes + ' bytes, one generation', async t => {
       const { source, bookId, spec, origin, run, calls } = await fixture(t, provider, 192)

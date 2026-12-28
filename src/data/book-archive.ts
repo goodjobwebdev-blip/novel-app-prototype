@@ -30,7 +30,7 @@ import { imageSize } from '../features/images/image-settings'
 import { validateNovelAiImage } from '../features/images/novelai-image.ts'
 import { buildLeonardoRequest } from '../features/images/leonardo-contracts'
 import type { ArcEntity, BookArchiveData, Illustration } from './persistence'
-import { assertImageFile } from '../features/images/illustration-image'
+import { assertImageFile, mediaSizeProblem } from '../features/images/illustration-image'
 import { validateArchiveChats } from './archive-chat.ts'
 import { independentEditorImage } from './archive-images.ts'
 import { portableProfileKinds, sanitizeProfileSettings, sanitizeSettingsProfile, type BookProfileSelections, type SettingsProfile } from '../features/settings/settings-profiles'
@@ -389,6 +389,15 @@ type BookEncoding = 'current' | 'legacy' | 'catalog' | 'presets'
 function bookArchiveParts(data: BookArchiveData) {
   data = portableBookData(data)
   valid(data.entities.every(entity => entity.type !== 'world' && !entity.worldId))
+  // Never write a Book (including a sync snapshot) that the reader
+  // would reject. Keep every valid historical representation byte-exact.
+  for (const row of [...data.illustrations, ...(data.galleryImages ?? []), ...(data.visualReferences ?? [])]) {
+    const problem = mediaSizeProblem(row.image.size, row.thumbnail.size, 'kind' in row ? row.kind : undefined)
+    if (problem) {
+      const location = 'entryId' in row ? 'Codex' : 'Gallery'
+      throw new Error(problem + ` Book backup stopped. Find the ${row.width} × ${row.height} artwork in ${location} and download it before removing it. Nothing was changed.`)
+    }
+  }
   const images: StoredImage[] = data.illustrations.map(({ image, thumbnail, ...rest }) => ({ ...rest, imageSize: image.size, imageType: image.type, thumbnailSize: thumbnail.size, thumbnailType: thumbnail.type }))
   const mediaCatalog = archiveCatalog(data)
   const gallery: StoredGalleryImage[] = portableVersions(data.galleryImages ?? [], data.illustrations).map(row => {
@@ -488,6 +497,12 @@ function validateComposition(row: Pick<GalleryImage, 'basePromptLength' | 'baseP
   if (row.baseSourceCount !== undefined) valid(Number.isSafeInteger(row.baseSourceCount) && row.baseSourceCount >= 0 && row.baseSourceCount <= 10)
 }
 
+function checkArchivedSizes(image: number, thumbnail: number, kind = 'image') {
+  valid(Number.isSafeInteger(image) && image > 0 && Number.isSafeInteger(thumbnail) && thumbnail > 0)
+  const problem = mediaSizeProblem(image, thumbnail, kind)
+  if (problem) throw new Error(problem + ' Nothing was imported. Keep the backup and recover the artwork on the original device.')
+}
+
 async function assertArchivedVideo(video: Blob) {
   const bytes = new Uint8Array(await video.slice(0, 12).arrayBuffer())
   const mp4 = bytes.length >= 8 && new TextDecoder().decode(bytes.slice(4, 8)) === 'ftyp'
@@ -578,7 +593,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
     valid(record.cropZoom === undefined || (Number.isFinite(record.cropZoom) && record.cropZoom >= 1 && record.cropZoom <= 4))
     valid([record.cropX, record.cropY].every((n) => Number.isFinite(n) && n >= 0 && n <= 100))
     valid(Number.isInteger(record.width) && Number.isInteger(record.height) && record.width > 0 && record.height > 0 && record.width <= 1600 && record.height <= 1600)
-    for (const size of [record.imageSize, record.thumbnailSize]) valid(Number.isSafeInteger(size) && size > 0 && size <= 20 * 1024 * 1024)
+    checkArchivedSizes(record.imageSize, record.thumbnailSize)
     valid(offset + record.imageSize + record.thumbnailSize <= file.size)
     valid(['image/webp', 'image/png', 'image/jpeg'].includes(record.imageType) && ['image/webp', 'image/png', 'image/jpeg'].includes(record.thumbnailType))
     const image = file.slice(offset, offset += record.imageSize, record.imageType)
@@ -610,8 +625,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
       group.positions.add(position)
       batchSlots.set(id, group)
     }
-    valid(Number.isSafeInteger(record.imageSize) && record.imageSize > 0 && record.imageSize <= (kind === 'video' ? 200 : 20) * 1024 * 1024)
-    valid(Number.isSafeInteger(record.thumbnailSize) && record.thumbnailSize > 0 && record.thumbnailSize <= 20 * 1024 * 1024)
+    checkArchivedSizes(record.imageSize, record.thumbnailSize, kind)
     valid(offset + record.imageSize + record.thumbnailSize <= file.size)
     valid((kind === 'video' ? ['video/mp4', 'video/webm'] : ['image/webp', 'image/png', 'image/jpeg']).includes(record.imageType) && ['image/webp', 'image/png', 'image/jpeg'].includes(record.thumbnailType))
     const image = file.slice(offset, offset += record.imageSize, record.imageType)
@@ -626,7 +640,7 @@ export async function decodeBookArchive(file: Blob): Promise<BookArchiveData> {
   const visualReferences: VisualReference[] = []
   for (const record of manifest.visualReferences ?? []) {
     const { imageSize, imageType, thumbnailSize, thumbnailType, ...details } = record
-    for (const size of [imageSize, thumbnailSize]) valid(Number.isSafeInteger(size) && size > 0 && size <= 20 * 1024 * 1024)
+    checkArchivedSizes(imageSize, thumbnailSize)
     valid(offset + imageSize + thumbnailSize <= file.size)
     const image = file.slice(offset, offset += imageSize, imageType)
     const thumbnail = file.slice(offset, offset += thumbnailSize, thumbnailType)
