@@ -23,5 +23,7 @@ jobs:
         with:
           node-version: 24
       - run: npm install --no-package-lock
+      - name: Check interrupted generation and navigation first
+        run: npm test -- tests/workspace-generation.test.mjs tests/editor-generation.test.mjs tests/scene-drafts-workspace.test.mjs tests/workspace-document-switch.test.mjs tests/generation-stop.test.mjs tests/scene-beats.test.mjs tests/world-workspace-ui.test.mjs
       - name: Run sequential tests in a memory-limited cgroup
         run: npm test
