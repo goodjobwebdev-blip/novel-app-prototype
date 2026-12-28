@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Plus } from 'lucide-react'
 import type { CodexEntryEntity } from '../../data/persistence'
 import Button, { IconButton } from '../../shared/ui/Button'
@@ -7,7 +7,8 @@ import Select from '../../shared/ui/Select'
 import { articleLink, articleLinkIds } from './codex-article-links'
 import './article-links.css'
 
-export default function ArticleLinks({ entry, content, entries, onInsert, onOpen, disabled }: {
+export default function ArticleLinks({ entry, content, entries, onInsert, onOpen, disabled, children }: {
+  children: ReactNode
   entry: CodexEntryEntity; content: string; entries: CodexEntryEntity[]; onInsert: (markdown: string) => void; onOpen: (id: string) => void; disabled: boolean
 }) {
   const [target, setTarget] = useState('')
@@ -18,7 +19,7 @@ export default function ArticleLinks({ entry, content, entries, onInsert, onOpen
   const byId = new Map(visible.map(item => [item.id, item]))
   const outgoing = articleLinkIds(content)
   const backlinks = available.filter(item => articleLinkIds(item.content).includes(entry.id))
-  return <Disclosure className="codex-article-links" title="Article links" aria-label="Article links and backlinks" bodyClassName="codex-article-links__body">
+  return <Disclosure className="codex-article-links" title="Links" aria-label="Article links, backlinks and dependencies" bodyClassName="codex-article-links__body">
     <div className="codex-article-links__insert">
       <Select label="Link to article" aria-label="Link to article" value={target} disabled={disabled} onChange={event => setTarget(event.target.value)}><option value="">Choose article</option>{available.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</Select>
       <IconButton className="codex-article-links__add" variant="secondary" aria-label="Insert article link" title="Insert article link" disabled={disabled || !available.some(item => item.id === target)} onClick={() => { const item = available.find(item => item.id === target); if (item) onInsert(articleLink(item.id, item.title)) }}><Plus /></IconButton>
@@ -34,5 +35,6 @@ export default function ArticleLinks({ entry, content, entries, onInsert, onOpen
         {backlinks.length ? <ul className="codex-article-links__list">{backlinks.map(item => <li key={item.id}><Button variant="ghost" size="small" onClick={() => onOpen(item.id)}>{item.title}</Button></li>)}</ul> : <p className="codex-article-links__empty">No backlinks.</p>}
       </section>
     </div>
+    {children}
   </Disclosure>
 }
