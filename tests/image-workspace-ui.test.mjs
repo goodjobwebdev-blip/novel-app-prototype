@@ -1,6 +1,7 @@
 import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import test, { after } from 'node:test'
+import { referencePng } from './novelai-png.mjs'
 import { transpileSourceTree } from './transpile-source-tree.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
@@ -883,7 +884,6 @@ async function studioWorkspace(t, initial = {}) {
   const { saveAiSettings } = await moduleAt('shared/ai/ai-settings')
   const { studioData, updateStudio } = await moduleAt('features/studio/studio-service')
   const { saveArtDirection } = await moduleAt('features/images/scene-media')
-  const { referencePng } = await import('./novelai-png.mjs')
   const original = { ...localStorage }
   const bitmap = globalThis.createImageBitmap
   t.after(() => {
@@ -909,7 +909,8 @@ async function studioWorkspace(t, initial = {}) {
   }
   const { book } = await p.createBook(initialAiSettings, 'Studio Book')
   const entry = await p.createCodexEntry(book.id, 'Mara')
-  const cover = await p.saveIllustration(entry.id, { image: png, thumbnail: png, width: 1, height: 1 },
+  const still = referencePng(1, 1)
+  const cover = await p.saveIllustration(entry.id, { image: still, thumbnail: still, width: 1, height: 1 },
     { caption: '', alt: '', cropX: 50, cropY: 50 })
   const update = async changes => updateStudio(await studioData(book.id, entry.id), changes)
   await update({ identity: { eyes: 'Amber', clothes: 'Coat' } })
@@ -993,7 +994,7 @@ test('Studio outfit keeps editable identity, requires one explicit base and wait
 })
 
 for (const keep of [true, false]) test('Studio parks only after consent and can ' + (keep ? 'keep' : 'replace') + ' a base', async t => {
-  const source = { id: 'upload:old', name: 'Old coat', data: png, mime: 'image/png', width: 1, height: 1 }
+  const source = { id: 'upload:old', name: 'Old coat', data: referencePng(1, 1), mime: 'image/png', width: 1, height: 1 }
   const { state } = await studioWorkspace(t, { alias: 'Ink', prompt: 'Harbor', promptHistory: ['Sunrise'],
     task: 'image-to-image', sources: [source], novelaiVariation: { strength: 0.3, noise: 0.1 } })
   const before = state()
