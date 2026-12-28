@@ -77,7 +77,7 @@ async function waitSaved(sceneId, content) {
     if (saved.content === content && document.querySelector('.save-state.saved')) return
     await act(async () => new Promise(resolve => setTimeout(resolve, 10)))
   }
-  assert.fail('The generated scene was not saved')
+  assert.fail('The editor content was not saved')
 }
 function settings() {
   return { ...initialAiSettings, provider: 'nanogpt', apiKey: 'test-only', baseUrl: 'https://provider.invalid/v1', mainModel: 'test', mainModelContextLength: 100000, generationWordDelayMs: '0' }
@@ -560,12 +560,15 @@ test('Arc preserves drafts across collapse, saves presets, and inserts without g
   assert.equal(calls.mock.callCount(), 0)
 })
 
-async function openArticle(entry) {
+async function selectArticle(entry) {
   await click(button('Open book workspace'))
   await click([...document.querySelectorAll('.book-panel nav button')].find(item => item.textContent.trim() === 'codex'))
   const row = () => [...document.querySelectorAll('.codex-dashboard-entry')].find(item => item.querySelector('strong')?.textContent === entry.title)
   await settle(row)
   await click(row().querySelector('.arc-resource-row__open, .codex-dashboard-open'))
+}
+async function openArticle(entry) {
+  await selectArticle(entry)
   await settle(() => document.querySelector('.document-titlebar h1')?.textContent === entry.title && generateButton())
 }
 
@@ -598,12 +601,13 @@ async function startCodexStream(t, withOutput = true) {
   return { book, root, entry, other, stream, requests }
 }
 
-for (const end of ['Stop', 'disconnect']) {
+for (const end of ['Stop', 'disconnect', 'premature EOF']) {
   test(`Codex ${end} keeps both chunks through immediate navigation and a fresh Workspace`, async t => {
     const { book, root, entry, other, stream, requests } = await startCodexStream(t)
     const savedWhileStreaming = Boolean(document.querySelector('.save-state.saved'))
     if (end === 'Stop') await click(stopButton())
-    else await act(async () => stream.error(new Error('Simulated disconnect')))
+    else if (end === 'disconnect') await act(async () => stream.error(new Error('Simulated disconnect')))
+    else await act(async () => stream.close())
     await settle(() => !stopButton())
     const status = document.querySelector('.workspace-composer-header [role="status"]')?.textContent
     assert.equal(view().state.doc.toString(), partialArticle)
@@ -618,10 +622,82 @@ for (const end of ['Stop', 'disconnect']) {
     const reloaded = view().state.doc.toString()
     assert.deepEqual({ stored, reopened, reloaded }, { stored: partialArticle, reopened: partialArticle, reloaded: partialArticle })
     assert.equal(savedWhileStreaming, false)
-    assert.match(status, end === 'Stop' ? /^Stopped/ : /^Failed/)
+    assert.match(status, end === 'Stop' ? /^Stopped · Partial output/ : /^Failed · Partial output/)
     assert.equal(requests.mock.callCount(), 1)
   })
 }
+
+test('Codex Stop before any output leaves content, revision, history and snapshots unchanged', async t => {
+  const { entry, other } = await startCodexStream(t, false)
+  const before = await p.getEntity(entry.id)
+  const snapshots = await p.listSnapshots(entry.id)
+  await click(stopButton())
+  await settle(() => !stopButton())
+  assert.equal(view().state.doc.toString(), originalArticle)
+  assert.ok(document.querySelector('.save-state.saved'))
+  await act(async () => assert.equal(undo(view()), false))
+  await openArticle(other)
+  const after = await p.getEntity(entry.id)
+  assert.equal(after.content, originalArticle)
+  assert.equal(after.updatedAt, before.updatedAt)
+  assert.equal(after.sourceRevision, before.sourceRevision)
+  assert.equal((await p.listSnapshots(entry.id)).length, snapshots.length)
+})
+
+test('a stopped Codex append saves without navigation and remains a single undoable edit', async t => {
+  const { entry } = await startCodexStream(t)
+  await click(stopButton())
+  await settle(() => !stopButton())
+  await waitSaved(entry.id, partialArticle)
+  await act(async () => assert.equal(undo(view()), true))
+  assert.equal(view().state.doc.toString(), originalArticle)
+  await waitSaved(entry.id, originalArticle)
+  await act(async () => assert.equal(redo(view()), true))
+  assert.equal(view().state.doc.toString(), partialArticle)
+  await waitSaved(entry.id, partialArticle)
+})
+
+const actionButton = label => [...document.querySelectorAll('button')].find(item => item.textContent.trim() === label)
+async function checkRecovery() {
+  assert.ok(document.querySelector('.save-state.error'))
+  assert.equal(view().state.doc.toString(), partialArticle)
+  await click(actionButton('Recover draft'))
+  assert.equal(document.querySelector('textarea[aria-label="Unsaved article draft"]')?.value, partialArticle)
+  await click(actionButton('Close draft recovery'))
+}
+
+test('a competing Codex revision blocks navigation and leaves the stopped draft recoverable', async t => {
+  const { entry, other } = await startCodexStream(t)
+  const winner = await p.saveDocumentContent(entry.id, 'A newer tab edit.')
+  await click(stopButton())
+  await settle(() => !stopButton())
+  await selectArticle(other)
+  await settle(() => document.body.textContent.includes('Fix the save problem before switching documents.'))
+  assert.ok(document.querySelector('[aria-label="Article save conflict"]'))
+  await checkRecovery()
+  assert.equal((await p.getEntity(entry.id)).content, winner.content)
+  await click(actionButton('Reload latest article'))
+  await settle(() => view().state.doc.toString() === winner.content && document.querySelector('.save-state.saved'))
+  assert.equal((await p.getEntity(entry.id)).updatedAt, winner.updatedAt)
+})
+
+test('a failed Codex save after a disconnect offers recovery and retry without another generation', async t => {
+  const { entry, stream, requests } = await startCodexStream(t)
+  const updates = (await p.database()).table('entities').hook('updating')
+  const failWrite = (changes, id) => {
+    if (id === entry.id && 'content' in changes) throw new Error('Simulated storage failure')
+  }
+  updates.subscribe(failWrite)
+  t.after(() => updates.unsubscribe(failWrite))
+  await act(async () => stream.error(new Error('Simulated disconnect')))
+  await settle(() => !stopButton() && document.querySelector('.save-state.error'))
+  await checkRecovery()
+  assert.equal((await p.getEntity(entry.id)).content, originalArticle)
+  updates.unsubscribe(failWrite)
+  await click(actionButton('Retry save'))
+  await waitSaved(entry.id, partialArticle)
+  assert.equal(requests.mock.callCount(), 1)
+})
 
 for (const dedicated of [true, false]) {
   test(`Codex generation uses the ${dedicated ? 'dedicated' : 'fallback Main'} model's own context length`, async t => {

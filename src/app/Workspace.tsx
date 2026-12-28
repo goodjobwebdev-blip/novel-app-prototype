@@ -284,6 +284,7 @@ type GenerationDetails = NanoGPTStreamMetadata & {
   startedAt: number
   finishedAt?: number
   status: GenerationPhase | 'complete' | 'cancelled' | 'error'
+  partialOutput?: boolean
   thoughts: string
   estimatedRequestTokens?: number
   modelContextTokens?: number
@@ -1158,10 +1159,8 @@ export default function Workspace() {
     if (activeDocument?.type === 'scene' && !drafts.alternate) {
       setOutlineEntities((items) => items.map((item) => item.id === activeDocument.id ? { ...item, content: value } : item))
     }
-    if (generationAbortRef.current && activeDocument?.type === 'codexEntry') {
-      setStoryMarkdown(value)
-      return
-    }
+    // Codex appends, like scene edits, are visible and undoable from the
+    // first insertion. Stop and errors leave those edits in the document.
     changedSinceSnapshotRef.current = true
     setStoryMarkdown(value)
     if (storageReadyRef.current) setSaveState(articleIssueRef.current ? 'error' : 'saving')
@@ -2716,12 +2715,12 @@ export default function Workspace() {
     } : current)
   }
 
-  function finishGenerationActivity(status: 'complete' | 'cancelled' | 'error') {
+  function finishGenerationActivity(status: 'complete' | 'cancelled' | 'error', partialOutput = false) {
     const finishedAt = Date.now()
     setGenerationActive(false)
     setGenerationPhase(null)
     setGenerationElapsedSeconds(Math.max(0, Math.floor((finishedAt - generationStartedAtRef.current) / 1000)))
-    setGenerationDetails((current) => current ? { ...current, status, finishedAt } : current)
+    setGenerationDetails((current) => current ? { ...current, status, finishedAt, partialOutput } : current)
   }
 
   function editBlock(item: LocatedBlock) {
@@ -3078,7 +3077,7 @@ export default function Workspace() {
         // Editor cleanup must never leave Stop active or release a newer run.
         if (generationAbortRef.current === controller) {
           generationAbortRef.current = null
-          finishGenerationActivity(status)
+          finishGenerationActivity(status, isCodex && status !== 'complete' && Boolean(result?.generatedText))
         }
       }
       if (result?.status === 'complete') {
@@ -3090,12 +3089,15 @@ export default function Workspace() {
             setCollapsedBeatPrompt(instruction)
           }
         }
-        if (isCodex) changedSinceSnapshotRef.current = true
         await flushDocument('generation', true)
         if (!outputLimited && settings.speech.readAloudAfterGeneration) {
           const textToRead = isCodex ? result.resultDocument : result.generatedText
           void startTtsSession(settings.speech, textToRead, `${isCodex ? 'Codex' : 'Story'} · ${activeDocument.title}`, { bookId: currentBook.id, entityId: activeDocument.id }).catch((error) => showToast(error instanceof Error ? error.message : 'Automatic read aloud failed.'))
         }
+      } else if (isCodex && result && stillEditingTarget() && changedSinceSnapshotRef.current) {
+        // Start saving now without holding the generation lock. Navigation
+        // still requires a successful save of the latest editor value.
+        void flushDocument('autosave', true)
       }
     }
   }
@@ -3580,6 +3582,12 @@ export default function Workspace() {
       <SttStatusBar />
       {memo.confirmation}
 
+      {saveState === 'error' && !articleIssue && activeDocument?.type === 'codexEntry' && <section role="alert" aria-label="Article save failed">
+        <strong>Could not save this article.</strong>
+        <p>Retry the save or copy your Markdown before reloading.</p>
+        <Button onClick={() => { void flushDocument('manual', true) }}>Retry save</Button>
+        <Button onClick={() => setRecoveredDraft({ kind: 'article', content: storyRef.current })}>Recover draft</Button>
+      </section>}
       {articleIssue && articleIssue.documentId === activeDocument?.id && <section role="alert" aria-label={articleIssue.kind === 'access'
         ? documentLabel === 'article' ? 'Article access lost' : 'Document unavailable'
         : documentLabel === 'article' ? 'Article save conflict' : 'Document save conflict'}>
@@ -3719,7 +3727,7 @@ export default function Workspace() {
       {origin === 'editor' && activeDocument?.type === 'codexEntry' && !activeCodexArchived &&
         !(timelineView?.entryId === activeDocument.id && timelineView?.nonBaseline) && <Composer key={instructionKey} className={`workspace-composer ${drawerCollapsed ? 'is-collapsed' : ''}`} strip={drawerCollapsed ? null :
         <div className="workspace-composer-header"><details className="chat-config-strip">
-          <summary><span role="status">{generationActive && generationPhase ? `${generationPhaseLabel(generationPhase)} · ${generationElapsedSeconds}s` : generationDetails ? `${generationDetails.status === 'complete' ? 'Complete' : generationDetails.status === 'cancelled' ? 'Stopped' : 'Failed'} · ${generationElapsedSeconds}s` : 'Ready to generate'}{autocomplete.requesting && <span className="autocomplete-request-status"> / Auto completing…</span>}</span><small>Thoughts and status</small><ChevronDown aria-hidden="true" /></summary>
+          <summary><span role="status">{generationActive && generationPhase ? `${generationPhaseLabel(generationPhase)} · ${generationElapsedSeconds}s` : generationDetails ? `${generationStatusLabel(generationDetails)} · ${generationElapsedSeconds}s` : 'Ready to generate'}{autocomplete.requesting && <span className="autocomplete-request-status"> / Auto completing…</span>}</span><small>Thoughts and status</small><ChevronDown aria-hidden="true" /></summary>
           <div className="composer-status-body">
             {generationDetails ? <><p>{generationDetails.provider} · {generationDetails.requestedModel} · {generationDetails.targetTitle}</p>{generationDetails.thoughts ? <pre>{generationDetails.thoughts}</pre> : <p>No thoughts provided by this model.</p>}<button type="button" onClick={() => setGenerationDetailsOpen(true)}>Request details</button></> : <p>Start a generation to see its status and any thoughts provided by the model.</p>}
           </div>
@@ -4021,6 +4029,17 @@ function AutotitlePanel({ state, onAccept, onRegenerate, onStop, onCancel }: { s
   </div>, document.body)
 }
 
+function generationStatusLabel(details: GenerationDetails) {
+  if (details.provider === 'NovelAI' && isOutputLimit(details.finishReason)) return 'Output limit reached'
+  if (details.status === 'complete') return 'Complete'
+  if (details.status === 'cancelled') {
+    if (details.task !== 'Codex') return 'Cancelled'
+    return details.partialOutput ? 'Stopped · Partial output' : 'Stopped'
+  }
+  if (details.status === 'error') return details.partialOutput ? 'Failed · Partial output' : 'Failed'
+  return generationPhaseLabel(details.status)
+}
+
 function GenerationDetailsDialog({ details, elapsedSeconds, onClose }: {
   details: GenerationDetails
   elapsedSeconds: number
@@ -4030,15 +4049,7 @@ function GenerationDetailsDialog({ details, elapsedSeconds, onClose }: {
   const visibleElapsed = details.finishedAt
     ? Math.max(0, Math.floor((details.finishedAt - details.startedAt) / 1000))
     : elapsedSeconds
-  const status = details.provider === 'NovelAI' && isOutputLimit(details.finishReason)
-    ? 'Output limit reached'
-    : details.status === 'complete'
-      ? 'Complete'
-      : details.status === 'cancelled'
-        ? 'Cancelled'
-        : details.status === 'error'
-          ? 'Failed'
-          : generationPhaseLabel(details.status)
+  const status = generationStatusLabel(details)
   const tokens = details.totalTokens !== undefined
     ? details.totalTokens.toLocaleString()
     : details.promptTokens !== undefined || details.completionTokens !== undefined
