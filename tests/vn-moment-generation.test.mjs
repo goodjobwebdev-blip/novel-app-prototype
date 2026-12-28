@@ -25,6 +25,7 @@ const { planShots, visibleShot } = await import('../src/features/visual-novel/me
 const { resolveReferences } = await import('../src/features/visual-novel/media/references.ts')
 
 const confirmMoment = draft => approve(draft, reviewMoment(draft))
+const prompts = ({ prompt, character, negative }) => ({ prompt, character, negative })
 const connect = apiKey => saveAiSettings({ ...initialAiSettings, provider: 'novelai', apiKey })
 const token = 'SIMULATED_TOKEN'
 const jobs = db.table('imageJobs')
@@ -90,6 +91,54 @@ async function fixture(t, speaker = false) {
   return { open, read, start, scene, state, bookId, setSizes, ...provider() }
 }
 
+test('Replace picture keeps the corrected Studio outfit and an explicit omission across reloads', async t => {
+  const { open, start, scene, state, setSizes, run, posts } = await fixture(t)
+  const original = await open()
+  const other = await changeSceneDrafts(scene, { type: 'create', format: 'visualNovel', name: 'Detour' })
+  await db.table('entities').update(state.playerEntryId, { visualIdentity: { clothes: 'Yellow raincoat' } })
+  const { state: sibling } = await start(sceneDrafts(other).at(-1).id, [
+    { speaker: 'narrator', text: 'The rain starts.', shot: { focus: 'player', direction: 'Platform' } },
+  ])
+  const reopen = async () => openMoment((await readPlay(sibling)).state, sibling.headTurnId, 0)
+  const suggested = await reopen()
+  assert.equal(suggested.character, 'yellow raincoat')
+  const corrected = { prompt: 'station, heavy_rain', character: 'navy coveralls', negative: 'yellow, fog' }
+  localStorage.setItem(NOVELAI_ANLAS_PERMISSION, suggested.fingerprint)
+  await confirmMoment({ ...await reopen(), ...corrected })
+  await run()
+  localStorage.removeItem(NOVELAI_ANLAS_PERMISSION)
+  setSizes(['832x1216'])
+  db.close()
+  await db.open()
+  const replacement = await reopen()
+  assert.deepEqual(prompts(replacement), corrected)
+  assert.deepEqual(prompts(await open()), prompts(original), 'Other draft keeps its own suggestions')
+  assert.equal(replacement.allowed, false)
+  const { spec, estimate } = reviewMoment(replacement)
+  assert.equal(spec.size.value, '832x1216')
+  assert.equal(estimate.kind, 'unknown')
+  assert.equal(reviewMoment({ ...replacement, size: '1216x832' }), undefined)
+  assert.equal(spec.imageSeed, undefined)
+  assert.equal(spec.sources, undefined)
+  assert.equal(posts.length, 1)
+
+  const cleared = { ...corrected, character: '', negative: '' }
+  await confirmMoment({ ...replacement, ...cleared })
+  await run()
+  const latest = await reopen()
+  assert.deepEqual(prompts(latest), cleared)
+  assert.equal(reviewMoment(latest).spec.novelaiCharacters, undefined)
+  assert.equal(posts.length, 2)
+
+  const copy = await saveToGallery(latest.slot.own)
+  t.after(() => deleteGalleryImage(copy))
+  const images = db.table('galleryImages')
+  for (const novelaiRecipe of [undefined, { characters: null }]) {
+    await images.update(latest.version.assetId, { novelaiRecipe })
+    assert.deepEqual(prompts(await reopen()), prompts(suggested), 'No fallback to a kept copy or device job')
+  }
+})
+
 test('one confirmed text-only POST across concurrent reviews, earlier and held lines, private copy and empty Library restore', async t => {
   const { open, read, bookId, state, run, reads, posts } = await fixture(t)
   await assert.rejects(open(1), /unavailable/)
@@ -127,6 +176,7 @@ test('one confirmed text-only POST across concurrent reviews, earlier and held l
   assert.equal((await listGalleryImages(bookId)).length, 0)
   await assert.rejects(confirmMoment(other), /changed/)
   const held = await open(1)
+  assert.deepEqual(prompts(held), prompts(stale), 'A held picture does not supply prompts')
   await confirmMoment(held)
   assert.equal(visibleShot((await read()).story).target, row.shot.requestId)
   await run()
@@ -153,6 +203,8 @@ test('one confirmed text-only POST across concurrent reviews, earlier and held l
   assert.equal(rows[0].asset.novelaiRecipe.characters[0].positive, 'blue coat')
   assert.equal(rows[0].saved, true)
   assert.equal(await jobs.where('bookId').equals(restored).count(), 0)
+  assert.deepEqual(prompts(await openMoment(story.state, story.state.headTurnId, 0)), prompts(draft))
+  assert.deepEqual(prompts(await openMoment(story.state, story.state.headTurnId, 1)), prompts(held))
   await run()
   assert.equal(posts.length, 2)
   await removeTurns({ ...previewDeletion(story, story.state.headTurnId), confirmed: true })
@@ -166,7 +218,7 @@ test('a timed out replacement keeps the old image, requires fresh review and nev
   await run()
   const [original] = await readSceneGallery((await read()).story)
   const copy = await saveToGallery(original.shot)
-  const replacement = { ...await open(), prompt: 'evening, mist' }
+  const replacement = { ...await open(), prompt: 'evening, mist', character: 'blue jacket', negative: 'sun' }
   const id = await confirmMoment(replacement)
   await run(() => { throw new DOMException('Timed out', 'TimeoutError') })
   const failed = await momentAttempt(state, state.headTurnId, 0)
@@ -178,13 +230,18 @@ test('a timed out replacement keeps the old image, requires fresh review and nev
   assert.equal(posts.length, 2)
   const [retained] = await readSceneGallery((await read()).story)
   assert.equal(retained.asset.createdAt, original.asset.createdAt)
-  await confirmMoment({ ...await open(), prompt: failed.prompt })
+  const retry = await open()
+  assert.deepEqual(prompts(retry), prompts(replacement), 'Failed edits take precedence over the private picture')
+  const unsent = { ...retry, character: 'navy vest' }
+  assert.deepEqual(prompts(await openMoment(state, state.headTurnId, 0, unsent)), prompts(unsent))
+  await confirmMoment(retry)
   await run()
   const [updated] = await readSceneGallery((await read()).story)
   assert.equal(posts.length, 3)
   assert.equal(updated.asset.id, original.asset.id)
   assert.ok(updated.asset.createdAt > original.asset.createdAt)
   assert.equal(updated.asset.prompt, replacement.prompt)
+  assert.deepEqual(prompts(await open()), prompts(replacement))
   const [kept] = await listGalleryImages(bookId)
   assert.equal(kept.id, copy)
   assert.equal(kept.prompt, original.asset.prompt)
@@ -220,10 +277,12 @@ test('a manual picture on a reused portrait has its own slot and cannot authoriz
   const { open, read, state, run, posts, bookId } = await fixture(t, true)
   const second = await advancePlay(state)
   await advancePlay(second.state)
-  await confirmMoment(await open())
+  const third = await open(2)
+  await confirmMoment({ ...await open(), character: 'first portrait only' })
   await run()
   const original = (await read()).story
   assert.equal(visibleShot(original).target, original.shots[0].requestId)
+  assert.deepEqual(prompts(await open(2)), prompts(third), 'A reused portrait is still a different line')
   await confirmMoment(await open(2))
   await run()
   const { story } = await read()
@@ -290,8 +349,10 @@ test('automatic OpenAI uses its original model and never uploads a manual replac
       },
     })
   }
+  const suggestion = await open()
   await render((await read()).story)
   assert.equal(sent.length, 2)
+  assert.deepEqual(prompts(await open()), prompts(suggestion), 'An automatic OpenAI image supplies no NovelAI prompts')
   const latest = await advancePlay((await advancePlay(state)).state)
   for (const i of [0, 1]) {
     await confirmMoment({ ...await open(i), prompt: 'private tags' })
