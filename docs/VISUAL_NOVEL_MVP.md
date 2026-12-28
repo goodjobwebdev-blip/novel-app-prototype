@@ -37,8 +37,9 @@ Implementation checklist · [Architecture and data model](VISUAL_NOVEL_ARCHITECT
 - [x] Open **Scene gallery** beside **Playing as** in a live draft to see revealed pictures in reading order. Selecting a picture leaves the player at the current line.
 - [x] Use **Save to Gallery** to keep an independent copy of the full image in the Book’s Gallery. Save the original first if you want to keep it after regeneration.
 - [x] Choose **Regenerate image**, optionally add instructions, review the model and size, then choose **Generate image**. A successful request replaces only that picture. The old one stays visible while waiting and survives failure.
+- [x] Select a thumbnail in **History** or the large preview in **Scene gallery** to [open the full-screen viewer](VISUAL_NOVEL_PLAYTEST.md#full-screen-illustration-viewer). Browse revealed illustrations, zoom, inspect generation details or download the original. Closing returns to the same selection and reading position.
 
-Illustrated History, choosing between image versions and a full-screen viewer remain open in #572.
+Choosing between image versions remains open in #572.
 
 See [Illustration references](VISUAL_NOVEL_ILLUSTRATION_REFERENCES.md) for optional Character sheets, Place environments and continuity between shots in both new turns and Scene gallery regeneration.
 

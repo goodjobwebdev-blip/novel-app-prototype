@@ -103,6 +103,7 @@ I restored a backup of a disposable Book with two drafts, simulated turns, nine 
 - After reading to line 3, I typed “Leave the lantern on.” and opened History. Closing the viewer restored the thumbnail focus and both scroll positions, 412 px in History and 11 px in the reader. The reply and reading position survived. Repeated keyboard navigation also worked after focusing the artwork.
 - Details showed the saved OpenAI prompt and provider revision, or the NovelAI prompt, character and negative prompts, seed and sampling settings. Downloaded portrait and landscape PNGs matched the saved originals byte for byte.
 - In a second tab I replaced the open landscape with a portrait under the same asset ID and a newer timestamp. Zoom reset, the details changed and the download matched the new 832 × 1216 original. Deleting that binding and picture dismissed the viewer and focused **Close history**. The reader kept its unsent reply.
+- In the production preview I opened a finished scene at 320 × 640. Both dialogs offered all six pictures from the active draft. A 3,200-character prompt wrapped without horizontal overflow. After I scrolled to the end and changed pictures, the new details started at the top.
 
 ## Automated checks
 
