@@ -407,7 +407,8 @@ test('automatic OpenAI uses its original model and never uploads a manual replac
   await run()
   assert.deepEqual([sent.length, posts.length], [3, 2])
 
-  await removeTurns({ ...previewDeletion(story, story.turns[0].id), confirmed: true })
+  // Imported turn IDs sort independently of the story's reading order.
+  await removeTurns({ ...previewDeletion(story, imported.shot.turnId), confirmed: true })
   assert.equal(await db.table('galleryImages').where('bookId').equals(id).count(), 2)
   assert.equal((await listGalleryImages(id)).length, 2)
 
