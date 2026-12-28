@@ -43,7 +43,7 @@ export type CodexMentionClick = {
   rect: { left: number; top: number; right: number; bottom: number; width: number; height: number }
 }
 
-export type EditorSelectionSnapshot = { editorId: string; revision: number; document: string; from: number; to: number; text: string; autocompleteEpoch?: number }
+export type EditorSelectionSnapshot = { editorId: string; revision: number; document: string; from: number; to: number; text: string; backward?: boolean; autocompleteEpoch?: number }
 
 export type EditorSelectionInfo = { snapshot: EditorSelectionSnapshot; rect: { left: number; top: number; bottom: number }; protected: boolean; backward: boolean }
 
@@ -85,6 +85,7 @@ export type MarkdownEditorHandle = {
   clearAutocompleteSuggestion: () => void
   acceptAutocompleteSuggestion: (snapshot: EditorSelectionSnapshot, text: string) => boolean
   placeCursor: (position: number) => boolean
+  restoreSelection: (snapshot: EditorSelectionSnapshot) => boolean
   revealPassage: (from: number, to: number, quote: string) => boolean
   revealDiscussion: (passage: DiscussionPassage, restore?: { backward: boolean }) => boolean
   markVoiceDialogue: (snapshot: EditorSelectionSnapshot, ranges: VoiceHighlight[]) => void
@@ -782,6 +783,19 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       if (!view || activeGenerationRef.current || activeDictationRef.current || position < 0 || position > view.state.doc.length) return false
       view.dispatch({ selection: { anchor: position }, scrollIntoView: true }); view.focus(); return true
     },
+    restoreSelection: ({ document, from, to, backward }) => {
+      const view = viewRef.current
+      if (!view || activeGenerationRef.current || activeDictationRef.current || view.state.doc.toString() !== document) return false
+      // Unlike placeCursor, the caller restores the viewport. Preserve the head
+      // of backward selections and leave both undo and redo stacks alone.
+      const anchor = backward ? to : from, head = backward ? from : to
+      const current = view.state.selection.main
+      if (current.anchor !== anchor || current.head !== head) {
+        view.dispatch({ selection: { anchor, head }, annotations: Transaction.addToHistory.of(false) })
+      }
+      view.focus()
+      return true
+    },
     revealPassage: (from, to, quote) => {
       const view = viewRef.current
       if (!view || activeGenerationRef.current || activeDictationRef.current || from < 0 || to <= from ||
@@ -823,7 +837,8 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(fun
       const selection = view.state.selection.main
       const start = from ?? selection.from, end = to ?? selection.to
       if (start < 0 || end < start || end > view.state.doc.length) return null
-      return { editorId: editorIdRef.current, revision: documentRevisionRef.current, document: view.state.doc.toString(), from: start, to: end, text: view.state.sliceDoc(start, end) }
+      return { editorId: editorIdRef.current, revision: documentRevisionRef.current, document: view.state.doc.toString(), from: start, to: end, text: view.state.sliceDoc(start, end),
+        backward: from === undefined && to === undefined && selection.head < selection.anchor }
     },
     replaceRange: (snapshot, insert, allowProtected = false, origin = 'writer') => {
       const view = replacementView(snapshot)

@@ -7,11 +7,15 @@ import { useCharacterTimeline } from '../features/character-timeline/useCharacte
 import { matchesTimelineScene, type CharacterEvent } from '../features/character-timeline/character-timeline'
 import { savePlotThread, saveThreadLinks } from '../features/plot-threads/thread-storage'
 import ArticleLinks from '../features/codex/ArticleLinks'
+import {
+  articleRoute, canLinkArticle, captureArticlePosition, linkPlaceholder, previewArticleLink, restoreArticlePosition, sameArticle,
+  visibleReference, visitArticleLink, type ArticleLinkRoute, type ArticleTrip, type ArticleVisit, type WorkspaceReference,
+} from '../features/codex/article-navigation'
 import CodexEntryTitle from '../features/codex/CodexEntryTitle'
 import ArticleDetails from '../features/codex/ArticleDetails'
 import { CharacterChatSetup, RoleplayParticipant } from '../features/chat/CharacterChatControls'
 import CodexDashboard from '../features/codex/CodexDashboard'
-import { ReferencePanel, type ReferencePreview } from '../features/editor/ReferencePanel'
+import { ReferencePanel } from '../features/editor/ReferencePanel'
 import { readReference } from '../features/editor/reference-preview'
 import '../features/editor/reference-layout.css'
 import CodexTimeline from '../features/codex/CodexTimeline'
@@ -421,7 +425,9 @@ export default function Workspace() {
   const dictationOwner = useRef(0)
   const [editorHistory, setEditorHistory] = useState({ canUndo: false, canRedo: false })
   const [autotitle, setAutotitle] = useState<AutotitleUiState | null>(null)
-  const [reference, setReference] = useState<ReferencePreview | null>(null)
+  const [reference, setReference] = useState<WorkspaceReference | null>(null)
+  const [articleBack, setArticleBack] = useState<ArticleTrip>()
+  const restoreArticle = useRef<ArticleTrip | null>(null)
   const [pinned, setPinned] = useState(false)
   const referenceRequest = useRef(0)
   const manuscript = useRef<HTMLElement>(null)
@@ -452,15 +458,37 @@ export default function Workspace() {
   // The last revision this editor accepted, never a fresh pre-save database read.
   const documentBaselineRef = useRef<EditableEntity | null>(null)
   useEffect(() => { setTimelineView(undefined); setGenerationDetails(null); setGenerationDetailsOpen(false); setQuickTool(null); setSelectedProse(null); setBeatRewrite(null) }, [activeDocument?.id, currentBook?.id])
-  // Start each newly opened article at its title, without raising the phone keyboard.
   const articleId = activeDocument?.type === 'codexEntry' ? activeDocument.id : undefined
   useLayoutEffect(() => {
-    if (articleId && screen === 'editor') (document.scrollingElement ?? document.documentElement).scrollTop = 0
+    // Ordinary opens still start at the title and never raise the keyboard.
+    if (articleId && screen === 'editor' && restoreArticle.current?.route.source.id !== articleId) {
+      (document.scrollingElement ?? document.documentElement).scrollTop = 0
+    }
   }, [articleId])
+  useLayoutEffect(() => {
+    if (articleBack && (screen !== 'editor' || currentBook?.id !== articleBack.route.owner.id ||
+        !sameArticle(activeDocument ?? undefined, articleBack.route.target))) setArticleBack(undefined)
+  }, [screen, currentBook?.id, activeDocument, articleBack])
   const [editorRevision, setEditorRevision] = useState(0)
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const editorRef = useRef<MarkdownEditorHandle | null>(null)
+  // CodeMirror creates its view in a passive effect. Wait for that child effect
+  // and for pin/unpin scroll transfer before consuming the one-shot return.
+  useEffect(() => {
+    const restore = restoreArticle.current
+    restoreArticle.current = null
+    if (!restore || screen !== 'editor' || currentBook?.id !== restore.route.owner.id ||
+        !sameArticle(activeDocument ?? undefined, restore.route.source)) return
+    const request = referenceRequest.current
+    const frame = requestAnimationFrame(() => {
+      if (request !== referenceRequest.current) return
+      if (!restoreArticlePosition(restore.position, editorRef.current, manuscript.current, pinned)) {
+        showToast('The article changed. Opened its latest text without moving the cursor.')
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [articleId, screen, currentBook?.id, reference, pinned])
   const storyboardJump = useRef<string | undefined>(undefined)
   const pendingPassage = useRef<(EditorPassage & { bookId: string; sceneId: string }) | DiscussionPassage | IllustrationPassage | undefined>(undefined)
   const resumeFocusScene = useRef<string | undefined>(undefined)
@@ -1300,11 +1328,13 @@ export default function Workspace() {
     } else destination()
   }
 
-  async function loadDocument(target: string | StructuralEntity, closePanel = true, citation?: PassageCitation | DiscussionPassage,
+  async function loadDocument(target: string | StructuralEntity | ArticleVisit, closePanel = true, citation?: PassageCitation | DiscussionPassage,
     placeholder?: { scene: StructuralEntity; item: PlaceholderOccurrence }, draftId?: string,
     media?: 'storyboard' | IllustrationPassage): Promise<boolean> {
-    const documentId = typeof target === 'string' ? target : target.id
-    const planScene = typeof target === 'string' ? undefined : target
+    const visit = typeof target !== 'string' && target.type === 'articleLink' ? target : undefined
+    const planScene = typeof target !== 'string' && target.type !== 'articleLink' ? target : undefined
+    const documentId = typeof target === 'string' ? target : target.type !== 'articleLink' ? target.id
+      : target.returning ? target.route.source.id : target.route.target.id
     const expectedBookId = currentBookIdRef.current
     // A timeline event identifies a particular scene, even if its ID is reused.
     const matchesScene = (row?: ArcEntity) => row?.type === 'scene' && row.bookId === expectedBookId
@@ -1323,6 +1353,8 @@ export default function Workspace() {
       (illustration && (illustration.bookId !== expectedBookId || illustration.sceneId !== documentId || illustration.draftId !== draftId)))) return false
     const intent = documentLoadIntentRef.current.begin()
     const isCurrent = () => documentLoadIntentRef.current.isCurrent(intent) && bookScopeMatches(expectedBookId, currentBookIdRef.current)
+      && (!visit || (visit.request === referenceRequest.current && screenRef.current === 'editor'
+        && activeDocumentIdRef.current === (visit.returning ? visit.route.target.id : visit.route.source.id) && visit.route.owner.id === expectedBookId))
       && (!planScene || (screenRef.current === screen && planScene.bookId === expectedBookId))
       && (!citation || (screenRef.current === 'chat' && activeChatIdRef.current === activeChatId))
       && (!media || screenRef.current === 'images')
@@ -1363,8 +1395,16 @@ export default function Workspace() {
     }
     if (!isCurrent()) return false
 
-    const document = await getEntity<ArcEntity>(documentId)
+    const document = visit
+      ? await visitArticleLink(visit, () => isCurrent() && canLeaveEditor())
+      : await getEntity<ArcEntity>(documentId)
     if (!isCurrent()) return false
+    if (visit && !document) {
+      showToast('Unavailable article')
+      if (visit.returning) setArticleBack(undefined)
+      await reloadBookContent(expectedBookId)
+      return false
+    }
     if (media && (document?.type !== 'scene' || document.bookId !== expectedBookId || document.worldId || document.hiddenInBook ||
       (illustration && document.createdAt !== illustration.createdAt) ||
       !readDrafts(document as StructuralEntity)?.some(row => row.id === draftId && draftFormat(row) === 'manuscript'))) {
@@ -1460,7 +1500,7 @@ export default function Workspace() {
       }
     }
 
-    if (editableDocument.type === 'codexEntry') {
+    if (!visit && editableDocument.type === 'codexEntry') {
       try { await saveOwnerWorkspaceState(expectedBookId, { lastOpenedCodexEntryId: editableDocument.id }) }
       catch { showToast('Article navigation could not be saved. Retry before switching articles.'); return false }
       if (!isCurrent()) return false
@@ -1468,6 +1508,8 @@ export default function Workspace() {
     if (!canLeaveEditor()) return false
     if (owner) { currentBookRef.current = owner; setCurrentBook(owner) }
     if (editableDocument.type === 'codexEntry') setCurrentArticleId(editableDocument.id)
+    setArticleBack(visit && !visit.returning ? visit : undefined)
+    if (visit?.returning) restoreArticle.current = visit
     // Opening from the toast can supersede the background refresh of the Notes list.
     if (editableDocument.type === 'note' && editableDocument.sourceChat) {
       setNotes(items => items.some(item => item.id === editableDocument.id) ? items : [editableDocument, ...items])
@@ -2610,21 +2652,55 @@ export default function Workspace() {
     setPinned(next)
   }
 
-  function closeReference() {
+  async function followArticleLink(id: string, back?: ArticleTrip) {
+    if (activeDocument?.type !== 'codexEntry') return openArticle(id)
+    const preview = reference?.entryId === id ? reference.link : undefined
+    const target = codexEntries.find(entry => entry.id === id)
+    const route = back?.route ?? preview?.route ?? (currentBook && target && canLinkArticle(activeDocument, target)
+      ? articleRoute(currentBook, activeDocument, target) : undefined)
+    if (!route) { showToast('Unavailable article'); return }
+    const position = back?.position ?? (pinned ? undefined : preview?.position)
+      ?? captureArticlePosition(editorRef.current, manuscript.current, pinned)
+    if (reference?.link) closeReference(false)
+    const request = ++referenceRequest.current
+    try {
+      await loadDocument({ type: 'articleLink', route, position, returning: Boolean(back), request })
+    } catch {
+      if (request === referenceRequest.current) showToast('Article navigation could not be saved. Retry before switching articles.')
+    }
+  }
+
+  function closeReference(restore = true) {
     referenceRequest.current++
-    pinReference(false)
-    setReference(null)
+    const link = reference?.link
+    if (restore && link) {
+      const position = pinned ? captureArticlePosition(editorRef.current, manuscript.current, true) : link.position
+      restoreArticle.current = { route: link.route, position }
+    }
+    pinReference(Boolean(link?.previous))
+    setReference(link?.previous ?? null)
     setLoreMention(null)
   }
 
-  async function previewReference({ id }: { id: string }) {
+  async function previewReference({ id }: { id: string }, route?: ArticleLinkRoute) {
     if (!currentBook || screen !== 'editor') return
     setRightOpen(false)
     setLoreMention(null)
     const request = ++referenceRequest.current
     try {
-      const preview = await readReference(currentBook, activeSceneId, id)
-      if (request === referenceRequest.current) setReference(preview)
+      if (route) {
+        const position = captureArticlePosition(editorRef.current, manuscript.current, pinned)
+        const previous = reference?.link ? reference.link.previous : pinned && reference ? reference : undefined
+        const link = { route, position, previous }
+        setReference(linkPlaceholder(link, true))
+        const preview = await previewArticleLink(route, activeSceneId).catch(() => undefined)
+        if (request !== referenceRequest.current) return
+        setReference(preview ? { ...preview, link } : linkPlaceholder(link))
+        if (!preview) await reloadBookContent(currentBook.id)
+      } else {
+        const preview = await readReference(currentBook, activeSceneId, id)
+        if (request === referenceRequest.current) setReference(preview)
+      }
     } catch (error) {
       if (request === referenceRequest.current) showToast(error instanceof Error ? error.message : 'Reference could not be loaded.')
     }
@@ -3420,6 +3496,8 @@ export default function Workspace() {
       : activeDocument?.type === 'summary'
         ? summaryCodexSource ? `Codex / ${summaryCodexSource.title} / Summary` : `${isWorldWorkspace ? 'Codex' : 'Outline'} / ${summarySource?.title ?? 'Missing source'} / Summary`
         : isWorldWorkspace ? `World / ${currentBook?.title ?? ''}` : ['Outline', activeAct?.title, activeChapter?.title, activeDocument?.title].filter(Boolean).join(' / ')
+  const backSource = articleBack && codexEntries.find(entry => sameArticle(entry, articleBack.route.source) && !isCodexEntryArchived(entry))
+  const panelReference = visibleReference(reference, activeDocument, codexEntries)
   const articleCheckpoint = Boolean(articleId && timelineView?.entryId === articleId && timelineView.nonBaseline)
   const activeCodexArchived = activeDocument?.type === 'codexEntry' && isCodexEntryArchived(activeDocument)
   const activeSummarySourceArchived = Boolean(summaryCodexSource && isCodexEntryArchived(summaryCodexSource))
@@ -3698,8 +3776,12 @@ export default function Workspace() {
             onNewDraft={() => drafts.open(activeDocument, 'visualNovel')} />
         </section> :
       origin === 'editor' ? <div className={pinned ? 'writing-surfaces is-pinned' : 'writing-surfaces'}>
-        {reference && <ReferencePanel reference={reference} pinned={pinned} onPinnedChange={pinReference} onClose={closeReference}
-          onOpen={() => { closeReference(); void loadDocument(reference.entryId) }} />}
+        {panelReference && <ReferencePanel reference={panelReference} pinned={pinned} onPinnedChange={pinReference}
+          linked={Boolean(panelReference.link)} placeholder={panelReference.placeholder} onClose={() => closeReference()}
+          onOpen={() => {
+            if (panelReference.link) void followArticleLink(panelReference.entryId)
+            else { closeReference(); void loadDocument(panelReference.entryId) }
+          }} />}
         <article ref={manuscript} data-typewriter={typewriterSpace} className={`story-editor ${isReferenceDocument ? 'story-editor--reference' : ''}`}>
         {activeDocument?.type === 'scene' && visit?.bookId === sessionBookId && visit?.state.gallery.storyboard?.anchor === activeDocument.id &&
           <Button className="storyboard-return" variant="ghost" size="large" leadingIcon={<CornerUpLeft />} onClick={() => { void openImages('editor') }}>Return to storyboard</Button>}
@@ -3709,6 +3791,11 @@ export default function Workspace() {
           await applyChatManagementChange(currentBook.id, id, { kind: 'scene_metadata', patch, before })
           if (activeDocumentIdRef.current === id) setActiveDocument((current) => current?.id === id ? { ...current, ...patch } : current)
         }} /></>}
+        {articleBack && backSource && sameArticle(activeDocument ?? undefined, articleBack.route.target) &&
+          <Button className="codex-article-back" variant="ghost" size="small" leadingIcon={<CornerUpLeft />}
+            onClick={() => { void followArticleLink(backSource.id, articleBack) }}>
+            {activeDocument?.worldId && !backSource.worldId ? 'Back to previous article' : `Back to ${backSource.title}`}
+          </Button>}
         {activeDocument?.type === 'codexEntry' && <div className="codex-article-context">
           <LoreTypeSelect label="Category" ownerId={activeDocument.bookId} disabled={activeCodexArchived}
             value={activeDocument.typeId ?? activeDocument.category} onChange={id => { void changeCodexCategory(id) }} />
@@ -3745,8 +3832,9 @@ export default function Workspace() {
             {!isWorldWorkspace && <RoleplayParticipant entry={activeDocument} bookId={currentBook.id} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onStart={() => { void beforeWorldCodexChange().then(() => setCharacterSetupEntry(activeDocument.id)).catch(error => showToast(error.message)) }} />}
             {currentBook.type === 'book' && <CodexTimeline onShowTimeline={characterTimeline.open} timelineDisabled={characterTimeline.disabled} bookId={currentBook.id} entry={activeDocument} currentSceneId={activeSceneId || undefined} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onViewChange={nonBaseline => setTimelineView({ entryId: activeDocument.id, nonBaseline })} />}
           </ArticleDetails>
-          <ArticleLinks entry={activeDocument} content={storyMarkdown} entries={codexEntries} disabled={generationActive || activeCodexArchived}
-            onOpen={id => { void openArticle(id) }} onInsert={markdown => {
+          <ArticleLinks key={activeDocument.id} entry={activeDocument} content={storyMarkdown} entries={codexEntries} disabled={generationActive || activeCodexArchived}
+            onPreview={entry => { void previewReference(entry, articleRoute(currentBook, activeDocument, entry)) }}
+            onOpen={id => { void followArticleLink(id) }} onInsert={markdown => {
               const selection = editorRef.current?.captureSelection?.()
               if (selection) { editorRef.current?.replaceRange(selection, markdown); return }
               handleStoryChange(storyRef.current + markdown)
@@ -3761,7 +3849,7 @@ export default function Workspace() {
         <div {...focus.manuscriptProps} hidden={articleCheckpoint}>{activeDocument ? <MarkdownEditor article={activeDocument.type === 'codexEntry'} typewriterPosition={followTyping ? typewriterSpace : undefined} onTypingActivity={focus.onTypingActivity} key={`${activeDocument.id}-${editorRevision}`} ref={editorRef}
                 onPlaceholder={manuscriptId ? placeholders.open : undefined} onPlaceholderReplay={drafts.alternate ? undefined : placeholders.replay} onPlaceholderError={showToast}
                 resumeSceneId={activeDocument.type === 'scene' ? activeDocument.id : undefined} draftPositionId={drafts.editorKey}
-                historyKey={`${currentBook?.id}:${drafts.editorKey ?? activeDocument.id}`} onArticleLink={id => { void openArticle(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
+                historyKey={`${currentBook?.id}:${drafts.editorKey ?? activeDocument.id}`} onArticleLink={id => { void followArticleLink(id) }} onAutocompleteInput={snapshot => { if (!generationPreflightRef.current && !generationAbortRef.current) void autocomplete.onInput(snapshot) }} onAutocompleteInvalidate={autocomplete.cancel} onAutocompleteAccept={autocomplete.accept} onSelectionChange={(selection) => {
                   setSelectedProse(selection ? { documentId: activeDocument.id, selection } : null)
                   if (leftOpen) {
                     const context = editorRef.current?.captureGenerationContext()
@@ -4466,7 +4554,7 @@ function CodexDependenciesMetadata({ source, entries, edges, readOnly, onAdd, on
   const [query, setQuery] = useState('')
   const byId = new Map(entries.map((entry) => [entry.id, entry]))
   const outgoing = edges.filter((edge) => edge.sourceId === source.id)
-  const incoming = edges.filter((edge) => edge.targetId === source.id)
+  const incoming = edges.filter(edge => edge.targetId === source.id && (!source.worldId || edge.bookId === source.worldId))
   const linkedIds = new Set(outgoing.map((edge) => edge.targetId))
   const normalizedQuery = query.trim().toLocaleLowerCase()
   const candidates = entries

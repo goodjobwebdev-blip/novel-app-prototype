@@ -120,3 +120,27 @@ test('history is isolated by document identity and stale replacements remain rej
     assert.equal(reopened.current.captureSelection().document, 'External change.')
   } finally { await act(async () => root.unmount()) }
 })
+
+test('restoring an article selection preserves direction, the document, undo and redo', async t => {
+  root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const changes = []
+  const ref = await mount('iona', 'Iona keeps time.', changes, [], 'world:iona')
+  const view = EditorView.findFromDOM(document.querySelector('.cm-editor'))
+  await act(async () => {
+    view.dispatch({ changes: { from: 11, insert: 'the tide ' }, selection: { anchor: 19, head: 15 } })
+  })
+  const saved = ref.current.captureSelection()
+  assert.equal(saved.text, 'tide')
+  await act(async () => {
+    ref.current.placeCursor(0)
+    assert.ok(ref.current.restoreSelection(saved))
+  })
+  assert.deepEqual([view.state.selection.main.anchor, view.state.selection.main.head], [19, 15])
+  assert.equal(changes.length, 1)
+  await act(async () => assert.ok(ref.current.undo()))
+  assert.equal(view.state.doc.toString(), 'Iona keeps time.')
+  assert.equal(ref.current.restoreSelection(saved), false, 'Never select stale offsets in changed prose')
+  await act(async () => assert.ok(ref.current.redo()))
+  assert.equal(view.state.doc.toString(), saved.document)
+})

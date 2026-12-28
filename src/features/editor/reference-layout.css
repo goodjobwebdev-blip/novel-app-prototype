@@ -17,3 +17,10 @@
   overscroll-behavior: contain;
   overflow-anchor: none;
 }
+
+/* Articles measure the visual keyboard independently of the scene drawer. */
+[data-article-editor] .writing-surfaces.is-pinned {
+  height: calc(100dvh - var(--article-keyboard, 0px) - var(--composer-height, 64px));
+}
+[data-article-editor][data-short-viewport]:has(.writing-surfaces.is-pinned) .workspace-composer-header,
+[data-article-editor]:has(.reference-panel[data-linked]:focus-within) .selection-tools { display: none; }

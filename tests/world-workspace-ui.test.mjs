@@ -26,11 +26,22 @@ transpileSourceTree(directory)
 // Keep Workspace, metadata, menus and persistence real; CodeMirror needs browser layout.
 writeFileSync(`${directory}/features/editor/MarkdownEditor.mjs`, `
 import React, { forwardRef, useImperativeHandle } from 'react';
-export default forwardRef(function Editor({ value, onChange, ariaLabel, bookId, historyKey, readOnly }, ref) {
+export default forwardRef(function Editor({ value, onChange, ariaLabel, bookId, historyKey, readOnly, onArticleLink }, ref) {
   const textarea = React.useRef(null)
   useImperativeHandle(ref, () => ({
     focus: () => textarea.current?.focus(),
     getMarkdown: () => value,
+    captureSelection: () => {
+      const { selectionStart: from, selectionEnd: to, selectionDirection } = textarea.current
+      return { document: value, from, to, backward: selectionDirection === 'backward' }
+    },
+    replaceRange: ({ from, to }, text) => onChange(value.slice(0, from) + text + value.slice(to)),
+    restoreSelection: snapshot => {
+      if (snapshot.document !== value) return false
+      textarea.current.focus()
+      textarea.current.setSelectionRange(snapshot.from, snapshot.to, snapshot.backward ? 'backward' : 'forward')
+      return true
+    },
     getInsertionPosition: () => value.length,
     captureGenerationContext: () => ({ sceneText: value, insertionPosition: value.length }),
     captureAutocompleteSnapshot: () => null,
@@ -40,7 +51,7 @@ export default forwardRef(function Editor({ value, onChange, ariaLabel, bookId, 
     acceptAutocompleteSuggestion: () => false,
   }));
   return React.createElement('textarea', {
-    ref: textarea,
+    ref: node => { textarea.current = node; if (node) node.openInline = onArticleLink },
     'aria-label': ariaLabel,
     'data-workspace-editor': '',
     'data-book-id': bookId,
@@ -542,6 +553,143 @@ test('the article-link plus inserts a permanent link that survives rename and ex
   assert.equal(editor().value, markdown)
 })
 
+const linkPanel = () => document.querySelector('.reference-panel')
+const previewLink = async entry => {
+  await click(labeledButton(`Preview ${entry.title}`))
+  await settle(() => linkPanel()?.getAttribute('aria-label') === entry.title && !button('Open article')?.disabled)
+}
+
+test('linked preview keeps the live editor and preference, then returns a backward selection after rename', async t => {
+  const world = await w.createWorld('The Salt Reach')
+  const place = await addEntry(world.id, 'Bell Quay', [], 'The bell above the pier.')
+  const source = await addEntry(world.id, 'Iona Vale', [], 'Iona keeps the tide clock.')
+  await p.saveOwnerWorkspaceState(world.id, { lastOpenedCodexEntryId: source.id })
+  await mount(t)
+  await openWorldRow(world)
+  await settle(() => titleIs(source.title))
+  const original = editor()
+  const draft = `Iona keeps the tide clock at ${links.articleLink(place.id, place.title)}.`
+  await setTextarea(original, draft)
+  original.setSelectionRange(15, 25, 'backward')
+  await click(document.querySelector('.codex-article-links > summary'))
+  document.documentElement.scrollTop = 275
+  await previewLink(place)
+  assert.match(linkPanel().textContent, /bell above the pier/)
+  assert.ok(editor() === original, 'Preview retains the same editor')
+  assert.equal((await p.getOwnerWorkspaceState(world.id)).lastOpenedCodexEntryId, source.id)
+  assert.ok(document.activeElement === button('Open article'), 'Keyboard focus enters the preview')
+  document.documentElement.scrollTop = 10
+  await act(async () => document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  await settle(() => !linkPanel() && document.activeElement === original)
+  assert.equal(original.value, draft)
+  assert.equal(document.documentElement.scrollTop, 275)
+  assert.equal(original.selectionDirection, 'backward')
+
+  await previewLink(place)
+  await act(async () => p.renameEntity(place.id, 'The Old Quay'))
+  await settle(() => linkPanel()?.getAttribute('aria-label') === 'The Old Quay')
+  await click(button('Open article'))
+  await settle(() => titleIs('The Old Quay') && button('Back to Iona Vale'))
+  assert.equal(document.documentElement.scrollTop, 0)
+  assert.equal((await p.getEntity(source.id)).content, draft)
+  assert.equal((await p.listCodexDependencies(world.id)).length, 0)
+  assert.deepEqual((await p.getEntity(source.id)).autoIncludeTriggers, [])
+  await click(document.querySelector('.codex-article-links > summary'))
+  await previewLink(source)
+  await click(button('Close'))
+  await settle(() => !linkPanel() && document.activeElement === editor())
+  await act(async () => p.renameEntity(source.id, 'Keeper Iona'))
+  await settle(() => button('Back to Keeper Iona'))
+  await click(button('Back to Keeper Iona'))
+  await settle(() => titleIs('Keeper Iona') && document.activeElement === editor())
+  assert.equal(editor().value, draft)
+  assert.deepEqual([editor().selectionStart, editor().selectionEnd, editor().selectionDirection], [15, 25, 'backward'])
+  assert.equal(document.documentElement.scrollTop, 275)
+  assert.equal((await p.getOwnerWorkspaceState(world.id)).lastOpenedCodexEntryId, source.id)
+  await openEntry({ ...place, title: 'The Old Quay' })
+  assert.equal(document.documentElement.scrollTop, 0, 'Ordinary opening still starts at the title')
+  assert.ok(!document.querySelector('.codex-article-back'))
+})
+
+test('a later preview wins, a deleted link cannot open, and another World gets no return action', async t => {
+  const world = await w.createWorld('First harbour')
+  const other = await w.createWorld('Second harbour')
+  const stranger = await addEntry(other.id, 'Another keeper')
+  const a = await addEntry(world.id, 'Bell Quay')
+  const b = await addEntry(world.id, 'Clock Tower')
+  const source = await addEntry(world.id, 'A keeper', [], [a, b].map(item => links.articleLink(item.id, item.title)).join(' '))
+  await mount(t)
+  await openWorldRow(world)
+  await settle(() => titleIs(source.title))
+  await click(document.querySelector('.codex-article-links > summary'))
+
+  // Hold only the first completed preview, outside its read transaction.
+  const gate = Promise.withResolvers(), original = db.transaction
+  t.after(() => gate.resolve())
+  let held = false
+  t.mock.method(db, 'transaction', function (...args) {
+    const result = original.apply(this, args)
+    if (args[0] !== 'r' || held) return result
+    return result.then(async value => {
+      if (value?.entryId === a.id) { held = true; await gate.promise }
+      return value
+    })
+  })
+  await click(labeledButton('Preview Bell Quay'))
+  await settle(() => held)
+  await previewLink(b)
+  await act(async () => { gate.resolve(); await storageBarrier() })
+  assert.equal(linkPanel()?.getAttribute('aria-label'), b.title)
+  await click(labeledButton('Pin reference'))
+  assert.ok(document.querySelector('.writing-surfaces.is-pinned .reference-panel'))
+  await act(async () => p.deleteEntityTree(b.id))
+  await settle(() => linkPanel()?.getAttribute('aria-label') === 'Unavailable article')
+  assert.equal(button('Open article').disabled, true)
+  assert.ok(!linkPanel().textContent.includes(b.content))
+  await click(button('Close'))
+  await previewLink(a)
+  // Another tab can remove a target without a local change notification.
+  await db.table('entities').delete(a.id)
+  await click(button('Open article'))
+  await settle(() => !linkPanel() && !labeledButton('Preview Bell Quay'))
+  assert.equal(titleIs(source.title), true)
+  assert.equal(document.querySelectorAll('[aria-label="Linked articles"] button:disabled').length, 2)
+  await db.table('entities').put(a)
+  await act(async () => window.dispatchEvent(new CustomEvent('arc-entity-changed', { detail: { bookId: world.id } })))
+  await settle(() => labeledButton('Preview Bell Quay'))
+  await click(document.querySelector('[aria-label="Linked articles"] button'))
+  await settle(() => button('Back to A keeper'))
+  await homeViaSidebar()
+  await openWorldRow(other)
+  await settle(() => titleIs(stranger.title))
+  assert.ok(!linkPanel() && !document.querySelector('.codex-article-back'))
+})
+
+test('shared articles in a Book cannot expose a private target, backlink or inline destination', async t => {
+  const f = await fixture()
+  const shared = await addEntry(f.world.id, 'Shared place')
+  const local = await addEntry(f.book.id, 'Secret keeper', [], links.articleLink(shared.id, shared.title))
+  await p.saveDocumentContent(shared.id, links.articleLink(local.id, 'Unknown'))
+  await p.createCodexDependency(f.book.id, local.id, shared.id)
+  await mount(t)
+  await openBook(f.book)
+  await openEntry(shared)
+  await click(document.querySelector('.codex-article-links > summary'))
+  assert.ok(!document.querySelector('.codex-article-links').textContent.includes(local.title))
+  assert.equal(document.querySelector('[aria-label="Linked articles"] button:disabled')?.textContent, 'Unavailable article')
+  await act(async () => editor().openInline(local.id))
+  assert.equal(titleIs(shared.title), true)
+  assert.ok(!linkPanel())
+  await openEntry(local)
+  await click(document.querySelector('.codex-article-links > summary'))
+  await previewLink(shared)
+  await click(button('Open article'))
+  await settle(() => titleIs(shared.title) && button('Back to previous article'))
+  assert.ok(!document.querySelector('.story-editor').textContent.includes(local.title))
+  await click(button('Back to previous article'))
+  await settle(() => titleIs(local.title))
+})
+
 test('failed save blocks article links and World-to-Book navigation, and retry preserves the dirty text', async t => {
   const f = await fixture()
   const source = await addEntry(f.world.id, 'A linked source')
@@ -557,7 +705,8 @@ test('failed save blocks article links and World-to-Book navigation, and retry p
   const dirty = `${links.articleLink(target.id, target.title)}\nUnsaved World prose`
   await setTextarea(editor(), dirty)
   await click(document.querySelector('.codex-article-links > summary'))
-  await click(document.querySelector('[aria-label="Linked articles"] button'))
+  await previewLink(target)
+  await click(button('Open article'))
   await settle(() => document.querySelector('.save-state')?.textContent.includes('Save failed'))
   await click(button('Save failed'))
   assert.ok(document.activeElement === document.querySelector('[aria-label="Article save failed"]'), 'Save state jumps to retry and recovery')
@@ -576,6 +725,20 @@ test('failed save blocks article links and World-to-Book navigation, and retry p
   await settle(() => titleIs(target.title))
   assert.equal((await p.getEntity(source.id)).content, dirty)
   assert.equal((await p.getOwnerWorkspaceState(f.world.id)).lastOpenedCodexEntryId, target.id)
+  const rejectReturn = (changes, key) => { if (key === target.id && 'content' in changes) throw new Error('Rejected return') }
+  table.hook('updating').subscribe(rejectReturn)
+  t.after(() => table.hook('updating').unsubscribe(rejectReturn))
+  await setTextarea(editor(), 'Dirty destination')
+  await click(button('Back to A linked source'))
+  await settle(() => button('Retry save'))
+  assert.equal(editor().value, 'Dirty destination')
+  assert.equal(titleIs(target.title), true)
+  table.hook('updating').unsubscribe(rejectReturn)
+  await click(button('Retry save'))
+  await settle(() => !button('Retry save'))
+  await click(button('Back to A linked source'))
+  await settle(() => titleIs(source.title))
+  assert.equal((await p.getEntity(target.id)).content, 'Dirty destination')
 })
 
 async function uploadArchive(label, file) {

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { ExternalLink, Pin, PinOff, X } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { IconButton } from '../../shared/ui/Button'
+import Button, { IconButton } from '../../shared/ui/Button'
 import SegmentedControl from '../../shared/ui/SegmentedControl'
 import { FullImage, useBlobUrl, useIllustration } from '../codex/CodexIllustration'
 import MarkdownTable from './MarkdownTable'
@@ -21,6 +21,8 @@ export type ReferencePreview = {
 type Props = {
   reference: ReferencePreview
   pinned: boolean
+  linked?: boolean
+  placeholder?: boolean
   onPinnedChange: (pinned: boolean) => void
   onOpen: () => void
   onClose: () => void
@@ -59,8 +61,9 @@ const ReferenceText = memo(function ReferenceText({ text }: { text: string }) {
   </div>
 })
 
-export function ReferencePanel({ reference, pinned, onPinnedChange, onOpen, onClose }: Props) {
+export function ReferencePanel({ reference, pinned, linked, placeholder, onPinnedChange, onOpen, onClose }: Props) {
   const panel = useRef<HTMLElement>(null)
+  const open = useRef<HTMLButtonElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const drag = useRef<{ id: number; start: number; available: number } | null>(null)
   const [height, setHeight] = useState(savedHeight)
@@ -70,6 +73,10 @@ export function ReferencePanel({ reference, pinned, onPinnedChange, onOpen, onCl
   useLayoutEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0
   }, [entryId, view])
+
+  useLayoutEffect(() => {
+    if (linked && !placeholder) open.current?.focus({ preventScroll: true })
+  }, [linked, placeholder, entryId, pinned])
 
   useLayoutEffect(() => {
     if (pinned) return
@@ -92,11 +99,12 @@ export function ReferencePanel({ reference, pinned, onPinnedChange, onOpen, onCl
   useEffect(() => {
     const outside = (event: globalThis.PointerEvent) => {
       if (pinned || !(event.target instanceof Element) || panel.current?.contains(event.target)) return
+      if (linked && event.target.closest('.codex-article-links__list')) return
       if (!event.target.closest('.cm-codex-mention, dialog[open]')) onClose()
     }
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return
-      if (!pinned || panel.current?.contains(event.target as Node)) onClose()
+      if (linked || !pinned || panel.current?.contains(event.target as Node)) onClose()
     }
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('keydown', escape)
@@ -104,7 +112,7 @@ export function ReferencePanel({ reference, pinned, onPinnedChange, onOpen, onCl
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('keydown', escape)
     }
-  }, [pinned, onClose])
+  }, [pinned, linked, onClose])
 
   function chooseSize(next: Height) {
     if (next === height) return
@@ -149,27 +157,32 @@ export function ReferencePanel({ reference, pinned, onPinnedChange, onOpen, onCl
   }
 
   const sheet = <section ref={panel} className={`reference-panel reference-panel--${pinned ? 'pinned' : 'floating'}`}
-    role={pinned ? 'region' : 'dialog'} aria-label={title} style={{ '--reference-height': height } as CSSProperties}>
+    data-linked={linked || undefined} role={pinned ? 'region' : 'dialog'} aria-label={title} style={{ '--reference-height': height } as CSSProperties}>
     <div className="reference-panel__handle" role="slider" tabIndex={0} aria-label="Reference panel height"
       aria-orientation="vertical" aria-valuemin={25} aria-valuemax={85} aria-valuenow={height}
       aria-valuetext={labels[height]} title="Drag or use arrow keys to resize" onKeyDown={resizeByKey}
       onPointerDown={beginDrag} onPointerMove={resize} onPointerUp={resize} onPointerCancel={resize} onLostPointerCapture={resize} />
     <div ref={scroll} className="reference-panel__scroll" tabIndex={0}>
       <header className="reference-panel__header">
-        {kind === 'codexEntry' && <Thumbnail key={entryId} entryId={entryId} title={title} />}
+        {!placeholder && kind === 'codexEntry' && <Thumbnail key={entryId} entryId={entryId} title={title} />}
         <div className="reference-panel__identity" aria-live="polite">
           <small>{category}</small>
           <strong title={title}>{title}</strong>
         </div>
         <IconButton aria-label={pinned ? 'Unpin reference' : 'Pin reference'} aria-pressed={pinned}
           onClick={() => onPinnedChange(!pinned)}>{pinned ? <PinOff /> : <Pin />}</IconButton>
-        <IconButton aria-label="Open full entry" onClick={onOpen}><ExternalLink /></IconButton>
-        <IconButton aria-label="Close reference" onClick={onClose}><X /></IconButton>
+        {linked ? <>
+          <Button ref={open} size="small" disabled={placeholder} onClick={onOpen}>Open article</Button>
+          <Button size="small" variant="ghost" onClick={onClose}>Close</Button>
+        </> : <>
+          <IconButton aria-label="Open full entry" onClick={onOpen}><ExternalLink /></IconButton>
+          <IconButton aria-label="Close reference" onClick={onClose}><X /></IconButton>
+        </>}
       </header>
-      <div className="reference-panel__views">
+      {!placeholder && <div className="reference-panel__views">
         <SegmentedControl label="Reference view" options={[...views]} value={view} onChange={setView} />
         <small>{labels[height]}</small>
-      </div>
+      </div>}
       <ReferenceText text={view === 'full' ? content : summary} />
     </div>
   </section>

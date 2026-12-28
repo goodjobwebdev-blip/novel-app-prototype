@@ -134,3 +134,29 @@
   .reference-panel__views .arc-segmented-control__option + button { border-top: 1px solid var(--line); }
   .reference-panel__body { padding-top: 2px; }
 }
+
+.reference-panel[data-linked] .reference-panel__header {
+  --icon-button-size: 44px;
+  gap: 4px;
+}
+.reference-panel[data-linked] .arc-button { min-height: 44px; flex: none; }
+.reference-panel[data-linked] .arc-button--small { padding-inline: 8px; }
+@container reference (max-width: 440px) {
+  .reference-panel[data-linked] .reference-panel__header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    padding-block: 0;
+  }
+  .reference-panel[data-linked] .reference-panel__identity { grid-column: 1 / -1; }
+  .reference-panel[data-linked] .reference-panel__thumbnail { display: none; }
+  .reference-panel[data-linked] .reference-panel__views small { display: none; }
+}
+@container reference (max-width: 440px) and (max-height: 220px) {
+  .reference-panel[data-linked] .reference-panel__identity small { display: none; }
+}
+@container reference (max-width: 440px) and (max-height: 164px) {
+  .reference-panel[data-linked] .reference-panel__header { display: flex; }
+  .reference-panel[data-linked] .reference-panel__identity strong { font-size: 15px; }
+  .reference-panel[data-linked] .arc-button--small { padding-inline: 4px; }
+  .reference-panel[data-linked] .reference-panel__handle { height: 22px; }
+}
