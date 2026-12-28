@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { Check, Images, ImageOff, LoaderCircle, Plus, RotateCcw, X } from 'lucide-react'
+import { Check, Images, ImageOff, LoaderCircle, Maximize2, Plus, RotateCcw, X } from 'lucide-react'
 import Button, { IconButton } from '../../../shared/ui/Button'
 import ExpandableTextInput from '../../../shared/ui/ExpandableTextInput'
 import { useImageUrl } from '../../images/image-hooks'
 import type { Story } from '../../interactive-story/types'
 import { readSceneGallery, saveToGallery, type ScenePicture } from './gallery'
+import { useSceneViewer } from './SceneViewer'
 import { useScenePictures } from './useScenePictures'
 import { reviewIllustration, regenerateIllustration } from './queue'
 import './gallery.css'
@@ -112,6 +113,7 @@ function GalleryDialog({ story, busy, onClose }: Props & { onClose: () => void }
   const ref = useRef<HTMLDialogElement>(null)
   const read = useCallback(() => readSceneGallery(story), [story])
   const { rows, failed } = useScenePictures(read) ?? {}
+  const { open, viewer } = useSceneViewer(rows, ref)
   const [selected, setSelected] = useState<string>()
   const item = rows?.find(row => row.shot.requestId === selected) ?? rows?.at(-1)
   const url = useImageUrl(item?.asset?.image)
@@ -132,10 +134,17 @@ function GalleryDialog({ story, busy, onClose }: Props & { onClose: () => void }
       : !rows ? <p role="status">Loading illustrations…</p>
       : !item ? <p>Illustrations will appear here as you reach them in this draft.</p>
       : <div className="vn-gallery-content">
-        <div className="vn-gallery-preview">
-          {url ? <img src={url} alt={`Illustration for turn ${item.turn}, line ${item.line}`} />
-            : item.pending ? <LoaderCircle aria-hidden="true" /> : <ImageOff aria-hidden="true" />}
-        </div>
+        {item.asset ? <button type="button" className="vn-gallery-preview" aria-haspopup="dialog"
+          aria-label={`View illustration for turn ${item.turn}, line ${item.line} full screen`}
+          onClick={event => {
+            setSelected(item.shot.requestId)
+            open(item, event.currentTarget)
+          }}>
+          {url && <img src={url} alt="" />}
+          <Maximize2 size={32} aria-hidden="true" />
+        </button> : <div className="vn-gallery-preview">
+          {item.pending ? <LoaderCircle aria-hidden="true" /> : <ImageOff aria-hidden="true" />}
+        </div>}
         <PictureActions key={JSON.stringify([item.shot.requestId, item.shot.jobId, item.shot.replacementJobId])}
           item={item} busy={busy} />
         <div className="vn-gallery-grid" role="group" aria-label="Revealed illustrations">
@@ -146,6 +155,7 @@ function GalleryDialog({ story, busy, onClose }: Props & { onClose: () => void }
             }} />)}
         </div>
       </div>}
+    {viewer}
   </dialog>
 }
 

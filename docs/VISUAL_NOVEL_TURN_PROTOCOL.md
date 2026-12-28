@@ -230,7 +230,7 @@ The shape is valid. The adapter rejects the unknown alias because Emily has yet 
 
 **Back** or the left arrow steps through earlier lines and their illustrations, including across turn boundaries and in finished scenes. **Next** retraces those lines. **Return to latest** jumps to the saved position, where an unsent reply is still available. Rereading makes no generation requests and leaves the saved position unchanged. Reopening a draft resumes at that position.
 
-**History** shows each available illustration beside the line that introduced it. Select a thumbnail to expand or collapse it in place. History follows the saved reading position, so it includes everything already revealed and excludes unread lines and their pictures.
+**History** shows each available illustration beside the line that introduced it. Select a thumbnail to open the [full-screen viewer](VISUAL_NOVEL_PLAYTEST.md#full-screen-illustration-viewer). History and the viewer follow the saved reading position and show only revealed lines and pictures from the active draft. Browsing makes no requests and leaves the reading position unchanged.
 
 ### Mapping into the engine
 
