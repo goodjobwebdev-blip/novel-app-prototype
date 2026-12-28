@@ -376,7 +376,11 @@ export function resolveProfileUiSettings(selections?: BookProfileSelections): Ui
   return structuredClone(profile.ui)
 }
 export function resolveProfileMediaSettings(selections?: BookProfileSelections): ImageSettings {
-  const library = loadSettingsProfiles(), image = findProfile(library, selections?.image ?? library.defaults.image, 'image').media, video = findProfile(library, selections?.video ?? library.defaults.video, 'video').media
+  return { ...profileMedia(loadSettingsProfiles(), selections), keys: { ...loadImageSettings().keys } }
+}
+
+export function profileMedia(library: SettingsProfileLibrary, selections: Pick<BookProfileSelections, 'image' | 'video'> = library.defaults): Omit<ImageSettings, 'keys'> {
+  const image = findProfile(library, selections.image, 'image').media, video = findProfile(library, selections.video, 'video').media
   if (!image || !video) throw new Error('The selected media profile has no model settings.')
   const scoped = (media: Omit<ImageSettings, 'keys'>, kind: 'image' | 'video') => structuredClone(media.favorites).flatMap(favorite => {
     const tasks = modelTasks(favorite).filter(task => task.endsWith(kind))
@@ -394,7 +398,7 @@ export function resolveProfileMediaSettings(selections?: BookProfileSelections):
     } else favorites.push(favorite)
   }
   const defaults = (media: Omit<ImageSettings, 'keys'>, kind: 'image' | 'video') => Object.fromEntries(Object.entries(media.defaultAliases ?? {}).filter(([task]) => task.endsWith(kind)))
-  return { keys: { ...loadImageSettings().keys }, favorites, ...(image.enhancementPresets ? { enhancementPresets: structuredClone(image.enhancementPresets) } : {}), defaultAlias: image.defaultAlias || video.defaultAlias, defaultAliases: { ...defaults(image, 'image'), ...defaults(video, 'video') } }
+  return { favorites, ...(image.enhancementPresets ? { enhancementPresets: structuredClone(image.enhancementPresets) } : {}), defaultAlias: image.defaultAlias || video.defaultAlias, defaultAliases: { ...defaults(image, 'image'), ...defaults(video, 'video') } }
 }
 
 /** Compare only owned fields, so migration neither loses differences nor duplicates unrelated defaults. */

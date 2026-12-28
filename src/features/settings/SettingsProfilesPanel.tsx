@@ -20,13 +20,14 @@ import {
   deleteSettingsProfile, setDefaultSettingsProfile, saveDefaultSettingsProfiles, resolveProfileSettings,
   type ProfileKind, type SettingsProfile, type SettingsProfileLibrary, type BookProfileSelections,
 } from './settings-profiles'
-import { listSettingsProfileUsage } from '../../data/persistence'
+import { listSettingsProfileUsage, type SettingsProfileUsage } from '../../data/persistence'
 import { contextLimitInputError } from '../../shared/context/context-service'
 import { promptTemplateDiagnostics } from '../../shared/ai/prompt-template'
 import type { PromptCompositionScope } from '../../shared/ai/prompt-composition'
 import { clearFakeProviderTrace, getFakeProviderTrace, subscribeFakeProviderTrace } from '../../shared/ai/fake-provider'
 import Disclosure from '../../shared/ui/Disclosure'
 import { visualNovelLabels } from './visual-novel-profile-schema'
+import { bookIllustrationChoice } from './IllustrationModelFields'
 import { NovelModelFields, NovelPromptFields } from './VisualNovelProfileFields'
 import './settings-profiles.css'
 
@@ -140,6 +141,9 @@ export function BookProfilesPanel({ library, selections, textProvider, busy, err
   const text = library.profiles.find(profile => profile.id === selections?.text && profile.kind === 'text')
   function row(kind: keyof BookProfileSelections) {
     const selected = library.profiles.find(profile => profile.id === selections?.[kind] && profile.kind === kind)
+    const visual = selected?.visualNovel
+    const art = selections && visual && (visual.automaticIllustrations || visual.imageAlias || visual.illustrationRatio)
+      ? bookIllustrationChoice(library, selections, visual.imageAlias, visual.illustrationRatio) : undefined
     return <section className="book-profile-row" key={kind}>
       <Select label={profileLabels[kind]} value={selections?.[kind] ?? ''} disabled={busy || !selections} onChange={event => onChange(kind, event.target.value)}>
         {!selected && <option value={selections?.[kind] ?? ''}>Setup required</option>}
@@ -147,6 +151,7 @@ export function BookProfilesPanel({ library, selections, textProvider, busy, err
       </Select>
       <Button disabled={!selected || busy} onClick={() => selected && onEdit(selected.id)} aria-label={`Edit ${profileLabels[kind]} profile`}>Edit</Button>
       <p>{profileSummary(selected, textProvider)}</p>
+      {art && <p role="status">{art.error !== undefined ? art.error : art.label}</p>}
     </section>
   }
   return <section className="book-profiles-panel">
@@ -188,7 +193,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
   const [defaultBaseline, setDefaultBaseline] = useState(() => JSON.stringify(library.defaults))
   const [imageKeys, setImageKeys] = useState(() => loadImageSettings().keys)
   const [connectionBaseline, setConnectionBaseline] = useState(() => JSON.stringify({ connection, imageKeys }))
-  const [usage, setUsage] = useState<Array<{ id: string; title: string }>>([])
+  const [usage, setUsage] = useState<SettingsProfileUsage[]>([])
   const [usageReady, setUsageReady] = useState(false)
   const [usageError, setUsageError] = useState('')
   const [error, setError] = useState(initialProfileId && !initial ? 'The requested profile is unavailable. Select an existing profile below.' : '')
@@ -585,7 +590,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
             onRevealSpeedChange: generationWordDelayMs => changeDraft({ ...draft, settings: { ...draft.settings, generationWordDelayMs } }),
           }}
         />
-          : draft.kind === 'visualNovel' ? <NovelModelFields library={library} connection={novelConnection} value={draft.visualNovel!} onChange={visualNovel => changeDraft({ ...draft, visualNovel })} />
+          : draft.kind === 'visualNovel' ? <NovelModelFields library={library} usage={usageReady ? usage : undefined} connection={novelConnection} value={draft.visualNovel!} onChange={visualNovel => changeDraft({ ...draft, visualNovel })} />
           : draft.kind === 'vnPrompt' || draft.kind === 'vnImagePrompt' ? <section className="settings-card"><NovelPromptFields kind={draft.kind} value={draft.template!} onChange={template => changeDraft({ ...draft, template })} /></section>
           : draft.kind === 'image' || draft.kind === 'video' ? <ImageSettingsPanel ai={connection} value={{ ...(draft.media ?? { favorites: [], defaultAlias: '', defaultAliases: {} }), keys: imageKeys }} hideCredentials mediaKind={draft.kind} onChange={value => { const { keys: _keys, ...media } = value; changeDraft({ ...draft, media }) }} />
           : renderEditor({ kind: draft.kind, settings: effective, library, chatRoles, onChange: settings => changeDraft({ ...draft, settings: withoutProfileCredentials(settings) }), textProviderControl: draft.kind === 'text' ? <Select label="Active text provider" description="Default for all text profiles. Roles with their own provider and existing chats keep their connections. Configure keys in Connections. Review inherited model IDs before saving." value={connection.provider} disabled={busy} onChange={event => selectActiveTextProvider(event.target.value as AiProvider)}>{Object.entries(providers).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</Select> : undefined })}

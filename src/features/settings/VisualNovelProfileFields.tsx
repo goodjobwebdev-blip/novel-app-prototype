@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react'
+import { useId, useMemo, useRef } from 'react'
 import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import { contextLimitInputError } from '../../shared/context/context-limit'
 import { getCachedModelCatalog, type ProviderModel } from '../../shared/ai/model-catalog'
@@ -11,47 +11,14 @@ import ExpandableTextInput from '../../shared/ui/ExpandableTextInput'
 import Checkbox from '../../shared/ui/Checkbox'
 import Button from '../../shared/ui/Button'
 import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
-import { illustrationModel, illustrationSizes, referenceCapacity, referenceLimit } from '../visual-novel/media/illustrationSizes'
+import { referenceCapacity, referenceLimit } from '../visual-novel/media/illustrationSizes'
 import { templateError, type NovelTextOptions, type VisualNovelModels, type VisualNovelPromptKind } from './visual-novel-profile-schema'
+import type { SettingsProfileUsage } from '../../data/persistence'
 import type { SettingsProfileLibrary } from './settings-profiles'
+import { IllustrationModelFields, illustrationPreview } from './IllustrationModelFields'
 import { IllustrationTimingFields } from './IllustrationTimingFields'
 import { IllustrationReferenceFields } from './IllustrationReferenceFields'
 import './visual-novel-profiles.css'
-
-function IllustrationRatioField({ library, value, onChange }: {
-  library: SettingsProfileLibrary
-  value: VisualNovelModels
-  onChange: (value: VisualNovelModels) => void
-}) {
-  // The same Visual Novel profile can serve Books with different Images profiles.
-  // Offer their enabled ratios, then validate against the actual Book in play.
-  const choices = new Map<string, Set<string>>()
-  for (const profile of library.profiles) {
-    if (profile.kind !== 'image' || !profile.media) continue
-    const model = illustrationModel(profile.media, value.imageAlias)
-    if (!model) continue
-    for (const [ratio, size] of illustrationSizes(model)) {
-      const sizes = choices.get(ratio) ?? new Set<string>()
-      if (!size.kind) sizes.add(`${size.width} × ${size.height}`)
-      choices.set(ratio, sizes)
-    }
-  }
-  const selected = value.illustrationRatio
-  const unavailable = selected && !choices.has(selected)
-  return <Select label="Illustration aspect ratio" value={selected ?? ''} disabled={!choices.size && !selected}
-    description={unavailable ? 'No matching size is enabled. Choose another ratio or enable a size in Images to resume illustrations.'
-      : !choices.size ? 'Set up an image model and enable sizes in Images to choose a ratio.'
-      : 'Portrait suits phones. Each Book uses an enabled size from its Images profile. If none matches, illustrations pause.'}
-    onChange={event => onChange({ ...value, illustrationRatio: event.target.value || undefined })}>
-    <option value="">Model default</option>
-    {unavailable && <option value={selected}>{selected} · Unavailable</option>}
-    {Array.from(choices, ([ratio, sizes]) => {
-      const [width, height] = ratio.split(':').map(Number)
-      const shape = width < height ? 'Portrait' : width > height ? 'Landscape' : 'Square'
-      return <option key={ratio} value={ratio}>{shape} · {ratio}{sizes.size === 1 && ' · ' + [...sizes][0]}</option>
-    })}
-  </Select>
-}
 
 function TextOptions({ role, models, value, onChange }: {
   role: 'Turn' | 'Summary' | 'Suggested reply'
@@ -84,20 +51,19 @@ function TextOptions({ role, models, value, onChange }: {
   </>
 }
 
-export function NovelModelFields({ library, connection, value, onChange }: {
+export function NovelModelFields({ library, usage, connection, value, onChange }: {
+  usage?: SettingsProfileUsage[]
   library: SettingsProfileLibrary
   connection: AiSettings
   value: VisualNovelModels
   onChange: (value: VisualNovelModels) => void
 }) {
   const models = connection.provider === 'fake' ? [FAKE_PROVIDER_MODEL] : getCachedModelCatalog(connection)?.models ?? []
-  const aliases = [...new Set(library.profiles.filter(profile => profile.kind === 'image')
-    .flatMap(profile => profile.media?.favorites.map(model => model.alias) ?? []))]
-  if (value.imageAlias && !aliases.includes(value.imageAlias)) aliases.push(value.imageAlias)
-  const limits = new Set(library.profiles.flatMap(profile => {
-    const model = profile.kind === 'image' && profile.media && illustrationModel(profile.media, value.imageAlias)
-    return model ? [referenceLimit(model)] : []
-  }))
+  const { imageAlias, illustrationRatio } = value
+  const preview = useMemo(() => usage && illustrationPreview(library, usage, imageAlias, illustrationRatio),
+    [library, usage, imageAlias, illustrationRatio])
+  const limits = new Set(preview?.groups.flatMap(({ choice }) =>
+    choice.model && choice.sizes ? [referenceLimit(choice.model)] : []))
   return <section className="settings-card vn-profile-fields">
     <h2>Visual Novel</h2>
     <TextOptions role="Turn" models={models} value={value} onChange={patch => onChange({ ...value, ...patch })} />
@@ -130,15 +96,10 @@ export function NovelModelFields({ library, connection, value, onChange }: {
           onChange={event => onChange({ ...value, showTurnDetails: event.target.checked })} />
       </div>
     </details>
-    <Select label="Illustration model" value={value.imageAlias} description="Choose a favorite alias available in each linked Book’s Images profile."
-      onChange={event => onChange({ ...value, imageAlias: event.target.value })}>
-      <option value="">Use the Book’s default image model</option>
-      {aliases.map(alias => <option key={alias} value={alias}>{alias}</option>)}
-    </Select>
-    <IllustrationRatioField library={library} value={value} onChange={onChange} />
+    <IllustrationModelFields preview={preview} value={value} onChange={onChange} />
     <IllustrationTimingFields value={value} onChange={timing => onChange({ ...value, ...timing })} />
     <Checkbox label="Illustrate new turns automatically" checked={value.automaticIllustrations}
-      description="Applies to all linked Books. Every new scene opens with an image request. Each image may cost credits."
+      description="Applies to all linked Books with a compatible model. Each new scene starts with an image request that may cost credits."
       onChange={event => onChange({ ...value, automaticIllustrations: event.target.checked })} />
     <details className="vn-quick-profiles">
       <summary>Visual references</summary>

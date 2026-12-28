@@ -12,3 +12,7 @@
 .vn-profile-row .arc-field { flex: 1; }
 .vn-quick-profiles .vn-generation-options { gap: var(--field-stack-gap); padding-block: var(--space-2); }
 .vn-generation-options h3 { margin: 0; border-top: 1px solid var(--line); padding-top: var(--space-3); }
+.vn-illustration-check { min-width: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius); background: var(--surface-2); font-size: 13px; line-height: 1.5; color: var(--muted); }
+.vn-illustration-check strong { color: var(--ink); }
+.vn-illustration-result + .vn-illustration-result, .vn-illustration-help { margin-top: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.vn-illustration-warning { color: var(--danger); }
