@@ -354,7 +354,9 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
   function chooseSection(next: AiSection) {
     if (next === aiSection) return
     requestLeave(() => {
-      if (next === 'connection') setAiSection(next)
+      // A trip to Connections for a key should keep the selected Images or Video profile.
+      const resumeMedia = next === 'media' && aiSection === 'connection' && (kind === 'image' || kind === 'video')
+      if (next === 'connection' || resumeMedia) setAiSection(next)
       else selectTaskProfile(taskKinds[next][0], next)
     })
   }
@@ -500,6 +502,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
   const isProfileSection = section === 'appearance' ? draft?.kind === 'ui' : section === 'ai' && aiSection !== 'connection' && kind !== 'ui'
   const effective = draft ? profileCatalogSettings(draft.settings, connection) : null
   const sectionLabel = globalAiSections.find(([task]) => task === aiSection)![1]
+  const mediaKind = aiSection === 'media' && (kind === 'image' || kind === 'video') ? kind : undefined
   const chatRoles = aiSection === 'chat' && activeKind === 'text'
   const currentText = library.profiles.find(item => item.kind === 'text' && item.id === (bookSelections?.text ?? textId ?? library.defaults.text))
   const novelConnection = currentText ? forTextRole(profileCatalogSettings(currentText.settings, connection), 'main') : connection
@@ -553,7 +556,14 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
     <SettingsBreadcrumbs items={['Global Settings', ...(section === 'ai' ? ['AI', sectionLabel] : [section === 'appearance' ? 'Appearance' : section === 'application' ? 'Application' : 'Sync']), ...(isProfileSection && draft ? [...(section === 'ai' ? [profileLabels[activeKind]] : []), draft.name] : [])]} />
     {returnActions}
     </div>
-    {section === 'ai' && <><header className="page-heading"><div><p>Global Settings</p><h1 id="page-title">AI</h1><span>Choose a default text connection and override it for individual roles.</span></div></header>
+    {section === 'ai' && <><header className="page-heading"><div>
+      <p>Global Settings</p>
+      <h1 id="page-title">{mediaKind ? mediaKind === 'image' ? 'Image setup' : 'Video setup' : 'AI'}</h1>
+      <span>{mediaKind
+        ? `Add a favorite ${mediaKind} model and save the profile. Manage API keys in Connections.`
+        : aiSection === 'connection' ? 'Manage provider keys and endpoints on this device.'
+        : 'Choose a default text connection and override it for individual roles.'}</span>
+    </div></header>
       <SettingsSectionTabs tabs={globalAiSections} active={aiSection} onChange={chooseSection} idPrefix="ai" label="AI sections" />
       {!(isProfileSection && draft && effective) && profileTypeControl}
     </>}

@@ -20,6 +20,7 @@ import RadioGroup from '../shared/ui/RadioGroup'
 import Tabs from '../shared/ui/Tabs'
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import {
+  ArrowLeft,
   Bot,
   Check,
   CircleHelp,
@@ -169,6 +170,7 @@ type AiSettingsProps = {
   onLastBook?: () => void
   lastBookTitle?: string
   initialProfileId?: string
+  mediaReturn?: 'Gallery' | 'Create' | 'Review'
   onHome?: () => void
   onBack?: () => void
   onSaved?: (settings: AiSettings) => void
@@ -188,11 +190,23 @@ export default function App(props: AiSettingsProps) {
     saveContext: () => settingsPanelRef.current?.saveContext() ?? Promise.resolve(false),
   }))
   const Root = props.embedded ? 'section' : 'main'
-  if (!loaded.library) return <Root className="app-shell ai-settings-shell"><section className="settings-page"><h1>Settings unavailable</h1><p role="alert">{loaded.error}</p><div className="profile-actions"><Button onClick={() => setLoaded(readProfileLibrary())}>Retry loading</Button>{props.onHome && <Button onClick={props.onHome}>Home</Button>}{props.onBack && <Button onClick={props.onBack}>Close settings</Button>}</div></section></Root>
+  if (!loaded.library) return <Root className="app-shell ai-settings-shell">
+    <section className="settings-page">
+      <h1>Settings unavailable</h1>
+      <p role="alert">{loaded.error}</p>
+      <div className="profile-actions">
+        <Button onClick={() => setLoaded(readProfileLibrary())}>Retry loading</Button>
+        {props.onHome && <Button onClick={props.onHome}>Home</Button>}
+        {props.onBack && <Button onClick={props.onBack} autoFocus={!!props.mediaReturn} variant={props.mediaReturn ? 'primary' : 'secondary'}>
+          {props.mediaReturn ? `Back to ${props.mediaReturn}` : 'Close settings'}
+        </Button>}
+      </div>
+    </section>
+  </Root>
   return <SettingsApp {...props} panelRef={settingsPanelRef} initialLibrary={loaded.library} />
 }
 
-function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, onBack, onSaved, onGlobalSettings, onLastBook, lastBookTitle, initialProfileId, book, initialTab = 'ai', initialLibrary }: AiSettingsProps & { initialLibrary: SettingsProfileLibrary }) {
+function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, onBack, onSaved, onGlobalSettings, onLastBook, lastBookTitle, initialProfileId, mediaReturn, book, initialTab = 'ai', initialLibrary }: AiSettingsProps & { initialLibrary: SettingsProfileLibrary }) {
   const [settings, setSettings] = useState<AiSettings>(initialAiSettings)
   const [library, setLibrary] = useState(initialLibrary)
   const [selections, setSelections] = useState<BookProfileSelections | null>(null)
@@ -544,9 +558,20 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
     ? { ...contextSettings, profiles: { ...contextSettings.profiles, chat: chatContextProfile } }
     : contextSettings
   const globalSection = (settingsTab === 'appearance' || settingsTab === 'application' || settingsTab === 'sync' ? settingsTab : 'ai') as GlobalSettingsSection
+  const bookReturnActions = !mediaReturn && (localGlobal && book || onLastBook || localGlobal && onBack) ? (
+    <div className="global-settings-return" aria-label="Return to book">
+      {localGlobal && book && <button className="settings-return-link" type="button" disabled={leaveSaving} onClick={() => navigate(() => { setLocalGlobal(false); setSettingsTab('profiles') })}>Back to Profiles · {book.title}</button>}
+      {(onLastBook || localGlobal && onBack) && <button className="settings-return-link" type="button" disabled={leaveSaving} onClick={() => navigate(onLastBook ?? onBack)}>Back to last book{lastBookTitle || book?.title ? ` · ${lastBookTitle || book?.title}` : ''}</button>}
+    </div>
+  ) : null
   return <Root className="app-shell ai-settings-shell">
     <aside className="settings-rail" aria-label={`${isBookSettings ? 'Book' : 'Global'} settings navigation`}>
-      <div className="rail-header">{embedded && onBack && <IconButton className="settings-close" type="button" onClick={() => navigate(onBack)} aria-label="Close settings" disabled={leaveSaving}><X aria-hidden="true" /></IconButton>}<button className="home-button" type="button" onClick={() => navigate(onHome)} disabled={leaveSaving} aria-label="Back to library"><Home aria-hidden="true" /><b>Home</b></button>
+      <div className="rail-header">
+        {embedded && onBack && <IconButton className="settings-close" type="button" onClick={() => navigate(onBack)} aria-label="Close settings" disabled={leaveSaving}><X aria-hidden="true" /></IconButton>}
+        {mediaReturn && onBack ? <>
+          <Button autoFocus variant="primary" leadingIcon={<ArrowLeft />} disabled={leaveSaving} onClick={() => navigate(onBack)}>Back to {mediaReturn}</Button>
+          <IconButton aria-label="Back to library" disabled={leaveSaving} onClick={() => navigate(onHome)}><Home /></IconButton>
+        </> : <button className="home-button" type="button" onClick={() => navigate(onHome)} disabled={leaveSaving} aria-label="Back to library"><Home aria-hidden="true" /><b>Home</b></button>}
         {isBookSettings && <IconButton className="global-settings-button" type="button" onClick={() => onGlobalSettings ? navigate(onGlobalSettings) : openGlobalProfile()} disabled={leaveSaving} aria-label="Global Settings" title="Global Settings"><Settings aria-hidden="true" /></IconButton>}
         {!embedded && onBack && <IconButton className="settings-close" type="button" onClick={() => navigate(onBack)} aria-label="Close settings" disabled={leaveSaving}><X aria-hidden="true" /></IconButton>}</div>
       <nav>{(isBookSettings ? ([['profiles', Bot, 'Profiles'], ['context', SlidersHorizontal, 'Context']] as const) : ([['ai', Bot, 'AI'], ['appearance', Type, 'UI'], ['application', SlidersHorizontal, 'Application'], ['sync', Cloud, 'Sync']] as const)).map(([key, Icon, label]) => <button key={key} className={settingsTab === key ? 'active' : ''} type="button" aria-current={settingsTab === key ? 'page' : undefined} onClick={() => selectSettingsTab(key)}><Icon aria-hidden="true" /><span>{label}</span></button>)}</nav>
@@ -570,10 +595,7 @@ function SettingsApp({ embedded = false, panelRef, ownerKind = 'book', onHome, o
           {book.currentSummary && <BookSummaryPreview book={book} settings={settings} />}
         </>}
       </> : <BookProfilesPanel library={library} selections={selections} textProvider={settings.provider} busy={profileBusy} error={profileError} onRetry={() => setProfileLoadVersion(version => version + 1)} onChange={(kind, id) => { void selectBookProfile(kind, id) }} onEdit={openGlobalProfile} />
-      : <SettingsProfilesPanel key={editProfileId ?? 'global'} ref={profilePanelRef} section={globalSection} initialProfileId={editProfileId} initialChatRoles={editChatRoles} bookSelections={localGlobal ? selections : undefined} bookOriginTitle={localGlobal ? book?.title : undefined} returnActions={localGlobal && book || onLastBook || localGlobal && onBack ? <div className="global-settings-return" aria-label="Return to book">
-        {localGlobal && book && <button className="settings-return-link" type="button" disabled={leaveSaving} onClick={() => navigate(() => { setLocalGlobal(false); setSettingsTab('profiles') })}>Back to Profiles · {book.title}</button>}
-        {(onLastBook || localGlobal && onBack) && <button className="settings-return-link" type="button" disabled={leaveSaving} onClick={() => navigate(onLastBook ?? onBack)}>Back to last book{lastBookTitle || book?.title ? ` · ${lastBookTitle || book?.title}` : ''}</button>}
-      </div> : null} onSaved={() => { const effective = resolveProfileSettings(selections ?? Object.fromEntries(bookProfileKinds.map(kind => [kind, loadSettingsProfiles().defaults[kind]])) as BookProfileSelections, loadAiSettings().favorites); setSettings(effective); onSavedRef.current?.(effective) }} renderEditor={props => <ProfileEditor key={`${props.kind}-${editProfileId ?? ''}`} {...props} book={book} />} application={<><TtsCacheSettings /><GlobalContextDefaults value={applicationContext} saved={!applicationContextError} saveError={applicationContextError} onRetry={() => saveApplicationContext(applicationContext)} onChange={saveApplicationContext} /></>} sync={<SyncSettingsPanel />} />}
+      : <SettingsProfilesPanel key={editProfileId ?? 'global'} ref={profilePanelRef} section={globalSection} initialProfileId={editProfileId} initialChatRoles={editChatRoles} bookSelections={localGlobal ? selections : undefined} bookOriginTitle={localGlobal ? book?.title : undefined} returnActions={bookReturnActions} onSaved={() => { const effective = resolveProfileSettings(selections ?? Object.fromEntries(bookProfileKinds.map(kind => [kind, loadSettingsProfiles().defaults[kind]])) as BookProfileSelections, loadAiSettings().favorites); setSettings(effective); onSavedRef.current?.(effective) }} renderEditor={props => <ProfileEditor key={`${props.kind}-${editProfileId ?? ''}`} {...props} book={book} />} application={<><TtsCacheSettings /><GlobalContextDefaults value={applicationContext} saved={!applicationContextError} saveError={applicationContextError} onRetry={() => saveApplicationContext(applicationContext)} onChange={saveApplicationContext} /></>} sync={<SyncSettingsPanel />} />}
     </section>
   </Root>
 }

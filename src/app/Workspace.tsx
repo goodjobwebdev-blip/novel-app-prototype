@@ -253,6 +253,11 @@ import '../features/codex/codex-mentions.css'
 import '../features/codex/codex-dependencies.css'
 
 type Screen = 'home' | 'editor' | 'chat' | 'plan' | 'images' | 'settings' | 'worlds'
+// Browser tabs and history may be visible outside the app. Use only fixed UI labels.
+const screenLabels: Record<Screen, string> = {
+  home: 'Library', editor: 'Editor', chat: 'Chat', plan: 'Plan', images: 'Media', settings: 'Settings', worlds: 'Worlds',
+}
+const mediaTabLabels = { gallery: 'Gallery', generate: 'Create', review: 'Review' } as const
 type ContentScreen = 'home' | 'editor' | 'chat'
 type RightTab = 'book' | 'outline' | 'notes' | 'codex' | 'chat'
 type ChatPanel = 'list' | 'settings'
@@ -3452,6 +3457,11 @@ export default function Workspace() {
 
   const inMedia = screen === 'images' || (screen === 'settings' && returnScreen === 'images')
   const visit = mediaDraft.visit
+  const mediaTab = inMedia && visit ? mediaTabLabels[visit.state.tab] : undefined
+  const surface = leftOpen ? 'Settings' : uiKitOpen ? 'UI Kit' : screenLabels[screen]
+  useLayoutEffect(() => {
+    document.title = screen === 'images' && mediaTab ? `Arc · Media · ${mediaTab}` : `Arc · ${surface}`
+  }, [screen, surface, mediaTab])
   useLayoutEffect(() => {
     if (!inMedia) mediaOrigin.current = undefined
   }, [inMedia])
@@ -3476,6 +3486,7 @@ export default function Workspace() {
 
   const settingsScreen = screen === 'settings' && <AiSettingsScreen panelRef={settingsPanelRef} initialTab={settingsInitialTab}
     initialProfileId={settingsInitialProfileId}
+    mediaReturn={mediaTab}
     onLastBook={lastBook ? () => { void returnToLastBook() } : undefined}
     lastBookTitle={lastBook?.title}
     ownerKind={isWorldWorkspace ? 'world' : 'book'}
