@@ -178,6 +178,25 @@ test('Library lists every World and opens the chosen or newly created World dire
   assert.equal(rows().length, 7)
 })
 
+test('old preferences and renamed articles resume without a stale title, deleted targets have no cue', async t => {
+  const { world, entry } = await fixture({ linked: 0 })
+  await p.saveOwnerWorkspaceState(world.id, { lastOpenedCodexEntryId: entry.id })
+  await p.renameEntity(entry.id, 'Renamed city')
+  const root = rootFor(t)
+  await act(async () => root.render(h(WorldsHomeSection, { onOpen() {}, onConfigure() {} })))
+  const cue = () => document.querySelector('.world-library-resume')?.textContent
+  await settle(() => cue() === 'Continue last article')
+  assert.doesNotMatch(document.body.textContent, /Sky city/)
+  await act(async () => { await p.saveOwnerWorkspaceState(world.id, { lastOpenedCodexEntryId: entry.id }) })
+  await settle(() => cue() === 'Continue with Renamed city')
+  const db = await p.database()
+  await act(async () => { await db.table('entities').update(`settings-workspace-${world.id}`, { articleLabel: undefined }) })
+  await settle(() => cue() === 'Continue last article')
+  await act(async () => { await p.deleteEntityTree(entry.id) })
+  await settle(() => document.body.textContent.includes('0 articles'))
+  assert.equal(cue(), undefined)
+})
+
 test('World settings expose only the copy menu and a separate conflict action, and prevent nonempty deletion', async t => {
   const f = await fixture()
   await mountWorld(t, f)
@@ -363,9 +382,10 @@ test('library errors can retry and an older held load cannot replace a newer eve
   await settle(() => worlds.controls.library.length === 1)
   worlds.controls.holdLibrary = false
   await act(async () => { await worlds.renameWorld(f.world.id, 'Newer World snapshot') })
-  await settle(() => document.querySelector('.worlds-home-section .arc-resource-row strong')?.textContent === 'Newer World snapshot')
+  const title = () => document.querySelector('.worlds-home-section .arc-resource-row strong')?.textContent
+  await settle(() => title() === 'Newer World snapshot')
   await act(async () => worlds.controls.library.splice(0).forEach(resolve => resolve()))
-  assert.equal(document.querySelector('.world-detail h2').textContent, 'Newer World snapshot')
+  assert.equal(title(), 'Newer World snapshot')
   worlds.controls.holdLibrary = true
   await act(async () => window.dispatchEvent(new Event('arc-worlds-changed')))
   await settle(() => worlds.controls.library.length === 1)

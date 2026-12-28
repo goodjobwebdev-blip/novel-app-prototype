@@ -80,7 +80,6 @@ import {
   ArchiveRestore,
   Bot,
   BookOpenText,
-  Globe2,
   Brackets,
   Check,
   ChevronDown,
@@ -93,6 +92,7 @@ import {
   FileText,
   Focus,
   GitFork,
+  Globe2,
   Link2,
   ListTree,
   MessageCircle,
@@ -3540,7 +3540,7 @@ export default function Workspace() {
             }} />}
             <div className="library-primary-action"><Button variant="primary" size="large" aria-label="New book" disabled={libraryState !== 'ready' || creatingBook} onClick={() => { void makeBook() }} leadingIcon={<Plus aria-hidden="true" />}>{creatingBook ? 'Creating…' : 'New book'}</Button></div>
             {!aiReady && <div className="setup-warning"><Bot aria-hidden="true" /><div><strong>Text AI is not set up</strong><p>Choose a provider and models before using generation or chat.</p></div><button type="button" onClick={() => openSettings('home')}>Set up AI <ChevronRight aria-hidden="true" /></button></div>}
-            {libraryState === 'ready' && !bookList.length && <p>Your library is empty. Create a new book or import a backup.</p>}
+            {libraryState === 'ready' && !bookList.length && <p>No Books yet. Create a new book or import a backup.</p>}
             <div className="library-import-actions"><BookBackupImport onImported={importedBook} /><LocalBookSync books={bookList} beforeSync={prepareBookExport} onConfigure={() => openSettings('home', 'sync')} onRemoteApplied={importedBook} /><CloudBookImport onImported={importedBook} /></div>
             <div className="library-grid">{bookList.map((book, index) => <article className="library-book-card" key={book.id}>
               <button type="button" className="library-book" onClick={() => { void openBook(book.id).catch((error) => showToast(error instanceof Error ? error.message : 'Could not open the book.')) }}><i className={`mock-cover ${['tide', 'orchard', 'fires'][index % 3]}`}>{book.title.slice(0,1)}</i><span><small>{formatSeries(book, seriesList)}</small><strong>{book.title}</strong><em>{formatEdited(book.updatedAt)}</em></span></button>

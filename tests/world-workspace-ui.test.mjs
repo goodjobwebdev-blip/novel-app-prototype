@@ -27,7 +27,9 @@ transpileSourceTree(directory)
 writeFileSync(`${directory}/features/editor/MarkdownEditor.mjs`, `
 import React, { forwardRef, useImperativeHandle } from 'react';
 export default forwardRef(function Editor({ value, onChange, ariaLabel, bookId, historyKey, readOnly }, ref) {
+  const textarea = React.useRef(null)
   useImperativeHandle(ref, () => ({
+    focus: () => textarea.current?.focus(),
     getMarkdown: () => value,
     getInsertionPosition: () => value.length,
     captureGenerationContext: () => ({ sceneText: value, insertionPosition: value.length }),
@@ -38,6 +40,7 @@ export default forwardRef(function Editor({ value, onChange, ariaLabel, bookId, 
     acceptAutocompleteSuggestion: () => false,
   }));
   return React.createElement('textarea', {
+    ref: textarea,
     'aria-label': ariaLabel,
     'data-workspace-editor': '',
     'data-book-id': bookId,
@@ -664,7 +667,7 @@ test('Library keeps two World resumes and Continue writing independent across re
   await libraryTab('Books')
   await settle(() => document.querySelector('.continue-writing'))
   await click(document.querySelector('.continue-writing'))
-  await settle(() => editor()?.getAttribute('data-book-id') === book.id)
+  await settle(() => editor()?.getAttribute('data-book-id') === book.id && document.activeElement === editor(), 'Continue writing focuses the saved scene')
   assert.equal(editor().value, 'Last scene text')
 })
 
