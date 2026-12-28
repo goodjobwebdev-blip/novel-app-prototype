@@ -149,6 +149,103 @@
 .markdown-editor .cm-table-edit:hover { color: var(--ink); border-color: var(--accent); }
 .markdown-editor .cm-table-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+.editor-block-image {
+  margin: 4px 0;
+  text-align: center;
+  font: .875rem/1.4 var(--input-font-family, system-ui, sans-serif);
+}
+.editor-image-photo {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: auto;
+  cursor: default;
+}
+.editor-image-photo img { display: block; max-width: 100%; max-height: 65vh; }
+.editor-image-photo button {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 5px solid transparent;
+  border-radius: 50%;
+  background: rgb(0 0 0 / .62) padding-box;
+  color: white;
+  font: 600 22px/1 system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.editor-image-photo button:is(:hover, :focus-visible) { background-color: rgb(0 0 0 / .85); }
+.editor-image-photo button:focus-visible { outline: 2px solid white; outline-offset: -5px; }
+.editor-image-photo p { display: grid; align-items: center; min-height: 48px; margin: 0; }
+.editor-image-photo:has(button) p { padding-right: 52px; }
+.editor-block-image > p { margin: 6px 0 0; }
+
+.editor-block-dialog:has(.editor-image-fields) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: calc(100dvh - 24px);
+  padding: 12px;
+  gap: 10px;
+}
+.editor-image-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  overflow: auto;
+}
+.editor-image-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.editor-image-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.editor-image-tools strong { font-size: .875rem; }
+.editor-image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(82px, 100%), 1fr));
+  grid-auto-rows: max-content;
+  gap: 6px;
+  max-height: min(26dvh, 230px);
+  overflow: auto;
+}
+.editor-image-grid > button { grid-column: 1 / -1; }
+.editor-image-grid label {
+  position: relative;
+  aspect-ratio: 1;
+  min-width: 0;
+  border-radius: var(--radius);
+  background: var(--deep);
+  overflow: hidden;
+  place-items: center;
+  cursor: pointer;
+}
+.editor-image-grid img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.editor-image-grid input[type="radio"] { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; }
+.editor-image-grid label:has(:checked, :focus-visible)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 3px var(--accent);
+  pointer-events: none;
+}
+.editor-image-grid label:has(:focus-visible)::after {
+  box-shadow: inset 0 0 0 2px var(--ink), inset 0 0 0 4px var(--deep);
+}
+.editor-image-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent, #191711);
+  stroke-width: 3;
+}
+.editor-image-preview { display: block; width: 100%; height: min(20dvh, 200px); object-fit: contain; }
+.editor-image-note, .editor-image-picker p { color: var(--soft); font-size: .8125rem; line-height: 1.4; }
+
 /* Planning annotations use the UI font and do not inherit manuscript line spacing. */
 .editor-block.editor-block-beat {
   display: grid;
@@ -158,6 +255,7 @@
   margin: 4px 0;
   padding: 0;
   border: none;
+  border-radius: var(--radius);
   border-inline-start: 2px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 6%, transparent);
   font: 400 .875rem/1.4 var(--input-font-family, system-ui, sans-serif);
