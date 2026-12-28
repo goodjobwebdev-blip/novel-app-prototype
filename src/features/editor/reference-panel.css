@@ -160,3 +160,12 @@
   .reference-panel[data-linked] .arc-button--small { padding-inline: 4px; }
   .reference-panel[data-linked] .reference-panel__handle { height: 22px; }
 }
+
+/* Leave the 760px composer and the prose clear when the side margin fits a sheet. */
+@media (min-width: 1360px) {
+  .reference-panel--floating[data-linked] {
+    inset-inline: auto 12px;
+    width: min(440px, 50vw - 400px);
+  }
+  .reference-panel--floating[data-linked] .reference-panel__scroll { padding-inline: 12px; }
+}

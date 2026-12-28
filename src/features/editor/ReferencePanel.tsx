@@ -25,7 +25,7 @@ type Props = {
   placeholder?: boolean
   onPinnedChange: (pinned: boolean) => void
   onOpen: () => void
-  onClose: () => void
+  onClose: (restoreFocus?: boolean) => void
 }
 
 const sizes = [25, 50, 85] as const
@@ -64,6 +64,7 @@ const ReferenceText = memo(function ReferenceText({ text }: { text: string }) {
 export function ReferencePanel({ reference, pinned, linked, placeholder, onPinnedChange, onOpen, onClose }: Props) {
   const panel = useRef<HTMLElement>(null)
   const open = useRef<HTMLButtonElement>(null)
+  const close = useRef<HTMLButtonElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const drag = useRef<{ id: number; start: number; available: number } | null>(null)
   const [height, setHeight] = useState(savedHeight)
@@ -75,7 +76,7 @@ export function ReferencePanel({ reference, pinned, linked, placeholder, onPinne
   }, [entryId, view])
 
   useLayoutEffect(() => {
-    if (linked && !placeholder) open.current?.focus({ preventScroll: true })
+    if (linked) (placeholder ? close : open).current?.focus({ preventScroll: true })
   }, [linked, placeholder, entryId, pinned])
 
   useLayoutEffect(() => {
@@ -100,7 +101,7 @@ export function ReferencePanel({ reference, pinned, linked, placeholder, onPinne
     const outside = (event: globalThis.PointerEvent) => {
       if (pinned || !(event.target instanceof Element) || panel.current?.contains(event.target)) return
       if (linked && event.target.closest('.codex-article-links__list')) return
-      if (!event.target.closest('.cm-codex-mention, dialog[open]')) onClose()
+      if (!event.target.closest('.cm-codex-mention, dialog[open]')) onClose(false)
     }
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return
@@ -173,17 +174,17 @@ export function ReferencePanel({ reference, pinned, linked, placeholder, onPinne
           onClick={() => onPinnedChange(!pinned)}>{pinned ? <PinOff /> : <Pin />}</IconButton>
         {linked ? <>
           <Button ref={open} size="small" disabled={placeholder} onClick={onOpen}>Open article</Button>
-          <Button size="small" variant="ghost" onClick={onClose}>Close</Button>
+          <Button ref={close} size="small" variant="ghost" onClick={() => onClose()}>Close</Button>
         </> : <>
           <IconButton aria-label="Open full entry" onClick={onOpen}><ExternalLink /></IconButton>
-          <IconButton aria-label="Close reference" onClick={onClose}><X /></IconButton>
+          <IconButton aria-label="Close reference" onClick={() => onClose()}><X /></IconButton>
         </>}
       </header>
       {!placeholder && <div className="reference-panel__views">
         <SegmentedControl label="Reference view" options={[...views]} value={view} onChange={setView} />
         <small>{labels[height]}</small>
       </div>}
-      <ReferenceText text={view === 'full' ? content : summary} />
+      {!placeholder && <ReferenceText text={view === 'full' ? content : summary} />}
     </div>
   </section>
   return pinned ? sheet : createPortal(sheet, document.body)

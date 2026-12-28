@@ -467,8 +467,9 @@ export default function Workspace() {
   }, [articleId])
   useLayoutEffect(() => {
     if (articleBack && (screen !== 'editor' || currentBook?.id !== articleBack.route.owner.id ||
+        currentBook?.createdAt !== articleBack.route.owner.createdAt ||
         !sameArticle(activeDocument ?? undefined, articleBack.route.target))) setArticleBack(undefined)
-  }, [screen, currentBook?.id, activeDocument, articleBack])
+  }, [screen, currentBook?.id, currentBook?.createdAt, activeDocument, articleBack])
   const [editorRevision, setEditorRevision] = useState(0)
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
@@ -478,17 +479,17 @@ export default function Workspace() {
   useEffect(() => {
     const restore = restoreArticle.current
     restoreArticle.current = null
-    if (!restore || screen !== 'editor' || currentBook?.id !== restore.route.owner.id ||
+    if (!restore || screen !== 'editor' || currentBook?.id !== restore.route.owner.id || currentBook.createdAt !== restore.route.owner.createdAt ||
         !sameArticle(activeDocument ?? undefined, restore.route.source)) return
     const request = referenceRequest.current
     const frame = requestAnimationFrame(() => {
-      if (request !== referenceRequest.current) return
+      if (request !== referenceRequest.current || activeDocumentIdRef.current !== articleId || currentBookIdRef.current !== restore.route.owner.id) return
       if (!restoreArticlePosition(restore.position, editorRef.current, manuscript.current, pinned)) {
         showToast('The article changed. Opened its latest text without moving the cursor.')
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [articleId, screen, currentBook?.id, reference, pinned])
+  }, [articleId, screen, currentBook?.id, currentBook?.createdAt, reference, pinned])
   const storyboardJump = useRef<string | undefined>(undefined)
   const pendingPassage = useRef<(EditorPassage & { bookId: string; sceneId: string }) | DiscussionPassage | IllustrationPassage | undefined>(undefined)
   const resumeFocusScene = useRef<string | undefined>(undefined)
@@ -2649,6 +2650,11 @@ export default function Workspace() {
     if (next === pinned) return
     const source = pinned ? manuscript.current : document.scrollingElement ?? document.documentElement
     transferScroll.current = source?.scrollTop ?? 0
+    if (pinned && reference?.link) {
+      // The writer may have kept typing or moved in the lower pane while pinned.
+      const position = captureArticlePosition(editorRef.current, manuscript.current, true)
+      setReference({ ...reference, link: { ...reference.link, position } })
+    }
     setPinned(next)
   }
 
@@ -3777,7 +3783,7 @@ export default function Workspace() {
         </section> :
       origin === 'editor' ? <div className={pinned ? 'writing-surfaces is-pinned' : 'writing-surfaces'}>
         {panelReference && <ReferencePanel reference={panelReference} pinned={pinned} onPinnedChange={pinReference}
-          linked={Boolean(panelReference.link)} placeholder={panelReference.placeholder} onClose={() => closeReference()}
+          linked={Boolean(panelReference.link)} placeholder={panelReference.placeholder} onClose={closeReference}
           onOpen={() => {
             if (panelReference.link) void followArticleLink(panelReference.entryId)
             else { closeReference(); void loadDocument(panelReference.entryId) }

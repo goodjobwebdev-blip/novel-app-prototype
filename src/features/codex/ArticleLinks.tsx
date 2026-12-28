@@ -11,7 +11,12 @@ import './article-links.css'
 export default function ArticleLinks({ entry, content, entries, onInsert, onOpen, onPreview, disabled, children }: {
   children: ReactNode
   onPreview: (entry: CodexEntryEntity) => void
-  entry: CodexEntryEntity; content: string; entries: CodexEntryEntity[]; onInsert: (markdown: string) => void; onOpen: (id: string) => void; disabled: boolean
+  entry: CodexEntryEntity
+  content: string
+  entries: CodexEntryEntity[]
+  onInsert: (markdown: string) => void
+  onOpen: (id: string) => void
+  disabled: boolean
 }) {
   const [target, setTarget] = useState('')
   const available = entries.filter(item => canLinkArticle(entry, item))
@@ -23,14 +28,14 @@ export default function ArticleLinks({ entry, content, entries, onInsert, onOpen
     return <li key={id}>
       <Button variant="ghost" size="small" disabled={!item} onClick={() => onOpen(id)}>{item?.title ?? 'Unavailable article'}</Button>
       {item && <Button variant="ghost" size="small" className="codex-article-links__preview" leadingIcon={<BookOpenText />}
-        aria-label={`Preview ${item.title}`} onClick={() => onPreview(item)}>Preview</Button>}
+        aria-label={`Preview ${item.title}`} aria-haspopup="dialog" onClick={() => onPreview(item)}>Preview</Button>}
     </li>
   }
 
   return <Disclosure className="codex-article-links" title="Links" aria-label="Article links, backlinks and dependencies" bodyClassName="codex-article-links__body">
     <div className="codex-article-links__insert">
       <Select label="Link to article" aria-label="Link to article" value={target} disabled={disabled} onChange={event => setTarget(event.target.value)}><option value="">Choose article</option>{available.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</Select>
-      <IconButton className="codex-article-links__add" variant="secondary" aria-label="Insert article link" title="Insert article link" disabled={disabled || !available.some(item => item.id === target)} onClick={() => { const item = available.find(item => item.id === target); if (item) onInsert(articleLink(item.id, item.title)) }}><Plus /></IconButton>
+      <IconButton className="codex-article-links__add" variant="secondary" aria-label="Insert article link" title="Insert article link" disabled={disabled || !byId.has(target)} onClick={() => { const item = byId.get(target); if (item) onInsert(articleLink(item.id, item.title)) }}><Plus /></IconButton>
     </div>
     <p className="codex-article-links__help">Links follow renames and don’t add AI dependencies.</p>
     <div className="codex-article-links__groups">
