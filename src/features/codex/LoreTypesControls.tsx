@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp } from 'lucide-react'
-import { getEntity, type BookEntity } from '../../data/persistence'
+import { codexOwners } from './codex-ownership'
 import { createLoreType, getEffectiveLoreTypes, loreTypeUsage, moveLoreType, renameLoreType, retireLoreType } from './lore-types-service'
 import ReferenceSlotsEditor from './ReferenceSlotsEditor'
 import { builtInSlots } from './visual-references'
@@ -32,7 +32,7 @@ export function LoreTypeSelect({ ownerId, value, disabled, onChange, label = 'Lo
   return <Select className="lore-type-select" label={label} error={error || undefined} disabled={disabled || !types.length} value={selected} onChange={event => onChange(event.target.value)}>{!types.some(type => type.id === selected) && <option value={selected} disabled>{value || 'Choose type'} · unavailable</option>}{types.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}</Select>
 }
 export function LoreTypesManager({ bookId }: { bookId: string }) {
-  const [book, setBook] = useState<BookEntity>(), [scope, setScope] = useState<'book' | 'world'>('book'), [name, setName] = useState(''), [editing, setEditing] = useState<{ id: string; name: string }>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [owners, setOwners] = useState<Awaited<ReturnType<typeof codexOwners>>>(), [scope, setScope] = useState<'book' | 'world'>('book'), [name, setName] = useState(''), [editing, setEditing] = useState<{ id: string; name: string }>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [slotType, setSlotType] = useState<LoreType>()
   const [retiring, setRetiring] = useState<{ type: LoreType; usage: Awaited<ReturnType<typeof loreTypeUsage>> }>(), [replacement, setReplacement] = useState('')
   useEffect(() => {
@@ -40,18 +40,26 @@ export function LoreTypesManager({ bookId }: { bookId: string }) {
     const load = async () => {
       const version = ++request
       try {
-        const value = await getEntity<BookEntity>(bookId)
-        if (active && version === request) { setBook(value); if (!value?.worldId) setScope('book') }
+        const value = await codexOwners(bookId)
+        if (active && version === request) { setOwners(value); if (!value.world) setScope('book') }
       } catch (reason) { if (active && version === request) setError((reason as Error).message) }
     }
     setScope('book'); void load()
     window.addEventListener('arc-worlds-changed', load)
     return () => { active = false; window.removeEventListener('arc-worlds-changed', load) }
   }, [bookId])
-  const ownerId = scope === 'world' && book?.worldId ? book.worldId : bookId
+  const current = owners?.workspace.id === bookId ? owners : undefined
+  const ownerId = scope === 'world' && current?.world ? current.world.id : bookId
   const { types, error: loadError } = useLoreTypes(ownerId)
   async function run(action: () => Promise<unknown>) { if (busy) return; setBusy(true); setError(''); try { await action() } catch (reason) { setError((reason as Error).message) } finally { setBusy(false) } }
-  return <Disclosure className="lore-types-manager" title="Manage lore types"><Select label="Scope" disabled={busy} value={scope} onChange={event => { setScope(event.target.value as 'book' | 'world'); setEditing(undefined) }}><option value="book">This book</option>{book?.worldId && <option value="world">World · all linked Books</option>}</Select><p>Names are display labels. Renaming preserves entry and template type identities.</p>
+  return <Disclosure className="lore-types-manager" title="Manage lore types">
+    {current && (current.workspace.type === 'book' && current.world
+      ? <Select label="Scope" disabled={busy} value={scope} onChange={event => { setScope(event.target.value as 'book' | 'world'); setEditing(undefined) }}>
+        <option value="book">Book-only · {current.workspace.title}</option>
+        <option value="world">World · {current.world.title}</option>
+      </Select>
+      : <strong className="lore-types-owner">{current.workspace.type === 'world' ? 'World' : 'Book-only'} · {current.workspace.title}</strong>)}
+    <p>Names are display labels. Renaming preserves entry and template type identities.</p>
     {types.map((type, index) => <article key={type.id}><span>{type.name}<small>{type.builtin ? ' · built-in' : type.ownerId !== ownerId ? ' · inherited' : ' · custom'}</small></span>{type.ownerId === ownerId && <div><IconButton className="codex-icon-action" variant="ghost" aria-label={`Move ${type.name} up`} disabled={busy || index === 0 || types[index - 1]?.ownerId !== ownerId} onClick={() => { void run(() => moveLoreType(ownerId, type.id, -1)) }}><ArrowUp /></IconButton><IconButton className="codex-icon-action" variant="ghost" aria-label={`Move ${type.name} down`} disabled={busy || index === types.length - 1} onClick={() => { void run(() => moveLoreType(ownerId, type.id, 1)) }}><ArrowDown /></IconButton>
       <Button size="small" variant="ghost" aria-label={`Reference slots for ${type.name}`} disabled={busy} onClick={() => setSlotType(type)}>Reference slots</Button>
       {!type.builtin && <><Button size="small" variant="ghost" disabled={busy} onClick={() => setEditing({ id: type.id, name: type.name })}>Rename</Button><Button size="small" variant="danger" disabled={busy} onClick={() => { void run(async () => { setRetiring({ type, usage: await loreTypeUsage(ownerId, type.id) }); setReplacement('') }) }}>Retire…</Button></>}</div>}{editing?.id === type.id && <div className="codex-inline-field"><Input label="New type name" value={editing.name} onChange={event => setEditing({ ...editing, name: event.target.value })} /><Button size="small" disabled={busy || !editing.name.trim()} onClick={() => { void run(async () => { await renameLoreType(ownerId, type.id, editing.name); setEditing(undefined) }) }}>Save name</Button></div>}</article>)}
