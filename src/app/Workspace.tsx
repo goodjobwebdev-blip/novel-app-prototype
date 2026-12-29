@@ -67,7 +67,7 @@ import MoveSceneDialog from '../features/writing/MoveSceneDialog'
 import { sceneWritingValues, resolveSceneWriting } from '../features/writing/scene-writing'
 import { useSceneAutocomplete } from '../features/writing/useSceneAutocomplete'
 import { applyChatManagementChange } from '../data/persistence'
-import Composer from '../features/chat/Composer'
+import ArticleComposer from '../features/codex/ArticleComposer'
 import ArcDrawer from '../features/writing/ArcDrawer'
 import { startImageQueue } from '../features/images/image-queue'
 import { studioCharacter } from '../features/studio/character'
@@ -3494,9 +3494,9 @@ export default function Workspace() {
     onDictate={dictateInstruction} dictationStatus={sttState.target === 'instruction' ? sttState.status : 'idle'}
     dictationError={sttState.target === 'instruction' ? sttState.error : undefined} dictationDisabled={generationActive || (speechBusy && sttState.target === 'memo')}
     onStopDictation={stopSttSession} onCancelDictation={cancelSttSession} />
-  const generationControls = <GenerateControl focusMode={focus.active ? focusMode : undefined} sceneArc={sceneArc} hasDetails={Boolean(generationDetails)}
+  const generationControls = (collapsed: boolean, onToggleDrawer?: () => void) => <GenerateControl focusMode={focus.active ? focusMode : undefined} sceneArc={sceneArc} hasDetails={Boolean(generationDetails)}
     autocompleteReady={Boolean(autocomplete.suggestion)} onAcceptAutocomplete={autocomplete.accept} onCancelAutocomplete={autocomplete.cancel}
-    drawerCollapsed={drawerCollapsed} onToggleDrawer={sceneArc ? undefined : () => setDrawerCollapsed(value => !value)}
+    drawerCollapsed={collapsed} onToggleDrawer={onToggleDrawer}
     showBeats={showBeats} onToggleBeats={manuscriptId ? () => setBeatVisibility(!showBeats) : undefined}
     onInsertImage={activeDocument ? () => setImageInsertRequest(activeDocument.id) : undefined}
     onInsertPlaceholder={manuscriptId && !editorBusy && !placeholders.busy ? () => placeholders.open() : undefined}
@@ -3914,20 +3914,21 @@ export default function Workspace() {
           input={generationInput} inputRef={promptRef} collapsed={drawerCollapsed || arcSavedAsBeat}
           savedAsBeat={arcSavedAsBeat} onCollapse={collapsed => { setCollapsedBeatPrompt(''); setDrawerCollapsed(collapsed) }}
           focused={focus.active} busy={generationActive || inlineDictationActive(sttState)} requesting={autocomplete.requesting}>
-          {generationControls}
+          {generationControls(drawerCollapsed)}
         </ArcDrawer>}
       {origin === 'editor' && activeDocument?.type === 'codexEntry' && !activeCodexArchived &&
-        !articleCheckpoint && <Composer key={instructionKey} className={`workspace-composer ${drawerCollapsed ? 'is-collapsed' : ''}`} strip={drawerCollapsed ? null :
-        <div className="workspace-composer-header"><details className="chat-config-strip">
+        !articleCheckpoint && <ArticleComposer key={instructionKey} input={generationInput} hasInstruction={Boolean(instruction.trim())}
+          desktopCollapsed={drawerCollapsed} onToggleDesktop={() => setDrawerCollapsed(value => !value)}
+          busy={generationActive || inlineDictationActive(sttState)}
+          result={generationDetails && generationStatusLabel(generationDetails)} onOpenDetails={() => setGenerationDetailsOpen(true)}
+          controls={generationControls}>
+        <details className="chat-config-strip">
           <summary><span role="status">{generationActive && generationPhase ? `${generationPhaseLabel(generationPhase)} · ${generationElapsedSeconds}s` : generationDetails ? `${generationStatusLabel(generationDetails)} · ${generationElapsedSeconds}s` : 'Ready to generate'}{autocomplete.requesting && <span className="autocomplete-request-status"> / Auto completing…</span>}</span><small>Thoughts and status</small><ChevronDown aria-hidden="true" /></summary>
           <div className="composer-status-body">
             {generationDetails ? <><p>{generationDetails.provider} · {generationDetails.requestedModel} · {generationDetails.targetTitle}</p>{generationDetails.thoughts ? <pre>{generationDetails.thoughts}</pre> : <p>No thoughts provided by this model.</p>}<button type="button" onClick={() => setGenerationDetailsOpen(true)}>Request details</button></> : <p>Start a generation to see its status and any thoughts provided by the model.</p>}
           </div>
-        </details></div>
-      }>
-        <div className="arc-prompt-field" hidden={drawerCollapsed}>{generationInput}</div>
-        {generationControls}
-      </Composer>}
+        </details>
+      </ArticleComposer>}
 
       {leftOpen && <aside className="settings-sidebar" aria-label="Workspace settings">
         <AiSettingsScreen embedded panelRef={settingsPanelRef} initialTab={settingsInitialTab}

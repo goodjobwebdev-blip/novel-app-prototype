@@ -1,0 +1,108 @@
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronUp, FileText, Sparkles } from 'lucide-react'
+import Button from '../../shared/ui/Button'
+import Composer from '../chat/Composer'
+
+export default function ArticleComposer({
+  input, hasInstruction, busy, result, onOpenDetails, desktopCollapsed, onToggleDesktop, controls, children,
+}: {
+  input: ReactNode
+  hasInstruction: boolean
+  busy: boolean
+  result: string | null
+  onOpenDetails: () => void
+  children: ReactNode
+  desktopCollapsed: boolean
+  onToggleDesktop: () => void
+  controls: (collapsed: boolean, onToggleDrawer?: () => void) => ReactNode
+}) {
+  const fieldId = useId()
+  const field = useRef<HTMLDivElement>(null)
+  const [media] = useState(() => window.matchMedia?.('(max-width: 720px)'))
+  const [mobile, setMobile] = useState(media?.matches ?? false)
+  const [expanded, setExpanded] = useState(false)
+  const collapsed = mobile ? !expanded || busy : desktopCollapsed
+  const compact = mobile && collapsed
+
+  useLayoutEffect(() => {
+    if (!media) return
+    const resize = () => setMobile(media.matches)
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
+  }, [media])
+
+  useLayoutEffect(() => {
+    const composer = field.current?.closest<HTMLElement>('.workspace-composer')
+    const article = composer?.closest('main')?.querySelector('.story-editor')
+    if (!mobile || !composer || !article) return
+
+    const onFocus = (event: Event) => {
+      setExpanded(false)
+      const target = event.target
+      if (target instanceof HTMLElement && target.closest('.codex-article-tools')) target.scrollIntoView({ block: 'nearest' })
+    }
+    const onToggle = (event: Event) => {
+      const target = event.target
+      // Back can also restore an open disclosure and a distant writing position.
+      if (!(target instanceof Element) || !target.matches('.codex-article-tools > details[open]')) return
+      if (article.querySelector('.cm-focused')) return
+      setExpanded(false)
+      target.querySelector('.codex-article-links__insert')?.scrollIntoView({ block: 'nearest' })
+    }
+
+    // Only compensate for space just lost to the drawer or keyboard. Never
+    // pull the page back to a cursor the writer has already scrolled past.
+    const viewport = window.visualViewport
+    let previousTop = composer.getBoundingClientRect().top
+    const onResize = () => {
+      // The action menu must fit even when the visual viewport has panned.
+      composer.style.setProperty('--article-viewport-height', `${viewport?.height ?? window.innerHeight}px`)
+      const top = composer.getBoundingClientRect().top
+      const oldTop = previousTop
+      previousTop = top
+      if (top >= oldTop) return
+      const picker = article.querySelector('.codex-article-links[open] .codex-article-links__insert')
+      const selection = window.getSelection()
+      const range = selection?.rangeCount && article.querySelector('.cm-content')?.contains(selection.focusNode)
+        ? selection.getRangeAt(0) : null
+      const covered = [picker, article.querySelector('.codex-article-tools :focus'), range]
+        .map(item => item?.getBoundingClientRect())
+        .find(rect => rect && rect.bottom <= oldTop && rect.bottom > top - 8)
+      if (!covered) return
+      const page = article.matches('.is-pinned > .story-editor') ? article : document.scrollingElement
+      if (page) page.scrollTop += covered.bottom - top + 8
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onResize)
+    onResize()
+    observer?.observe(composer)
+    article.addEventListener('focusin', onFocus)
+    article.addEventListener('toggle', onToggle, true)
+    viewport?.addEventListener('resize', onResize)
+    return () => {
+      observer?.disconnect()
+      article.removeEventListener('focusin', onFocus)
+      article.removeEventListener('toggle', onToggle, true)
+      viewport?.removeEventListener('resize', onResize)
+      composer.style.removeProperty('--article-viewport-height')
+    }
+  }, [mobile])
+
+  const mobileHeader = !busy && <div className="article-instruction-header">
+    <Button className="article-instructions" aria-expanded={expanded} aria-controls={fieldId}
+      leadingIcon={<Sparkles />} trailingIcon={expanded ? <ChevronDown /> : <ChevronUp />}
+      onClick={() => setExpanded(!expanded)}>
+      AI instructions{!expanded && hasInstruction && !result && ' · Draft'}
+    </Button>
+    {result && <Button className="article-generation-result" leadingIcon={<FileText />}
+      aria-haspopup="dialog" aria-label={`${result} · Open generation details`} title="Open generation details" onClick={onOpenDetails}>
+      <span role="status">{result}</span>
+    </Button>}
+  </div>
+  const desktopHeader = !collapsed && <div className="workspace-composer-header">{children}</div>
+
+  const layout = compact ? 'article-compact' : collapsed ? 'is-collapsed' : ''
+  return <Composer className={`workspace-composer ${layout}`} strip={mobile ? mobileHeader : desktopHeader}>
+    <div ref={field} id={fieldId} className="arc-prompt-field" hidden={collapsed}>{input}</div>
+    {(!compact || busy) && controls(collapsed, mobile ? undefined : onToggleDesktop)}
+  </Composer>
+}

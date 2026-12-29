@@ -171,3 +171,64 @@
   .workspace-screen[data-article-editor] .story-editor { padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); }
   [data-article-editor] .codex-title-text h1 { font-size: 24px; }
 }
+
+@media (max-width: 720px) {
+  [data-article-editor] > .workspace-composer.chat-composer {
+    --icon-button-size: 44px;
+    background: var(--canvas);
+    padding-block: 4px max(4px, env(safe-area-inset-bottom));
+    gap: 4px;
+  }
+  [data-article-editor] .workspace-composer > .article-instruction-header {
+    display: flex;
+    align-items: center;
+  }
+  [data-article-editor] .article-instruction-header .arc-button {
+    display: flex;
+    height: 44px;
+    width: auto;
+    margin: 0;
+    border-radius: var(--radius);
+    border-color: var(--line);
+    background: var(--surface-2);
+    font-size: 13px;
+  }
+  [data-article-editor] .article-instruction-header .article-instructions {
+    flex: 1;
+    padding-inline: 10px;
+    white-space: normal;
+    line-height: 1.2;
+  }
+  [data-article-editor] .article-instructions .arc-button__icon:first-child { color: var(--accent); }
+  [data-article-editor] .article-instructions .arc-button__icon:last-child { margin-left: auto; }
+  [data-article-editor] .article-generation-result.arc-button {
+    flex-shrink: 0;
+    max-width: 43%;
+    padding: 0 8px;
+    white-space: normal;
+    font-size: 12px;
+    line-height: 1.25;
+    color: var(--soft);
+  }
+  [data-article-editor] .article-compact > .article-instruction-header + .chat-compose-row { display: none; }
+  [data-article-editor] .article-compact > .chat-compose-row {
+    display: flex;
+    justify-content: flex-end;
+  }
+  [data-article-editor] .article-compact .generation-running .collapsed-dictation-button,
+  [data-article-editor] .article-compact .collapsed-dictation-mode .generation-actions { display: none; }
+  [data-article-editor] .workspace-composer .arc-icon-button { margin: 0; }
+  [data-article-editor] .workspace-composer .generation-actions .generation-more { display: grid; }
+  [data-article-editor] .workspace-composer .generation-actions .generation-action-row { margin-block: 0; }
+  [data-article-editor] .workspace-composer .generation-action-popover {
+    /* Leave room for the 56px action row and the menu gap. */
+    max-height: calc(var(--article-viewport-height, 100dvh) - max(4px, env(safe-area-inset-bottom)) - max(10px, env(safe-area-inset-top)) - 66px);
+    max-width: calc(100vw - max(14px, env(safe-area-inset-left)) - max(14px, env(safe-area-inset-right)));
+    overflow-y: auto;
+  }
+  [data-article-editor] .workspace-composer .arc-prompt-field textarea { padding-right: 56px; font-size: max(16px, var(--input-font-size)); }
+  [data-article-editor] .codex-article-tools :is(.codex-article-links__insert, summary, input, textarea, button, select) {
+    scroll-margin-top: var(--shell-header-height);
+    scroll-margin-bottom: calc(var(--composer-height, 52px) + var(--article-keyboard, 0px) + 8px);
+  }
+}
