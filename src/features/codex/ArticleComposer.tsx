@@ -62,7 +62,7 @@ export default function ArticleComposer({
     const onFocus = (event: Event) => {
       setExpanded(false)
       const target = event.target
-      if (target instanceof HTMLElement && target.closest('.codex-article-tools') && !target.closest('dialog')) {
+      if (target instanceof HTMLElement && target.closest('.codex-article-tools') && !target.closest('dialog, .article-tool-trigger')) {
         target.scrollIntoView({ block: 'nearest' })
       }
     }

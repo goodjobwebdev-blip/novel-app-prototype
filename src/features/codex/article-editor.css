@@ -360,6 +360,7 @@ body:has([data-article-editor][data-short-viewport] .save-state.error) > .arc-to
   }
   .article-tool-scroll {
     padding-block: 10px;
+    scroll-padding-block: 8px;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
