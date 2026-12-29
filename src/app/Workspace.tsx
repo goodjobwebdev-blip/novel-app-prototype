@@ -3918,6 +3918,7 @@ export default function Workspace() {
         </ArcDrawer>}
       {origin === 'editor' && activeDocument?.type === 'codexEntry' && !activeCodexArchived &&
         !articleCheckpoint && <ArticleComposer key={instructionKey} input={generationInput} hasInstruction={Boolean(instruction.trim())}
+          selection={selectedProse?.documentId === activeDocument.id ? selectedProse.selection.rect : undefined}
           desktopCollapsed={drawerCollapsed} onToggleDesktop={() => setDrawerCollapsed(value => !value)}
           busy={generationActive || inlineDictationActive(sttState)}
           result={generationDetails && generationStatusLabel(generationDetails)} onOpenDetails={() => setGenerationDetailsOpen(true)}

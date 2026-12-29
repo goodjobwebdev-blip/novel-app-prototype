@@ -173,6 +173,14 @@
 }
 
 @media (max-width: 720px) {
+  /* Override the shared menu's inline viewport bounds only in mobile articles. */
+  [data-article-editor][data-article-selection] .selection-tools {
+    top: var(--article-tools-y) !important;
+    max-height: min(240px, var(--article-tools-room)) !important;
+  }
+  [data-article-editor][data-article-selection="above"] .selection-tools { translate: 0 -100%; }
+  [data-article-editor] .selection-tools button { min-height: 44px; }
+  [data-article-editor]:has(.generation-action-popover) .selection-tools { display: none; }
   [data-article-editor] > .workspace-composer.chat-composer {
     --icon-button-size: 44px;
     background: var(--canvas);

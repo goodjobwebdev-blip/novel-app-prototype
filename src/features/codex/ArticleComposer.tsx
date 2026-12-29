@@ -4,10 +4,11 @@ import Button from '../../shared/ui/Button'
 import Composer from '../chat/Composer'
 
 export default function ArticleComposer({
-  input, hasInstruction, busy, result, onOpenDetails, desktopCollapsed, onToggleDesktop, controls, children,
+  input, hasInstruction, selection, busy, result, onOpenDetails, desktopCollapsed, onToggleDesktop, controls, children,
 }: {
   input: ReactNode
   hasInstruction: boolean
+  selection?: { top: number; bottom: number }
   busy: boolean
   result: string | null
   onOpenDetails: () => void
@@ -30,6 +31,34 @@ export default function ArticleComposer({
     media.addEventListener('change', resize)
     return () => media.removeEventListener('change', resize)
   }, [media])
+
+  // The floating Rewrite menu normally measures to the viewport edge. Reserve
+  // the drawer first so neither control intercepts taps on the other.
+  useLayoutEffect(() => {
+    const composer = field.current?.closest<HTMLElement>('.workspace-composer')
+    const page = composer?.closest('main')
+    if (!mobile || !selection || !composer || !page) return
+    const viewport = window.visualViewport
+    const place = () => {
+      const header = page.querySelector('.floating-controls')?.getBoundingClientRect().bottom ?? 0
+      const top = Math.max(header, viewport?.offsetTop ?? 0) + 8
+      const bottom = composer.getBoundingClientRect().top - 8
+      const above = selection.top - 8 - top
+      const below = bottom - selection.bottom - 8
+      const room = Math.max(50, Math.min(bottom - top, Math.max(above, below)))
+      page.dataset.articleSelection = above > below ? 'above' : 'below'
+      page.style.setProperty('--article-tools-y', `${above > below ? top + room : bottom - room}px`)
+      page.style.setProperty('--article-tools-room', `${room}px`)
+    }
+    place()
+    viewport?.addEventListener('resize', place)
+    return () => {
+      viewport?.removeEventListener('resize', place)
+      delete page.dataset.articleSelection
+      page.style.removeProperty('--article-tools-y')
+      page.style.removeProperty('--article-tools-room')
+    }
+  }, [mobile, selection, collapsed, busy])
 
   useLayoutEffect(() => {
     const composer = field.current?.closest<HTMLElement>('.workspace-composer')
