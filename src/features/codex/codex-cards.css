@@ -1,0 +1,58 @@
+.codex-dashboard-results.cards .codex-dashboard-heading strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.codex-dashboard-results.cards .arc-action-menu__trigger:not(:hover, :focus-visible, [aria-expanded="true"]) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.codex-dashboard-results.cards .codex-dashboard-preview {
+  color: color-mix(in srgb, var(--ink) 25%, var(--soft));
+  text-wrap: pretty;
+}
+
+/* The dashboard can also be a narrow side panel on desktop. */
+@container (width < 400px) or (height < 245px) {
+  .codex-dashboard .codex-dashboard-results.cards {
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .codex-dashboard-results.cards .codex-dashboard-open {
+    padding: 7px 6px 7px 8px;
+    gap: 4px 6px;
+    min-height: 44px;
+  }
+  .codex-dashboard-results.cards .codex-dashboard-heading { padding-right: 42px; }
+  .codex-dashboard-results.cards .codex-dashboard-entry-actions { top: 2px; right: 1px; }
+  .codex-dashboard-results.cards .codex-dashboard-preview {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    line-height: 1.35;
+  }
+  .codex-dashboard-results.cards footer { padding: 3px 8px; }
+}
+
+@container (height < 245px) {
+  .codex-dashboard .codex-dashboard-results.cards { margin-top: 2px; }
+  .codex-dashboard-results.cards .codex-dashboard-open { padding-block: 4px; row-gap: 3px; }
+  .codex-dashboard-results.cards .codex-dashboard-heading strong {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+
+  /* With a reveal notice, give the second line to counts when present. */
+  .codex-dashboard:has(.codex-dashboard-outside) .cards .codex-dashboard-entry:has(footer:not(:empty)) .codex-dashboard-preview {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+  .codex-dashboard:has(.codex-dashboard-outside) .cards footer {
+    padding-block: 0 2px;
+    border: 0;
+    line-height: 1.3;
+  }
+}

@@ -21,6 +21,7 @@ import ResourceListRow from '../../shared/ui/ResourceListRow'
 import RelationshipMap from '../relationship-map/RelationshipMap'
 import './codex-ui-kit.css'
 import './codex-dashboard.css'
+import './codex-cards.css'
 
 function countLabel(count: number, singular: string) {
   return `${count} ${count === 1 ? singular : `${singular}s`}`
@@ -177,7 +178,7 @@ function BookCodexDashboard({ ownerKind = 'book', currentSceneId, bookId, entrie
           return <article key={entry.id} className={`codex-dashboard-entry ${current ? 'selected' : ''}`}>
             <button className="codex-dashboard-open" type="button" aria-current={current ? 'true' : undefined} onClick={() => onOpen(entry.id)}>
               {icon}
-              <span className="codex-dashboard-heading"><strong>{entry.title}</strong><small>{meta}</small></span>
+              <span className="codex-dashboard-heading"><strong title={entry.title}>{entry.title}</strong><small>{meta}</small></span>
               <span className="codex-dashboard-preview">{preview.before}{preview.match && <mark>{preview.match}</mark>}{preview.after}</span>
             </button>
             <div className="codex-dashboard-entry-actions">{menu}</div>

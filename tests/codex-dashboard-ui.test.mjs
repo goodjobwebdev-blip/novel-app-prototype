@@ -390,6 +390,37 @@ test('direct jumps preserve sorting, search and view while the bottom buttons st
   assert.equal(pagePicker().value, '3')
 })
 
+test('Cards retain the authored label after a rename, with full titles, ownership and actions', async t => {
+  const bookId = 'world-card-labels'
+  const [source, target] = worldRows(bookId, 2)
+  const content = 'Visit **the** [Bell Quay](arc-codex:' + target.id + '), then [北門](arc-codex:gone).'
+  Object.assign(source, { title: 'Atlas of ' + 'the outer islands '.repeat(8).trim(), content, codexStatus: 'draft' })
+  Object.assign(target, { title: 'Bell Quay', content: '![map](image.jpg)' })
+  let opened
+  const props = { ownerKind: 'world', bookId, entries: [source, target], activeId: source.id, summaryStates: {}, onOpen: id => { opened = id } }
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(h(Dashboard, props)))
+  await click('Cards')
+  assert.equal(document.querySelectorAll('.codex-dashboard-preview')[1].textContent, 'No body yet')
+  await act(async () => root.render(h(Dashboard, { ...props, entries: [source, { ...target, title: 'West Bell Quay' }] })))
+  await searchCodex('the   bell quay')
+  assert.equal(count(), '1 entry')
+  assert.equal(current().querySelector('strong').textContent, source.title)
+  assert.equal(current().querySelector('small').textContent, 'Current · Place · World · Draft')
+  assert.ok(current().querySelector('.codex-dashboard-thumbnail'))
+  assert.equal(current().querySelector('.codex-dashboard-preview').textContent, 'Visit the Bell Quay, then 北門.')
+  assert.equal(current().querySelector('mark').textContent, 'the Bell Quay')
+  assert.ok(button('Actions for ' + source.title))
+  await act(async () => current().click())
+  assert.equal(opened, source.id)
+  await searchCodex('北門')
+  assert.equal(current().querySelector('mark').textContent, '北門')
+  await searchCodex('arc-codex')
+  assert.equal(count(), '0 entries')
+  assert.equal(source.content, content)
+})
+
 test('tide clock survives New, reveal, closing the panel, return and one-step recovery', async t => {
   const bookId = 'world-tide'
   const [iona, quay] = worldRows(bookId, 2)
