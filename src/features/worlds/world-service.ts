@@ -52,13 +52,15 @@ function notify(bookIds: string[]) {
   window.dispatchEvent(new Event('arc-worlds-changed'))
   for (const bookId of new Set(bookIds)) window.dispatchEvent(new CustomEvent('arc-entity-changed', { detail: { bookId } }))
 }
-async function requireWorld(db: Dexie, worldId: string): Promise<WorldEntity> {
+async function requireWorld(db: Dexie, worldId: string, reviewing = false): Promise<WorldEntity> {
   const world = await db.table('entities').get(worldId) as WorldEntity | undefined
+  if (reviewing && (world?.type !== 'world' || world.bookId || world.parentId || world.worldId)) throw new StaleBookWorldImpactError()
   if (world?.type !== 'world') throw new Error('This World no longer exists.')
   return world
 }
-async function requireBook(db: Dexie, bookId: string): Promise<BookEntity> {
+async function requireBook(db: Dexie, bookId: string, reviewing = false): Promise<BookEntity> {
   const book = await db.table('entities').get(bookId) as BookEntity | undefined
+  if (reviewing && (book?.type !== 'book' || book.bookId || book.parentId)) throw new StaleBookWorldImpactError()
   if (book?.type !== 'book') throw new Error('This Book no longer exists.')
   return book
 }
@@ -114,10 +116,21 @@ async function localizeWorldTypes(db: Dexie, book: BookEntity) {
   const inherited = effective.filter(type => !type.builtin && !ids.has(type.id))
   if (inherited.length) await db.table('entities').update(book.id, { loreTypes: [...own, ...inherited.map((type, index) => ({ ...type, ownerId: book.id, order: own.length + index }))] })
 }
+async function visibleWorldEntryIds(db: Dexie, book: BookEntity) {
+  if (!book.worldId) return []
+  return (await ownedEntries(db, book.worldId)).filter(entry => entityAvailableInBook(entry, book)).map(entry => entry.id)
+}
+async function bookAvailability(db: Dexie, book: BookEntity) {
+  const worldEntryIds = await visibleWorldEntryIds(db, book)
+  const local = (await ownedEntries(db, book.id)).filter(entry => entityAvailableInBook(entry, book))
+  const available = new Set([...local.map(entry => entry.id), ...worldEntryIds])
+  const unavailableEdges = db.table<CodexDependencyEdge>('codexDependencies').where('bookId').equals(book.id)
+    .filter(edge => !available.has(edge.sourceId) || !available.has(edge.targetId))
+  return { worldEntryIds, unavailableEdges }
+}
 async function pruneUnavailableEdges(db: Dexie, book: BookEntity) {
-  const entries = [...await ownedEntries(db, book.id), ...(book.worldId ? await ownedEntries(db, book.worldId) : [])]
-  const available = new Set(entries.filter(entry => entityAvailableInBook(entry, book)).map(entry => entry.id))
-  await db.table('codexDependencies').where('bookId').equals(book.id).filter((edge: CodexDependencyEdge) => !available.has(edge.sourceId) || !available.has(edge.targetId)).delete()
+  const { unavailableEdges } = await bookAvailability(db, book)
+  await unavailableEdges.delete()
 }
 export type WorldDeletionImpact = { worldId: string; entries: number; notes: number; chats: number; messages: number; linkedBooks: number; canDelete: boolean }
 async function worldDeletionImpactWithDb(db: Dexie, worldId: string): Promise<WorldDeletionImpact> {
@@ -135,23 +148,73 @@ export async function getWorldDeletionImpact(worldId: string): Promise<WorldDele
   const db = await database()
   return db.transaction('r', db.table('entities'), () => worldDeletionImpactWithDb(db, worldId))
 }
-export type BookWorldChangeOptions = { confirmed?: boolean; expectedWorldId?: string }
+export type BookWorldChangeOptions = {
+  confirmed?: boolean
+  expectedWorldId?: string
+  /** Pass the complete preview the user saw, including for a first connection. */
+  reviewedImpact?: BookWorldChangeImpact
+}
 export type BookWorldChangeImpact = {
-  bookId: string; bookTitle: string; previousWorldId: string; previousWorldTitle: string; nextWorldId: string; nextWorldTitle: string;
-  lostEntryIds: string[]; gainedEntryIds: string[]; unavailableDependencies: number; requiresConfirmation: boolean
+  bookId: string; bookTitle: string; bookCreatedAt: number
+  previousWorldId: string; previousWorldTitle: string; previousWorldCreatedAt?: number
+  nextWorldId: string; nextWorldTitle: string; nextWorldCreatedAt?: number
+  lostEntryIds: string[]; gainedEntryIds: string[]
+  unavailableDependencies: number; requiresConfirmation: boolean
+  /** Opaque identities of Book edges to remove. Never includes labels or article content. */
+  unavailableDependencyKeys: string[]
+}
+/** Refresh the preview and ask for a new decision before retrying. */
+export class StaleBookWorldImpactError extends Error {
+  readonly code = 'STALE_BOOK_WORLD_IMPACT'
+  constructor() {
+    super('The Book, World or connection impact changed. Review it again before confirming.')
+    this.name = 'StaleBookWorldImpactError'
+  }
+}
+function bookWithWorld(book: BookEntity, worldId: string): BookEntity {
+  const { worldId: _old, hiddenWorldEntryIds: _hidden, ...local } = book
+  return worldId ? { ...local, worldId } : local
+}
+async function bookWorldChangeImpactWithDb(db: Dexie, book: BookEntity, worldId: string, reviewing = false): Promise<BookWorldChangeImpact> {
+  const previous = book.worldId ? await requireWorld(db, book.worldId, reviewing) : undefined
+  const changed = (book.worldId ?? '') !== worldId
+  const next = !changed ? previous : worldId ? await requireWorld(db, worldId, reviewing) : undefined
+  const lostEntryIds = changed ? await visibleWorldEntryIds(db, book) : []
+  const projected = changed ? await bookAvailability(db, bookWithWorld(book, worldId)) : undefined
+  const edges = projected ? await projected.unavailableEdges.toArray() : []
+  return {
+    bookId: book.id, bookTitle: book.title, bookCreatedAt: book.createdAt,
+    previousWorldId: previous?.id ?? '', previousWorldTitle: previous?.title ?? '', previousWorldCreatedAt: previous?.createdAt,
+    nextWorldId: next?.id ?? '', nextWorldTitle: next?.title ?? '', nextWorldCreatedAt: next?.createdAt,
+    lostEntryIds, gainedEntryIds: projected?.worldEntryIds ?? [], requiresConfirmation: changed && Boolean(previous),
+    unavailableDependencies: edges.length,
+    unavailableDependencyKeys: edges.map(edge => JSON.stringify([edge.id, edge.sourceId, edge.targetId])),
+  }
+}
+function sameIds(current: string[], reviewed: string[]) {
+  if (!Array.isArray(reviewed) || current.length !== reviewed.length) return false
+  const ids = new Set(reviewed)
+  return current.every(id => ids.has(id))
+}
+function assertReviewedImpact(current: BookWorldChangeImpact, reviewed: BookWorldChangeImpact) {
+  // Prose saves also touch owner updatedAt. Compare identity and what the user reviewed.
+  const fields = [
+    'bookId', 'bookTitle', 'bookCreatedAt',
+    'previousWorldId', 'previousWorldTitle', 'previousWorldCreatedAt',
+    'nextWorldId', 'nextWorldTitle', 'nextWorldCreatedAt',
+    'requiresConfirmation', 'unavailableDependencies',
+  ] as const
+  if (fields.some(key => current[key] !== reviewed[key]) ||
+      !sameIds(current.lostEntryIds, reviewed.lostEntryIds) ||
+      !sameIds(current.gainedEntryIds, reviewed.gainedEntryIds) ||
+      !sameIds(current.unavailableDependencyKeys, reviewed.unavailableDependencyKeys)) {
+    throw new StaleBookWorldImpactError()
+  }
 }
 export async function getBookWorldChangeImpact(bookId: string, worldId: string): Promise<BookWorldChangeImpact> {
   const db = await database()
   return db.transaction('r', db.table('entities'), db.table('codexDependencies'), async () => {
-    const book = await requireBook(db, bookId)
-    const previous = book.worldId ? await requireWorld(db, book.worldId) : undefined
-    const next = worldId ? await requireWorld(db, worldId) : undefined
-    const changed = (book.worldId ?? '') !== worldId
-    const lostEntryIds = changed && previous ? (await ownedEntries(db, previous.id)).filter(entry => entityAvailableInBook(entry, book)).map(entry => entry.id) : []
-    const gainedEntryIds = changed && next ? (await ownedEntries(db, next.id)).map(entry => entry.id) : []
-    const available = new Set([...await ownedEntries(db, book.id), ...(next ? await ownedEntries(db, next.id) : [])].map(entry => entry.id))
-    const edges = await db.table('codexDependencies').where('bookId').equals(book.id).toArray() as CodexDependencyEdge[]
-    return { bookId, bookTitle: book.title, previousWorldId: previous?.id ?? '', previousWorldTitle: previous?.title ?? '', nextWorldId: next?.id ?? '', nextWorldTitle: next?.title ?? '', lostEntryIds, gainedEntryIds, unavailableDependencies: changed ? edges.filter(edge => !available.has(edge.sourceId) || !available.has(edge.targetId)).length : 0, requiresConfirmation: changed && Boolean(previous) }
+    return bookWorldChangeImpactWithDb(db, await requireBook(db, bookId), worldId)
   })
 }
 /** Safe interactive boundary. setBookWorld remains the explicit low-level compatibility operation. */
@@ -214,15 +277,20 @@ export async function listBookCodexEntries(bookId: string, includeHidden = false
 export async function setBookWorld(bookId: string, worldId: string, options?: BookWorldChangeOptions): Promise<BookEntity> {
   const db = await database()
   const result = await worldTransaction(db, async () => {
-    const book = await requireBook(db, bookId)
-    if (options?.expectedWorldId !== undefined && (book.worldId ?? '') !== options.expectedWorldId) throw new Error('The Book World link changed. Read its impact again before confirming.')
-    if (worldId) await requireWorld(db, worldId)
+    const reviewed = options?.reviewedImpact
+    const book = await requireBook(db, bookId, Boolean(reviewed))
+    if (options?.expectedWorldId !== undefined && (book.worldId ?? '') !== options.expectedWorldId) {
+      if (reviewed) throw new StaleBookWorldImpactError()
+      throw new Error('The Book World link changed. Read its impact again before confirming.')
+    }
+    // Check even a now-redundant change: another tab may have made the connection.
+    if (reviewed) assertReviewedImpact(await bookWorldChangeImpactWithDb(db, book, worldId, true), reviewed)
+    else if (worldId) await requireWorld(db, worldId)
     if ((book.worldId ?? '') === worldId) return { book, changed: false }
     if (options && book.worldId && !options.confirmed) throw new Error('Confirm the loss of shared lore before changing this Book World link.')
     await localizeWorldTypes(db, book)
     const current = await requireBook(db, bookId)
-    const { worldId: _old, hiddenWorldEntryIds: _hidden, ...local } = current
-    const next: BookEntity = { ...local, ...(worldId ? { worldId } : {}), updatedAt: revision(current) }
+    const next: BookEntity = { ...bookWithWorld(current, worldId), updatedAt: revision(current) }
     await db.table('entities').put(next)
     await ensureLoreTypesWithDb(db, bookId)
     await pruneUnavailableEdges(db, next)
