@@ -572,6 +572,47 @@ async function openArticle(entry) {
   await settle(() => document.querySelector('.document-titlebar h1')?.textContent === entry.title && generateButton())
 }
 
+test('mobile article instructions reopen without generating and keep a failed request accessible', async t => {
+  let entry
+  await openWorkspace(t, settings(), async book => { entry = await p.createCodexEntry(book.id, 'Iona Vale') })
+  const media = Object.assign(new window.EventTarget(), { matches: true })
+  const originalMedia = window.matchMedia
+  window.matchMedia = query => query === '(max-width: 720px)' ? media : Object.assign(new window.EventTarget(), { matches: false })
+  t.after(() => { window.matchMedia = originalMedia })
+  const requests = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Provider unavailable') })
+  await selectArticle(entry)
+  const toggle = () => document.querySelector('.article-instructions')
+  await settle(toggle)
+  const field = document.getElementById(toggle().getAttribute('aria-controls'))
+  const input = field.querySelector('textarea')
+  assert.equal(toggle().getAttribute('aria-expanded'), 'false')
+  assert.ok(field.hidden && !generateButton())
+  await click(toggle())
+  assert.equal(toggle().getAttribute('aria-expanded'), 'true')
+  assert.ok(!field.hidden && generateButton())
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(input, 'Describe the quay.')
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+  await click(toggle())
+  assert.ok(field.hidden && !generateButton())
+  await act(async () => { media.matches = false; media.dispatchEvent(new window.Event('change')) })
+  assert.ok(!toggle() && !field.hidden && generateButton(), 'Desktop still uses its own drawer state')
+  await act(async () => { media.matches = true; media.dispatchEvent(new window.Event('change')) })
+  assert.ok(field.hidden)
+  await click(toggle())
+  assert.equal(input.value, 'Describe the quay.')
+  assert.equal(requests.mock.callCount(), 0)
+  await click(generateButton())
+  const result = () => document.querySelector('.article-generation-result')
+  await settle(() => result()?.textContent === 'Failed')
+  await click(toggle())
+  assert.ok(field.hidden)
+  await click(result())
+  assert.ok(document.querySelector('.generation-details-dialog'))
+  assert.equal(requests.mock.callCount(), 1)
+})
+
 test('article Details preserves the CodeMirror view, selection and undo history', async t => {
   let entry
   await openWorkspace(t, settings(), async book => { entry = await p.createCodexEntry(book.id, 'Bell Quay', 'Place') })
