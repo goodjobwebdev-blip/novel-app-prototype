@@ -136,6 +136,68 @@
 
 [data-article-editor] .floating-controls .save-state { margin: 0; }
 :root[data-ui-theme-tone="light"] [data-article-editor] .save-state.saved { color: var(--soft); }
+/* Keep the shell and the writing line stationary. The 44px targets use the
+   spare space either side of the header's 30px icons. */
+[data-article-editor] .article-save-failure {
+  container-type: inline-size;
+  min-width: 0;
+  height: var(--icon-button-size);
+  justify-content: center;
+}
+.article-save-failure > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: calc(100% - var(--space-2));
+  padding-inline-start: var(--space-2);
+  border-radius: var(--radius);
+  background: var(--canvas);
+  pointer-events: auto;
+}
+.article-save-failure strong {
+  min-width: 3em;
+  padding-inline-end: var(--space-1);
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.2;
+}
+.article-save-failure small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--soft);
+}
+.article-save-failure .arc-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: var(--space-2);
+  white-space: normal;
+  line-height: 1.2;
+}
+@container (max-width: 220px) {
+  .article-save-failure > div { padding-inline-start: var(--space-1); }
+  .article-save-failure strong { padding: 0; font-size: 11px; }
+  .article-save-failure .arc-button { padding-inline: var(--space-1); }
+}
+@container (max-width: 150px) {
+  .article-save-failure > div { padding: 0; gap: 2px; max-width: 100%; }
+  .article-save-failure .arc-button { padding: 0; font-size: 10px; }
+}
+/* Fixed toasts (including chat) are portaled to body. Keep them off the
+   recovery controls, including during the toast's entrance animation. */
+body:has([data-article-editor] .save-state.error) > .arc-toast--fixed {
+  top: auto;
+  bottom: max(var(--space-2), env(safe-area-inset-bottom));
+  max-height: calc(100dvh - var(--shell-header-height) - var(--space-6));
+  overflow: auto;
+}
+body:has([data-article-editor][data-short-viewport] .save-state.error) > .arc-toast--fixed {
+  bottom: env(safe-area-inset-bottom);
+  max-height: 76px;
+  padding-block: var(--space-1);
+  animation: none;
+}
 [data-article-editor] .article-save-link {
   min-height: 44px;
   padding: 0;
@@ -158,6 +220,10 @@
 [data-article-editor] .article-save-issue .arc-button { min-height: 44px; margin: 0 var(--control-gap) var(--control-gap) 0; }
 [data-article-editor] .article-save-issue ~ .writing-surfaces .story-editor { padding-top: var(--space-2); }
 [data-article-editor] .article-recovery textarea { display: block; width: 100%; }
+/* Tapping a selectable close label can replace the editor's native selection. */
+.image-modal:has(.article-draft-copy) .arc-button { -webkit-user-select: none; user-select: none; }
+.article-draft-copy { display: grid; gap: var(--space-2); font-size: 14px; color: var(--soft); }
+.article-draft-copy textarea { width: 100%; height: min(40dvh, 20rem); padding: var(--space-2); font-size: 16px; }
 [data-article-editor] > .workspace-composer { bottom: var(--article-keyboard, 0px); }
 [data-article-editor] > .workspace-composer.is-collapsed:not(.scene-arc) {
   bottom: calc(var(--article-keyboard, 0px) + max(12px, env(safe-area-inset-bottom)));
