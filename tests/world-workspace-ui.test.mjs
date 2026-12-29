@@ -676,6 +676,109 @@ const previewLink = async entry => {
   await settle(() => linkPanel()?.getAttribute('aria-label') === entry.title && !button('Open article')?.disabled)
 }
 
+function mobileArticle(t) {
+  const original = window.matchMedia
+  const media = Object.assign(new window.EventTarget(), { matches: true })
+  window.matchMedia = query => query === '(max-width: 720px)' ? media : Object.assign(new window.EventTarget(), { matches: false })
+  t.after(() => { window.matchMedia = original; document.documentElement.scrollTop = 0 })
+  return media
+}
+
+test('mobile Links shares the scrolled shortcut, previews a live draft and inserts at the restored selection', async t => {
+  mobileArticle(t)
+  const previous = globalThis.IntersectionObserver
+  t.after(() => {
+    if (previous) globalThis.IntersectionObserver = previous
+    else delete globalThis.IntersectionObserver
+  })
+  let moveTrigger
+  globalThis.IntersectionObserver = class {
+    constructor(callback) { this.callback = callback }
+    observe(node) {
+      if (node.dataset.tool === 'links') moveTrigger = top => this.callback([{ boundingClientRect: { top } }])
+    }
+    disconnect() {}
+  }
+  const world = await w.createWorld('The Salt Reach')
+  const quay = await addEntry(world.id, 'Bell Quay')
+  const tower = await addEntry(world.id, 'Clock Tower')
+  const source = await addEntry(world.id, 'Iona Vale', [], 'The water rose.\n'.repeat(32))
+  const backlink = await addEntry(world.id, 'The ferryman', [], links.articleLink(source.id, source.title))
+  await p.saveOwnerWorkspaceState(world.id, { lastOpenedCodexEntryId: source.id })
+  await mount(t)
+  await openWorldRow(world)
+  await settle(() => titleIs(source.title) && moveTrigger)
+  const original = editor()
+  const draft = [source.content, links.articleLink(quay.id, quay.title), links.articleLink(tower.id, tower.title), 'Tides turn.'].join('\n')
+  await setTextarea(original, draft)
+  original.setSelectionRange(draft.length - 11, draft.length, 'backward')
+  document.documentElement.scrollTop = 1250
+  const shortcut = () => document.querySelector('.article-links-shortcut')
+  const sheet = () => document.querySelector('.article-tool-sheet[open]')
+  assert.ok(!shortcut())
+  await act(async () => moveTrigger(-1100))
+  await click(shortcut())
+  assert.equal(sheet().getAttribute('aria-label'), 'Links')
+  assert.equal(sheet().id, shortcut().getAttribute('aria-controls'))
+  assert.equal(sheet().querySelectorAll('[aria-label="Linked articles"] li').length, 2)
+  assert.equal(sheet().querySelector('[aria-label="Article backlinks"] button').textContent, backlink.title)
+  assert.equal(sheet().querySelector('.article-dependencies').open, false)
+  assert.equal(document.documentElement.scrollTop, 1250)
+  await previewLink(tower)
+  assert.ok(!sheet(), 'The modal is closed before handing focus to Preview')
+  assert.ok(document.activeElement === button('Open article'))
+  await click(button('Close'))
+  await settle(() => document.activeElement === original && !linkPanel())
+  assert.equal(editor().value, draft)
+  assert.equal(editor().selectionDirection, 'backward')
+  assert.equal(document.documentElement.scrollTop, 1250)
+  await click(shortcut())
+  const select = sheet().querySelector('select[aria-label="Link to article"]')
+  await act(async () => { select.value = backlink.id; select.dispatchEvent(new window.Event('change', { bubbles: true })) })
+  await click(button('Add link'))
+  assert.ok(!sheet() && editor() === original)
+  assert.equal(editor().value, draft.slice(0, -11) + links.articleLink(backlink.id, backlink.title))
+  assert.equal((await p.listCodexDependencies(world.id)).length, 0)
+  await act(async () => moveTrigger(140))
+  assert.ok(!shortcut(), 'The visible title area needs no second opener')
+})
+
+test('mobile Details keeps voice drafts across dismissal and resizing and reopens invalid triggers', async t => {
+  const media = mobileArticle(t)
+  const world = await w.createWorld('The Salt Reach')
+  await addEntry(world.id, 'Beacon', ['North Tower'])
+  const source = await p.createCodexEntry(world.id, 'Iona Vale', 'Character')
+  await p.saveOwnerWorkspaceState(world.id, { lastOpenedCodexEntryId: source.id })
+  await mount(t)
+  await openWorldRow(world)
+  const details = () => document.querySelector('.article-tool-trigger[data-tool="details"]')
+  await settle(() => titleIs(source.title) && details())
+  const original = editor()
+  await click(details())
+  const sheet = document.querySelector('.article-tool-sheet[open]')
+  assert.equal(sheet.querySelector('.article-triggers').open, false)
+  await click(sheet.querySelector('.voice-profile > summary'))
+  const voice = () => document.querySelector('textarea[aria-label="Speaking style"]')
+  await setTextarea(voice(), 'Short sentences')
+  await click(labeledButton('Close details'))
+  assert.equal(sheet.open, false)
+  await click(details())
+  assert.equal(voice().value, 'Short sentences')
+  await click(sheet.querySelector('.article-triggers > summary'))
+  await setTextarea(triggerInput(), 'North Tower')
+  await settle(() => sheet.querySelector('[role="alert"]')?.textContent.includes('Beacon'))
+  await click(labeledButton('Close details'))
+  await click(button('Fix triggers'))
+  assert.ok(sheet.open && document.activeElement === triggerInput())
+  assert.equal(triggerInput().value, 'North Tower')
+  await act(async () => { media.matches = false; media.dispatchEvent(new window.Event('change')) })
+  assert.ok(!document.querySelector('.article-tool-sheet'))
+  assert.equal(document.querySelector('.codex-article-details').open, false)
+  assert.equal(voice().value, 'Short sentences')
+  assert.equal(triggerInput().value, 'North Tower')
+  assert.ok(editor() === original)
+})
+
 test('linked preview keeps the live editor and preference, then returns a backward selection after rename', async t => {
   const world = await w.createWorld('The Salt Reach')
   const place = await addEntry(world.id, 'Bell Quay', [], 'The bell above the pier.')
