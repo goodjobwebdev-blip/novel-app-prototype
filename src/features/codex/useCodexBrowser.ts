@@ -94,9 +94,11 @@ export function useCodexBrowser(bookId: string, world: boolean, entries: CodexEn
     pending.current = 'restore'
     setState({ prefs: { ...prefs, ...patch }, page: viewOnly ? currentPage : 0, scrollTop: 0, back: viewOnly ? back : undefined })
   }
-  const goTo = (page: number) => {
-    pending.current = 'first'
-    setState({ ...state, page })
+  const goTo = (page: number, focus: 'first' | 'preserve' = 'first') => {
+    // Native selects fire change on each arrow key. Keep focus there for the next key.
+    pending.current = focus === 'first' ? 'first' : 'restore'
+    setFiltersOpen(false)
+    setState({ ...state, page, scrollTop: 0 })
   }
   const showArticle = () => {
     if (!active) return

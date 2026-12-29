@@ -315,6 +315,80 @@ async function searchCodex(query) {
 const results = () => document.querySelector('.codex-dashboard-scroll')
 const count = () => document.querySelector('.codex-results-count').textContent
 const current = () => document.querySelector('.codex-dashboard [aria-current="true"]')
+const pagePicker = () => document.querySelector('select[aria-label="Codex results page"]')
+
+async function jumpTo(page) {
+  const picker = pagePicker()
+  assert.ok(picker, 'Missing Codex page picker')
+  await act(async () => {
+    picker.focus()
+    picker.value = String(page)
+    picker.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  assert.ok(document.activeElement === picker, 'Arrow keys can continue to change the page')
+  assert.equal(picker.value, String(page))
+  assert.equal(results().scrollTop, 0)
+}
+
+test('both page controls appear at 41 matches and follow archive and restore', async t => {
+  const bookId = 'world-boundary'
+  const entries = worldRows(bookId, 41)
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  const render = rows => act(async () => root.render(h(Dashboard, { bookId, ownerKind: 'world', entries: rows, summaryStates: {} })))
+  for (const size of [0, 1, 40]) {
+    await render(entries.slice(0, size))
+    assert.equal(document.querySelectorAll('.codex-dashboard-entry').length, size)
+    assert.ok(!pagePicker() && !document.querySelector('.codex-pagination'))
+  }
+  await render(entries)
+  assert.equal(pagePicker().options.length, 2)
+  assert.ok(button('Previous page').disabled)
+  await jumpTo(2)
+  assert.ok(button('Next page').disabled)
+  assert.equal(results().querySelector('strong').textContent, 'Pier 040')
+  await render([...entries.slice(0, 40), { ...entries[40], archivedAt: 1 }])
+  assert.equal(count(), '40 entries')
+  assert.ok(!pagePicker() && !document.querySelector('.codex-pagination'))
+  await render(entries)
+  assert.equal(pagePicker().value, '1')
+  await jumpTo(2)
+  await searchCodex('Pier 001')
+  assert.equal(count(), '1 entry')
+  assert.ok(!pagePicker() && !document.querySelector('.codex-pagination'))
+})
+
+test('direct jumps preserve sorting, search and view while the bottom buttons still focus results', async t => {
+  const bookId = 'world-large'
+  const entries = worldRows(bookId, 201)
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(h(Dashboard, { bookId, ownerKind: 'world', entries, summaryStates: {} })))
+  assert.deepEqual(Array.from(pagePicker().options, option => option.textContent),
+    ['Page 1 of 6', 'Page 2 of 6', 'Page 3 of 6', 'Page 4 of 6', 'Page 5 of 6', 'Page 6 of 6'])
+  results().scrollTop = 600
+  await jumpTo(6)
+  assert.equal(results().querySelector('strong').textContent, 'Pier 200')
+  assert.equal(count(), '201 entries · Page 6 of 6')
+  await searchCodex('Harbor')
+  assert.equal(pagePicker().value, '1')
+  await click('Cards')
+  await click('Filters and sort')
+  const sort = document.querySelector('[aria-label="Codex sort"]')
+  await act(async () => {
+    sort.value = 'edited'
+    sort.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await jumpTo(3)
+  assert.equal(button('Filters and sort').getAttribute('aria-expanded'), 'false')
+  assert.equal(document.querySelector('[aria-label="Search Codex"]').value, 'Harbor')
+  assert.equal(results().querySelector('.cards strong').textContent, 'Pier 120')
+  await click('Previous page')
+  assert.equal(pagePicker().value, '2')
+  assert.ok(document.activeElement === results().querySelector('.codex-dashboard-open'), 'Focus follows bottom navigation')
+  await click('Next page')
+  assert.equal(pagePicker().value, '3')
+})
 
 test('tide clock survives New, reveal, closing the panel, return and one-step recovery', async t => {
   const bookId = 'world-tide'
@@ -364,7 +438,7 @@ test('81 entries restore page and scroll, reveal through filters and clamp after
   assert.match(count(), /81 entries · Page 1 of 3/)
   assert.match(document.querySelector('.codex-dashboard-outside').textContent, /on page 3/)
   await searchCodex('Harbor')
-  await click('Next page')
+  await jumpTo(2)
   results().scrollTop = 421
   await act(async () => root.render(null))
   await render()
@@ -374,12 +448,15 @@ test('81 entries restore page and scroll, reveal through filters and clamp after
   assert.match(count(), /Page 3 of 3/)
   assert.equal(current().querySelector('strong').textContent, entries[80].title)
   assert.match(current().textContent, /Current · Guild · World · Active/)
+  await jumpTo(1)
   await click('Back to results')
   assert.equal(results().scrollTop, 421)
   assert.match(count(), /Page 2 of 2/)
   await click('Show article')
   await render({ entries: entries.slice(0, 80) })
   assert.match(count(), /Page 2 of 2/)
+  assert.equal(pagePicker().value, '2')
+  assert.equal(pagePicker().options.length, 2)
   assert.ok(!button('Show article'), 'Deleted target cannot be revealed')
   await render()
   assert.match(count(), /Page 2 of 3/, 'Clamped page stays put when another article arrives')
