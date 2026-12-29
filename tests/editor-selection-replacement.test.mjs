@@ -171,3 +171,133 @@ test('scrolling up to Links remembers the writing viewport until the selection c
   await act(async () => view.dispatch({ selection: { anchor: 3 } }))
   assert.equal(ref.current.articleViewport(), undefined)
 })
+
+async function articleLayout(t, pinned = false) {
+  const viewport = Object.assign(new window.EventTarget(), { offsetTop: 0, height: 844 })
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport })
+  const observers = new Map()
+  const previous = globalThis.ResizeObserver
+  t.after(() => {
+    delete window.visualViewport
+    if (previous) globalThis.ResizeObserver = previous
+    else delete globalThis.ResizeObserver
+    document.documentElement.scrollTop = 0
+  })
+  globalThis.ResizeObserver = class {
+    constructor(callback) { this.callback = callback }
+    observe(node) { observers.set(node, this.callback) }
+    unobserve(node) { observers.delete(node) }
+    disconnect() { for (const [node, fn] of observers) if (fn === this.callback) observers.delete(node) }
+  }
+  const ref = React.createRef(), changes = []
+  root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(h('main', { 'data-article-editor': true },
+    h('header', { className: 'floating-controls' }),
+    h('div', { className: pinned ? 'writing-surfaces is-pinned' : 'writing-surfaces' },
+      h('article', { className: 'story-editor' },
+        h(MarkdownEditor, { ref, article: true, value: 'Iona keeps the tide clock.', onChange: text => changes.push(text) }))),
+    h('footer', { className: 'workspace-composer' }))))
+  const view = EditorView.findFromDOM(document.querySelector('.cm-editor'))
+  const pane = document.querySelector('.story-editor')
+  const page = pinned ? pane : document.documentElement
+  const layout = { header: 40, composer: 712, first: 604, last: 604 }
+  t.mock.method(document.querySelector('header'), 'getBoundingClientRect', () => ({ bottom: layout.header }))
+  t.mock.method(document.querySelector('footer'), 'getBoundingClientRect', () => ({ top: layout.composer }))
+  t.mock.method(pane, 'getBoundingClientRect', () => ({ top: 130, bottom: 380 }))
+  t.mock.method(view, 'coordsAtPos', pos => new DOMRect(20, (pos === 15 ? layout.first : layout.last) - page.scrollTop, 1, 28))
+  const measure = action => act(async () => {
+    action()
+    await new Promise(resolve => view.requestMeasure({ read: () => null, write: () => resolve() }))
+  })
+  const select = (anchor, head) => measure(() => { view.focus(); view.dispatch({ selection: { anchor, head } }) })
+  const resize = (height, composer) => measure(() => {
+    viewport.height = height
+    layout.composer = composer
+    viewport.dispatchEvent(new window.Event('resize'))
+  })
+  const reflow = selector => measure(() => observers.get(document.querySelector(selector))())
+  return { view, page, layout, viewport, ref, changes, measure, select, resize, reflow }
+}
+
+test('a restored backward range clears the composer on shrink, close and reopen without editing', async t => {
+  const { view, page, layout, ref, changes, measure, select, resize } = await articleLayout(t)
+  const original = view.state.doc.toString()
+  await measure(() => view.dispatch({ changes: { from: original.length, insert: ' Wind.' } }))
+  layout.last += 38
+  await select(25, 15)
+  const saved = ref.current.captureSelection()
+  await measure(() => { view.contentDOM.blur(); view.dispatch({ selection: { anchor: 0 } }) })
+  await measure(() => { assert.ok(ref.current.restoreSelection(saved)) })
+  await resize(480, 348)
+  assert.equal(view.coordsAtPos(25).bottom, 340, 'The anchor must clear the composer too')
+  const scroll = page.scrollTop
+  await resize(844, 712)
+  assert.equal(page.scrollTop, scroll, 'No recentering on keyboard dismissal')
+  await resize(300, 224)
+  assert.equal(view.coordsAtPos(25).bottom, 216)
+  assert.ok(view.coordsAtPos(15).top >= layout.header)
+  assert.deepEqual([view.state.selection.main.anchor, view.state.selection.main.head], [25, 15])
+  assert.equal(ref.current.captureSelection().text, 'tide clock')
+  assert.deepEqual(changes, [original + ' Wind.'])
+  await act(async () => assert.ok(ref.current.undo()))
+  assert.equal(view.state.doc.toString(), original)
+  await act(async () => assert.ok(ref.current.redo()))
+  assert.equal(view.state.doc.toString(), saved.document)
+})
+
+test('a range that just fits uses the full writing area without drifting on repeated resize', async t => {
+  const { view, layout, page, select, resize } = await articleLayout(t)
+  layout.last = layout.first + 156
+  await select(25, 15)
+  await resize(300, 224)
+  assert.equal(view.coordsAtPos(15).top, 40)
+  assert.equal(view.coordsAtPos(25).bottom, 224)
+  const scroll = page.scrollTop
+  await resize(300, 224)
+  assert.equal(page.scrollTop, scroll)
+})
+
+test('oversized selections follow only the active end in a pinned pane and a panned viewport', async t => {
+  const { layout, page, view, viewport, select, measure } = await articleLayout(t, true)
+  layout.first = 180
+  layout.last = 720
+  await select(15, 25)
+  assert.equal(view.coordsAtPos(25).bottom, 372)
+  await select(25, 15)
+  assert.equal(view.coordsAtPos(15).top, 138)
+  await measure(() => {
+    viewport.offsetTop = 160
+    viewport.dispatchEvent(new window.Event('scroll'))
+  })
+  assert.equal(view.coordsAtPos(15).top, 168)
+  assert.equal(page.scrollTop, 12)
+  assert.equal(document.documentElement.scrollTop, 0)
+})
+
+test('warning, composer and header changes follow the caret without overriding reading or stealing focus', async t => {
+  const { page, view, layout, reflow, select, resize } = await articleLayout(t)
+  await select(15, 15)
+  layout.first += 150 // A save warning pushes the article down.
+  await reflow('main')
+  assert.equal(view.coordsAtPos(15).bottom, 704)
+  layout.composer = 440
+  await reflow('footer')
+  assert.equal(view.coordsAtPos(15).bottom, 432)
+  layout.first -= 350
+  layout.header = 78
+  await reflow('header')
+  assert.equal(view.coordsAtPos(15).top, 86)
+  layout.first = layout.last
+  await reflow('main')
+  page.scrollTop = 0
+  await resize(300, 224)
+  assert.equal(page.scrollTop, 0, 'Reading Links should not snap back to the caret')
+  await select(25, 15)
+  assert.equal(view.coordsAtPos(15).bottom, 216, 'Changing the selection resumes following')
+  await act(async () => view.contentDOM.blur())
+  const scroll = page.scrollTop
+  await resize(240, 164)
+  assert.equal(page.scrollTop, scroll)
+  assert.ok(!view.hasFocus)
+})
