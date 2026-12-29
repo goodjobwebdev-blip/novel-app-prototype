@@ -1,0 +1,29 @@
+.panel-content:has(> .linked-books) { padding-block: 10px max(10px, env(safe-area-inset-bottom)); }
+.linked-books .arc-panel-header { margin-bottom: 0; min-height: 44px; }
+.linked-books .arc-resource-row { min-height: 46px; }
+.linked-books .arc-resource-row__open { min-height: 44px; }
+.linked-books .arc-resource-row__copy strong { font-size: 17px; }
+.linked-books .arc-resource-row__actions { padding-right: 0; }
+.linked-books .arc-action-menu__trigger:not(:hover, :focus-visible, [aria-expanded="true"]) { border-color: transparent; background: transparent; }
+.linked-books .arc-field { margin: 10px 0 8px; }
+.linked-books > p, .link-review p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--soft); }
+.linked-books > [role="alert"], .link-review [role="alert"] { color: var(--danger); }
+.linked-books .arc-select, .book-world-selector .arc-select { min-height: 44px; min-width: 0; text-overflow: ellipsis; }
+.linked-books .arc-button, .book-world-selector .arc-button, .link-review-actions .arc-button { min-height: 44px; }
+.linked-books, .image-modal-panel:has(.link-review) { --icon-button-size: 44px; }
+.linked-books .arc-button:not(.arc-icon-button) { white-space: normal; line-height: 1.3; }
+.image-modal-panel:has(.link-review) { max-width: 420px; }
+.link-review-inline { scroll-margin-block: 10px; }
+.link-review { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; color: var(--ink); overflow-wrap: anywhere; }
+.link-review-inline .link-review { gap: 6px; }
+.link-review-book, .link-review-route, .link-review-actions { display: flex; align-items: center; gap: 8px; }
+.link-review-book { font: 500 19px/1.25 var(--serif); }
+.link-review-book strong { font-weight: 550; }
+.link-review-book svg, .link-review-route svg { width: 17px; height: 17px; flex: none; color: var(--accent); }
+.link-review-route { font-size: 14px; line-height: 1.35; }
+.link-review-route span:last-child { color: var(--accent-bright); font-weight: 600; }
+.link-review-counts { margin: 2px 0; border-block: 1px solid var(--line); padding-block: 6px; font-size: 13px; line-height: 1.4; }
+.link-review-counts > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding-block: 2px; }
+.link-review-counts dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.link-review-actions { justify-content: end; margin-top: 8px; }
+.link-review-actions .arc-button, .image-modal-panel:has(.link-review) .image-modal-footer .arc-button { font-size: 14px; }
