@@ -10,7 +10,7 @@ The application should feel like a quiet writing workspace, not a general-purpos
 
 ## Core product direction
 
-- The home screen is a book library with covers, book and optional series titles, last-edited information, and a **New book** action. **Continue writing** names the last book and scene and restores the device-local writing position.
+- Home opens the Library on **Books**, with covers, book and optional series titles, last-edited information, and a **New book** action. **Continue writing** names the last book and scene and restores the device-local writing position. The adjacent **Worlds** tab offers creation, import and a separate resume target for each World.
 - Creating a book immediately creates and opens an untitled book.
 - If text-model settings are incomplete, Home shows a warning that opens global AI settings.
 - Global defaults assign shared profile/preset IDs to a new book; changing the default assignment does not reassign existing books. Saving a shared definition affects all linked books for subsequent operations. Duplicate creates an independent definition; model favorites remain a global text-picker preference.
@@ -60,12 +60,12 @@ The application should feel like a quiet writing workspace, not a general-purpos
 - Summary icons open persisted Markdown summaries in the shared editor. Manual edits are supported, and AI summary generation uses the book's Support model.
 - Notes open in the editor workspace.
 - Codex merges Book-local entries and visible canonical entries from the connected World, with search, categories, multiple layouts, draft/active/archive states, and new local entries. World entries are directly editable from Book without overrides; shared edits/status/archive/delete affect all linked Books, while hiding is Book-local. Transfers are gated by trigger conflicts shown in a separate popup.
-- Home and Book open a separate World Building surface: create/rename/autotitle/delete empty World and a read-only Codex list. Each entry has one mutating menu action: copy into all linked Books and remove the World source. Trigger conflicts or no linked Books block that action to prevent loss; content is managed from Book.
+- **Library → Worlds** and a linked Book’s **Open World Building** open the World workspace. Writers can name a World, create typed articles, edit and search its Codex, preview linked articles, and use Notes and Chat without a Book. World settings include renaming, Autotitle and deletion of empty Worlds. Copying an article to all linked Books and removing the World source remains a separate operation. It requires linked Books and no trigger conflicts.
 - Chat shows persisted conversations ordered by recent activity. Selecting a Chat opens the conversation in place of the manuscript editor.
 
 ### Chat
 
-- Chats belong to a Book and persist with their messages in IndexedDB.
+- Chats belong to the open Book or World and persist with their messages in IndexedDB.
 - **Confirmed option A:** a new Chat snapshots the Chat role of the **book-selected Text profile**, including role model (Main fallback when empty), thinking, role-linked prompt preset content, context-window parameters, and max model rounds. Book Chat context defaults initialize its independent context.
 - Character chat snapshots the separate Character chat role from the same selected Text profile, with its own model/thinking/preset/rounds, participants, story cutoff, and character-local context. Knowledge boundaries and app-owned roleplay instructions are enforced separately from the preset.
 - No separate book Chat/Character prompt selector is introduced. Existing chats/forks keep their own snapshots and manual overrides after shared-profile/preset edits; connections/credentials are not part of the snapshot.
@@ -114,7 +114,7 @@ The application should feel like a quiet writing workspace, not a general-purpos
 - **Export manuscript** downloads one chapter or the whole book as Markdown or standalone HTML. It follows outline order and excludes private planning beats and comments.
 - Manual book backup export/import uses `.arcbook` **v4** for profile-bearing books: text, book-local settings/selections, sanitized selected profile/preset/theme definitions and Chat/Character dependencies, chat snapshots, history, illustrations, and kept gallery media. The decoder accepts v1–v4; legacy payloads without profiles encode as v2 or v3 with video. See [CODEX_ILLUSTRATIONS.md](CODEX_ILLUSTRATIONS.md).
 - Archives and archive sync exclude all connection configurations: endpoints, accounts, credentials, local connection IDs, and credential/connection fingerprints, including nested job metadata. Provider/model identity remains portable; imported models require compatible local Connections. Free text is not a secret-redaction boundary.
-- Book archives materialize available World entries and related data as detached local snapshots with stable per-Book IDs, strip live World links, and suppress World-copy triggers overlapping local reservations to satisfy import uniqueness. Hidden World entries are excluded. Per-book archive sync transfers this snapshot too; independent World archives/sync and roaming live World links are not implemented.
+- Book archives materialize available World entries and related data as detached local snapshots with stable per-Book IDs, strip live World links, and suppress World-copy triggers overlapping local reservations to satisfy import uniqueness. Hidden World entries are excluded. Per-book archive sync transfers this snapshot too. [World archives and sync](WORLD_SYNC_CONTRACT.md) preserve the canonical World separately. Importing a Book snapshot alone does not restore its live World link.
 - Ordinary imports remap book/profile IDs and create an independent book; paid jobs never resume. Connected sync preserves book identity and installs incoming profiles with conflict clones/remapped references rather than overwrite differing shared local objects; repeat installation can reuse an identical prior clone. This does not transfer global default assignments or the whole library.
 - Book records commit in IndexedDB, but profile installation writes `localStorage`; rollback is not atomic across both stores and failed imports can leave unused profiles. End-to-end failure/recovery validation remains pending.
 - Destructive or bulk operations should create a recovery point when practical; the explicitly authorized one-time World-model hard reset above is intentionally irreversible.
@@ -204,7 +204,7 @@ Present in the implementation (profile items are based on source inspection, not
 - Markdown editor, autosave, navigation, undo/redo integration, and responsive workspace panels;
 - persisted Scene/Chapter/Act summaries with freshness tracking and Support-model generation;
 - persisted searchable Notes and categorized Book/World Codex entries with multiple list layouts, direct shared editing, per-Book hiding, owner-unique triggers, and conflict-gated transfers;
-- local World Building management/read-only lists, the one-time book-database reset, and detached World-entry snapshots in Book archives (source-inspected, not an acceptance-validation claim);
+- standalone World editing and Book connections, the one-time book-database reset, and detached World-entry snapshots in Book archives (source-inspected, not an acceptance-validation claim);
 - shared UI profiles with typography/themes/custom semantic themes, editor flags, and generation writing pace, resolved per book or from global defaults;
 - global Connections and provider/model loading, text model favorites, shared Text/TTS/STT/Image/Video profiles and book selections;
 - live prompt presets and the current template/composition renderer, explicit shared Save/usage warnings, Duplicate, protected defaults, and per-chat snapshots;
