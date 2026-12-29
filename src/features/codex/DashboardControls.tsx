@@ -27,6 +27,7 @@ export function DashboardControls({ browser, types, onCreate, onMap, mapDisabled
 }) {
   const { prefs, update, active, activePage, currentPage, pages, count, back, filtersOpen, setFiltersOpen, scroll } = browser
   const labels = filterLabels(prefs, types)
+  const pageLabel = (index: number) => `Page ${index + 1} of ${pages}`
   const header = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
 
@@ -74,7 +75,14 @@ export function DashboardControls({ browser, types, onCreate, onMap, mapDisabled
         onChange={view => update({ view })} />
     </div>
     <div className="codex-dashboard-status">
-      <span className="codex-results-count" role="status">{count} {count === 1 ? 'entry' : 'entries'}{pages > 1 && ` · Page ${currentPage + 1} of ${pages}`}</span>
+      <span className="codex-results-count" role="status">
+        {count} {count === 1 ? 'entry' : 'entries'}
+        {pages > 1 && <span className="codex-page-announcement"> · {pageLabel(currentPage)}</span>}
+      </span>
+      {pages > 1 && <Select className="codex-page-picker" aria-label="Codex results page" value={currentPage + 1}
+        onChange={event => browser.goTo(Number(event.currentTarget.value) - 1, 'preserve')}>
+        {Array.from({ length: pages }, (_, index) => <option key={index} value={index + 1}>{pageLabel(index)}</option>)}
+      </Select>}
       {!filtersOpen && labels && <span className="codex-dashboard-applied">{labels}</span>}
     </div>
     {!filtersOpen && back && <Button className="codex-dashboard-back" variant="ghost" leadingIcon={<ArrowLeft />} onClick={browser.returnToResults}>Back to results</Button>}
