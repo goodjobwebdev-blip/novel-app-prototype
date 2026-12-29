@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, ChevronUp, FileText, Sparkles } from 'lucide-react'
+import { ChevronDown, ChevronUp, FileText, Link2, Sparkles } from 'lucide-react'
 import Button from '../../shared/ui/Button'
 import Composer from '../chat/Composer'
+import { useMobileArticle } from './ArticleTool'
 
 export default function ArticleComposer({
   input, hasInstruction, selection, busy, result, onOpenDetails, desktopCollapsed, onToggleDesktop, controls, children,
@@ -19,18 +20,11 @@ export default function ArticleComposer({
 }) {
   const fieldId = useId()
   const field = useRef<HTMLDivElement>(null)
-  const [media] = useState(() => window.matchMedia?.('(max-width: 720px)'))
-  const [mobile, setMobile] = useState(media?.matches ?? false)
+  const mobile = useMobileArticle()
+  const [shortcut, setShortcut] = useState<HTMLButtonElement | null>(null)
   const [expanded, setExpanded] = useState(false)
   const collapsed = mobile ? !expanded || busy : desktopCollapsed
   const compact = mobile && collapsed
-
-  useLayoutEffect(() => {
-    if (!media) return
-    const resize = () => setMobile(media.matches)
-    media.addEventListener('change', resize)
-    return () => media.removeEventListener('change', resize)
-  }, [media])
 
   // The floating Rewrite menu normally measures to the viewport edge. Reserve
   // the drawer first so neither control intercepts taps on the other.
@@ -68,16 +62,19 @@ export default function ArticleComposer({
     const onFocus = (event: Event) => {
       setExpanded(false)
       const target = event.target
-      if (target instanceof HTMLElement && target.closest('.codex-article-tools')) target.scrollIntoView({ block: 'nearest' })
+      if (target instanceof HTMLElement && target.closest('.codex-article-tools') && !target.closest('dialog')) {
+        target.scrollIntoView({ block: 'nearest' })
+      }
     }
-    const onToggle = (event: Event) => {
-      const target = event.target
-      // Back can also restore an open disclosure and a distant writing position.
-      if (!(target instanceof Element) || !target.matches('.codex-article-tools > details[open]')) return
-      if (article.querySelector('.cm-focused')) return
-      setExpanded(false)
-      target.querySelector('.codex-article-links__insert')?.scrollIntoView({ block: 'nearest' })
-    }
+    // Reuse the existing row and the same opener when writing below the title.
+    const links = article.querySelector<HTMLButtonElement>('.article-tool-trigger[data-tool="links"]')
+    const header = composer.closest('main')?.querySelector('.floating-controls')?.getBoundingClientRect().bottom ?? 0
+    const visibility = links && typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver(([entry]) => {
+          setShortcut(entry.boundingClientRect.top < header ? links : null)
+        }, { rootMargin: '-' + header + 'px 0px 0px', threshold: 1 })
+      : null
+    if (links) visibility?.observe(links)
 
     // Only compensate for space just lost to the drawer or keyboard. Never
     // pull the page back to a cursor the writer has already scrolled past.
@@ -90,11 +87,11 @@ export default function ArticleComposer({
       const oldTop = previousTop
       previousTop = top
       if (top >= oldTop) return
-      const picker = article.querySelector('.codex-article-links[open] .codex-article-links__insert')
+      if (article.querySelector('.article-tool-sheet[open]')) return
       const selection = window.getSelection()
       const range = selection?.rangeCount && article.querySelector('.cm-content')?.contains(selection.focusNode)
         ? selection.getRangeAt(0) : null
-      const covered = [picker, article.querySelector('.codex-article-tools :focus'), range]
+      const covered = [article.querySelector('.codex-article-tools :focus'), range]
         .map(item => item?.getBoundingClientRect())
         .find(rect => rect && rect.bottom <= oldTop && rect.bottom > top - 8)
       if (!covered) return
@@ -105,12 +102,12 @@ export default function ArticleComposer({
     onResize()
     observer?.observe(composer)
     article.addEventListener('focusin', onFocus)
-    article.addEventListener('toggle', onToggle, true)
     viewport?.addEventListener('resize', onResize)
     return () => {
       observer?.disconnect()
       article.removeEventListener('focusin', onFocus)
-      article.removeEventListener('toggle', onToggle, true)
+      visibility?.disconnect()
+      setShortcut(null)
       viewport?.removeEventListener('resize', onResize)
       composer.style.removeProperty('--article-viewport-height')
     }
@@ -122,6 +119,8 @@ export default function ArticleComposer({
       onClick={() => setExpanded(!expanded)}>
       AI instructions{!expanded && hasInstruction && !result && ' · Draft'}
     </Button>
+    {shortcut && <Button className="article-links-shortcut" leadingIcon={<Link2 />} aria-label="Links"
+      aria-haspopup="dialog" aria-controls={shortcut.getAttribute('aria-controls') ?? undefined} onClick={() => shortcut.click()}>{!result && 'Links'}</Button>}
     {result && <Button className="article-generation-result" leadingIcon={<FileText />}
       aria-haspopup="dialog" aria-label={`${result} · Open generation details`} title="Open generation details" onClick={onOpenDetails}>
       <span role="status">{result}</span>

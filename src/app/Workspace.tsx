@@ -3939,7 +3939,10 @@ export default function Workspace() {
             <VisualReferences workspaceId={currentBook.id} entryId={activeDocument.id}
               readOnly={activeCodexArchived || generationActive} onBeforeChange={beforeWorldCodexChange} />
             {currentBook.type === 'book' && studioCharacter(activeDocument) &&
-              <Button size="large" leadingIcon={<ImageIcon />} onClick={() => void openImages('editor', false, undefined, activeDocument.id)}>Character Studio</Button>}
+              <Button size="large" leadingIcon={<ImageIcon />} onClick={event => {
+                event.currentTarget.closest('dialog')?.close()
+                void openImages('editor', false, undefined, activeDocument.id)
+              }}>Character Studio</Button>}
             {!isWorldWorkspace && <RoleplayParticipant entry={activeDocument} bookId={currentBook.id} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onStart={() => { void beforeWorldCodexChange().then(() => setCharacterSetupEntry(activeDocument.id)).catch(error => showToast(error.message)) }} />}
             {currentBook.type === 'book' && <CodexTimeline onShowTimeline={characterTimeline.open} timelineDisabled={characterTimeline.disabled} bookId={currentBook.id} entry={activeDocument} currentSceneId={activeSceneId || undefined} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onViewChange={nonBaseline => setTimelineView({ entryId: activeDocument.id, nonBaseline })} />}
           </ArticleDetails>

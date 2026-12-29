@@ -5,7 +5,6 @@
   font-family: ui-sans-serif, system-ui, sans-serif;
 }
 
-.codex-article-links__body { display: grid; gap: 12px; }
 .codex-article-links__insert {
   min-width: 0;
   display: grid;
@@ -67,3 +66,15 @@
 }
 .codex-article-back .arc-button__icon { flex: none; }
 .codex-article-back > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+
+.article-tool-sheet .codex-article-links__groups { grid-template-columns: minmax(0, 1fr); }
+.article-tool-sheet .codex-article-links__group h3 { font-size: 12px; }
+.article-tool-sheet .codex-article-links__insert { grid-template-columns: minmax(0, 1fr) auto; }
+.article-tool-sheet .codex-article-links__insert .arc-button { min-height: 44px; margin: 0; }
+.article-tool-sheet .codex-article-links__list { gap: 0; }
+.article-tool-sheet .codex-article-links__list .arc-button { padding-inline: 0; font-size: 13px; }
+.article-tool-sheet .codex-article-links__list .arc-button:first-child { color: var(--ink); }
+.article-tool-sheet .codex-article-links__list li { gap: 12px; }
+.article-tool-sheet .codex-article-links__help { margin-bottom: 8px; }
+.article-tool-sheet .codex-dependency-picker { position: static; max-height: none; }
+.article-tool-sheet .codex-dependency-row { grid-template-columns: minmax(0, 1fr); }
