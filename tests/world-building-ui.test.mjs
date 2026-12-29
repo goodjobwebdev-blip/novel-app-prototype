@@ -431,3 +431,69 @@ test('World Autotitle omits archived lore from the preview and provider request 
   await p.restoreCodexEntry(retired.id)
   assert.match(await send(), /Retired-city[\s\S]*Retired-body/)
 })
+
+test('World link saves once, keeps a failed draft and retries refresh without resubmitting', async t => {
+  const { world } = await fixture({ linked: 0 })
+  const { book } = await p.createBook(ai.initialAiSettings, 'The crossing')
+  const root = rootFor(t)
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  let saves = 0, refreshes = 0
+  const beforeChange = async () => {
+    saves++
+    await gate.promise
+    if (saves === 1) throw new Error('Pending article save failed')
+  }
+  const onRefresh = async () => {
+    if (++refreshes === 1) throw new Error('Read failed')
+  }
+  await act(async () => root.render(h(WorldWorkspacePanel, { world, tab: 'books', beforeChange, onRefresh })))
+  const select = document.querySelector('select[aria-label="Connect existing Book"]')
+  await settle(() => !select.disabled)
+  await act(async () => {
+    select.value = book.id
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await settle(() => button('Connect Book'))
+  const connect = button('Connect Book')
+  await act(async () => { connect.click(); connect.click() })
+  assert.equal(saves, 1)
+  assert.equal(connect.disabled, true)
+  assert.equal(select.disabled, true)
+  assert.equal(button('Cancel').disabled, true)
+  assert.equal((await p.getEntity(book.id)).worldId, undefined)
+  await act(async () => gate.resolve())
+  await settle(() => document.body.textContent.includes('Pending article save failed'))
+  assert.equal((await p.getEntity(book.id)).worldId, undefined)
+  await click('Connect Book')
+  await settle(() => button('Retry refresh'))
+  assert.equal((await p.getEntity(book.id)).worldId, world.id)
+  await click('Retry refresh')
+  await settle(() => !document.querySelector('.link-review') && !select.disabled)
+  assert.equal(saves, 2)
+  assert.equal(refreshes, 2)
+  assert.equal(document.querySelector('.linked-books .arc-resource-row__open').textContent, book.title)
+})
+
+test('a pending World link decision cannot be applied after changing workspace', async t => {
+  const { world } = await fixture({ linked: 0 })
+  const other = await worlds.createWorld('Another workspace')
+  const { book } = await p.createBook(ai.initialAiSettings, 'The crossing')
+  const root = rootFor(t)
+  const gate = Promise.withResolvers()
+  t.after(() => gate.resolve())
+  const panel = owner => h(WorldWorkspacePanel, { world: owner, tab: 'books', beforeChange: () => gate.promise, onRefresh: async () => {} })
+  await act(async () => root.render(panel(world)))
+  const select = document.querySelector('select[aria-label="Connect existing Book"]')
+  await settle(() => !select.disabled)
+  await act(async () => {
+    select.value = book.id
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await settle(() => button('Connect Book'))
+  await click('Connect Book')
+  await act(async () => root.render(panel(other)))
+  await act(async () => gate.resolve())
+  assert.equal((await p.getEntity(book.id)).worldId, undefined)
+  assert.ok(!document.querySelector('.link-review'))
+})

@@ -28,7 +28,8 @@ import { LoreTypeSelect, LoreTypesManager } from '../features/codex/LoreTypesCon
 import { WorldsHomeSection, WorldWorkspacePanel } from '../features/worlds/WorldBuilding'
 import { WorldArticlePicker, WorldStart } from '../features/worlds/WorldStart'
 import BookWorldSelector from '../features/worlds/BookWorldSelector'
-import { codexTriggerConflicts, listWorldEntries, changeBookWorld as applyBookWorldChange, getBookWorldChangeImpact } from '../features/worlds/world-service'
+import type { LinkActions } from '../features/worlds/BookWorldReview'
+import { codexTriggerConflicts, listWorldEntries } from '../features/worlds/world-service'
 import NoteRoleControls from '../features/editor/NoteRoleControls'
 import { useMediaWorkspaceDraft } from '../features/images/useMediaWorkspaceDraft'
 import type { SceneTarget } from '../features/images/media-catalog'
@@ -1834,6 +1835,14 @@ export default function Workspace() {
     if (!await saveBeforeNavigation()) throw new Error('Save the current document before changing shared lore.')
   }
 
+  async function beforeBookWorldChange() {
+    if (worldNameSave.current && !await worldNameSave.current()) throw new Error('Save the World name before changing the link.')
+    await beforeWorldCodexChange()
+    if (!currentBook || currentBook.id !== currentBookIdRef.current || currentBook.type !== currentBookRef.current?.type) {
+      throw new Error('The workspace changed. Review the link again.')
+    }
+  }
+
   async function refreshWorldCodexWorkspace() {
     const bookId = currentBookIdRef.current
     if (!bookId) return
@@ -1877,8 +1886,9 @@ export default function Workspace() {
         return
       }
       if (documentBaselineRef.current?.type === 'codexEntry') {
-        // A flushed/clean article has nothing to recover: retain the original
-        // hide/disconnect/navigation behavior instead of showing an access error.
+        if (book.type === 'book' && documentBaselineRef.current.worldId) {
+          showToast('This Book no longer has access to the shared article.', 'warning', 'Article closed')
+        }
         setActiveDocument(null); activeDocumentIdRef.current = null; documentBaselineRef.current = null
         setStoryMarkdown(''); storyRef.current = ''; changedSinceSnapshotRef.current = false
         if (documentId === currentArticleId) setCurrentArticleId(null)
@@ -1915,19 +1925,6 @@ export default function Workspace() {
         setEditorRevision(value => value + 1)
       }
     }
-  }
-
-  async function changeBookWorld(worldId: string) {
-    const bookId = currentBookIdRef.current
-    if (!bookId || currentBookRef.current?.type !== 'book') return
-    await beforeWorldCodexChange()
-    const impact = await getBookWorldChangeImpact(bookId, worldId)
-    if (impact.requiresConfirmation && !window.confirm(`Change “${impact.bookTitle}” from World “${impact.previousWorldTitle}” to ${impact.nextWorldTitle ? `World “${impact.nextWorldTitle}”` : 'no World'}? Access to ${impact.lostEntryIds.length} shared articles ends; ${impact.unavailableDependencies} unavailable dependencies will be removed. Local content remains unchanged.`)) return
-    const updated = await bookMetadataSaveQueueRef.current.run(bookId, () => applyBookWorldChange(bookId, worldId, { confirmed: true, expectedWorldId: impact.previousWorldId }))
-    if (currentBookIdRef.current !== bookId) return
-    currentBookRef.current = updated
-    setCurrentBook(updated)
-    await refreshWorldCodexWorkspace()
   }
 
   async function goHome(settingsChecked = false) {
@@ -3949,8 +3946,8 @@ export default function Workspace() {
       {rightOpen && <aside className="book-panel">
         <header><div><small>{formatSeries(currentBook, seriesList)}</small><strong>{currentBook?.title ?? 'Untitled Book'}</strong></div><div className="book-panel-header-actions">{(origin === 'editor' && characterTimeline.returnAction) || (activeSceneId && <IconButton type="button" onClick={() => { void loadScene(activeSceneId) }} aria-label="Return to Scene" title="Return to Scene"><CornerUpLeft aria-hidden="true" /></IconButton>)}<IconButton type="button" onClick={() => { void changeBookPanel() }} aria-label={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'} title={isWorldWorkspace ? 'Close World workspace' : 'Close book workspace'}><X aria-hidden="true" /></IconButton></div></header>
         <nav>{([['book', Settings2], ['outline', BookOpenText], ['notes', NotebookPen], ['codex', WandSparkles], ['chat', MessageCircle]] as const).map(([tab, Icon]) => <button type="button" className={rightTab === tab ? 'active' : ''} onClick={() => { void changeBookPanel(tab) }} key={tab}><Icon aria-hidden="true" /><span>{isWorldWorkspace ? tab === 'book' ? 'World' : tab === 'outline' ? 'Books' : tab[0].toUpperCase() + tab.slice(1) : tab}</span></button>)}</nav>
-        <div className="panel-content">{isWorldWorkspace && currentBook?.type === 'world' && (rightTab === 'book' || rightTab === 'outline') ? <WorldWorkspacePanel world={currentBook} tab={rightTab === 'book' ? 'world' : 'books'} beforeChange={beforeWorldCodexChange} onOpenBook={id => { void openBook(id) }} onRefresh={refreshWorldCodexWorkspace} onHome={() => { void goHome() }} /> :
-          rightTab === 'book' ? <BookSettings saveRef={bookSettingsSave} outline={outlineEntities} planning={<AuthorGoalsTasks key={`planning-${currentBook?.id}`} bookId={currentBook?.id ?? ''} liveScene={activeDocument?.type === 'scene' && !playable && !drafts.alternate ? { id: activeDocument.id, content: storyMarkdown } : undefined} onOpen={id => { void getEntity<EditableEntity>(id).then(entity => { if (!entity) return; if (entity.type === 'chapter') void openSummary(entity as unknown as StructuralEntity); else void loadDocument(id) }) }} />} onBeforeExport={prepareBookExport} onImported={importedBook} book={currentBook?.type === 'book' ? currentBook : null} books={bookList} series={seriesList} onSave={saveBookMetadata} onWorldChange={changeBookWorld} onOpenWorld={worldId => { void openWorldBuilding(worldId) }} onCreateSeries={addSeries} onRenameSeries={renameSeries} onDelete={removeCurrentBookFromSettings} /> :
+        <div className="panel-content">{isWorldWorkspace && currentBook?.type === 'world' && (rightTab === 'book' || rightTab === 'outline') ? <WorldWorkspacePanel world={currentBook} tab={rightTab === 'book' ? 'world' : 'books'} beforeChange={rightTab === 'book' ? beforeWorldCodexChange : beforeBookWorldChange} onOpenBook={id => { void openBook(id) }} onRefresh={refreshWorldCodexWorkspace} onHome={() => { void goHome() }} /> :
+          rightTab === 'book' ? <BookSettings saveRef={bookSettingsSave} outline={outlineEntities} planning={<AuthorGoalsTasks key={`planning-${currentBook?.id}`} bookId={currentBook?.id ?? ''} liveScene={activeDocument?.type === 'scene' && !playable && !drafts.alternate ? { id: activeDocument.id, content: storyMarkdown } : undefined} onOpen={id => { void getEntity<EditableEntity>(id).then(entity => { if (!entity) return; if (entity.type === 'chapter') void openSummary(entity as unknown as StructuralEntity); else void loadDocument(id) }) }} />} onBeforeExport={prepareBookExport} onImported={importedBook} book={currentBook?.type === 'book' ? currentBook : null} books={bookList} series={seriesList} onSave={saveBookMetadata} worldActions={{ beforeChange: beforeBookWorldChange, onRefresh: refreshWorldCodexWorkspace, queue: bookMetadataSaveQueueRef.current }} onOpenWorld={worldId => { void openWorldBuilding(worldId) }} onCreateSeries={addSeries} onRenameSeries={renameSeries} onDelete={removeCurrentBookFromSettings} /> :
           rightTab === 'outline' ? <Outline onDrafts={drafts.open} onPlaceholder={(scene, item) => {
             void loadDocument(scene.id, true, undefined, { scene, item }).catch(() => showToast('Could not open this placeholder.'))
           }} onPlan={origin === 'editor' ? () => { void openBookPlan() } : undefined} book={currentBook?.type === 'book' ? currentBook : null} entities={outlineEntities} activeSceneId={activeSceneId} summaryStates={summaryStates} expandedIds={expandedIds} onToggle={(id) => setExpandedIds((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next })} onOpenScene={(id) => { void loadScene(id) }} onOpenSummary={(entity) => { void openSummary(entity) }} onCreate={(type, parentId, format) => { void addOutlineEntity(type, parentId, format) }} onAutotitle={(entity) => { void startAutotitle(entity) }} onRead={(entity) => { void readOutline(entity) }} onRename={(entity) => { void editOutlineTitle(entity) }} onMove={(entity, direction) => { void moveOutlineEntity(entity, direction) }} onPlaceScene={placeOutlineScene} onDelete={(entity) => { void removeOutlineEntity(entity) }} /> :
@@ -4362,7 +4359,7 @@ function toBookPromptValues(book: WorkspaceOwner, series: SeriesEntity[]): BookP
   }
 }
 
-function BookSettings({ saveRef, book, books, series, outline, planning, onSave, onWorldChange, onOpenWorld, onCreateSeries, onRenameSeries, onDelete, onBeforeExport, onImported }: {
+function BookSettings({ saveRef, book, books, series, outline, planning, onSave, worldActions, onOpenWorld, onCreateSeries, onRenameSeries, onDelete, onBeforeExport, onImported }: {
   saveRef: Ref<() => Promise<void>>
   planning?: ReactNode
   outline: StructuralEntity[]
@@ -4372,8 +4369,8 @@ function BookSettings({ saveRef, book, books, series, outline, planning, onSave,
   books: BookEntity[]
   series: SeriesEntity[]
   onSave: (metadata: BookMetadata, seriesLorePolicy?: 'keep' | 'remove') => Promise<void>
-    onWorldChange: (worldId: string) => Promise<void>
-    onOpenWorld: (worldId?: string) => void
+  worldActions: LinkActions
+  onOpenWorld: (worldId?: string) => void
   onCreateSeries: (title: string) => Promise<SeriesEntity>
   onRenameSeries: (id: string, title: string) => Promise<SeriesEntity>
   onDelete: () => Promise<void>
@@ -4543,7 +4540,7 @@ function BookSettings({ saveRef, book, books, series, outline, planning, onSave,
         </section>}
       </div>
       {draft.seriesId && <Input className="book-field compact" label="Book index in series" value={draft.seriesOrder} onChange={(event) => update('seriesOrder', event.target.value)} placeholder="1" />}
-            <BookWorldSelector key={`world-${book.id}`} book={book} onChange={onWorldChange} onOpen={onOpenWorld} />
+            <BookWorldSelector key={`world-${book.id}`} book={book} actions={worldActions} onOpen={onOpenWorld} />
     </section>
     <section className="book-settings-group" aria-labelledby="story-profile-title">
       <div className="book-settings-group-title"><span>02</span><h3 id="story-profile-title">Story profile</h3></div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BookOpen, Copy, Globe2, Pencil, Plus, Trash2, WandSparkles } from 'lucide-react'
+import { BookOpen, Copy, Globe2, Pencil, Plus, Trash2, Unlink2, WandSparkles } from 'lucide-react'
 import { getWorld, listBooks, type BookEntity, type CodexEntryEntity } from '../../data/persistence'
 import { deleteWorldWithTombstone } from '../../data/world-archive'
 import WorldSyncPanel from '../sync/WorldSyncPanel'
@@ -8,6 +8,8 @@ import DeletedWorldSync from '../sync/DeletedWorldSync'
 import { loadAiSettings } from '../../shared/ai/ai-settings'
 import ActionMenu from '../../shared/ui/ActionMenu'
 import Button from '../../shared/ui/Button'
+import Select from '../../shared/ui/Select'
+import BookWorldReview, { type LinkRequest } from './BookWorldReview'
 import Disclosure from '../../shared/ui/Disclosure'
 import { listWorldLibrary } from './world-library'
 import Input from '../../shared/ui/Input'
@@ -16,7 +18,7 @@ import ResourceListRow from '../../shared/ui/ResourceListRow'
 import IllustrationModal from '../images/IllustrationModal'
 import { loadSettingsProfiles, resolveProfileSettings } from '../settings/settings-profiles'
 import { generateAutotitleSuggestion, prepareAutotitleRequest, type AutotitleRequest } from '../writing/autotitle-service'
-import { copyWorldEntryToAllBooksAndRemove, createWorld, createBookInWorld, changeBookWorld, getBookWorldChangeImpact, getWorldDeletionImpact, listWorldEntries, renameWorld, worldDemotionConflicts, type WorldDeletionImpact, type WorldEntity, type WorldTriggerConflict } from './world-service'
+import { copyWorldEntryToAllBooksAndRemove, createWorld, createBookInWorld, getWorldDeletionImpact, listWorldEntries, renameWorld, worldDemotionConflicts, type WorldDeletionImpact, type WorldEntity, type WorldTriggerConflict } from './world-service'
 import TriggerConflictsDialog from './TriggerConflictsDialog'
 import '../images/illustrations.css'
 import './worlds.css'
@@ -24,9 +26,72 @@ import './worlds.css'
 const message = (reason: unknown) => reason instanceof Error ? reason.message : String(reason)
 type WorldRecord = { world: WorldEntity; entries: CodexEntryEntity[]; books: BookEntity[]; impact: WorldDeletionImpact }
 
-export function WorldWorkspacePanel({ world, tab, beforeChange, onOpenBook, onRefresh, onHome }: {
-  world: WorldEntity; tab: 'world' | 'books'; beforeChange: () => Promise<void>; onOpenBook: (id: string) => void; onRefresh: () => Promise<void>; onHome: () => void
-}) {
+type PanelProps = {
+  world: WorldEntity
+  tab: 'world' | 'books'
+  beforeChange: () => Promise<void>
+  onOpenBook: (id: string) => void
+  onRefresh: () => Promise<void>
+  onHome: () => void
+}
+
+export function WorldWorkspacePanel(props: PanelProps) {
+  return props.tab === 'books' ? <LinkedBooks key={props.world.id} {...props} /> : <WorldSettings {...props} />
+}
+
+function LinkedBooks({ world, beforeChange, onOpenBook, onRefresh }: PanelProps) {
+  const { records: books, loading, error: loadError, reload } = useWorldLibrary(listBooks)
+  const [menu, setMenu] = useState('')
+  const [review, setReview] = useState<LinkRequest>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const creating = useRef(false)
+  const linked = books.filter(book => book.worldId === world.id)
+  const disabled = busy || loading || Boolean(loadError)
+  const refresh = async () => { await Promise.all([reload(), onRefresh()]) }
+  const create = async () => {
+    if (creating.current || disabled || review) return
+    creating.current = true
+    setBusy(true); setError('')
+    try {
+      await beforeChange()
+      await createBookInWorld(world.id, loadAiSettings())
+      await refresh()
+    } catch (reason) { setError(message(reason)) }
+    finally { creating.current = false; setBusy(false) }
+  }
+  useEffect(() => {
+    window.addEventListener('focus', reload)
+    return () => window.removeEventListener('focus', reload)
+  }, [reload])
+
+  return <section className="linked-books" aria-label="Linked Books">
+    <PanelHeader title="Books" actions={<Button leadingIcon={<Plus />} disabled={disabled || !!review}
+      onClick={() => { void create() }}>New Book in this World</Button>} />
+    {(error || loadError) && <p role="alert">{error || loadError} <Button onClick={() => { setError(''); void refresh().catch(reason => setError(message(reason))) }}>Retry</Button></p>}
+    {loading && !books.length && <p role="status">Loading Books…</p>}
+    {!loading && !loadError && !linked.length && <p>No Books linked. You can use this World on its own.</p>}
+    {linked.map(book => <ResourceListRow key={book.id} icon={<BookOpen />} title={book.title}
+      onOpen={() => { if (!busy) onOpenBook(book.id) }}
+      actions={<ActionMenu title={book.title} open={menu === book.id} disabled={disabled}
+        onClose={() => setMenu('')} onToggle={() => setMenu(menu === book.id ? '' : book.id)}
+        actions={[{ label: 'Disconnect Book', icon: <Unlink2 />, disabled, onSelect: () => {
+          setReview({ bookId: book.id, previousWorldId: world.id, nextWorldId: '' })
+        } }]} />} />)}
+    <Select label="Connect existing Book" aria-label="Connect existing Book" disabled={disabled}
+      value={review?.nextWorldId ? review.bookId : ''} onChange={event => {
+        const book = books.find(item => item.id === event.target.value)
+        setReview(book && { bookId: book.id, previousWorldId: book.worldId ?? '', nextWorldId: world.id })
+      }}>
+      <option value="">Choose Book</option>
+      {books.filter(book => book.worldId !== world.id).map(book => <option key={book.id} value={book.id}>{book.title}</option>)}
+    </Select>
+    {review && <BookWorldReview key={review.bookId} request={review} beforeChange={beforeChange} onRefresh={refresh}
+      onBusyChange={setBusy} onClose={() => setReview(undefined)} />}
+  </section>
+}
+
+function WorldSettings({ world, beforeChange, onRefresh, onHome }: PanelProps) {
   const loadWorld = useCallback(async () => {
     const [current, books] = await Promise.all([getWorld(world.id), listBooks()])
     if (!current) return []
@@ -34,48 +99,15 @@ export function WorldWorkspacePanel({ world, tab, beforeChange, onOpenBook, onRe
   }, [world.id])
   const { records, loading, error: loadError, reload } = useWorldLibrary(loadWorld)
   const record = records.find(item => item.world.id === world.id)
-  const [books, setBooks] = useState<BookEntity[]>([])
-  const [selectedBook, setSelectedBook] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const lock = useRef(false)
-  useEffect(() => { let live = true; void listBooks().then(items => { if (live) setBooks(items) }).catch(reason => { if (live) setError(message(reason)) }); return () => { live = false } }, [world.id, record])
-  const run = async (action: () => Promise<void>) => {
-    if (lock.current) return
-    lock.current = true; setBusy(true); setError('')
-    try { await beforeChange(); await action(); await reload(); await onRefresh() }
-    catch (reason) { setError(message(reason)) }
-    finally { lock.current = false; setBusy(false) }
-  }
-  const attach = () => run(async () => {
-    const book = books.find(item => item.id === selectedBook)
-    if (!book) throw new Error('Choose an existing Book.')
-    const impact = await getBookWorldChangeImpact(book.id, world.id)
-    if (impact.requiresConfirmation && !window.confirm(`Move “${book.title}” from World “${impact.previousWorldTitle}” to “${world.title}”? Access to ${impact.lostEntryIds.length} shared articles ends; ${impact.unavailableDependencies} unavailable dependencies will be removed. Its local content stays unchanged.`)) return
-    await changeBookWorld(book.id, world.id, { confirmed: true, expectedWorldId: impact.previousWorldId })
-  })
-  return <section className="world-workspace-panel" aria-label={tab === 'world' ? 'World settings' : 'Linked Books'}>
-    <PanelHeader title={tab === 'world' ? world.title : 'Books'} eyebrow="World workspace" />
-    {(error || loadError) && <p role="alert">{error || loadError}<Button onClick={() => { void reload() }}>Retry</Button></p>}
+  return <section className="world-workspace-panel" aria-label="World settings">
+    <PanelHeader title={world.title} eyebrow="World workspace" />
+    {loadError && <p role="alert">{loadError}<Button onClick={() => { void reload() }}>Retry</Button></p>}
     {loading && <p role="status">Loading World…</p>}
-    {tab === 'world' ? <>
-      {record && <WorldActions record={record} disabled={loading || busy} beforeChange={beforeChange} onDeleted={onRefresh} />}
-      <WorldSyncPanel worldId={world.id} beforeSync={beforeChange} onRemoteApplied={onRefresh} />
-      <p>Articles, Notes and Chat belong to this World. Only an empty World can be deleted; linked Books are disconnected, never deleted.</p>
-      <Button onClick={onHome}>Home</Button>
-      {record && record.books.length > 0 && <details><summary>Transfer World entries to all linked Books</summary>{record.entries.map(entry => <WorldEntryRow key={entry.id} entry={entry} worldId={world.id} books={record.books} disabled={busy || loading} beforeChange={beforeChange} />)}</details>}
-    </> : <>
-      {!record?.books.length && <p>No Books linked. Codex, Notes and Chat work without a Book.</p>}
-      {record?.books.map(book => <div key={book.id}><ResourceListRow title={book.title} onOpen={() => onOpenBook(book.id)} /><Button disabled={busy} onClick={() => { void run(async () => {
-        const impact = await getBookWorldChangeImpact(book.id, '')
-        if (impact.previousWorldId !== world.id) throw new Error('The Book World link changed. Refresh before disconnecting.')
-        if (!window.confirm(`Disconnect “${book.title}” from “${world.title}”? Local content remains; ${impact.lostEntryIds.length} shared articles become unavailable and ${impact.unavailableDependencies} unavailable dependencies will be removed.`)) return
-        await changeBookWorld(book.id, '', { confirmed: true, expectedWorldId: world.id })
-      }) }}>Disconnect</Button></div>)}
-      <Button disabled={busy || loading || Boolean(loadError)} onClick={() => { void run(async () => { await createBookInWorld(world.id, loadAiSettings()) }) }}>New Book in this World</Button>
-      <label>Connect existing Book<select aria-label="Connect existing Book" value={selectedBook} disabled={busy || loading || Boolean(loadError)} onChange={event => setSelectedBook(event.target.value)}><option value="">Choose Book</option>{books.filter(book => book.worldId !== world.id).map(book => <option key={book.id} value={book.id}>{book.title}</option>)}</select></label>
-      <Button disabled={busy || loading || Boolean(loadError) || !selectedBook} onClick={() => { void attach() }}>Connect Book</Button>
-    </>}
+    {record && <WorldActions record={record} disabled={loading} beforeChange={beforeChange} onDeleted={onRefresh} />}
+    <WorldSyncPanel worldId={world.id} beforeSync={beforeChange} onRemoteApplied={onRefresh} />
+    <p>Articles, Notes and Chat belong to this World. Only an empty World can be deleted; linked Books are disconnected, never deleted.</p>
+    <Button onClick={onHome}>Home</Button>
+    {record && record.books.length > 0 && <details><summary>Transfer World entries to all linked Books</summary>{record.entries.map(entry => <WorldEntryRow key={entry.id} entry={entry} worldId={world.id} books={record.books} disabled={loading} beforeChange={beforeChange} />)}</details>}
   </section>
 }
 
