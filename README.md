@@ -50,7 +50,7 @@ The writing client remains local-first: IndexedDB is used while writing, and clo
 3. In **AI → Chat**, set **Chat provider** to OpenRouter, reload its models and select a tool-capable model. Save the profile. Character chat has its own choice.
 4. Start a new chat. To change an existing conversation, open **Chat settings** and choose the provider and model together. Future requests include that conversation’s context and history. Older chats without a provider adopt the device default when first opened.
 
-**Active text provider** is the default for roles set to **Use default**. Changing a role’s connection clears its old model selection. An empty Codex, Chat or Character chat model uses Main’s model and provider. Titles also fall back to Main when Support has no model. Other Support operations need an explicit Support model. Visual Novel uses the Main connection.
+**Active text provider** is the default for roles set to **Use default**. Changing a role’s connection clears its old model selection. An empty Codex, Chat or Character chat model uses Main’s model and provider. Titles also fall back to Main when Support has no model. Other Support operations need an explicit Support model. Visual Novel follows Main unless its Visual Novel profile selects a different provider.
 
 Autocomplete needs an explicit model. For OpenRouter, OpenAI and custom compatible endpoints, select the provider explicitly before enabling automatic requests. NovelAI requires a manual generation action.
 
@@ -126,6 +126,15 @@ Text generation uses the Main effort for writing and quick tools, Codex effort f
 
 Provider references: [NanoGPT reasoning](https://docs.nano-gpt.com/api-reference/miscellaneous/extended-thinking), [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens), [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
 
+### Use a different provider for Visual Novel
+
+1. Save the connection that offers your turn model in **Global Settings → AI → Connections**. You can leave the active text provider, Main model and image settings as they are.
+2. In **AI → Visual Novel**, select the profile your Book uses. Choose **Duplicate** first if you want to keep other Books unchanged.
+3. Set **Visual Novel provider**, reload that provider’s models and select **Turn model**, or enter the exact model ID. For example, keep NovelAI for prose and choose a connection offering DeepSeek Flash for turns. Changing the provider selection clears turn, summary and suggested reply models from the old catalog.
+4. Choose **Save profile**. In Live AI, open the bar above the illustration. If you made a copy, select it in **Profiles & prompts**. Confirm the provider and model under **Turns** before continuing.
+
+Existing profiles follow each Book’s Main provider. To restore that behavior, select **Use the Book’s Main provider**. Leave the turn model empty to inherit Main’s model too. A separate provider requires a turn model and its own configured connection on this device. NovelAI illustrations remain available through the manual **Illustrate** action.
+
 ### Visual Novel speed and thinking
 
 In **Global Settings → AI → Visual Novel**, choose a shared profile or duplicate one for a different pace. Set **Turn model**, **Thinking effort** and **Turn length**, then **Save profile**. During Live AI play, switch the Book’s Visual Novel profile in **Play settings → Profiles & prompts**. Check the displayed model and effort before the next request. Switching profiles does not generate a turn or edit Story settings.
@@ -133,7 +142,7 @@ In **Global Settings → AI → Visual Novel**, choose a shared profile or dupli
 - For quick dialogue, try a fast model with **Low** effort and **Short** turns. Lower effort can reduce waiting time. Short controls how much the model writes.
 - For a pivotal scene, try **High** effort and **Standard** or **Long** turns. Supported effort levels and actual speed vary by model.
 - **Inherit from Main** follows the Book’s current Text profile, even with a different turn model. **Provider default** omits the explicit effort level. The provider may still reason. Existing profiles keep their original inheritance.
-- Under **More settings**, memory and ending summaries can use their own model and effort. Enable **AI-suggested responses** to see equivalent settings for suggestions. Each unset choice follows the turn independently. All use the active text connection.
+- Under **More settings**, memory and ending summaries can use their own model and effort. Enable **AI-suggested responses** to see equivalent settings for suggestions. Each unset choice follows the turn independently. All use the Visual Novel provider.
 - The context cap initially follows Main. Uncheck **Inherit the Main context cap** to enter a separate limit (for example 32k) or leave it blank for the model maximum. The app respects each known model limit. A small cap can cause extra summary requests.
 - **Waiting** means the player is waiting for output. Open the bar above the illustration to see the current line, speaker, image status and why the picture changes or stays in place. **Turn details** lists scene changes through the line you have reached.
 - Turn on **Show turn details** in that panel before generating to inspect the actual ordered messages, model response, timing, reported usage and up to 16,384 characters of provider reasoning. The response and reasoning for a saved turn unlock after its last line. The diagnostic copy of the latest text request stays in memory and closes with the draft. Image prompts come from the corresponding local jobs. Reading details never submits an AI request.

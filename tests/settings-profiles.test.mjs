@@ -593,8 +593,12 @@ test('Visual Novel profiles resolve independently, reject stale prompt edits and
   const turn = profiles.createSettingsProfile('vnPrompt', 'Noir')
   const image = profiles.createSettingsProfile('vnImagePrompt', 'Monochrome')
   const illustrationReferences = { focus: true, previous: false, location: true, characterSheet: true, environment: false }
-  const overrides = { illustrationReferences, aiSuggestedResponses: true, textModel: 'test/novel', textModelContextLength: 64000, imageAlias: 'Night', illustrationRatio: '9:16', turnLength: 'long', illustrationFrequency: 'first', automaticIllustrations: false }
+  const overrides = { illustrationReferences, aiSuggestedResponses: true, textProvider: 'openrouter', textModel: 'test/novel', textModelContextLength: 64000, imageAlias: 'Night', illustrationRatio: '9:16', turnLength: 'long', illustrationFrequency: 'first', automaticIllustrations: false }
   assert.throws(() => profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, illustrationReferences: { characterSheet: 'yes' } } }), /Invalid illustration references/)
+  for (const textProvider of ['unknown', 'constructor', { apiKey: 'secret' }]) {
+    assert.throws(() => profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, textProvider } }), /Invalid Visual Novel text provider/)
+  }
+  assert.throws(() => profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, textModel: '  ' } }), /Choose a turn model/)
   profiles.saveSettingsProfile({ ...models, visualNovel: { ...overrides, apiKey: 'IMAGE_SECRET' } })
   profiles.saveSettingsProfile({ ...image, template: 'Monochrome {{direction}}' })
   await p.saveBookProfileSelections(book.id, { ...before, visualNovel: models.id, vnPrompt: turn.id, vnImagePrompt: image.id })

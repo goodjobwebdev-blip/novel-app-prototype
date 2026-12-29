@@ -1,8 +1,9 @@
-import { useId, useMemo, useRef } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import { contextLimitInputError } from '../../shared/context/context-limit'
-import { getCachedModelCatalog, type ProviderModel } from '../../shared/ai/model-catalog'
-import type { AiSettings } from '../../shared/ai/ai-settings'
+import { fetchTextModels, getCachedModelCatalog, saveModelCatalog, type ProviderModel } from '../../shared/ai/model-catalog'
+import type { AiProvider, AiSettings } from '../../shared/ai/ai-settings'
+import { forTextProvider, roleProvider, textProviders } from './provider-profiles'
 import { FAKE_PROVIDER_MODEL } from '../../shared/ai/fake-provider'
 import SearchableSelect from '../../shared/ui/SearchableSelect'
 import Select from '../../shared/ui/Select'
@@ -20,14 +21,51 @@ import { IllustrationTimingFields } from './IllustrationTimingFields'
 import { IllustrationReferenceFields } from './IllustrationReferenceFields'
 import './visual-novel-profiles.css'
 
-function TextOptions({ role, models, value, onChange }: {
+function useNovelCatalog({ provider, apiKey, baseUrl }: AiSettings) {
+  const [models, setModels] = useState<ProviderModel[]>([])
+  const [loading, setLoading] = useState(false)
+  const [status, setStatus] = useState('')
+  const request = useRef<AbortController | null>(null)
+  useLayoutEffect(() => {
+    const cached = provider === 'fake' ? [FAKE_PROVIDER_MODEL] : getCachedModelCatalog({ provider, apiKey, baseUrl })?.models
+    setModels(cached ?? [])
+    setLoading(false)
+    setStatus('')
+    return () => request.current?.abort()
+  }, [provider, apiKey, baseUrl])
+
+  async function reload() {
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    setLoading(true)
+    setStatus('')
+    try {
+      const connection = { provider, apiKey, baseUrl }
+      const list = await fetchTextModels(connection, controller.signal)
+      if (controller.signal.aborted) return
+      const { persisted } = saveModelCatalog(connection, list)
+      setModels(list)
+      setStatus(!list.length ? 'The provider returned no models.' : persisted
+        ? `${list.length} models loaded.` : 'Models loaded for this session. The browser could not save the list.')
+    } catch {
+      if (!controller.signal.aborted) setStatus(`Could not load ${textProviders[provider]} models. Check AI → Connections or enter the model ID.`)
+    } finally {
+      if (!controller.signal.aborted) setLoading(false)
+    }
+  }
+  return { models, loading, status, reload }
+}
+
+function TextOptions({ role, models, value, requireModel, onChange }: {
+  requireModel?: boolean
   role: 'Turn' | 'Summary' | 'Suggested reply'
   models: ProviderModel[]
   value: NovelTextOptions
   onChange: (patch: NovelTextOptions) => void
 }) {
   const turn = role === 'Turn'
-  const inherit = turn ? 'Use the Book’s Main model' : 'Use the turn model'
+  const placeholder = requireModel ? 'Choose a turn model' : turn ? 'Use the Book’s Main model' : 'Use the turn model'
   const modelId = value.textModel ?? ''
   function selectModel(textModel: string) {
     const textModelContextLength = models.find(model => model.id === textModel.trim())?.context_length
@@ -35,13 +73,14 @@ function TextOptions({ role, models, value, onChange }: {
   }
   return <>
     <SearchableSelect label={role + ' model'} value={modelId} onChange={selectModel}
-      description={turn ? 'Uses the active text connection. Refresh the catalog under Text models.' : undefined}
       options={[
-        { value: '', title: inherit },
+        { value: '', title: placeholder, disabled: requireModel },
         ...(modelId && !models.some(model => model.id === modelId) ? [{ value: modelId, title: modelId }] : []),
         ...models.map(model => ({ value: model.id, title: model.name || model.id, subtitle: model.name !== model.id ? model.id : undefined })),
       ]} />
-    <Input label={turn ? 'Exact model ID' : role + ' model ID'} placeholder={inherit} value={modelId} onChange={event => selectModel(event.target.value)} />
+    <Input label={turn ? 'Exact model ID' : role + ' model ID'} placeholder={placeholder} value={modelId}
+      error={requireModel && !modelId.trim() ? 'Select a turn model or enter its ID.' : undefined}
+      onChange={event => selectModel(event.target.value)} />
     <Select label={turn ? 'Thinking effort' : role + ' thinking effort'} value={value.thinkingEffort ?? ''}
       description={turn ? 'Lower effort can make turns faster. Inherit follows Main even with a different model. Provider default leaves the level up to the model.' : undefined}
       onChange={event => onChange({ thinkingEffort: (event.target.value || undefined) as ThinkingEffort | undefined })}>
@@ -58,7 +97,21 @@ export function NovelModelFields({ library, usage, connection, value, onChange }
   value: VisualNovelModels
   onChange: (value: VisualNovelModels) => void
 }) {
-  const models = connection.provider === 'fake' ? [FAKE_PROVIDER_MODEL] : getCachedModelCatalog(connection)?.models ?? []
+  const mainProvider = roleProvider(connection, 'main')
+  const provider = value.textProvider ?? mainProvider
+  const active = forTextProvider(connection, provider)
+  const { models, status, loading, reload } = useNovelCatalog(active)
+  const configured = active.apiKey.trim() && active.baseUrl.trim()
+  function chooseProvider(textProvider?: AiProvider) {
+    // A shared profile can follow different Main connections in different Books.
+    // Discard all catalog-specific choices, including hidden reply models.
+    const offline = textProvider === 'fake' ? FAKE_PROVIDER_MODEL : undefined
+    onChange({
+      ...value, textProvider, textModel: offline?.id ?? '', textModelContextLength: offline?.context_length,
+      summary: value.summary && { thinkingEffort: value.summary.thinkingEffort },
+      suggestions: value.suggestions && { thinkingEffort: value.suggestions.thinkingEffort },
+    })
+  }
   const { imageAlias, illustrationRatio } = value
   const preview = useMemo(() => usage && illustrationPreview(library, usage, imageAlias, illustrationRatio),
     [library, usage, imageAlias, illustrationRatio])
@@ -66,7 +119,21 @@ export function NovelModelFields({ library, usage, connection, value, onChange }
     choice.model && choice.sizes ? [referenceLimit(choice.model)] : []))
   return <section className="settings-card vn-profile-fields">
     <h2>Visual Novel</h2>
-    <TextOptions role="Turn" models={models} value={value} onChange={patch => onChange({ ...value, ...patch })} />
+    <div className="role-provider-controls">
+      <Select label="Visual Novel provider" value={value.textProvider ?? ''}
+        onChange={event => chooseProvider((event.target.value || undefined) as AiProvider | undefined)}>
+        <option value="">Use the Book’s Main provider</option>
+        {Object.entries(textProviders).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </Select>
+      {provider !== 'fake' && <Button size="small" disabled={loading || !configured} onClick={reload}>
+        {loading ? 'Loading…' : `Reload ${textProviders[provider]} models`}
+      </Button>}
+    </div>
+    <small>Turns, summaries and suggested replies use this connection. Writing and images keep their own settings.</small>
+    {provider !== 'fake' && !configured && <small role="status">Set up {textProviders[provider]} in AI → Connections before generating.</small>}
+    {status && <small role="status">{status}</small>}
+    <TextOptions role="Turn" models={models} value={value} requireModel={!!value.textProvider}
+      onChange={patch => onChange({ ...value, ...patch })} />
     <Select label="Turn length" description="Controls how much the model writes per turn." value={value.turnLength} onChange={event => onChange({ ...value, turnLength: event.target.value as VisualNovelModels['turnLength'] })}>
       <option value="short">Short</option><option value="standard">Standard</option><option value="long">Long</option>
     </Select>

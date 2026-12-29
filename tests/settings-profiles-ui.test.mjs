@@ -1945,6 +1945,77 @@ test('a shared Text profile can route Writing and Chat to independent catalogs w
   assert.equal(ai.loadAiSettings().provider, 'fake')
 })
 
+test('Visual Novel loads its own catalog, clears old model IDs and saves only its provider choice', async t => {
+  let mounted
+  preserveLocalStorage(t, () => mounted)
+  const global = ai.saveAiSettings({ ...ai.initialAiSettings, provider: 'fake', providerProfiles: {
+    novelai: { apiKey: 'writing-private' }, openrouter: { apiKey: 'play-private' },
+  } })
+  const text = profiles.createSettingsProfile('text', 'Prose')
+  profiles.saveSettingsProfile({ ...text, settings: { ...text.settings, mainModel: 'glm-4-6', roleProviders: { main: 'novelai' } } })
+  const visual = profiles.createSettingsProfile('visualNovel', 'Separate VN')
+  profiles.saveSettingsProfile({ ...visual, visualNovel: {
+    ...visual.visualNovel, textModel: 'old-turn', textModelContextLength: 8000,
+    summary: { textModel: 'old-summary', textModelContextLength: 7000, thinkingEffort: 'low' },
+    suggestions: { textModel: 'hidden-reply', textModelContextLength: 6000 }, imageAlias: 'My art',
+  } })
+  const props = panelProps({ initialProfileId: visual.id, bookSelections: { ...defaults(), text: text.id, visualNovel: visual.id } })
+  const calls = []
+  let complete, pending
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([String(url), options.headers.Authorization])
+    if (calls.length === 1) {
+      pending = options.signal
+      return new Promise(resolve => { complete = resolve })
+    }
+    return Response.json({ data: [{ id: 'play/flash', name: 'Flash', context_length: 64000 }] })
+  })
+  mounted = await mount(t, Panel, props)
+  const { host } = mounted
+  await waitForProfileUsage(host)
+  const provider = () => field(host, 'Visual Novel provider')
+  assert.equal(provider().value, '')
+  await click(button(host, 'Reload NovelAI models'))
+  await change(provider(), 'openrouter')
+  assert.equal(pending.aborted, true)
+  await act(async () => { complete(Response.json({ data: [{ id: 'obsolete' }] })); await delay() })
+  assert.equal(calls.length, 1)
+  assert.equal(field(host, 'Exact model ID').value, '')
+  assert.equal(field(host, 'Summary model ID').value, '')
+  assert.equal(field(host, 'Summary thinking effort').value, 'low')
+  await click(button(host, 'Reload OpenRouter models'))
+  assert.deepEqual(calls, [
+    ['https://text.novelai.net/oa/v1/models', 'Bearer writing-private'],
+    ['https://openrouter.ai/api/v1/models', 'Bearer play-private'],
+  ])
+  await click(host.querySelector('.vn-profile-fields button[aria-haspopup="listbox"]'))
+  const options = [...host.querySelectorAll('[role="option"]')]
+  assert.doesNotMatch(options.map(item => item.textContent).join('|'), /obsolete|old-turn/)
+  const choice = options.find(item => item.textContent.includes('Flash'))
+  assert.ok(choice)
+  await click(choice)
+  await click(button(host, 'Save profile'))
+  await waitForProfileSave(host)
+  const saved = profile(visual.id).visualNovel
+  assert.equal(saved.textProvider, 'openrouter')
+  assert.equal(saved.textModel, 'play/flash')
+  assert.equal(saved.textModelContextLength, 64000)
+  assert.deepEqual(saved.summary, { thinkingEffort: 'low' })
+  assert.equal(saved.suggestions, undefined)
+  assert.equal(saved.imageAlias, 'My art')
+  assert.doesNotMatch(JSON.stringify(profile(visual.id)), /writing-private|play-private/)
+  assert.equal(profile(text.id).settings.roleProviders.main, 'novelai')
+  assert.equal(ai.loadAiSettings().provider, global.provider)
+  assert.equal(provider().value, 'openrouter')
+  await change(provider(), '')
+  assert.equal(field(host, 'Exact model ID').placeholder, 'Use the Book’s Main model')
+  await click(button(host, 'Save profile'))
+  await waitForProfileSave(host)
+  assert.equal(profile(visual.id).visualNovel.textProvider, undefined)
+  assert.equal(profile(visual.id).visualNovel.textModel, '')
+  assert.equal(calls.length, 2)
+})
+
 test('Visual Novel checks the draft against each linked Book and preserves unavailable choices across Save and reopen', async t => {
   let mounted
   preserveLocalStorage(t, () => mounted)

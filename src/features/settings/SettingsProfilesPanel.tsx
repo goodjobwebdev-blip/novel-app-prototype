@@ -8,7 +8,7 @@ import { resolveEnhancementPreset } from '../images/enhancement-presets'
 import ImageSettingsPanel from '../images/ImageSettingsPanel'
 import { UiSettingsPanel, type AppearanceSection } from './UiSettingsPortal'
 import { defaultUiSettings } from './ui-settings'
-import { allowsAutocomplete, switchProviderProfile, textProviders as providers, roleProvider, effectiveProvider, forTextRole } from './provider-profiles'
+import { allowsAutocomplete, switchProviderProfile, textProviders as providers, roleProvider, effectiveProvider } from './provider-profiles'
 import Input from '../../shared/ui/Input'
 import Select from '../../shared/ui/Select'
 import Button from '../../shared/ui/Button'
@@ -26,7 +26,7 @@ import { promptTemplateDiagnostics } from '../../shared/ai/prompt-template'
 import type { PromptCompositionScope } from '../../shared/ai/prompt-composition'
 import { clearFakeProviderTrace, getFakeProviderTrace, subscribeFakeProviderTrace } from '../../shared/ai/fake-provider'
 import Disclosure from '../../shared/ui/Disclosure'
-import { visualNovelLabels } from './visual-novel-profile-schema'
+import { validateNovelModels, visualNovelLabels } from './visual-novel-profile-schema'
 import { bookIllustrationChoice } from './IllustrationModelFields'
 import { NovelModelFields, NovelPromptFields } from './VisualNovelProfileFields'
 import './settings-profiles.css'
@@ -102,7 +102,8 @@ function profileSummary(profile: SettingsProfile | undefined, provider?: AiProvi
   if (profile.kind === 'visualNovel') {
     const visual = profile.visualNovel!
     const effort = THINKING_EFFORT_OPTIONS.find(option => option.value === visual.thinkingEffort)?.label ?? 'Inherit from Main'
-    return `${visual.textModel || 'Main model'} · Thinking effort: ${effort} · ${visual.imageAlias || 'Default image model'} · Automatic illustrations ${visual.automaticIllustrations ? 'on' : 'off'}`
+    const connection = visual.textProvider ? providers[visual.textProvider] : 'Main provider'
+    return `${connection} · ${visual.textModel || (visual.textProvider ? 'Choose a turn model' : 'Main model')} · Thinking effort: ${effort} · ${visual.imageAlias || 'Default image model'} · Automatic illustrations ${visual.automaticIllustrations ? 'on' : 'off'}`
   }
   if (profile.kind === 'tts') return `${settings.speech.provider === 'novelai' ? 'NovelAI · ' : ''}${settings.speech.model} · ${settings.speech.voice}`
   if (profile.kind === 'stt') return settings.speech.transcriptionModel
@@ -408,10 +409,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
       if (dirty && draft) {
         const current = loadSettingsProfiles().profiles.find(profile => profile.id === draft.id)
         if (JSON.stringify(current) !== baseline) throw new Error('This profile changed in another editor. Your draft is retained; Discard to load the latest saved version before editing again.')
-        if (draft.kind === 'visualNovel') {
-          const capError = contextLimitInputError(draft.visualNovel?.contextLimit)
-          if (capError) throw new Error(capError)
-        }
+        if (draft.kind === 'visualNovel') validateNovelModels(draft.visualNovel)
         if (draft.kind === 'text') {
           const capError = contextLimitInputError(draft.settings.mainEffectiveContextLimit) || contextLimitInputError(draft.settings.codexEffectiveContextLimit)
           if (capError) throw new Error(capError)
@@ -505,7 +503,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
   const mediaKind = aiSection === 'media' && (kind === 'image' || kind === 'video') ? kind : undefined
   const chatRoles = aiSection === 'chat' && activeKind === 'text'
   const currentText = library.profiles.find(item => item.kind === 'text' && item.id === (bookSelections?.text ?? textId ?? library.defaults.text))
-  const novelConnection = currentText ? forTextRole(profileCatalogSettings(currentText.settings, connection), 'main') : connection
+  const novelSettings = currentText ? profileCatalogSettings(currentText.settings, connection) : connection
   const profileTypeControl = section === 'ai' && aiSection !== 'connection' ? <Select className="settings-profile-type" label="Edit settings" value={kind} disabled={busy} onChange={event => chooseKind(event.target.value as ProfileKind)}>
     {taskKinds[aiSection].map(value => <option key={value} value={value}>{value === 'text' && aiSection === 'chat' ? 'Chat models and roles' : profileLabels[value]}</option>)}
   </Select> : null
@@ -600,7 +598,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
             onRevealSpeedChange: generationWordDelayMs => changeDraft({ ...draft, settings: { ...draft.settings, generationWordDelayMs } }),
           }}
         />
-          : draft.kind === 'visualNovel' ? <NovelModelFields library={library} usage={usageReady ? usage : undefined} connection={novelConnection} value={draft.visualNovel!} onChange={visualNovel => changeDraft({ ...draft, visualNovel })} />
+          : draft.kind === 'visualNovel' ? <NovelModelFields library={library} usage={usageReady ? usage : undefined} connection={novelSettings} value={draft.visualNovel!} onChange={visualNovel => changeDraft({ ...draft, visualNovel })} />
           : draft.kind === 'vnPrompt' || draft.kind === 'vnImagePrompt' ? <section className="settings-card"><NovelPromptFields kind={draft.kind} value={draft.template!} onChange={template => changeDraft({ ...draft, template })} /></section>
           : draft.kind === 'image' || draft.kind === 'video' ? <ImageSettingsPanel ai={connection} value={{ ...(draft.media ?? { favorites: [], defaultAlias: '', defaultAliases: {} }), keys: imageKeys }} hideCredentials mediaKind={draft.kind} onChange={value => { const { keys: _keys, ...media } = value; changeDraft({ ...draft, media }) }} />
           : renderEditor({ kind: draft.kind, settings: effective, library, chatRoles, onChange: settings => changeDraft({ ...draft, settings: withoutProfileCredentials(settings) }), textProviderControl: draft.kind === 'text' ? <Select label="Active text provider" description="Default for all text profiles. Roles with their own provider and existing chats keep their connections. Configure keys in Connections. Review inherited model IDs before saving." value={connection.provider} disabled={busy} onChange={event => selectActiveTextProvider(event.target.value as AiProvider)}>{Object.entries(providers).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</Select> : undefined })}
