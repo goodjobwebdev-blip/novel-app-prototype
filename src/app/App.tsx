@@ -77,8 +77,8 @@ import { buildContextValues, contextLimitInputError, generationContextDiagnostic
 import { getChat, listChatMessages, saveChatContextProfile, type ChatEntity, type ChatMessageEntity } from '../features/chat/chat-service'
 import { prepareChatSkillContext } from '../features/chat/chat-skills'
 import { assembleChatGenerationRequest, finalizeChatProviderRequest } from '../features/chat/chat-request'
-import { getCachedModelCatalog, providerModelEndpoint, saveModelCatalog, type ProviderModel } from '../shared/ai/model-catalog'
-import { NOVELAI_DEFAULT_MODEL, NOVELAI_OUTPUT_OPTIONS, novelAiError, novelAiRequest } from '../shared/ai/novelai.ts'
+import { fetchTextModels, getCachedModelCatalog, providerModelEndpoint, saveModelCatalog, type ProviderModel } from '../shared/ai/model-catalog'
+import { NOVELAI_DEFAULT_MODEL, NOVELAI_OUTPUT_OPTIONS } from '../shared/ai/novelai.ts'
 import { FAKE_PROVIDER_MODEL } from '../shared/ai/fake-provider'
 import { saveRequiredSettingsForLeave } from '../features/settings/settings-leave-policy'
 import { fetchSpeechModels, type SpeechModel } from '../features/speech/tts-service'
@@ -738,16 +738,8 @@ function ProfileEditor({ settings, onChange, kind, library, book, chatRoles = fa
     const ownsRequest = () => requestId === modelRefreshSequenceRef.current && textModelConnectionKey(target(latestAiSettingsRef.current)) === connectionKey
     setLoading(true); setStatus('Contacting the provider…'); setStatusKind('quiet')
     try {
-      const options = requestSettings.provider === 'novelai'
-        ? novelAiRequest(requestSettings.apiKey, 'application/json')
-        : { headers: { Accept: 'application/json', Authorization: `Bearer ${requestSettings.apiKey.trim()}` } }
-      const response = await fetch(providerModelEndpoint(requestSettings), { ...options, signal: controller.signal })
-      if (requestSettings.provider === 'novelai' && !response.ok) throw novelAiError(response.status, 'text')
-      const payload = await response.json().catch(() => ({})) as { data?: ProviderModel[]; message?: string; error?: { message?: string } }
-      if (!response.ok) throw new Error(payload.error?.message || payload.message || `Provider returned ${response.status}.`)
-      const nextModels = Array.isArray(payload.data) ? payload.data.filter((model) => typeof model.id === 'string' && model.id.length > 0) : []
+      const nextModels = await fetchTextModels(requestSettings, controller.signal)
       if (!ownsRequest()) return
-      if (requestSettings.provider === 'novelai' && !nextModels.length) throw new Error('NovelAI returned an empty model catalog.')
       const cached = saveModelCatalog(requestSettings, nextModels)
       publish(nextModels)
       setStatus(nextModels.length ? (cached.persisted ? `${nextModels.length} models cached.` : `${nextModels.length} models loaded, but the browser could not persist the cache.`) : 'The provider returned no models.')

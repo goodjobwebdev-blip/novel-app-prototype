@@ -1,3 +1,5 @@
+import type { AiProvider } from '../../shared/ai/ai-settings'
+import { isTextProvider } from './provider-profiles.ts'
 import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import { contextLimitInputError } from '../../shared/context/context-limit'
 import { defaultTurnPrompt, defaultImagePrompt, imageVariables, turnVariables } from '../visual-novel/live/templates'
@@ -23,6 +25,7 @@ export type NovelTextOptions = {
 }
 
 export type VisualNovelModels = NovelTextOptions & {
+  textProvider?: AiProvider // absent follows the Book’s Main connection
   textModel: string
   contextLimit?: string // absent follows Main, empty uses the model maximum
   summary?: NovelTextOptions
@@ -75,7 +78,11 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
     || (value.illustrationMode !== undefined && !illustrationModes.includes(value.illustrationMode))
     || !['standard', 'short', 'long'].includes(value.turnLength)
     || !['all', 'first'].includes(value.illustrationFrequency)) throw new Error('Invalid Visual Novel profile.')
-  const { contextLimit, imageAlias, illustrationRatio, automaticIllustrations, turnLength, illustrationFrequency } = value
+  const { textProvider, contextLimit, imageAlias, illustrationRatio, automaticIllustrations, turnLength, illustrationFrequency } = value
+  if (textProvider !== undefined) {
+    if (!isTextProvider(textProvider)) throw new Error('Invalid Visual Novel text provider.')
+    if (!value.textModel.trim()) throw new Error('Choose a turn model for the selected Visual Novel provider.')
+  }
   const illustrationReferences = validateReferences(value.illustrationReferences)
   if (illustrationRatio !== undefined && (typeof illustrationRatio !== 'string' || !isImageRatio(illustrationRatio))) {
     throw new Error('Invalid Visual Novel illustration aspect ratio.')
@@ -88,6 +95,7 @@ export function validateNovelModels(value?: VisualNovelModels): VisualNovelModel
   const summary = cleanTextOptions(value.summary === undefined ? {} : value.summary)
   const suggestions = cleanTextOptions(value.suggestions === undefined ? {} : value.suggestions)
   return {
+    ...(textProvider && { textProvider }),
     textModel: '', ...cleanTextOptions(value),
     ...(contextLimit !== undefined && { contextLimit: contextLimit.trim() }),
     ...(Object.keys(summary).length && { summary }),

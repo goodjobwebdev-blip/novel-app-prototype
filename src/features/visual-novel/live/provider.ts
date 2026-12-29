@@ -1,4 +1,4 @@
-import { forTextRole } from '../../settings/provider-profiles.ts'
+import { forTextProvider, textProviders } from '../../settings/provider-profiles.ts'
 import { getBookAiSettings } from '../../../data/persistence'
 import { initialAiSettings, loadAiSettings, textAiIsConfigured } from '../../../shared/ai/ai-settings'
 import { redactCompletionKey } from '../../../shared/ai/completion-stream'
@@ -28,10 +28,13 @@ async function connection(bookId: string, approvalKey?: string) {
   const [bookSettings, visual] = await Promise.all([
     getBookAiSettings(bookId, loadAiSettings().favorites), loadVisualNovelSettings(bookId),
   ])
-  const settings = forTextRole(bookSettings, 'main')
-  const plan = resolveGeneration(settings, visual)
+  const plan = resolveGeneration(bookSettings, visual)
   const { provider, turn } = plan
+  const settings = forTextProvider(bookSettings, provider)
   if (!textAiIsConfigured({ ...settings, mainModel: turn.model }) || (provider !== 'fake' && turn.model === FAKE_PROVIDER_MODEL.id)) {
+    if (visual.textProvider) {
+      throw new Error(`Check the turn model in AI → Visual Novel and the ${textProviders[provider]} connection in AI → Connections.`)
+    }
     throw new Error('Choose a Visual Novel text model or a Main model in the Book’s Text profile and configure its text connection in Settings.')
   }
   const baseUrl = settings.baseUrl.trim() || (provider === 'nanogpt' ? initialAiSettings.baseUrl : '')
@@ -103,7 +106,7 @@ async function requestJson(
   if (!role) throw new Error('AI-suggested responses are off.')
   const { model, effort } = role
   if ((provider === 'fake') !== (model === FAKE_PROVIDER_MODEL.id)) {
-    throw new Error('Choose a Visual Novel model that matches the active text connection.')
+    throw new Error('Choose a Visual Novel model that matches the selected text connection.')
   }
   const { fits, maxTokens: reserve } = measure(role, ordered)
   const maxTokens = Math.min(reserve, plan.outputLimit ?? reserve)

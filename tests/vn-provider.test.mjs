@@ -366,3 +366,64 @@ test('Visual Novel uses the Main connection and its NovelAI output limit for tur
     assert.equal(JSON.parse(init.body).max_tokens, 512)
   }
 })
+
+test('a VN provider routes all play requests independently of NovelAI Main and the device default', async t => {
+  const id = await setup(t)
+  const selections = await p.getBookProfileSelections(id)
+  const text = profiles.loadSettingsProfiles().profiles.find(row => row.id === selections.text)
+  profiles.saveSettingsProfile({ ...text, settings: {
+    ...text.settings, roleProviders: { main: 'novelai' }, mainModel: 'glm-4-6', novelaiMaxTokens: 512,
+  } })
+  ai.saveAiSettings({ ...ai.loadAiSettings(), providerProfiles: {
+    novelai: { apiKey: 'writing-private' }, openrouter: { apiKey: 'play-private', mainModel: 'unused' },
+  } })
+  const before = await p.getBookAiSettings(id, [])
+  const profile = await configureNovel(id, {
+    textProvider: 'openrouter', textModel: 'deepseek/flash', aiSuggestedResponses: true,
+    summary: { textModel: 'recap' }, showTurnDetails: true,
+  })
+  const fetch = t.mock.method(globalThis, 'fetch', async () => stream(delta(raw), finish('stop'), '[DONE]'))
+  const preview = await liveGenerationSettings(id)
+  assert.match(preview.turn, /^OpenRouter · deepseek\/flash /)
+  assert.match(preview.summary, /^OpenRouter · recap /)
+  assert.match(preview.suggestions, /^OpenRouter · deepseek\/flash \(from turn\)/)
+  assert.doesNotMatch(JSON.stringify(preview), /private|test-secret|https:/)
+  assert.equal((await liveBudget(id, preview.approval)).provider, 'openrouter')
+  assert.equal(fetch.mock.callCount(), 0)
+  const result = await requestLiveJson(id, messages, t.signal, preview.approval)
+  assert.equal(result.details.provider, 'openrouter')
+  for (const purpose of ['memory', 'finish', 'suggestions']) {
+    await requestNarrativeJson(id, messages, t.signal, preview.approval, purpose)
+  }
+  const models = fetch.mock.calls.map(({ arguments: [url, init] }) => {
+    assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
+    assert.equal(init.headers.Authorization, 'Bearer play-private')
+    const body = JSON.parse(init.body)
+    assert.equal(body.max_tokens, 2048)
+    assert.equal(body.tools, undefined)
+    return body.model
+  })
+  assert.deepEqual(models, ['deepseek/flash', 'recap', 'recap', 'deepseek/flash'])
+  assert.deepEqual(await p.getBookAiSettings(id, []), before)
+
+  // A provider-only change must invalidate approval even with the same model ID.
+  profiles.saveSettingsProfile({ ...profile, visualNovel: { ...profile.visualNovel, textProvider: 'litellm' } })
+  await assert.rejects(requestLiveJson(id, messages, t.signal, preview.approval), /model changed/)
+  assert.equal(fetch.mock.callCount(), 4)
+})
+
+test('a VN override uses its own model limit and never falls back to Main credentials', async t => {
+  const id = await setup(t)
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected request'))
+  await configureNovel(id, { textProvider: 'compatible', textModel: 'story-model', textModelContextLength: 3000 })
+  await assert.rejects(send(id), /OpenAI-compatible connection/)
+  ai.saveAiSettings({ ...ai.loadAiSettings(), providerProfiles: {
+    compatible: { apiKey: 'play-private', baseUrl: 'https://vn.example.invalid/v1' },
+  } })
+  const { fits, summaryFits } = await liveBudget(id)
+  const large = [{ role: 'user', content: 'a'.repeat(5000) }]
+  assert.equal(fits(large), false)
+  assert.equal(summaryFits(large), false)
+  await assert.rejects(send(id, large), /context budget/)
+  assert.equal(fetch.mock.callCount(), 0)
+})

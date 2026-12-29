@@ -1,5 +1,6 @@
 import { textProviderBaseUrl } from '../../features/settings/provider-profiles.ts'
 import type { AiProvider, AiSettings } from './ai-settings'
+import { novelAiError, novelAiRequest } from './novelai.ts'
 
 export type ProviderModel = {
   id: string
@@ -105,6 +106,20 @@ export function providerModelEndpoint(settings: Pick<AiSettings, 'provider' | 'b
   const baseUrl = normalizeBaseUrl(settings)
   if (settings.provider === 'nanogpt') return `${baseUrl}/models?detailed=true&sort=favorites`
   return `${baseUrl}/models`
+}
+
+// The caller checks that the selected connection still owns the request before caching.
+export async function fetchTextModels(settings: Pick<AiSettings, 'provider' | 'baseUrl' | 'apiKey'>, signal: AbortSignal) {
+  const options = settings.provider === 'novelai'
+    ? novelAiRequest(settings.apiKey, 'application/json')
+    : { headers: { Accept: 'application/json', Authorization: `Bearer ${settings.apiKey.trim()}` } }
+  const response = await fetch(providerModelEndpoint(settings), { ...options, signal })
+  if (settings.provider === 'novelai' && !response.ok) throw novelAiError(response.status, 'text')
+  const payload = await response.json().catch(() => ({})) as { data?: ProviderModel[]; message?: string; error?: { message?: string } }
+  if (!response.ok) throw new Error(payload.error?.message || payload.message || `Provider returned ${response.status}.`)
+  const nextModels = Array.isArray(payload.data) ? payload.data.filter((model) => typeof model.id === 'string' && model.id.length > 0) : []
+  if (settings.provider === 'novelai' && !nextModels.length) throw new Error('NovelAI returned an empty model catalog.')
+  return nextModels
 }
 
 export function getCachedModelCatalog(settings: Pick<AiSettings, 'provider' | 'baseUrl' | 'apiKey'>): ModelCatalogCache | undefined {

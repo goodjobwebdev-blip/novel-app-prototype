@@ -1,4 +1,4 @@
-import { textProviders } from '../../settings/provider-profiles.ts'
+import { roleProvider, textProviders } from '../../settings/provider-profiles.ts'
 import type { AiSettings } from '../../../shared/ai/ai-settings'
 import { FAKE_PROVIDER_MODEL } from '../../../shared/ai/fake-provider'
 import { novelAiOutputTokens } from '../../../shared/ai/novelai.ts'
@@ -17,8 +17,10 @@ export type GenerationRole = {
 // Resolve against the current Book every time. Shared VN profiles can be
 // linked to different Main profiles. Model and effort inherit independently.
 export function resolveGeneration(settings: AiSettings, visual: VisualNovelModels) {
-  const { provider } = settings
-  const main = settings.mainModel.trim()
+  const mainProvider = roleProvider(settings, 'main')
+  const provider = visual.textProvider ?? mainProvider
+  // Identical IDs on different providers may have different context lengths.
+  const main = provider === mainProvider ? settings.mainModel.trim() : ''
   const contextLimit = visual.contextLimit ?? settings.mainEffectiveContextLimit
   function role(options: NovelTextOptions = {}, parent?: GenerationRole): GenerationRole {
     const source = parent ? 'turn' : 'Main'
@@ -42,7 +44,7 @@ export function resolveGeneration(settings: AiSettings, visual: VisualNovelModel
   const fromMain = visual.contextLimit === undefined
   // Only public generation settings enter the approval. A changed effort,
   // auxiliary model or budget invalidates the previously displayed choice.
-  const outputLimit = novelAiOutputTokens(settings)
+  const outputLimit = novelAiOutputTokens({ provider, novelaiMaxTokens: settings.novelaiMaxTokens })
   const approval = JSON.stringify({ provider, turn, summary, suggestions, showTurnDetails, fromMain, outputLimit })
   return { provider, turn, summary, suggestions, showTurnDetails, fromMain, outputLimit, approval }
 }
