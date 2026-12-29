@@ -9,7 +9,7 @@ import { savePlotThread, saveThreadLinks } from '../features/plot-threads/thread
 import ArticleLinks from '../features/codex/ArticleLinks'
 import {
   articleRoute, canLinkArticle, captureArticlePosition, linkPlaceholder, previewArticleLink, restoreArticlePosition, sameArticle,
-  visibleReference, visitArticleLink, type ArticleLinkRoute, type ArticleTrip, type ArticleVisit, type WorkspaceReference,
+  visibleReference, visitArticleLink, type ArticleLinkRoute, type ArticlePosition, type ArticleTrip, type ArticleVisit, type WorkspaceReference,
 } from '../features/codex/article-navigation'
 import CodexEntryTitle from '../features/codex/CodexEntryTitle'
 import ArticleDetails, { ArticleOwner } from '../features/codex/ArticleDetails'
@@ -72,6 +72,7 @@ import ArcDrawer from '../features/writing/ArcDrawer'
 import { startImageQueue } from '../features/images/image-queue'
 import { studioCharacter } from '../features/studio/character'
 import ImageWorkspace from '../features/images/ImageWorkspace'
+import IllustrationModal from '../features/images/IllustrationModal'
 import ActionMenu, { type ActionMenuItem } from '../shared/ui/ActionMenu'
 import Button, { IconButton } from '../shared/ui/Button'
 import Tabs from '../shared/ui/Tabs'
@@ -269,9 +270,10 @@ const mediaTabLabels = { gallery: 'Gallery', generate: 'Create', review: 'Review
 type ContentScreen = 'home' | 'editor' | 'chat'
 type RightTab = 'book' | 'outline' | 'notes' | 'codex' | 'chat'
 type ChatPanel = 'list' | 'settings'
-type SaveState = 'loading' | 'saving' | 'saved' | 'error'
+type SaveState = 'loading' | 'saving' | 'saved' | 'error' | 'retrying'
+const saveNeedsRecovery = (state: SaveState) => state === 'error' || state === 'retrying'
 type GenerationPhase = 'sending' | 'thinking' | 'writing' | 'stopping'
-type ToastMessage = { id: number; message: string; variant: ToastVariant; title: string; chatId?: string }
+type ToastMessage = { id: number; message: string; variant: ToastVariant; title: string; chatId?: string; saveFailureId?: string }
 type AutotitleUiState = { targetId: string; targetType: AutotitleTargetType; targetTitle: string; status: 'loading' | 'ready' | 'error'; suggestion?: string; error?: string; request?: AutotitleRequest }
 type LoreMentionPopupState = { id: number; term: CodexMentionTerm; anchor: CodexMentionClick['rect'] }
 type ActiveSummaryGenerationOwner = SummaryGenerationOwner & { controller: AbortController }
@@ -391,7 +393,7 @@ export default function Workspace() {
   const [saveState, setSaveState] = useState<SaveState>('loading')
   const [articleIssue, setArticleIssue] = useState<{ documentId: string; kind: 'conflict' | 'access' } | null>(null)
   const articleIssueRef = useRef<typeof articleIssue>(null)
-  const [recoveredDraft, setRecoveredDraft] = useState<{ kind: string; content: string } | null>(null)
+  const [recoveredDraft, setRecoveredDraft] = useState<{ kind: string; content: string; position?: ArticlePosition } | null>(null)
   const [generationActive, setGenerationActive] = useState(false)
   const [generationPreflight, setGenerationPreflight] = useState(false)
   const generationPreflightRef = useRef<AbortController | null>(null)
@@ -542,6 +544,7 @@ export default function Workspace() {
   const storageReadyRef = useRef(false)
   const changedSinceSnapshotRef = useRef(false)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const articleRetryRef = useRef<{ id: string; result: Promise<boolean> } | null>(null)
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const documentSaveQueueRef = useRef(new KeyedAsyncQueue())
   const bookMetadataSaveQueueRef = useRef(new KeyedAsyncQueue())
@@ -642,7 +645,17 @@ export default function Workspace() {
     (typewriter.mode === 'always' || (typewriter.mode === 'focus' && focusMode.mode !== 'off'))
     ? typewriter.position : undefined
   const followTyping = !dictating && !generationActive && (typewriter.mode === 'always' || focus.active)
-  const saveWarning = saveState === 'error' || syncStatus.state === 'conflict' || syncStatus.state === 'error'
+  const saveFailed = saveNeedsRecovery(saveState)
+  const saveWarning = saveFailed || syncStatus.state === 'conflict' || syncStatus.state === 'error'
+  useEffect(() => {
+    if (!articleId || !saveFailed) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [articleId, saveFailed])
   const autocompleteWriting = resolveSceneWriting(currentBook ? toBookPromptValues(currentBook, seriesList) : {}, sceneWritingValues(activeDocument))
   useEffect(() => {
     if (quickTool?.tool.kind === 'voice' && (!manuscriptId || generationActive || generationPreflight || dictating)) setQuickTool(null)
@@ -1008,10 +1021,20 @@ export default function Workspace() {
     } catch (error) { showToast(error instanceof Error ? error.message : 'The latest article could not be loaded.') }
   }
 
+  async function retryArticleSave() {
+    if (!articleId || articleId !== activeDocumentIdRef.current || articleRetryRef.current) return
+    const result = flushDocument('manual', true)
+    articleRetryRef.current = { id: articleId, result }
+    try { await result } finally { articleRetryRef.current = null }
+  }
+
   async function flushDocument(reason: SnapshotReason = 'autosave', snapshot = false): Promise<boolean> {
     const documentId = activeDocumentIdRef.current
     if (!storageReadyRef.current || !documentId || deletingEntityIdsRef.current.has(documentId)) return false
     if (articleIssueRef.current?.documentId === documentId) return false
+    // A manual retry already drains newer edits and takes a snapshot. Navigation
+    // and lifecycle saves must wait for its outcome, not enqueue another write.
+    if (articleRetryRef.current?.id === documentId) return articleRetryRef.current.result
     const workspaceOwnerId = currentBookIdRef.current
     const draft = drafts.active(documentBaselineRef.current)
     // A playable draft has no editable content or manuscript snapshot.
@@ -1023,7 +1046,8 @@ export default function Workspace() {
       clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
     }
-    if (ownsEditor()) setSaveState('saving')
+    const article = documentBaselineRef.current?.type === 'codexEntry'
+    if (ownsEditor()) setSaveState(state => article && saveNeedsRecovery(state) ? 'retrying' : 'saving')
 
     while (true) {
       if (deletingEntityIdsRef.current.has(documentId)) return false
@@ -1051,6 +1075,16 @@ export default function Workspace() {
           // Keep that history without writing the old draft back over a newer revision.
           if (current.type !== 'codexEntry' && contentSnapshot === String(baseline.content ?? '')) {
             return String(current.content ?? '') === contentSnapshot ? current : baseline
+          }
+          // A prior write may have succeeded even if its snapshot failed. Do
+          // not advance the revision twice, or skip the workspace access check.
+          if (current.type === 'codexEntry' && workspaceOwnerId && !isCodexEntryArchived(current) &&
+              current.updatedAt === baseline.updatedAt && current.content === baseline.content && current.content === contentSnapshot) {
+            const owner = await getEntity<WorkspaceOwner>(workspaceOwnerId)
+            if (!entityAvailableInWorkspace(current, owner)) {
+              throw Object.assign(new Error('This article is no longer available.'), { code: 'ARTICLE_ACCESS_LOST' })
+            }
+            return current
           }
           // Compare against the editor's last accepted prose on every save. A
           // metadata-only change can be merged, but a second write after this
@@ -1090,7 +1124,6 @@ export default function Workspace() {
         // leave it for the newly scheduled debounce; navigation/snapshot saves must
         // continue until the exact current editor value is durable.
         if (!snapshot) return true
-        setSaveState('saving')
         continue
       }
 
@@ -1113,12 +1146,16 @@ export default function Workspace() {
       if (!ownsEditor()) return true
       if (storyRef.current !== contentSnapshot) {
         if (!snapshot) return true
-        setSaveState('saving')
         continue
       }
 
       if (articleIssueRef.current?.documentId === documentId) return false
-      if (snapshotRequested) changedSinceSnapshotRef.current = false
+      if (snapshotRequested) {
+        changedSinceSnapshotRef.current = false
+        // Typing during Retry may have scheduled a debounce for the text we just saved.
+        if (article && saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null }
+      }
+      if (article) setToast(current => current?.saveFailureId === documentId ? null : current)
       setActiveDocument(savedDocument)
       if (nextSummaryStates) setSummaryStates(nextSummaryStates)
       setSaveState('saved')
@@ -1209,7 +1246,10 @@ export default function Workspace() {
     // first insertion. Stop and errors leave those edits in the document.
     changedSinceSnapshotRef.current = true
     setStoryMarkdown(value)
-    if (storageReadyRef.current) setSaveState(articleIssueRef.current ? 'error' : 'saving')
+    if (storageReadyRef.current) {
+      if (articleIssueRef.current) setSaveState('error')
+      else setSaveState(state => articleId && saveNeedsRecovery(state) ? state : 'saving')
+    }
     scheduleAutomaticSync()
   }
 
@@ -1396,7 +1436,9 @@ export default function Workspace() {
     const canLeaveEditor = captureEditorTransition()
     if (!await saveBeforeNavigation()) {
       if (isCurrent()) {
-        showToast('Could not save the current document. Fix the save problem before switching documents.')
+        // Reaching Preview may have scrolled away from the line being edited.
+        if (visit && !articleIssueRef.current) editorRef.current?.focus()
+        showNavigationFailure('Could not save the current document. Fix the save problem before switching documents.')
       }
       return false
     }
@@ -1585,7 +1627,7 @@ export default function Workspace() {
     const intent = bookOpenIntentRef.current.begin()
     bookRefreshIntentRef.current.invalidate()
     if (generationAbortRef.current || generationPreflightRef.current) { showToast('Stop generation before switching workspaces.'); return }
-    if (!await saveBeforeNavigation()) { showToast('Could not save the current document. Retry before switching workspaces.'); return }
+    if (!await saveBeforeNavigation()) { showNavigationFailure('Could not save the current document. Retry before switching workspaces.'); return }
     if (!bookOpenIntentRef.current.isCurrent(intent)) return
     documentLoadIntentRef.current.invalidate()
     bookRefreshIntentRef.current.invalidate()
@@ -1632,7 +1674,7 @@ export default function Workspace() {
     bookRefreshIntentRef.current.invalidate()
 
     if (!await saveBeforeNavigation()) {
-      if (bookOpenIntentRef.current.isCurrent(intent)) showToast('Could not save the current document. Fix the save problem before switching books.')
+      if (bookOpenIntentRef.current.isCurrent(intent)) showNavigationFailure('Could not save the current document. Fix the save problem before switching books.')
       return
     }
     if (!bookOpenIntentRef.current.isCurrent(intent)) return
@@ -1930,7 +1972,7 @@ export default function Workspace() {
   async function goHome(settingsChecked = false) {
     if (leftOpen && !settingsChecked) { leaveSidebar(() => { void goHome(true) }); return }
     if (generationAbortRef.current || generationPreflightRef.current) { showToast('Stop generation before leaving the workspace.'); return }
-    if (!await saveBeforeNavigation()) { showToast('Could not save. Retry before leaving the workspace.'); return }
+    if (!await saveBeforeNavigation()) { showNavigationFailure('Could not save. Retry before leaving the workspace.'); return }
     bookRefreshIntentRef.current.invalidate()
     setLibraryTab(currentBook?.type === 'world' ? 'worlds' : 'books')
     setLeftOpen(false); setRightOpen(false); setScreen('home')
@@ -1940,7 +1982,7 @@ export default function Workspace() {
     if (leftOpen && !settingsChecked) { leaveSidebar(() => { void openWorldBuilding(worldId, true) }); return }
     if (generationAbortRef.current || generationPreflightRef.current) { showToast('Stop generation before opening World Building.'); return }
     if (!await saveBeforeNavigation()) {
-      showToast('Save the current document before opening World Building.')
+      showNavigationFailure('Save the current document before opening World Building.')
       return
     }
     if (worldId) {
@@ -2058,7 +2100,7 @@ export default function Workspace() {
     const stillHere = () => currentBookIdRef.current === bookId && screenRef.current === screen
     try {
       if (!await saveBeforeNavigation()) {
-        if (stillHere()) showToast('Save the current draft before opening the book plan.')
+        if (stillHere()) showNavigationFailure('Save the current draft before opening the book plan.')
         return
       }
       if (!stillHere()) return
@@ -2430,7 +2472,7 @@ export default function Workspace() {
     }
     // Save first. A failed navigation must not replace the active Media draft.
     if (!await saveRequiredBeforeNavigation(from === 'editor' || Boolean(bookSettingsSave.current), saveBeforeNavigation)) {
-      showToast('Could not save the current document. Media was not opened because its book context could be stale.')
+      showNavigationFailure('Could not save the current document. Media was not opened because its book context could be stale.')
       return
     }
     if (!stillHere()) return
@@ -2592,12 +2634,22 @@ export default function Workspace() {
       },
     )
     if (!opened && passage) throw new Error('Could not save the scene. The passage was not attached.')
-    if (!opened) showToast('Could not save the current document. Chat was not opened because its context could be stale.')
+    if (!opened) showNavigationFailure('Could not save the current document. Chat was not opened because its context could be stale.')
   }
 
   function showToast(message: string, variant: ToastVariant = 'error', title = variant === 'error' ? 'Something went wrong' : variant === 'warning' ? 'Check this action' : 'Done', chatId?: string) {
+    displayToast({ id: Date.now(), message, variant, title, chatId })
+  }
+
+  function showNavigationFailure(message: string) {
+    const active = documentBaselineRef.current
+    if (active?.type !== 'codexEntry') return showToast(message)
+    displayToast({ id: Date.now(), message, variant: 'error', title: 'Navigation paused', saveFailureId: active.id })
+  }
+
+  function displayToast(notification: ToastMessage) {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
-    setToast({ id: Date.now(), message, variant, title, chatId })
+    setToast(notification)
     toastTimerRef.current = setTimeout(() => setToast(null), 5200)
   }
 
@@ -3669,12 +3721,23 @@ export default function Workspace() {
   )
 
   const editingArticle = origin === 'editor' && Boolean(articleId)
+  const showArticleRecovery = editingArticle && saveFailed && !articleIssue
+  function closeDraftCopy() {
+    const position = recoveredDraft?.position
+    setRecoveredDraft(null)
+    // Let the dialog release focus before restoring the writer's selection.
+    if (position && articleId) requestAnimationFrame(() => {
+      if (screenRef.current === 'editor' && activeDocumentIdRef.current === articleId && !articleIssueRef.current) {
+        restoreArticlePosition(position, editorRef.current, manuscript.current, pinned)
+      }
+    })
+  }
   function revealArticleSaveIssue() {
     const issue = workspaceRef.current?.querySelector<HTMLElement>('.article-save-issue')
     issue?.focus({ preventScroll: true })
     issue?.scrollIntoView({ block: 'start' })
   }
-  const saveLabel = saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveState === 'error' ? 'Save failed' : 'Saved'
+  const saveLabel = saveState === 'loading' ? 'Loading' : saveState === 'saving' ? 'Saving' : saveFailed ? 'Save failed' : 'Saved'
 
   return (
     <>
@@ -3715,6 +3778,18 @@ export default function Workspace() {
         </div>
         {playable && !saveWarning && origin === 'editor'
           ? <div className="vn-draft-menu" inert={leftOpen || rightOpen || Boolean(drafts.sheet)}>{drafts.selector}</div>
+          : showArticleRecovery ? <div className="save-state error article-save-failure">
+              <div title={syncStatus.message || 'Copy your draft before reloading if the save still fails.'}>
+                <strong role="alert" aria-label="Article save failed">
+                  Save failed{syncStatus.label && <small>{syncStatus.label}</small>}
+                </strong>
+                <Button size="small" variant="primary" disabled={saveState === 'retrying'} aria-busy={saveState === 'retrying'}
+                  onPointerDown={event => event.preventDefault()} onClick={retryArticleSave}>Retry save</Button>
+                <Button size="small" aria-haspopup="dialog" onPointerDown={event => event.preventDefault()}
+                  onClick={() => setRecoveredDraft({ kind: 'article', content: storyRef.current,
+                    position: captureArticlePosition(editorRef.current, manuscript.current, pinned) })}>Recover draft</Button>
+              </div>
+            </div>
           : <span inert={focus.active && !focusMode.keepSaveIndicator && !saveWarning} role={saveWarning ? 'alert' : undefined}
               className={`save-state ${saveState} ${syncStatus.state === 'conflict' ? 'sync-conflict-state' : ''}`}
               title={syncStatus.message || (saveState === 'error' ? 'Local save failed. Your current editor text remains in memory.' : undefined)}>
@@ -3733,12 +3808,6 @@ export default function Workspace() {
       <SttStatusBar />
       {memo.confirmation}
 
-      {saveState === 'error' && !articleIssue && activeDocument?.type === 'codexEntry' && <section className="article-save-issue" tabIndex={-1} role="alert" aria-label="Article save failed">
-        <strong>Could not save this article.</strong>
-        <p>Retry the save or copy your Markdown before reloading.</p>
-        <Button onClick={() => { void flushDocument('manual', true) }}>Retry save</Button>
-        <Button onClick={() => setRecoveredDraft({ kind: 'article', content: storyRef.current })}>Recover draft</Button>
-      </section>}
       {articleIssue && articleIssue.documentId === activeDocument?.id && <section className={articleId ? 'article-save-issue' : undefined} tabIndex={articleId ? -1 : undefined} role="alert" aria-label={articleIssue.kind === 'access'
         ? documentLabel === 'article' ? 'Article access lost' : 'Document unavailable'
         : documentLabel === 'article' ? 'Article save conflict' : 'Document save conflict'}>
@@ -3754,11 +3823,18 @@ export default function Workspace() {
           changedSinceSnapshotRef.current = false; storyRef.current = ''; setStoryMarkdown(''); setSaveState('saved')
         }}>Close unavailable {documentLabel}</Button>}
       </section>}
-      {recoveredDraft && <section className={recoveredDraft.kind === 'article' ? 'article-recovery' : undefined} role="dialog" aria-label={`Recovered ${recoveredDraft.kind} draft`}>
-        <h2>Unsaved {recoveredDraft.kind} draft</h2><p>Copy this Markdown to keep it.</p>
-        <textarea aria-label={`Unsaved ${recoveredDraft.kind} draft`} readOnly value={recoveredDraft.content} />
-        <Button onClick={() => setRecoveredDraft(null)}>Close draft recovery</Button>
-      </section>}
+      {recoveredDraft && (recoveredDraft.position ?
+        <IllustrationModal title="Recovered article draft" onClose={closeDraftCopy}
+          footer={<Button onClick={closeDraftCopy}>Close draft recovery</Button>}>
+          <label className="article-draft-copy">Copy this Markdown before reloading.
+            <textarea aria-label="Unsaved article draft" readOnly value={recoveredDraft.content} />
+          </label>
+        </IllustrationModal>
+        : <section className={recoveredDraft.kind === 'article' ? 'article-recovery' : undefined} role="dialog" aria-label={`Recovered ${recoveredDraft.kind} draft`}>
+          <h2>Unsaved {recoveredDraft.kind} draft</h2><p>Copy this Markdown to keep it.</p>
+          <textarea aria-label={`Unsaved ${recoveredDraft.kind} draft`} readOnly value={recoveredDraft.content} />
+          <Button onClick={() => setRecoveredDraft(null)}>Close draft recovery</Button>
+        </section>)}
 
       {generationDetailsOpen && generationDetails && <GenerationDetailsDialog details={generationDetails} elapsedSeconds={generationElapsedSeconds} onClose={() => setGenerationDetailsOpen(false)} />}
       {loreMention && <LoreMentionPopover state={loreMention} onClose={() => setLoreMention(null)} onSelect={previewReference} />}

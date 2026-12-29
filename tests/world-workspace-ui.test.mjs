@@ -839,6 +839,89 @@ test('shared articles in a Book cannot expose a private target, backlink or inli
   await settle(() => titleIs(local.title))
 })
 
+test('failed article autosave keeps focus and offers one retry for the latest editable draft', async t => {
+  const { world } = await fixture({ books: 0 })
+  const article = await addEntry(world.id, 'Iona Vale')
+  await mount(t)
+  await openWorldRow(world)
+  await settle(() => editor()?.value === article.content)
+  const field = editor()
+  const writes = []
+  let blocked = true
+  const updates = db.table('entities').hook('updating')
+  const intercept = (changes, id) => {
+    if (id !== article.id || !('content' in changes)) return
+    writes.push(changes.content)
+    if (blocked) throw new Error('Injected article write failure')
+  }
+  updates.subscribe(intercept)
+  t.after(() => updates.unsubscribe(intercept))
+  const canUnload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  const draft = 'Iona keeps the tide clock.'
+  assert.ok(!button('Retry save') && !button('Recover draft'))
+  await setTextarea(field, draft)
+  await settle(() => button('Retry save'), 'Debounced autosave reports the storage failure')
+  assert.ok(document.activeElement === field, 'The alert does not steal focus')
+  assert.equal(canUnload(), false)
+  const retry = button('Retry save')
+  await click(retry)
+  await settle(() => writes.length === 2 && !retry.disabled)
+  assert.equal((await p.getEntity(article.id)).content, article.content)
+  const edited = draft + ' Wind.'
+  await setTextarea(field, edited)
+  assert.ok(button('Retry save') === retry, 'Typing leaves the action in place')
+  field.setSelectionRange(15, 25, 'backward')
+  await recoverDraft(document, edited)
+  field.setSelectionRange(0, 0)
+  await click(button('Close draft recovery'))
+  await settle(() => document.activeElement === field && field.selectionStart === 15 && field.selectionEnd === 25)
+  assert.equal(field.selectionDirection, 'backward')
+  assert.ok(editor() === field, 'Recovery keeps the same editor mounted')
+
+  blocked = false
+  const pause = pauseNextDocumentWrite(t)
+  try {
+    await act(async () => { retry.click(); retry.click() })
+    await settle(pause.entered)
+    assert.equal(retry.disabled, true)
+    await lifecycleSave()
+    assert.equal(canUnload(), false)
+    await setTextarea(field, edited + ' Waves.')
+  } finally { await act(async () => pause.release()) }
+  await settle(() => document.querySelector('.save-state.saved'))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 850)) })
+  assert.deepEqual(writes, [draft, draft, edited, edited + ' Waves.'], 'No duplicate retry, lifecycle or late debounce write')
+  assert.equal((await p.getEntity(article.id)).content, edited + ' Waves.')
+  assert.equal(canUnload(), true)
+  assert.ok(!button('Retry save') && !button('Recover draft'))
+  await homeViaSidebar()
+  await openWorldRow(world)
+  await settle(() => editor()?.value === edited + ' Waves.')
+})
+
+test('retry after a snapshot failure finishes history without rewriting the committed article', async t => {
+  const { world } = await fixture({ books: 0 })
+  const article = await addEntry(world.id, 'Bell Quay')
+  await mount(t)
+  await openWorldRow(world)
+  await settle(() => editor()?.value === article.content)
+  const snapshots = db.table('snapshots').hook('creating')
+  const fail = () => { throw new Error('Injected snapshot failure') }
+  snapshots.subscribe(fail)
+  t.after(() => snapshots.unsubscribe(fail))
+  const draft = 'Three ferries leave at dawn.'
+  await setTextarea(editor(), draft)
+  await lifecycleSave()
+  await settle(() => button('Retry save'))
+  const committed = await p.getEntity(article.id)
+  assert.equal(committed.content, draft)
+  snapshots.unsubscribe(fail)
+  await click(button('Retry save'))
+  await settle(() => document.querySelector('.save-state.saved'))
+  assert.equal((await p.getEntity(article.id)).updatedAt, committed.updatedAt)
+  assert.equal((await p.listSnapshots(article.id))[0]?.content, draft)
+})
+
 test('failed save blocks article links and World-to-Book navigation, and retry preserves the dirty text', async t => {
   const f = await fixture()
   const source = await addEntry(f.world.id, 'A linked source')
@@ -856,9 +939,12 @@ test('failed save blocks article links and World-to-Book navigation, and retry p
   await click(document.querySelector('.codex-article-links > summary'))
   await previewLink(target)
   await click(button('Open article'))
-  await settle(() => document.querySelector('.save-state')?.textContent.includes('Save failed'))
-  await click(button('Save failed'))
-  assert.ok(document.activeElement === document.querySelector('[aria-label="Article save failed"]'), 'Save state jumps to retry and recovery')
+  await settle(() => document.querySelector('.save-state')?.textContent.includes('Save failed') && document.querySelector('.arc-toast--fixed'))
+  assert.ok(document.activeElement === editor(), 'Blocked navigation returns focus to the retained draft')
+  assert.ok(button('Retry save')?.closest('.floating-controls'), 'Retry is available directly in the header')
+  assert.ok(button('Recover draft')?.closest('.floating-controls'))
+  assert.match(document.querySelector('.arc-toast--fixed').textContent, /before switching documents/)
+  assert.ok(!document.querySelector('.article-save-issue'), 'A failed write adds no block above the article')
   assert.equal(document.querySelector('.codex-article-details').open, false)
   assert.equal(titleIs(source.title), true)
   assert.equal(editor().value, dirty)
@@ -885,6 +971,7 @@ test('failed save blocks article links and World-to-Book navigation, and retry p
   table.hook('updating').unsubscribe(rejectReturn)
   await click(button('Retry save'))
   await settle(() => !button('Retry save'))
+  assert.ok(!document.querySelector('.arc-toast--fixed'), 'Recovery clears the stale navigation warning quietly')
   await click(button('Back to A linked source'))
   await settle(() => titleIs(source.title))
   assert.equal((await p.getEntity(target.id)).content, 'Dirty destination')
@@ -1561,7 +1648,7 @@ async function storageBarrier() {
   await act(async () => { await db.transaction('rw', db.table('entities'), async () => {}) })
 }
 async function recoverDraft(container, draft) {
-  await click(scopedButton(container, 'Recover draft'), 'Conflict provides explicit draft recovery')
+  await click(scopedButton(container, 'Recover draft'), 'Unsaved Markdown can be recovered explicitly')
   await settle(() => document.querySelector('textarea[aria-label="Unsaved article draft"]')?.value === draft, 'Recovery exposes the exact unsaved Markdown for copying')
 }
 
@@ -1587,6 +1674,7 @@ for (const modes of [['world', 'book'], ['book', 'world']]) {
       await settle(() => loser.querySelector('[role="alert"][aria-label="Article save conflict"]') || ['Saved', 'Save failed'].includes(loser.querySelector('.save-state')?.textContent.trim()), 'The released stale save finishes or reports conflict')
       assert.equal((await p.getEntity(article.id)).content, authoritative, 'Stale autosave cannot overwrite canonical content')
       await settle(() => loser.querySelector('[role="alert"][aria-label="Article save conflict"]'), 'Stale editor reports a revision conflict, not Saved or a silent overwrite')
+      assert.ok(!scopedButton(loser, 'Retry save'), 'A conflict must be resolved explicitly')
       assert.equal(scopedEditor(loser).value, draft, 'Incoming refresh does not replace the unsaved draft')
       assert.notEqual(loser.querySelector('.save-state')?.textContent.trim(), 'Saved')
       await lifecycleSave()
@@ -1631,6 +1719,7 @@ for (const loss of ['disconnect', 'hide', 'change World']) {
       assert.ok(!editor() || editor().readOnly, 'Lost-context canonical editor cannot continue accepting editable input')
       await recoverDraft(document, draft)
       assert.equal((await p.getEntity(article.id)).content, article.content)
+      assert.ok(!button('Retry save'), 'Lost access cannot be retried as a failed write')
       assert.ok(!button('Overwrite latest article'), 'Lost Book access must not offer a force-overwrite escape hatch')
       await lifecycleSave()
       await storageBarrier()
