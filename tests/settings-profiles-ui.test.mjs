@@ -2009,6 +2009,9 @@ test('Visual Novel loads its own catalog, clears old model IDs and saves only it
   assert.equal(provider().value, 'openrouter')
   await change(provider(), '')
   assert.equal(field(host, 'Exact model ID').placeholder, 'Use the Book’s Main model')
+  // The first save refreshes the linked-book list and temporarily disables Save.
+  await waitForProfileUsage(host)
+  assert.equal(button(host, 'Save profile').disabled, false)
   await click(button(host, 'Save profile'))
   await waitForProfileSave(host)
   assert.equal(profile(visual.id).visualNovel.textProvider, undefined)
