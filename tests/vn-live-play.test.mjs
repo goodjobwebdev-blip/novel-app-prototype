@@ -148,7 +148,7 @@ test('optional directions follow Book eligibility, yield to the story budget and
     const { saved } = await play(state, state.headTurnId ? next : start, async (_, messages) => {
       const prompt = messages[0].content
       assert.equal(manual.test(prompt), expected === 'manual')
-      assert.equal(prompt.includes('Include at most one shot'), expected === 'automatic')
+      assert.equal(prompt.includes('Give exactly one world element a shot'), expected === 'automatic')
       return { raw: JSON.stringify({ schemaVersion: 2, elements: [{ speaker: 'narrator', text: 'A bell rings.' }] }) }
     }, undefined, { fits })
     assert.equal(!!saved.story.turns.at(-1).elements[0].shot, expected === 'automatic')
@@ -391,6 +391,7 @@ test('failure, cancellation and competing tabs never lock an uncommitted opening
 test('compaction and the next turn commit together, with one active request and a reusable prefix after reopening', async t => {
   const { previewDeletion } = await import('../src/features/interactive-story/engine.ts')
   const state = await fixture(t)
+  await illustrationProfiles(state.bookId)
   const first = await play(state, start, async () => ({ raw: opening }))
   const revealed = await advancePlay(first.saved.state)
   const follow = await play(revealed.state, next, async () => ({ raw: second }))
@@ -412,6 +413,9 @@ test('compaction and the next turn commit together, with one active request and 
   const { saved } = await play(parent, next, async (_, history) => {
     prefix = history
     assert.match(history[0].content, /Find Ada/)
+    assert.match(history[0].content, /For manual illustrations/)
+    assert.match(history[0].content, /Return exactly one JSON object/)
+    assert.deepEqual(JSON.parse(history.at(-1).content).currentSituation.present, ['player', 'ada'])
     assert.equal(history.at(-2).content, second)
     return { raw: second }
   }, undefined, {
@@ -422,6 +426,7 @@ test('compaction and the next turn commit together, with one active request and 
     },
   })
   const [frame] = await readMemoryFrames(state)
+  assert.doesNotMatch(frame.orderedMessages[0].content, /For manual illustrations/)
   assert.equal(frame.throughTurnId, first.saved.state.headTurnId)
   assert.equal(frame.openingId, first.saved.state.contextId)
   const reopened = await readPlay(state)
