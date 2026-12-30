@@ -197,8 +197,8 @@ function renderTurnPrompt(story: Story, preferences: TurnPreferences) {
       ? 'Give exactly one world element a shot each turn.'
       : 'Give at least one world element a shot each turn.'),
     mode === 'speaker' && (illustrationFrequency === 'first'
-      ? 'Focus on the first local speaker unless the opening shot already fills this turn.'
-      : 'Focus a shot on the first local speaker and each change of local speaker. Hold through consecutive lines and narration unless the setting changes. Repeat the direction for identical portraits.'),
+      ? 'Focus on the first in-room speaker unless the opening shot already fills this turn.'
+      : 'Focus a shot on the first in-room speaker and again whenever the in-room speaker changes. Hold through consecutive lines and narration unless the setting changes. Repeat the direction for identical portraits.'),
     mode === 'line' && (illustrationFrequency === 'first'
       ? 'Give the first world element of each turn a shot.'
       : 'Give every world element a shot. Frame a local listener for remote dialogue.'),

@@ -251,7 +251,7 @@ test('automatic timing follows the chosen mode and limit without mixing in manua
       assert.equal(/at most one shot|exactly one world element/.test(rules), illustrationFrequency === 'first')
       assert.equal(rules.includes('Give every world element a shot'), illustrationMode === 'line' && illustrationFrequency === 'all')
       assert.equal(/Give (?:at least|exactly) one world element a shot/.test(rules), illustrationMode === 'turn')
-      assert.equal(rules.includes('first local speaker'), illustrationMode === 'speaker')
+      assert.equal(rules.includes('first in-room speaker'), illustrationMode === 'speaker')
       assert.equal(rules.includes('After the opening'), illustrationMode === 'cinematic')
     }
   }
