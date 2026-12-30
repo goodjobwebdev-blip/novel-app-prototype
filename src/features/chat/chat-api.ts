@@ -1,4 +1,6 @@
-import { NOVELAI_DEFAULT_OUTPUT, NOVELAI_TEXT, NovelAiOutputLimitError, isOutputLimit, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
+import { textProviderBaseUrl } from '../settings/provider-profiles.ts'
+import { deepSeekRequest } from '../../shared/ai/deepseek.ts'
+import { NOVELAI_DEFAULT_OUTPUT, NovelAiOutputLimitError, isOutputLimit, novelAiError, novelAiRequest } from '../../shared/ai/novelai.ts'
 import { thinkingRequestParameters, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import type { AiProvider } from '../../shared/ai/ai-settings'
 import { streamFakeProvider } from '../../shared/ai/fake-provider'
@@ -147,7 +149,7 @@ function parseUsage(payload: unknown): ChatCompletionUsage {
     promptTokens: finiteNumber(usage.prompt_tokens),
     completionTokens: finiteNumber(usage.completion_tokens),
     totalTokens: finiteNumber(usage.total_tokens),
-    cachedTokens: finiteNumber(details?.cached_tokens),
+    cachedTokens: finiteNumber(details?.cached_tokens) ?? finiteNumber(usage.prompt_cache_hit_tokens),
     cacheReadInputTokens: finiteNumber(usage.cache_read_input_tokens) ?? finiteNumber(details?.cache_read_input_tokens),
     cacheCreationInputTokens: finiteNumber(usage.cache_creation_input_tokens) ?? finiteNumber(details?.cache_creation_input_tokens),
   }
@@ -250,9 +252,11 @@ async function streamChatCompletionRequest(
   }
   Object.assign(body, thinkingRequestParameters(request.provider, request.thinking, request.thinkingEffort))
 
-  if (!novelai && !request.baseUrl.trim()) throw new Error('Set the provider endpoint in AI → Connections.')
-  const endpoint = completionEndpoint(novelai ? NOVELAI_TEXT : request.baseUrl)
-  const response = await fetchCompletionResponse(endpoint, novelai ? novelAiRequest(request.apiKey, 'text/event-stream', body) : {
+  const deepseek = request.provider === 'deepseek'
+  const baseUrl = deepseek || novelai ? textProviderBaseUrl(request.provider) : request.baseUrl
+  if (!baseUrl.trim()) throw new Error('Set the provider endpoint in AI → Connections.')
+  const options: RequestInit = novelai ? novelAiRequest(request.apiKey, 'text/event-stream', body)
+    : deepseek ? deepSeekRequest(request.apiKey, body) : {
     method: 'POST',
     headers: {
       Accept: 'text/event-stream',
@@ -260,7 +264,8 @@ async function streamChatCompletionRequest(
       Authorization: `Bearer ${request.apiKey.trim()}`,
     },
     body: JSON.stringify(body),
-  }, signal)
+  }
+  const response = await fetchCompletionResponse(completionEndpoint(baseUrl), options, signal)
 
   diagnostics.status = response.status
   diagnostics.stage = 'HTTP response'
@@ -371,9 +376,11 @@ async function streamChatCompletionRequest(
   })
   diagnostics.source = streamingError ? 'provider stream' : 'response validation'
 
-  if (novelai) {
+  if (novelai || deepseek) {
     // Read the entire last delta (and any trailing usage) before reporting a cutoff.
     request.onMetadata?.({ finishReason, promptTokens: usage.promptTokens, completionTokens: usage.completionTokens, totalTokens: usage.totalTokens })
+  }
+  if (novelai) {
     if (isOutputLimit(finishReason)) throw new NovelAiOutputLimitError(maxTokens!)
     if (!receivedContent || (!done && !finishReason)) throw new Error('NovelAI returned an empty or interrupted response.')
   }
@@ -381,6 +388,7 @@ async function streamChatCompletionRequest(
     if (request.requireComplete === 'detailed') throw new Error('The stream ended without a completion signal.')
     throw new Error('The provider did not complete the response.')
   }
+  if (deepseek && request.requireComplete && !receivedContent) throw new Error('DeepSeek returned no answer text.')
   if (request.validateChatResponse) {
     if (streamingError) throw new Error('The provider returned a streaming error.')
     if (finishReason === 'length' || finishReason === 'max_tokens') throw new Error(`The provider hit its output token limit (${finishReason}). The response is incomplete; try again or adjust the provider's output limit.`)

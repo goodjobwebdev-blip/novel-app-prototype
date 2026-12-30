@@ -1885,7 +1885,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
             onProvider={setPendingProvider} onModel={(provider, model) => { void changeModel(provider, model) }} />
             : <small role="status">Can’t read connection settings while storage is blocked.</small>}
           <div className="chat-thinking-settings">
-            <Checkbox className="chat-thinking-enabled" label="Customize thinking" checked={chat.thinking} onChange={event => { void setThinking(event.target.checked) }} />
+            <Checkbox className="chat-thinking-enabled" label={chat.provider === 'deepseek' ? 'Enable thinking' : 'Customize thinking'} checked={chat.thinking} onChange={event => { void setThinking(event.target.checked) }} />
             <Select label="Thinking effort" value={normalizeThinkingEffort(chat.thinkingEffort)} disabled={!chat.thinking} onChange={event => { void setThinking(true, normalizeThinkingEffort(event.target.value)) }} description="Higher effort may take longer and use more tokens. Supported levels depend on the model.">{THINKING_EFFORT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>
           </div>
           {!chat.character && <ChatSkillsPicker key={chat.id} chat={chat} onChange={updated => applyIfCurrentChat(chat, () => setChat(updated))} />}

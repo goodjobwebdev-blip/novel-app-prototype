@@ -323,6 +323,7 @@ export async function createChatWithContextSource(bookId: string, title = 'New c
     if (roleProvider(settings, modelRole) === roleProvider(catalogSettings, modelRole) && settings[`${modelRole}Model`] === catalogSettings[`${modelRole}Model`]) settings[`${modelRole}ModelContextLength`] = catalogSettings[`${modelRole}ModelContextLength`]
   }
   const model = role === 'character' ? settings.characterModel : settings.chatModel
+  const provider = effectiveProvider(settings, role)
   const effort = role === 'character' ? settings.characterThinkingEffort : settings.chatThinkingEffort
   const composition = role === 'character' ? resolveCharacterProfileComposition(selections) : settings.promptCompositions.assistant
   const now = Date.now()
@@ -332,12 +333,12 @@ export async function createChatWithContextSource(bookId: string, title = 'New c
     bookId,
     parentId: bookId,
     title,
-    provider: effectiveProvider(settings, role),
+    provider,
     model: model.trim() || settings.mainModel,
     modelContextLength: model.trim() ? (role === 'character' ? settings.characterModelContextLength : settings.chatModelContextLength) : settings.mainModelContextLength,
     effectiveContextLimit: model.trim() ? '' : settings.mainEffectiveContextLimit,
     promptComposition: clonePromptComposition(initialSnapshot?.promptComposition ?? composition),
-    thinking: effort !== 'default',
+    thinking: provider === 'deepseek' || effort !== 'default',
     thinkingEffort: effort,
     maxModelRounds: normalizeChatRoundLimit(role === 'character' ? settings.characterMaxModelRounds : settings.chatMaxModelRounds),
     skillNoteIds: [],

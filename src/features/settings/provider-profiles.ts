@@ -3,7 +3,11 @@ import type { AiProvider, AiSettings } from '../../shared/ai/ai-settings'
 
 export type ProviderProfile = Pick<AiSettings, 'apiKey' | 'baseUrl' | 'mainThinkingEffort' | 'supportThinkingEffort' | 'codexThinkingEffort' | 'chatThinkingEffort' | 'mainModel' | 'supportModel' | 'chatModel' | 'chatModelContextLength' | 'codexModel' | 'mainModelContextLength' | 'supportModelContextLength' | 'codexModelContextLength' | 'mainEffectiveContextLimit' | 'codexEffectiveContextLimit'>
 export const DEFAULT_LITELLM_BASE_URL = 'https://webdev.serveblog.net:9447/v1'
-const endpoints: Record<AiProvider, string> = { novelai: NOVELAI_TEXT, nanogpt: 'https://api.nano-gpt.com/api/v1', openrouter: 'https://openrouter.ai/api/v1', openai: 'https://api.openai.com/v1', litellm: DEFAULT_LITELLM_BASE_URL, compatible: '', fake: '' }
+const endpoints: Record<AiProvider, string> = {
+  novelai: NOVELAI_TEXT, nanogpt: 'https://api.nano-gpt.com/api/v1', openrouter: 'https://openrouter.ai/api/v1',
+  openai: 'https://api.openai.com/v1', deepseek: 'https://api.deepseek.com',
+  litellm: DEFAULT_LITELLM_BASE_URL, compatible: '', fake: '',
+}
 
 // Catalogs and completions must agree even when a legacy connection has no URL.
 export function textProviderBaseUrl(provider: AiProvider, configured?: string): string {
@@ -26,7 +30,7 @@ export function switchProviderProfile(current: AiSettings, provider: AiProvider)
 }
 
 export const textProviders: Record<AiProvider, string> = {
-  novelai: 'NovelAI', openrouter: 'OpenRouter', nanogpt: 'NanoGPT', openai: 'OpenAI',
+  novelai: 'NovelAI', openrouter: 'OpenRouter', nanogpt: 'NanoGPT', openai: 'OpenAI', deepseek: 'DeepSeek Origin',
   litellm: 'LiteLLM', compatible: 'OpenAI-compatible', fake: 'Fake (testing)',
 }
 export const textRoles = ['main', 'support', 'codex', 'chat', 'character', 'autocomplete'] as const
@@ -35,6 +39,16 @@ export type RoleProviders = Partial<Record<TextRole, AiProvider>>
 
 export function isTextProvider(value: unknown): value is AiProvider {
   return typeof value === 'string' && Object.hasOwn(textProviders, value)
+}
+
+// Book and World archives use the same provider:model keys as local storage.
+export function isTextModelMetadata(value: unknown): value is Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  return Object.entries(value).every(([key, length]) => {
+    const separator = key.indexOf(':')
+    return separator > 0 && isTextProvider(key.slice(0, separator)) && /^\S/.test(key.slice(separator + 1))
+      && Number.isSafeInteger(length) && length > 0
+  })
 }
 
 // Portable selections contain IDs only, never connection objects or credentials.

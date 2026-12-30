@@ -1,4 +1,4 @@
-import { roleProvider } from '../features/settings/provider-profiles.ts'
+import { isTextModelMetadata, roleProvider } from '../features/settings/provider-profiles.ts'
 import { hasCatalog, pruneSceneLinks, readCatalog, writeCatalog, type MediaCatalog } from '../features/images/media-catalog.ts'
 import { releaseBatch } from '../features/images/media-batch.ts'
 import { mediaDraftKeys } from '../features/images/media-draft-keys'
@@ -888,8 +888,8 @@ type BookProfileSelectionsEntity = ArcEntity & { settingsType: 'profiles-book' |
 const profileMigrationQueue = new KeyedAsyncQueue()
 function validatedBookModelMetadata(value: unknown): Record<string, number> {
   if (value === undefined) return {}
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.entries(value).every(([key, length]) => /^(openrouter|nanogpt|openai|litellm|compatible|novelai|fake):\S/.test(key) && Number.isSafeInteger(length) && Number(length) > 0)) throw new Error('Invalid saved model metadata. Original data was preserved.')
-  return { ...value } as Record<string, number>
+  if (!isTextModelMetadata(value)) throw new Error('Invalid saved model metadata. Original data was preserved.')
+  return { ...value }
 }
 function bookProfilesId(bookId: string) { return `settings-profiles-book-${bookId}` }
 function preservedAiId(bookId: string) { return `legacy-ai-settings-${bookId}` }
