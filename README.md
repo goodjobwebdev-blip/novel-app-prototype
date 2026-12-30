@@ -21,7 +21,7 @@ Current implementation includes the following. Settings/profile entries were rec
 - in the **Outline**, a scene’s **Move to…** action places it before another scene or at the end of a chapter;
 - in the **Book** tab, **Export manuscript** downloads the whole draft or one chapter as Markdown or standalone HTML, with chapter headings and scene breaks;
 - book **Profiles + Context** settings: books select shared Text, TTS, STT, Image, Video, and UI profiles plus live Story/Codex/Summary prompt presets; detailed editors and credentials live in global Settings;
-- global **AI > Connections** for OpenRouter, nano-gpt.com, NovelAI, OpenAI, LiteLLM, OpenAI-compatible endpoints, and Fake (testing): **each text role can use its own provider or inherit the default**; speech/media can use global credential overrides, never book-local keys;
+- global **AI > Connections** for OpenRouter, nano-gpt.com, NovelAI, OpenAI, DeepSeek Origin, LiteLLM, OpenAI-compatible endpoints, and Fake (testing): **each text role can use its own provider or inherit the default**; speech/media can use global credential overrides, never book-local keys;
 - one Text profile containing **Main, Support, Codex, Chat, and Character chat**, with per-role thinking and Main/Codex context caps in their model cards; Codex/Chat/Character model selection can fall back to Main;
 - shared profile/preset drafts with explicit **Save**, linked-book warnings and confirmation, Duplicate, and protected defaults; Story/Codex/Summary response length belongs to the preset, while text reveal speed belongs to the UI profile;
 - opt-in scene-end autocomplete in the shared Text profile, with ghost text, Tab/button acceptance, isolated Undo/Redo, configurable delay, explicit model selection without Main fallback, and cancellation of stale requests;
@@ -52,7 +52,15 @@ The writing client remains local-first: IndexedDB is used while writing, and clo
 
 **Active text provider** is the default for roles set to **Use default**. Changing a role’s connection clears its old model selection. An empty Codex, Chat or Character chat model uses Main’s model and provider. Titles also fall back to Main when Support has no model. Other Support operations need an explicit Support model. Visual Novel follows Main unless its Visual Novel profile selects a different provider.
 
-Autocomplete needs an explicit model. For OpenRouter, OpenAI and custom compatible endpoints, select the provider explicitly before enabling automatic requests. NovelAI requires a manual generation action.
+Autocomplete needs an explicit model. For DeepSeek Origin, OpenRouter, OpenAI and custom compatible endpoints, select the provider explicitly before enabling automatic requests. NovelAI requires a manual generation action.
+
+### Using DeepSeek Origin
+
+1. In **Settings → AI → Connections**, select **DeepSeek Origin**, enter your [DeepSeek Platform API key](https://platform.deepseek.com/api_keys) and choose **Save connections**. Use a trusted device. Arc stores the key in this browser and calls [DeepSeek](https://api-docs.deepseek.com/) directly at `https://api.deepseek.com`.
+2. Select **DeepSeek Origin** for a role under **Writing → Text models**, **Chat** or **Visual Novel**. Reload the models, choose a model and save the profile. You can keep a different provider as the default.
+3. Choose `deepseek-flash` for chat with images or `deepseek-v4-pro` for text. Reloading the [model list](https://api-docs.deepseek.com/api/list-models/) refreshes context windows and supported inputs. Both models support [chat tools](https://api-docs.deepseek.com/guides/tool_calls/).
+
+[Thinking](https://api-docs.deepseek.com/guides/thinking_mode/) starts enabled for writing, new chats and Visual Novel. **Provider default** leaves the effort level to DeepSeek. DeepSeek treats Minimal as Low and both Medium and Extra high as High. In an existing chat, **Enable thinking** controls the next response. Autocomplete and chat memory compression turn thinking off to preserve their short output budgets.
 
 ### Using NovelAI
 
@@ -114,7 +122,7 @@ Tap the manuscript to restore the controls and your Arc draft. Scrolling keeps c
 
 Open **Global Settings > AI > Writing > Text models > your profile > Autocomplete**, explicitly choose a model, enable autocomplete, and **Save profile**. Books using that shared profile receive the saved configuration; use **Duplicate** and select the copy under book **Profiles** for independent settings. Enabling it automatically sends manuscript excerpts while typing and can incur provider charges.
 
-Suggestions appear only after manual typing at the end of an editable scene; spaces, tabs, and newlines after the cursor are allowed. Acceptance inserts at the cursor and preserves that whitespace tail. Accept with **Tab** or **Accept continuation · Tab** above Generate (also when collapsed); **Esc** dismisses. Nothing enters the manuscript, autosave, or exports until accepted. Default delay is **800 ms**, editable from **100 to 10,000 ms**; choose a short phrase or one sentence. Requests send at most the last **500 prose words** plus effective scene writing settings, time out after **10 seconds**, and never retry automatically. NanoGPT and LiteLLM are supported; **Fake** runs locally without network or cost. See [docs/AUTOCOMPLETE_SPEC.md](docs/AUTOCOMPLETE_SPEC.md) for the contract and remaining live-model/mobile checks.
+Suggestions appear only after manual typing at the end of an editable scene; spaces, tabs, and newlines after the cursor are allowed. Acceptance inserts at the cursor and preserves that whitespace tail. Accept with **Tab** or **Accept continuation · Tab** above Generate (also when collapsed); **Esc** dismisses. Nothing enters the manuscript, autosave, or exports until accepted. Default delay is **800 ms**, editable from **100 to 10,000 ms**; choose a short phrase or one sentence. Requests send at most the last **500 prose words** plus effective scene writing settings, time out after **10 seconds**, and never retry automatically. NanoGPT and LiteLLM support inherited connections. DeepSeek Origin, OpenAI, OpenRouter and custom compatible endpoints require an explicit provider selection. **Fake** runs locally without network or cost. See [docs/AUTOCOMPLETE_SPEC.md](docs/AUTOCOMPLETE_SPEC.md) for the contract and remaining live-model/mobile checks.
 
 ### Thinking effort
 
@@ -122,7 +130,7 @@ Use **Global Settings → AI → Writing** for Main, Support, Codex and autocomp
 
 In a chat's **Generation settings**, enable **Customize thinking** and choose an effort. It applies to the next Send, regeneration, or Continue and stays fixed across that response's tool rounds. Disabling customization preserves the selected effort for later and sends no reasoning override; the provider may still reason by default. Legacy chats retain their previous Thinking toggle and use Provider default until an effort is selected.
 
-Text generation uses the Main effort for writing and quick tools, Codex effort for worldbuilding, and Support effort for summaries and titles. NanoGPT and OpenRouter receive `reasoning.effort`; OpenAI, LiteLLM, and custom OpenAI-compatible chat endpoints receive `reasoning_effort`. Provider default omits an explicit effort. Not every model supports every level, and unsupported settings may be rejected by the provider. Fake (testing) records the selected effort in its session trace without making a network request.
+Text generation uses the Main effort for writing and quick tools, Codex effort for worldbuilding, and Support effort for summaries and titles. NanoGPT and OpenRouter receive `reasoning.effort`; DeepSeek Origin, OpenAI, LiteLLM, and custom OpenAI-compatible chat endpoints receive `reasoning_effort`. Provider default omits an explicit effort. Not every model supports every level, and unsupported settings may be rejected by the provider. Fake (testing) records the selected effort in its session trace without making a network request.
 
 Provider references: [NanoGPT reasoning](https://docs.nano-gpt.com/api-reference/miscellaneous/extended-thinking), [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens), [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
 

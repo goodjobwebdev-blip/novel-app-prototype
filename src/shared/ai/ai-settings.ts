@@ -12,7 +12,7 @@ import { EMPTY_RESPONSE_LENGTHS, normalizeResponseLengths, type ResponseLengthSe
 export { CODEX_RESPONSE_LENGTH_PRESETS, STORY_RESPONSE_LENGTH_PRESETS, SUMMARY_RESPONSE_LENGTH_PRESETS } from '../../features/settings/response-length'
 export type { ResponseLengthSettings } from '../../features/settings/response-length'
 
-export type AiProvider = 'openrouter' | 'nanogpt' | 'openai' | 'litellm' | 'compatible' | 'novelai' | 'fake'
+export type AiProvider = 'openrouter' | 'nanogpt' | 'openai' | 'deepseek' | 'litellm' | 'compatible' | 'novelai' | 'fake'
 export type SpeechProvider = 'nanogpt' | 'novelai'
 export type SpeechSettings = {
   provider: SpeechProvider

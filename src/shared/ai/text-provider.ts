@@ -1,3 +1,5 @@
+import { isTextProvider } from '../../features/settings/provider-profiles.ts'
+import { fetchTextModels, getCachedModelCatalog } from './model-catalog.ts'
 import type { AiProvider } from './ai-settings'
 import { FAKE_PROVIDER_MODEL, streamFakeProvider, type FakeProviderMessage } from './fake-provider'
 import { streamChatCompletion, type ChatCompletionMessage } from '../../features/chat/chat-api'
@@ -34,6 +36,13 @@ export function textProviderRequestText(request: Pick<TextProviderGenerationRequ
 export async function fetchTextProviderModelContextLength(request: Pick<TextProviderGenerationRequest, 'provider' | 'apiKey' | 'baseUrl' | 'model'>, signal?: AbortSignal) {
   signal?.throwIfAborted()
   if (request.provider === 'fake') return request.model === FAKE_PROVIDER_MODEL.id ? FAKE_PROVIDER_MODEL.context_length : undefined
+  if (request.provider === 'deepseek') {
+    const cached = getCachedModelCatalog(request)?.models.find(item => item.id === request.model)
+    if (cached) return cached.context_length
+    const timeout = AbortSignal.timeout(4_000)
+    const models = await fetchTextModels(request, signal ? AbortSignal.any([signal, timeout]) : timeout)
+    return models.find(item => item.id === request.model)?.context_length
+  }
   if (request.provider !== 'nanogpt') return undefined
   return fetchNanoGPTModelContextLength(request.apiKey, request.baseUrl, request.model, signal)
 }
@@ -66,16 +75,16 @@ export async function streamTextProviderCompletion(
     return { toolCalls: [], finishReason: requireComplete ? metadata.finishReason : 'stop' }
   }
   if (request.provider === 'novelai' && request.task === 'autocomplete') throw new Error('NovelAI requires an explicit generation action.')
-  if (request.provider === 'litellm' || request.provider === 'novelai' || request.provider === 'openrouter' ||
-      request.provider === 'openai' || request.provider === 'compatible') {
+  if (isTextProvider(request.provider)) {
     return streamChatCompletion({
       apiKey: request.apiKey,
       baseUrl: request.baseUrl,
       provider: request.provider,
-      requireComplete,
+      requireComplete: requireComplete || request.provider === 'deepseek',
       model: request.model,
       messages: textProviderMessages(request) as ChatCompletionMessage[],
-      thinking: request.thinking === true || (request.thinkingEffort !== undefined && request.thinkingEffort !== 'default'),
+      thinking: request.provider === 'deepseek' ? request.thinking ?? (request.task !== 'autocomplete')
+        : request.thinking === true || (request.thinkingEffort !== undefined && request.thinkingEffort !== 'default'),
       thinkingEffort: request.thinkingEffort,
       maxTokens: request.maxTokens,
       onMetadata: lifecycle.onMetadata,

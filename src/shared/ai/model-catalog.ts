@@ -1,5 +1,7 @@
 import { textProviderBaseUrl } from '../../features/settings/provider-profiles.ts'
 import type { AiProvider, AiSettings } from './ai-settings'
+import { redactCompletionKey } from './completion-stream.ts'
+import { deepSeekRequest, deepSeekModel } from './deepseek.ts'
 import { novelAiError, novelAiRequest } from './novelai.ts'
 
 export type ProviderModel = {
@@ -112,12 +114,20 @@ export function providerModelEndpoint(settings: Pick<AiSettings, 'provider' | 'b
 export async function fetchTextModels(settings: Pick<AiSettings, 'provider' | 'baseUrl' | 'apiKey'>, signal: AbortSignal) {
   const options = settings.provider === 'novelai'
     ? novelAiRequest(settings.apiKey, 'application/json')
+    : settings.provider === 'deepseek' ? deepSeekRequest(settings.apiKey)
     : { headers: { Accept: 'application/json', Authorization: `Bearer ${settings.apiKey.trim()}` } }
   const response = await fetch(providerModelEndpoint(settings), { ...options, signal })
   if (settings.provider === 'novelai' && !response.ok) throw novelAiError(response.status, 'text')
   const payload = await response.json().catch(() => ({})) as { data?: ProviderModel[]; message?: string; error?: { message?: string } }
-  if (!response.ok) throw new Error(payload.error?.message || payload.message || `Provider returned ${response.status}.`)
-  const nextModels = Array.isArray(payload.data) ? payload.data.filter((model) => typeof model.id === 'string' && model.id.length > 0) : []
+  if (!response.ok) {
+    const message = payload?.error?.message || payload?.message
+    throw new Error(typeof message === 'string' && message ? redactCompletionKey(message, settings.apiKey) : `Provider returned ${response.status}.`)
+  }
+  const nextModels = Array.isArray(payload?.data) ? payload.data.filter((model) => typeof model?.id === 'string' && model.id.length > 0) : []
+  if (settings.provider === 'deepseek') {
+    if (!nextModels.length) throw new Error('DeepSeek returned an empty model catalog.')
+    return nextModels.map(deepSeekModel)
+  }
   if (settings.provider === 'novelai' && !nextModels.length) throw new Error('NovelAI returned an empty model catalog.')
   return nextModels
 }

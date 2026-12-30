@@ -5,6 +5,7 @@ import { loadImageSettings, validateImageSettings } from '../images/image-settin
 import { modelTasks, type ImageSettings } from '../images/image-generation-types'
 import { loadUserPromptPresets } from './prompt-presets'
 import { THINKING_EFFORT_OPTIONS } from '../../shared/ai/thinking-effort'
+import { isTextProvider } from './provider-profiles.ts'
 import {
   visualNovelKinds, visualNovelLabels, initialNovelFields, validateNovelModels, templateError,
   type VisualNovelKind, type VisualNovelModels,
@@ -112,7 +113,7 @@ export function sanitizeSettingsProfile(profile: SettingsProfile): SettingsProfi
     if (autocomplete.delayMs !== undefined && autocompleteDelayInputError(autocomplete.delayMs)) throw new Error(autocompleteDelayInputError(autocomplete.delayMs))
     if (autocomplete.length !== undefined && autocomplete.length !== 'phrase' && autocomplete.length !== 'sentence') throw new Error('Invalid autocomplete length. Choose phrase or sentence.')
   }
-  if (!['openrouter', 'nanogpt', 'openai', 'litellm', 'compatible', 'novelai', 'fake'].includes(raw.provider)) throw new Error('Invalid profile provider identity.')
+  if (!isTextProvider(raw.provider)) throw new Error('Invalid profile provider identity.')
   for (const key of ['chatMaxModelRounds', 'characterMaxModelRounds'] as const) if (!Number.isInteger(raw[key]) || raw[key] < 1 || raw[key] > 32) throw new Error('Profile model rounds must be an integer from 1 to 32.')
   for (const key of ['mainModel', 'supportModel', 'codexModel', 'chatModel', 'characterModel', 'mainEffectiveContextLimit', 'codexEffectiveContextLimit', 'generationWordDelayMs'] as const) if (typeof raw[key] !== 'string') throw new Error(`Invalid profile field: ${key}.`)
   for (const key of ['mainThinkingEffort', 'supportThinkingEffort', 'codexThinkingEffort', 'chatThinkingEffort', 'characterThinkingEffort'] as const) if (!THINKING_EFFORT_OPTIONS.some(option => option.value === raw[key])) throw new Error(`Invalid profile field: ${key}.`)

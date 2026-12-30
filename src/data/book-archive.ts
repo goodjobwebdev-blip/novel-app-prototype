@@ -1,3 +1,4 @@
+import { isTextModelMetadata } from '../features/settings/provider-profiles.ts'
 import { validateArchivedVariation } from '../features/images/novelai-pricing.ts'
 import { checkedRecipe } from '../features/images/novelai-recipe.ts'
 import { validPromptBoundaries } from '../features/images/prompt-boundaries.ts'
@@ -304,7 +305,7 @@ function portableProfiles(entities: ArcEntity[], definitions?: SettingsProfile[]
   if (!selections.length) return undefined
   valid(selections.length === 1)
   const metadata = selections[0].modelMetadata
-  if (metadata !== undefined) valid(metadata && typeof metadata === 'object' && !Array.isArray(metadata) && Object.entries(metadata).every(([key, length]) => /^(openrouter|nanogpt|openai|litellm|compatible|novelai|fake):\S/.test(key) && Number.isSafeInteger(length) && Number(length) > 0))
+  if (metadata !== undefined) valid(isTextModelMetadata(metadata))
   const profiles = definitions ?? selections[0].definitions as SettingsProfile[] | undefined
   valid(Array.isArray(profiles) && profiles.length <= 1000)
   const clean = profiles.map(sanitizeSettingsProfile), byId = new Map(clean.map(profile => [profile.id, profile]))

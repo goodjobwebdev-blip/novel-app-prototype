@@ -150,7 +150,7 @@ async function requestJson(
   // history compression or Chat usage notifications participate in gameplay.
   const result = await streamChatCompletion({
     provider, apiKey, baseUrl, model, messages: ordered, maxTokens,
-    thinking: provider === 'nanogpt' || effort !== 'default',
+    thinking: provider === 'nanogpt' || provider === 'deepseek' || effort !== 'default',
     thinkingEffort: effort, requireComplete: true, suppressChatUsage: true,
   }, ({ content, thoughts }) => {
     // Separate, bounded display-only data. Never mix it into the JSON parser.
