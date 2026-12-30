@@ -4,10 +4,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 import { publishFixture } from './vn-public-fixture.mjs'
-import { acceptTurn, continueStory, regenerate, respond, start } from '../src/features/interactive-story/engine.ts'
+import { acceptTurn, continueStory, regenerate, respond, revealNext, start } from '../src/features/interactive-story/engine.ts'
 
 const { p, db, book } = await persistenceTestEnvironment()
-const { createLiveOpening, liveMessages, openingMarker } = await import('../src/features/visual-novel/live/prompt.ts')
+const { parseTurn } = await import('../src/features/visual-novel/live/protocol.ts')
+const { createLiveOpening, liveMessages, openingMarker, withMomentDirections } = await import('../src/features/visual-novel/live/prompt.ts')
 const { choosePlayer, commitTurn, readPlay } = await import('../src/data/visual-novel.ts')
 const { changeSceneDrafts } = await import('../src/features/scene-drafts/drafts.ts')
 const { createWorld, setBookWorld, deleteWorld } = await import('../src/features/worlds/world-service.ts')
@@ -186,6 +187,82 @@ test('ordinary requests reuse the exact accepted prefix after reload, and direct
   const illustrated = { ...selected, shots: [{ ...key, turnId: 'replacement', elementIndex: 0, requestId: 'job', assetId: 'art' }] }
   assert.deepEqual(liveMessages(illustrated, continueStory(illustrated)), following)
   assert.throws(() => liveMessages(selected, retry), /changed/)
+})
+
+test('the examples in the outgoing rules are playable, including the reply prefix and fixed regeneration', async t => {
+  const { state } = await fixture(t)
+  const story = await createLiveOpening(state)
+  const request = start(story)
+  const messages = liveMessages(story, request)
+  const rules = messages[0].content.split(openingMarker)[0]
+  const examples = rules.split('\n').filter(line => line.startsWith('{"schemaVersion"'))
+  assert.equal(examples.length, 2)
+  const [arrival, reply] = examples
+  const candidate = parseTurn(arrival, story, request)
+  assert.deepEqual(candidate.changes.map(change => change.value.kind), ['introduce', 'situation'])
+  const [line] = candidate.elements
+  assert.deepEqual(line.shot.focus, line.speaker)
+  assert.equal(line.speaker.kind, 'local')
+  const opened = acceptTurn(story, request, 'arrival', candidate)
+  const guide = continueStory(opened, 'PRIVATE_GUIDE')
+  const guided = liveMessages(opened, guide)
+  assert.deepEqual(guided.slice(0, messages.length), messages)
+  assert.equal(guided.at(-2).content, arrival)
+  assert.deepEqual(JSON.parse(guided.at(-1).content).currentSituation.present, ['player', 'porter'])
+
+  const parts = [{ kind: 'do', text: 'lift the latch' }, { kind: 'say', text: 'who is there' }]
+  const action = respond(opened, parts)
+  const outgoing = liveMessages(opened, action)
+  assert.deepEqual(outgoing[0], messages[0])
+  assert.deepEqual(JSON.parse(outgoing.at(-1).content).action.parts, parts)
+  const parsed = parseTurn(reply, opened, action)
+  const accepted = acceptTurn(opened, action, 'reply', parsed)
+  const ready = revealNext(revealNext(accepted))
+  const replace = regenerate(ready)
+  const retry = liveMessages(ready, replace)
+  assert.deepEqual(JSON.parse(retry.at(-1).content).fixedResponse, JSON.parse(reply).playerResponse)
+  assert.doesNotMatch(JSON.stringify(retry), /PRIVATE_GUIDE/)
+  acceptTurn(ready, replace, 'replacement', parseTurn(reply, ready, replace))
+
+  // These mistakes must still fail validation, even when the rest of the example is valid.
+  const misplaced = JSON.parse(arrival)
+  misplaced.elements[0].focus = misplaced.elements[0].shot.focus
+  delete misplaced.elements[0].shot.focus
+  assert.throws(() => parseTurn(JSON.stringify(misplaced), story, request), /Unexpected field: focus/)
+  const absent = JSON.parse(arrival)
+  absent.elements[0].changes.pop()
+  assert.throws(() => parseTurn(JSON.stringify(absent), story, request), /entrance or call/)
+  assert.throws(() => parseTurn(arrival.slice(0, -1), story, request), /complete JSON/)
+})
+
+test('automatic timing follows the chosen mode and limit without mixing in manual guidance', async t => {
+  const { state } = await fixture(t)
+  const story = await createLiveOpening(state)
+  const request = start(story)
+  const preferences = { turnPrompt: 'Write for {{player}} in {{language}}.', turnLength: 'long', automaticIllustrations: true }
+  for (const illustrationMode of ['cinematic', 'turn', 'speaker', 'line']) {
+    for (const illustrationFrequency of ['first', 'all']) {
+      const [system] = liveMessages(story, request, { ...preferences, illustrationMode, illustrationFrequency })
+      const rules = system.content.split(openingMarker)[0]
+      assert.match(rules, /^Write for John in Español\./)
+      assert.match(rules, /six to ten short elements/)
+      assert.match(rules, /On start, give the first element a shot/)
+      assert.doesNotMatch(rules, /manual illustrations/)
+      assert.equal(/at most one shot|exactly one world element/.test(rules), illustrationFrequency === 'first')
+      assert.equal(rules.includes('Give every world element a shot'), illustrationMode === 'line' && illustrationFrequency === 'all')
+      assert.equal(/Give (?:at least|exactly) one world element a shot/.test(rules), illustrationMode === 'turn')
+      assert.equal(rules.includes('first in-room speaker'), illustrationMode === 'speaker')
+      assert.equal(rules.includes('After the opening'), illustrationMode === 'cinematic')
+    }
+  }
+  const plain = liveMessages(story, request, { ...preferences, automaticIllustrations: false, illustrationFrequency: 'first' })
+  assert.doesNotMatch(plain[0].content, /Automatic timing|at most one shot|manual illustrations/)
+  const limit = JSON.stringify(plain).length
+  assert.deepEqual(withMomentDirections(plain, messages => JSON.stringify(messages).length <= limit), plain)
+  const manual = withMomentDirections(plain, () => true)
+  assert.match(manual[0].content, /manual illustrations/)
+  assert.equal(manual[0].content.split(openingMarker)[1], plain[0].content.split(openingMarker)[1])
+  assert.deepEqual(manual.slice(1), plain.slice(1))
 })
 
 test('missing Overview, unavailable player or a manuscript target cannot create an opening', async t => {

@@ -31,7 +31,7 @@ function wireTurn(raw: string, action: PlayerAction) {
   try {
     parsed = JSON.parse(raw)
   } catch {
-    throw new Error('Expected a complete JSON turn.')
+    throw new Error('Could not parse the model response as one complete JSON turn.')
   }
   const parts = action.kind === 'respond' && 'parts' in action ? action.parts : []
   const turn = object(parsed, 'schemaVersion', 'elements', ...(parts.length ? ['playerResponse'] : []))

@@ -151,7 +151,7 @@ async function requestJson(
   const result = await streamChatCompletion({
     provider, apiKey, baseUrl, model, messages: ordered, maxTokens,
     thinking: provider === 'nanogpt' || provider === 'deepseek' || effort !== 'default',
-    thinkingEffort: effort, requireComplete: true, suppressChatUsage: true,
+    thinkingEffort: effort, requireComplete: purpose === 'turn' ? 'detailed' : true, suppressChatUsage: true,
   }, ({ content, thoughts }) => {
     // Separate, bounded display-only data. Never mix it into the JSON parser.
     if (inspection && thoughts && reasoning.length < 16_384) reasoning += thoughts.slice(0, 16_384 - reasoning.length)

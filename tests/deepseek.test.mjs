@@ -63,6 +63,13 @@ test('a DeepSeek role uses its own saved key and exports only portable model set
   assert.equal(body.model, 'deepseek-v4-pro')
   assert.equal(body.reasoning_effort, 'low')
   assert.equal(body.tools, undefined)
+
+  // Preserve the turn-specific cutoff diagnostics even before any answer text arrives.
+  fetch.mock.mockImplementation(async () => new Response('data: {"choices":[{"delta":{"reasoning_content":"Thinking"}}]}\n\n'))
+  await assert.rejects(requestLiveJson(id, messages, t.signal), /stream ended without a completion signal/)
+  fetch.mock.mockImplementation(async () => stream({ choices: [{ delta: {}, finish_reason: 'length' }] }))
+  await assert.rejects(requestLiveJson(id, messages, t.signal), /output token limit/)
+  assert.equal(fetch.mock.callCount(), 3)
 })
 
 test('the live catalog maps DeepSeek windows and input modalities and caches per connection', async t => {
