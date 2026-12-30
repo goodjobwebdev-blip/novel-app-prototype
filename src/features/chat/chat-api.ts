@@ -342,7 +342,10 @@ async function streamChatCompletionRequest(
     if (novelai && (parsed.toolFragments.length || (parsed.finishReason && !['stop', 'length', 'max_tokens'].includes(parsed.finishReason)))) {
       throw new Error('Unexpected NovelAI response. This connection supports plain text only.')
     }
-    if (!novelai && request.requireComplete && parsed.finishReason !== undefined && parsed.finishReason !== 'stop') throw new Error('The provider returned an incomplete response.')
+    if (!novelai && request.requireComplete && parsed.finishReason !== undefined && parsed.finishReason !== 'stop') {
+      if (isOutputLimit(parsed.finishReason)) throw new Error('The provider reached its output token limit. The response is incomplete.')
+      throw new Error('The provider returned an incomplete response.')
+    }
     if (parsed.finishReason) finishReason = parsed.finishReason
     parsed.toolFragments.forEach((fragment, index) => appendToolFragment(fragment, index))
     if (parsed.chunk.content || parsed.chunk.thoughts) {
@@ -373,7 +376,7 @@ async function streamChatCompletionRequest(
     if (isOutputLimit(finishReason)) throw new NovelAiOutputLimitError(maxTokens!)
     if (!receivedContent || (!done && !finishReason)) throw new Error('NovelAI returned an empty or interrupted response.')
   }
-  if (request.requireComplete && !done && finishReason !== 'stop') throw new Error('The provider did not complete the response.')
+  if (request.requireComplete && !done && finishReason !== 'stop') throw new Error('The provider did not complete the response. The stream ended without a completion signal.')
   if (request.validateChatResponse) {
     if (streamingError) throw new Error('The provider returned a streaming error.')
     if (finishReason === 'length' || finishReason === 'max_tokens') throw new Error(`The provider hit its output token limit (${finishReason}). The response is incomplete; try again or adjust the provider's output limit.`)

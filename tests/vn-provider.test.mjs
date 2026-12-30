@@ -180,8 +180,10 @@ test('empty, truncated, oversized and tool responses fail without implicit retri
   const id = await setup(t)
   const cases = [
     [() => stream(delta('  '), finish('stop')), /empty turn/],
-    [() => stream(delta(raw)), /did not complete/],
-    [() => stream(delta(raw), finish('length'), '[DONE]'), /incomplete/],
+    [() => stream(delta(raw)), /stream ended without a completion signal/],
+    [() => stream(delta(raw), finish('length'), '[DONE]'), /output token limit/],
+    [() => stream(delta(raw), finish('max_tokens')), /output token limit/],
+    [() => stream(delta(raw), finish('content_filter')), /returned an incomplete response/],
     [() => stream(delta(raw), { error: { message: 'error' } }, '[DONE]'), /streaming error/],
     [() => stream(delta(raw), { usage: { completion_tokens: 4096 } }, '[DONE]'), /response budget/],
     [() => stream(delta('x'.repeat(40_000)), finish('stop')), /too large/],
