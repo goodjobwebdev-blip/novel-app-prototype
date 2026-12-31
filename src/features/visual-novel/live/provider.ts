@@ -1,6 +1,7 @@
 import { forTextProvider, textProviders } from '../../settings/provider-profiles.ts'
 import { getBookAiSettings } from '../../../data/persistence'
-import { initialAiSettings, loadAiSettings, textAiIsConfigured } from '../../../shared/ai/ai-settings'
+import { initialAiSettings, loadAiSettings, textAiIsConfigured, type AiProvider } from '../../../shared/ai/ai-settings'
+import { getCachedModelCatalog } from '../../../shared/ai/model-catalog.ts'
 import { redactCompletionKey } from '../../../shared/ai/completion-stream'
 import { generationLabels, resolveGeneration, type GenerationRole } from './generation'
 import { FAKE_PROVIDER_MODEL } from '../../../shared/ai/fake-provider'
@@ -23,6 +24,16 @@ export type TurnDetails = {
 }
 type TurnResponse = { raw: string; cachedTokens?: number; details?: TurnDetails }
 type NarrativePurpose = 'memory' | 'finish' | 'suggestions'
+
+function supportsJsonOutput(provider: AiProvider, baseUrl: string, apiKey: string, model: string) {
+  if (provider === 'deepseek' || provider === 'openai' || provider === 'openrouter') return true
+  if (provider === 'novelai' || provider === 'fake') return false
+  // A custom endpoint or proxy can reject unsupported parameters. Use only
+  // the selected connection's existing catalog, never a lookup or trial call.
+  const cached = getCachedModelCatalog({ provider, baseUrl, apiKey })?.models.find(item => item.id === model)
+  return cached?.supports_response_format
+    ?? (provider === 'nanogpt' && baseUrl.replace(/\/+$/, '') === initialAiSettings.baseUrl)
+}
 
 async function connection(bookId: string, approvalKey?: string) {
   const [bookSettings, visual] = await Promise.all([
@@ -150,6 +161,8 @@ async function requestJson(
   // history compression or Chat usage notifications participate in gameplay.
   const result = await streamChatCompletion({
     provider, apiKey, baseUrl, model, messages: ordered, maxTokens,
+    responseFormat: purpose === 'turn' && supportsJsonOutput(provider, baseUrl, apiKey, model)
+      ? { type: 'json_object' } : undefined,
     thinking: provider === 'nanogpt' || provider === 'deepseek' || effort !== 'default',
     thinkingEffort: effort, requireComplete: purpose === 'turn' ? 'detailed' : true, suppressChatUsage: true,
   }, ({ content, thoughts }) => {

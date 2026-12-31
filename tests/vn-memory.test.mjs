@@ -137,7 +137,10 @@ test('deletion and regeneration resume from a valid ancestor and discard replace
   story = remove(story, 'four')
   const retry = regenerate(story, 'Use another route.')
   const before = await prepareMemory(story, retry, frames, twoRecent, noCall)
-  assert.deepEqual(before.messages[0], early.frame.orderedMessages[0])
+  assert.deepEqual(before.messages[0], early.messages[0])
+  assert.match(before.messages[0].content, /mandatory JSON Schema/)
+  assert.ok(before.messages[0].content.startsWith(story.opening.orderedMessages[0].content))
+  assert.doesNotMatch(early.frame.orderedMessages[0].content, /\$schema/)
   assert.doesNotMatch(JSON.stringify(before.messages), /station closed|must leave|Dawn|Later/)
   assert.equal(JSON.parse(before.messages.at(-1).content).direction, retry.direction)
   for (const mismatch of [
@@ -177,13 +180,18 @@ test('small budgets split only at complete exchanges without duplicate calls or 
   for (const [index, text] of lines.entries()) {
     story = add(story, String(index), line(text), index ? continueStory(story) : start(story))
   }
-  const fits = messages => JSON.stringify(messages).length <= 1800
+  const request = continueStory(story)
+  // Keep the original small allowance for history and the summary batches
+  // independent of the fixed protocol now sent even for free-form openings.
+  const prefix = JSON.stringify(liveMessages(story, request)[0]).length - JSON.stringify(story.opening.orderedMessages[0]).length
+  const summaryFits = messages => JSON.stringify(messages).length <= 1800
+  const fits = messages => JSON.stringify(messages).length <= prefix + 1800
   const chunks = []
-  const { messages } = await prepareMemory(story, continueStory(story), [], fits, async chunk => {
-    assert.ok(fits(chunk))
+  const { messages } = await prepareMemory(story, request, [], fits, async chunk => {
+    assert.ok(summaryFits(chunk))
     chunks.push(JSON.parse(chunk.at(-1).content).exchanges.map(turn => turn.elements[0].text))
     return JSON.stringify({ summary: 'A journey.', unresolved: [] })
-  })
+  }, undefined, summaryFits)
   assert.ok(chunks.length > 1)
   assert.ok(fits(messages))
   const recent = messages.filter(message => message.role === 'assistant')

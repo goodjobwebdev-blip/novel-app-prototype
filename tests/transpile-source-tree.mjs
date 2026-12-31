@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, relative, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertTestResourceLimits } from './test-resource-policy.mjs'
 
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url))
@@ -41,12 +41,15 @@ function compileSourceTree(outputDirectory) {
     const compiled = ts.transpileModule(source, {
       compilerOptions: {
         target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.ES2022,
+        module: ts.ModuleKind.ESNext,
         jsx: ts.JsxEmit.ReactJSX,
       },
     }).outputText
       .replace(/import ['"][^'"]+\.css['"];?/g, '')
       .replace(/(['"])(\.\.?\/[^'"]+)\1/g, (_, quote, path) => {
+        // Keep JSON import attributes and resolve data relative to the
+        // original source even when compiled modules run in a temp tree.
+        if (path.endsWith('.json')) return quote + pathToFileURL(resolve(dirname(sourcePath), path)).href + quote
         const match = path.match(/^(.*?)(\?[^?]*)?$/)
         const modulePath = match[1].replace(/\.tsx?$/, '')
         return `${quote}${modulePath}.mjs${match[2] ?? ''}${quote}`

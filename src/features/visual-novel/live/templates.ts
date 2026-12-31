@@ -1,6 +1,7 @@
 // The editable part of the system prompt. The application adds its turn
 // protocol, the frozen opening and the selected history independently.
-export const defaultTurnPrompt = `Write one visual novel turn. Follow the story language, point of view, tense and style. Use the scene plan to guide pacing. Give characters distinct voices, goals and limits on what they know. Show a concrete consequence of the player's choice. Stop at the next natural decision without a routine closing question. Hold the picture until the visual focus changes.`
+export const defaultTurnStyle = `Write one visual novel turn. Follow the story language, point of view, tense and style. Use the scene plan to guide pacing. Give characters distinct voices, goals and limits on what they know. Show a concrete consequence of the player's choice. Stop at the next natural decision without a routine closing question.`
+export const defaultTurnPrompt = defaultTurnStyle + ' Hold the picture until the visual focus changes.'
 export const defaultImagePrompt = `Illustrate one full scene, without text, captions or interface elements.
 {{direction}}
 Focus on {{focus}}.

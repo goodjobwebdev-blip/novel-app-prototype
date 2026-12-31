@@ -59,6 +59,16 @@ At the end of a Live AI turn, tap **Say** to write dialogue or use the chevron t
 
 ## What goes on the wire
 
+### Output contract
+
+The system message includes the [Draft 7 schema](visual-novel-turn.schema.json) once, serialized on one line before the opening data. The generation copy sets `properties.schemaVersion` to `{"const":2}`, retitles the schema and omits the root `if` and `then` that prohibit a v1 reply. All nested definitions, references and reply constraints stay intact. The saved format still permits v1 on actions without parts. A resumed game receives the current contract while its accepted assistant messages keep their original bytes.
+
+The schema describes the possible shapes across actions. Only the latest action determines whether `playerResponse` is required or forbidden, its exact order and whether the wording is fixed. Alias ownership, cast membership, active calls and the default shot subject depend on the selected story path. The prompt explains these rules and the parser and engine enforce them.
+
+Turn requests ask for `response_format: {"type":"json_object"}` on DeepSeek, OpenAI, OpenRouter and the standard NanoGPT endpoint. For LiteLLM, a custom NanoGPT URL or a generic compatible connection, the cached model catalog must advertise response format support. A negative catalog entry also disables it on NanoGPT. NovelAI receives the schema through the prompt alone. The offline provider makes no HTTP request. Recaps, endings, suggestions and other text tasks keep their existing formats.
+
+JSON mode targets valid JSON syntax. Native strict schema support varies by model and cannot reliably express this contract across providers. For example, [OpenAI's strict subset](https://developers.openai.com/api/docs/guides/structured-outputs) requires all fields and excludes conditionals and `not`. Forcing optional fields to appear with null values would break the turn parser.
+
 ### V2 example
 
 John is the player. Kate is present as `e1`. The user chooses Do, then adds speech.
@@ -226,7 +236,7 @@ The shape is valid. The adapter rejects the unknown alias because Emily has yet 
 
 **The model** returns one JSON object. Aliases identify people, places or other lore in the supplied scene context. Use short aliases matching `^[a-z][a-z0-9_]*$`. Reserve `narrator` exclusively for the narrator. Display names and story text can use any language. The model never chooses a provider, submits image jobs, changes the player, writes a canonical entry or determines a database ID.
 
-**The adapter** parses once, rejects unknown keys and validates against the [companion schema](visual-novel-turn.schema.json). The schema defines the application contract. A provider with limited structured output support may need a simpler prompt or schema, followed by the same local checks. Require nonblank strings, apply the selected response budget and reject malformed or truncated data. Keep the original accepted JSON exactly as returned for subsequent requests. Resolve the structured elements and changes from that same response. Never accept a second independently supplied history from a caller.
+**The adapter** parses once and checks the wire fields directly, rejecting unknown keys. The [companion schema](visual-novel-turn.schema.json) describes the structure sent to the model. The adapter does not run a JSON Schema validator. Require nonblank strings, apply the selected response budget and reject malformed or truncated data. Keep the original accepted JSON exactly as returned for subsequent requests. Resolve the structured elements and changes from that same response. Never accept a second independently supplied history from a caller.
 
 **The engine** validates the active draft, revision, references and story rules. It takes application-assigned IDs and returns a candidate next state. The storage adapter commits the turn, frame, player lock and initial reading position together after checking that the draft is still current. No partial response can lock the player, reveal a line or trigger a paid illustration.
 

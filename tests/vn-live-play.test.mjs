@@ -2,6 +2,7 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
 
 const { book, db, p } = await persistenceTestEnvironment()
@@ -42,11 +43,11 @@ async function illustrationProfiles(bookId) {
   const auto = favorite('gpt-image-1')
   const manual = favorite('nai-diffusion-4-5-full')
   const image = createSettingsProfile('image', 'Scene art')
-  const visual = createSettingsProfile('visualNovel', 'Reader')
-  const configure = (includeNovelAi, automaticIllustrations) => {
+  const visual = createSettingsProfile('visualNovel', 'Reader', (await p.getBookProfileSelections(bookId)).visualNovel)
+  const configure = (includeNovelAi, automaticIllustrations, illustrationMode = 'turn', illustrationFrequency = 'first') => {
     saveSettingsProfile({ ...image, media: { defaultAlias: auto.alias, favorites: includeNovelAi ? [auto, manual] : [auto] } })
     saveSettingsProfile({ ...visual, visualNovel: { ...visual.visualNovel, imageAlias: auto.alias,
-      automaticIllustrations, illustrationMode: 'turn', illustrationFrequency: 'first' } })
+      automaticIllustrations, illustrationMode, illustrationFrequency } })
   }
   configure(true, false)
   await p.saveBookProfileSelections(bookId, { ...await p.getBookProfileSelections(bookId), image: image.id, visualNovel: visual.id })
@@ -567,4 +568,178 @@ test('Guide can start a private call, retain the room and keep its shots local a
     assert.deepEqual(last(messages).currentSituation, local)
     return { raw: wire([{ speaker: bystander, text: 'Who was it?' }]) }
   })
+})
+
+function checkTurnSchema(messages) {
+  const [system] = messages
+  assert.equal(system.role, 'system')
+  const lines = system.content.split('\n')
+  const header = lines.findIndex(line => line.includes('mandatory JSON Schema'))
+  assert.ok(header >= 0)
+  assert.equal(messages.map(m => m.content).join('\n').split('"$schema"').length - 1, 1)
+  const schema = JSON.parse(lines[header + 1])
+  // Compare with an independent read of the on-disk schema, including all
+  // definitions and the conditional inside playerResponse.
+  const expected = JSON.parse(readFileSync(new URL('../docs/visual-novel-turn.schema.json', import.meta.url), 'utf8'))
+  assert.deepEqual(expected.properties.schemaVersion.enum, [1, 2])
+  assert.deepEqual(expected.if, { properties: { schemaVersion: { const: 1 } } })
+  assert.deepEqual(expected.then, { not: { required: ['playerResponse'] } })
+  delete expected.if
+  delete expected.then
+  expected.title = 'Visual Novel turn (v2)'
+  expected.properties.schemaVersion = { const: 2 }
+  assert.deepEqual(schema, expected)
+  const { element, shot, connect } = schema.definitions
+  assert.equal(element.additionalProperties, false)
+  assert.equal(element.properties.changes.type, 'array')
+  assert.equal(element.properties.shot.$ref, '#/definitions/shot')
+  assert.equal(element.properties.focus, undefined)
+  assert.equal(shot.additionalProperties, false)
+  assert.deepEqual(shot.required, ['direction'])
+  assert.equal(shot.properties.focus.$ref, '#/definitions/alias')
+  assert.equal(shot.properties.pose, undefined)
+  assert.equal(connect.additionalProperties, false)
+  assert.equal(schema.properties.playerResponse.items.additionalProperties, false)
+}
+
+// Use the real profile, budget, history, parser and commit paths. Intercept
+// only fetch, after the provider has serialized the complete POST body.
+async function deepSeekScene(t) {
+  const ai = await import('../src/shared/ai/ai-settings.ts')
+  const { createSettingsProfile, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
+  const { liveGenerationSettings } = await import('../src/features/visual-novel/live/provider.ts')
+  const original = ai.loadAiSettings()
+  t.after(() => ai.saveAiSettings(original))
+  ai.saveAiSettings({ ...ai.initialAiSettings, provider: 'deepseek', apiKey: 'fixture-key' })
+  let state = await fixture(t)
+  const { bookId } = state
+  const refs = await p.getBookProfileSelections(bookId)
+  const profile = createSettingsProfile('visualNovel', 'Station')
+  const configure = contextLimit => saveSettingsProfile({ ...profile, visualNovel: {
+    ...profile.visualNovel, textProvider: 'deepseek', textModel: 'deepseek-v4-flash', contextLimit, thinkingEffort: 'high',
+  } })
+  configure('16k')
+  await p.saveBookProfileSelections(bookId, { ...refs, visualNovel: profile.id })
+  const responses = []
+  const transport = t.mock.method(globalThis, 'fetch', async () => {
+    assert.ok(responses.length, 'unexpected provider request')
+    const event = { choices: [{ delta: { content: responses.shift() }, finish_reason: 'stop' }] }
+    return new Response('data: ' + JSON.stringify(event) + '\n\ndata: [DONE]\n\n')
+  })
+  async function send(action, response, recap) {
+    const { approval } = await liveGenerationSettings(bookId)
+    const before = transport.mock.callCount()
+    if (recap) responses.push(recap)
+    if (response) responses.push(response)
+    const { saved } = await playLiveTurn(state, action, t.signal, approval)
+    const calls = transport.mock.calls.slice(before)
+    assert.equal(calls.length, recap ? 2 : 1)
+    if (recap) {
+      const summary = JSON.parse(calls[0].arguments[1].body)
+      assert.equal(summary.response_format, undefined)
+      assert.doesNotMatch(summary.messages[0].content, /\$schema/)
+    }
+    const [url, init] = calls.at(-1).arguments
+    assert.equal(url, 'https://api.deepseek.com/chat/completions')
+    assert.equal(init.method, 'POST')
+    const body = JSON.parse(init.body)
+    assert.equal(body.stream, true)
+    assert.equal(body.model, 'deepseek-v4-flash')
+    assert.equal(body.reasoning_effort, 'high')
+    assert.deepEqual(body.thinking, { type: 'enabled' })
+    assert.deepEqual(body.response_format, { type: 'json_object' })
+    checkTurnSchema(body.messages)
+    state = saved.state
+    for (let i = 1; i < readingView(saved.story).turn.elementCount; i++) state = (await advancePlay(state)).state
+    return body.messages
+  }
+  return { bookId, send, configure }
+}
+
+const reaction = (text, playerResponse) => JSON.stringify({ schemaVersion: 2, playerResponse, elements: [{ speaker: 'narrator', text }] })
+const lastInput = messages => JSON.parse(messages.at(-1).content)
+
+test('DeepSeek sends one schema across Start, Continue, Guide, Say, Do, combined replies and Regenerate', async t => {
+  const { bookId, send } = await deepSeekScene(t)
+  await db.table('entities').update(bookId, { title: 'Station at midnight' })
+  const first = await send(start, opening)
+  assert.deepEqual(first.map(m => m.role), ['system', 'user'])
+  assert.deepEqual(lastInput(first).action, start)
+  assert.match(first[0].content, /^Write one visual novel turn/)
+  assert.doesNotMatch(first[0].content, /Automatic timing|manual illustrations/)
+  const data = JSON.parse(first[0].content.split('\n\nOpening data\n').at(-1))
+  assert.equal(data.book.overview, 'The station is deserted.')
+  assert.equal(data.scene.title, 'Midnight')
+  const continued = await send(next, second)
+  assert.equal(continued.at(-2).content, opening, 'accepted v1 stays verbatim')
+  assert.deepEqual(lastInput(continued).currentSituation, { location: null, present: ['player', 'ada'], remote: [] })
+  const call = JSON.stringify({ schemaVersion: 2, elements: [
+    { speaker: 'dispatcher', text: 'Platform five.', changes: [
+      { kind: 'introduce', alias: 'dispatcher', loreType: 'character', title: 'Dispatcher', description: 'Offsite.' },
+      { kind: 'connect', target: 'dispatcher', channel: 'radio' },
+    ] },
+  ] })
+  const guide = await send({ kind: 'guide', direction: 'Guide once.' }, call)
+  assert.deepEqual(lastInput(guide).action, next)
+  assert.equal(lastInput(guide).direction, 'Guide once.')
+
+  const say = { kind: 'say', text: 'wait' }
+  const act = { kind: 'do', text: 'wave' }
+  const speech = { speaker: 'player', text: 'Wait!' }
+  const motion = { speaker: 'narrator', text: 'You wave.' }
+  for (const [parts, lines] of [[[say], [speech]], [[act], [motion]], [[act, say], [motion, speech]], [[say, act], [speech, motion]]]) {
+    const action = { kind: 'respond', parts }
+    const reply = await send(action, reaction('A step.', lines))
+    assert.deepEqual(lastInput(reply).action, action)
+    assert.deepEqual(lastInput(reply).currentSituation.remote, [{ character: 'dispatcher', channel: 'radio' }])
+    assert.doesNotMatch(JSON.stringify(reply), /Guide once\./)
+    assert.equal(reply[0].content, first[0].content)
+  }
+  const retry = await send({ kind: 'regenerate' }, reaction('A pause.', [speech, motion]))
+  assert.deepEqual(lastInput(retry).fixedResponse, [speech, motion])
+  assert.deepEqual(lastInput(retry).action.parts, [say, act])
+  assert.deepEqual(JSON.parse(retry.at(-3).content).action, { kind: 'respond' })
+  assert.equal(retry.at(-2).content, reaction('A step.', [motion, speech]))
+  assert.ok(!retry.some(m => m.content === reaction('A step.', [speech, motion])))
+})
+
+test('a changed profile and a new or reused recap keep the schema in the turn POST only', async t => {
+  const { createSettingsProfile, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
+  const { bookId, send, configure } = await deepSeekScene(t)
+  await send(start, reaction('Long opening. ' + 'x'.repeat(6000)))
+  const recent = reaction('A door opens.')
+  await send(next, recent)
+  const style = createSettingsProfile('vnPrompt', 'Noir')
+  saveSettingsProfile({ ...style, template: 'Noir for {{player}} in {{scene}}.' })
+  await p.saveBookProfileSelections(bookId, { ...await p.getBookProfileSelections(bookId), vnPrompt: style.id })
+  configure('5k')
+  const compact = await send(next, reaction('A bell.'), JSON.stringify({ summary: 'The train stopped.', unresolved: [] }))
+  assert.match(compact[0].content, /^Noir for John in Midnight\./)
+  assert.match(compact[0].content, /Earlier exchanges.*\n.*The train stopped\./)
+  assert.doesNotMatch(JSON.stringify(compact), /Long opening/)
+  assert.equal(compact.at(-2).content, recent)
+  const reused = await send(next, reaction('It is quiet.'))
+  assert.deepEqual(reused.slice(0, compact.length), compact)
+  configure('4096')
+  await assert.rejects(send(next), /context budget/)
+})
+
+test('manual NovelAI and every automatic mode and frequency preserve the HTTP turn contract', async t => {
+  const { bookId, send } = await deepSeekScene(t)
+  const configure = await illustrationProfiles(bookId)
+  const answer = reaction('The train stops.')
+  const [manual] = await send(start, answer)
+  assert.match(manual.content, /For manual illustrations/)
+  assert.doesNotMatch(manual.content, /Automatic timing/)
+  for (const mode of ['cinematic', 'turn', 'speaker', 'line']) {
+    for (const frequency of ['first', 'all']) {
+      configure(true, true, mode, frequency)
+      const [system] = await send(next, answer)
+      assert.match(system.content, /Automatic timing/)
+      assert.doesNotMatch(system.content, /manual illustrations|Hold the picture until the visual focus changes/)
+      assert.equal(/at most one shot|exactly one world element/.test(system.content), frequency === 'first')
+      assert.equal(system.content.includes('Give every world element a shot'), mode === 'line' && frequency === 'all')
+      assert.equal(system.content.includes('first in-room speaker'), mode === 'speaker')
+    }
+  }
 })

@@ -40,6 +40,7 @@ export type ChatCompletionRequest = {
   provider: AiProvider
   model: string
   maxTokens?: number
+  responseFormat?: { type: 'json_object' }
   onMetadata?: (metadata: Pick<ChatCompletionUsage, 'promptTokens' | 'completionTokens' | 'totalTokens'> & { finishReason?: string }) => void
   /** Reject partial streams. Opt into 'detailed' to distinguish token limits from early EOF. */
   requireComplete?: boolean | 'detailed'
@@ -242,6 +243,7 @@ async function streamChatCompletionRequest(
     messages: providerMessages,
     stream: true,
   }
+  if (request.responseFormat) body.response_format = request.responseFormat
   // NovelAI can default to a very short completion when max_tokens is absent.
   const maxTokens = request.maxTokens ?? (novelai ? NOVELAI_DEFAULT_OUTPUT : undefined)
   if (maxTokens !== undefined) body.max_tokens = maxTokens

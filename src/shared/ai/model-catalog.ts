@@ -11,6 +11,7 @@ export type ProviderModel = {
   pricing?: { prompt?: string; completion?: string }
   architecture?: { modality?: string; input_modalities?: string[] }
   supports_tools?: boolean
+  supports_response_format?: boolean
   supported_parameters?: string[]
   supports_vision?: boolean
   max_images?: number
@@ -97,6 +98,8 @@ function normalizeModels(models: ProviderModel[]) {
         : typeof model.capabilities?.tools === 'boolean' ? model.capabilities.tools
         : Array.isArray(model.supported_parameters)
           ? model.supported_parameters.includes('tools') : undefined,
+      supports_response_format: typeof model.supports_response_format === 'boolean' ? model.supports_response_format
+        : Array.isArray(model.supported_parameters) ? model.supported_parameters.includes('response_format') : undefined,
       supports_vision: typeof model.supports_vision === 'boolean' ? model.supports_vision
         : typeof model.capabilities?.vision === 'boolean' ? model.capabilities.vision : undefined,
       max_images: Number.isSafeInteger(model.max_images) ? model.max_images
