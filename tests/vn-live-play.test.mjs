@@ -642,7 +642,6 @@ async function deepSeekScene(t) {
     const [url, init] = calls.at(-1).arguments
     assert.equal(url, 'https://api.deepseek.com/chat/completions')
     assert.equal(init.method, 'POST')
-    if (action === start && t.name === 'Station at midnight') console.log('VN_FIXTURE_REQUEST ' + init.body)
     const body = JSON.parse(init.body)
     assert.equal(body.stream, true)
     assert.equal(body.model, 'deepseek-v4-flash')
@@ -660,8 +659,9 @@ async function deepSeekScene(t) {
 const reaction = (text, playerResponse) => JSON.stringify({ schemaVersion: 2, playerResponse, elements: [{ speaker: 'narrator', text }] })
 const lastInput = messages => JSON.parse(messages.at(-1).content)
 
-test('Station at midnight', async t => {
-  const { send } = await deepSeekScene(t)
+test('DeepSeek sends one schema across Start, Continue, Guide, Say, Do, combined replies and Regenerate', async t => {
+  const { bookId, send } = await deepSeekScene(t)
+  await db.table('entities').update(bookId, { title: 'Station at midnight' })
   const first = await send(start, opening)
   assert.deepEqual(first.map(m => m.role), ['system', 'user'])
   assert.deepEqual(lastInput(first).action, start)
