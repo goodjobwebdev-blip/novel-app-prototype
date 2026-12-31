@@ -568,3 +568,43 @@ test('Guide can start a private call, retain the room and keep its shots local a
     return { raw: wire([{ speaker: bystander, text: 'Who was it?' }]) }
   })
 })
+
+async function deepSeekScene(t) {
+  const ai = await import('../src/shared/ai/ai-settings.ts')
+  const { createSettingsProfile, saveSettingsProfile } = await import('../src/features/settings/settings-profiles.ts')
+  const original = ai.loadAiSettings()
+  t.after(() => ai.saveAiSettings(original))
+  ai.saveAiSettings({ ...ai.initialAiSettings, provider: 'deepseek', apiKey: 'fixture-key' })
+  const state = await fixture(t)
+  const refs = await p.getBookProfileSelections(state.bookId)
+  const profile = createSettingsProfile('visualNovel', 'Station')
+  saveSettingsProfile({ ...profile, visualNovel: {
+    ...profile.visualNovel, textProvider: 'deepseek', textModel: 'deepseek-v4-flash',
+    contextLimit: '16k', thinkingEffort: 'high',
+  } })
+  await p.saveBookProfileSelections(state.bookId, { ...refs, visualNovel: profile.id })
+  return state
+}
+
+test('Station at midnight', async t => {
+  const { liveGenerationSettings } = await import('../src/features/visual-novel/live/provider.ts')
+  const state = await deepSeekScene(t)
+  const { approval } = await liveGenerationSettings(state.bookId)
+  const transport = t.mock.method(globalThis, 'fetch', async () => {
+    const event = { choices: [{ delta: { content: opening }, finish_reason: 'stop' }] }
+    return new Response('data: ' + JSON.stringify(event) + '\n\ndata: [DONE]\n\n')
+  })
+  await playLiveTurn(state, start, t.signal, approval)
+  assert.equal(transport.mock.callCount(), 1)
+  const [url, init] = transport.mock.calls[0].arguments
+  assert.equal(url, 'https://api.deepseek.com/chat/completions')
+  assert.equal(init.method, 'POST')
+  console.log('VN_FIXTURE_REQUEST ' + init.body)
+  const body = JSON.parse(init.body)
+  assert.equal(body.stream, true)
+  assert.equal(body.model, 'deepseek-v4-flash')
+  assert.equal(body.reasoning_effort, 'high')
+  assert.deepEqual(body.thinking, { type: 'enabled' })
+  assert.deepEqual(body.messages.map(m => m.role), ['system', 'user'])
+  assert.deepEqual(JSON.parse(body.messages[1].content).action, start)
+})
