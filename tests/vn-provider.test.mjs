@@ -23,8 +23,8 @@ const stream = (...events) => new Response(events.map(event =>
   'data: ' + (event === '[DONE]' ? event : JSON.stringify(event)) + '\n\n').join(''))
 const send = (id, input = messages, signal = new AbortController().signal) => requestLiveJson(id, input, signal)
 
-async function setup(t, provider = 'litellm', model = 'story-model') {
-  ai.saveAiSettings({ ...ai.initialAiSettings, provider, apiKey: 'test-secret', baseUrl: endpoint, mainModel: 'global-model' })
+async function setup(t, provider = 'litellm', model = 'story-model', baseUrl = endpoint) {
+  ai.saveAiSettings({ ...ai.initialAiSettings, provider, apiKey: 'test-secret', baseUrl, mainModel: 'global-model' })
   const { book: { id } } = await book(t)
   const selections = await p.getBookProfileSelections(id)
   const text = profiles.createSettingsProfile('text', t.name, selections.text)
@@ -428,4 +428,51 @@ test('a VN override uses its own model limit and never falls back to Main creden
   assert.equal(summaryFits(large), false)
   await assert.rejects(send(id, large), /context budget/)
   assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('only turn POSTs opt into JSON mode, with no probe or fallback request', async t => {
+  const { saveModelCatalog } = await import('../src/shared/ai/model-catalog.ts')
+  const { streamChatCompletion } = await import('../src/features/chat/chat-api.ts')
+  const { createStory, start } = await import('../src/features/interactive-story/index.ts')
+  const { liveMessages } = await import('../src/features/visual-novel/live/prompt.ts')
+  const player = { kind: 'codex', entryId: 'john' }
+  const story = createStory({
+    bookId: 'book', sceneId: 'scene', draftId: 'draft', id: 'opening', inputRevision: 'live-1:old', throughTurnId: null,
+    referenceMap: { player }, initialSituation: { location: null, present: [player] },
+    orderedMessages: [{ role: 'system', content: 'John is waiting.' }],
+  }, [{ entryId: 'john', loreTypeId: 'lore-character', title: 'John' }], 'john')
+  const turn = liveMessages(story, start(story))
+  assert.match(turn[0].content, /"\$schema"/)
+  const transport = t.mock.method(globalThis, 'fetch', async () => stream(delta(raw), finish('stop'), '[DONE]'))
+  const last = () => JSON.parse(transport.mock.calls.at(-1).arguments[1].body)
+  const format = { type: 'json_object' }
+  for (const [provider, model, baseUrl, enabled] of [
+    ['deepseek', 'deepseek-v4-flash', '', true],
+    ['openai', 'gpt-4o-mini', '', true],
+    ['openrouter', 'deepseek/deepseek-v4-flash', '', true],
+    ['nanogpt', 'deepseek/deepseek-v4-flash', ai.initialAiSettings.baseUrl, true],
+    ['nanogpt', 'custom', endpoint, false],
+    ['novelai', 'glm-4-6', '', false],
+    ['litellm', 'proxy', endpoint, false],
+    ['compatible', 'custom', endpoint, false],
+  ]) {
+    const id = await setup(t, provider, model, baseUrl)
+    await configureNovel(id, { contextLimit: '16k' })
+    const before = transport.mock.callCount()
+    assert.equal((await send(id, turn)).raw, raw)
+    assert.deepEqual(last().response_format, enabled ? format : undefined, provider)
+    assert.deepEqual(last().messages, turn)
+    await requestNarrativeJson(id, messages, t.signal)
+    assert.equal(last().response_format, undefined)
+    assert.equal(transport.mock.callCount() - before, 2)
+    if (provider === 'litellm' || provider === 'compatible') {
+      saveModelCatalog(ai.loadAiSettings(), [{ id: model, supported_parameters: ['response_format'] }])
+      await send(id, turn)
+      assert.deepEqual(last().response_format, format)
+      assert.equal(transport.mock.callCount() - before, 3)
+    }
+  }
+  await streamChatCompletion({ provider: 'deepseek', model: 'deepseek-v4-flash', apiKey: 'fixture',
+    baseUrl: '', messages, thinking: false }, () => {}, t.signal)
+  assert.equal(last().response_format, undefined)
 })
