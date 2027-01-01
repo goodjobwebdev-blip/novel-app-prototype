@@ -125,7 +125,7 @@ Size tiles show pixel dimensions and their ratios when available. NanoGPT models
 | OpenAI | Current documented models are `gpt-image-2.5-sunburst` and `gpt-image-2.5-flare`; `gpt-image-2` and earlier GPT Image models remain available for compatibility | T2I uses `/v1/images/generations`. I2I uses multipart `/v1/images/edits` with repeated `image[]` parts. OpenAI video is not enabled in this product. |
 | Pruna | Curated T2I models plus `p-image-edit`, `qwen-image-edit-plus`, `wan-i2v`, `p-video`, and `wan-t2v` | Sources upload through `/v1/files`; `/v1/predictions` receives exact model-specific fields, and async jobs persist IDs for status polling and authenticated delivery. |
 
-Pruna’s aspect-ratio models receive only `prompt` and an allowed `aspect_ratio`. The UI represents those ratios with approximately one-megapixel presets: 1024×1024, 1344×768, 768×1344, 1536×672, 672×1536, 1216×832, 832×1216, 896×1120, 1120×896, 896×1152, and 1152×896, filtered to each model’s supported ratios. `z-image-turbo` instead receives the selected preset’s explicit `width` and `height`. Saved unknown Pruna model IDs and unsupported model/size combinations are rejected rather than submitted with a guessed schema.
+Pruna’s aspect-ratio models receive `prompt` and an allowed `aspect_ratio`. P-Image Edit accepts 1–5 ordered references in `images` and Qwen Image Edit Plus accepts 1–2 in `image`. The UI represents ratios with approximately one-megapixel presets: 1024×1024, 1344×768, 768×1344, 1536×672, 672×1536, 1216×832, 832×1216, 896×1120, 1120×896, 896×1152, and 1152×896, filtered to each model’s supported ratios. `z-image-turbo` instead receives the selected preset’s explicit `width` and `height`. Saved unknown Pruna model IDs and unsupported model/size combinations are rejected rather than submitted with a guessed schema.
 
 The Pruna catalog displays a flat estimated USD cost per successful image: `$0.025` for `qwen-image`, `$0.0001` for `flux-2-klein-4b`, and `$0.005` for each other listed model. Pruna’s prediction response does not report actual per-request billing, so gallery cost metadata for Pruna is this static catalog estimate—not provider-reported billing.
 
@@ -139,14 +139,17 @@ For the detailed frontend contract, gateway configuration, authentication pitfal
 
 Pruna submissions use asynchronous mode (without `Try-Sync`) and save the prediction ID before polling. Upload, prediction, status, and authenticated delivery requests all use a LiteLLM pass-through route, while Pruna file URLs embedded in prediction bodies remain upstream Pruna URLs.
 
-In **Global Settings > AI > Connections**:
+Open **Global Settings → AI → Connections**.
 
 1. Select **LiteLLM** under **Connection provider**, without changing the active text provider.
-2. Set **LiteLLM base URL** to `https://webdev.serveblog.net:9447/v1`.
-3. Enter a restricted LiteLLM virtual key under **Pruna / LiteLLM media API key**, or leave that override empty to use **LiteLLM API key**.
-4. Click **Save connections**.
+2. Keep **LiteLLM base URL** set to your text endpoint, for example `https://ai.example.com/v1`.
+3. Set **Pruna gateway URL** to the public HTTPS pass-through root, for example `https://ai.example.com/integrations/pruna`. Include any public proxy prefix and check the preview before saving.
+4. Enter a restricted LiteLLM virtual key under **Pruna / LiteLLM media API key**, or leave that override empty to use **API key for LiteLLM**.
+5. Click **Save connections**.
 
-The app derives the Pruna gateway from the URL origin, so that text base URL becomes `https://webdev.serveblog.net:9447/pruna`. This is runtime configuration stored in the browser; no Vite variable or deployment secret is required.
+With the override blank, the app replaces a final `/v1` with `/pruna` or appends `/pruna` to the base path. A text endpoint at `/ai/v1/` gives `/ai/pruna`. Use the explicit field for the distinct pass-through below. The browser stores the connection locally.
+
+If **Pruna source upload failed** shows HTTP 422 with both `body.purpose` and `body.file` missing, check whether LiteLLM selected the generic Files handler. Keep the multipart field `content` and follow the [upload-only check](PRUNA_LITELLM_INTEGRATION.md) before trying any generation.
 
 The browser key authenticates to LiteLLM, not directly to Pruna. The actual Pruna provider key belongs only in the gateway's `PRUNA_API_KEY` environment variable.
 
@@ -155,7 +158,7 @@ A matching LiteLLM configuration is:
 ```yaml
 general_settings:
   pass_through_endpoints:
-    - path: "/pruna"
+    - path: "/integrations/pruna"
       target: "https://api.pruna.ai"
       include_subpath: true
       forward_headers: false

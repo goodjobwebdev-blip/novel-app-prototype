@@ -31,12 +31,15 @@ test('LiteLLM starts with the hosted default and preserves its URL, key, and mod
   const litellm = switchProviderProfile(original, 'litellm')
   assert.equal(litellm.baseUrl, DEFAULT_LITELLM_BASE_URL)
   assert.equal(litellm.apiKey, '')
-  const configured = { ...litellm, baseUrl: 'https://gateway.example/v1', apiKey: 'virtual-key', mainModel: 'llm-writer', supportModel: 'llm-helper', chatModel: 'llm-chat' }
+  const configured = { ...litellm, baseUrl: 'https://gateway.example/v1', prunaGatewayUrl: 'https://gateway.example/integrations/pruna', apiKey: 'virtual-key', mainModel: 'llm-writer', supportModel: 'llm-helper', chatModel: 'llm-chat' }
   const nano = switchProviderProfile(configured, 'nanogpt')
+  assert.equal(nano.prunaGatewayUrl, undefined)
+  assert.equal(nano.providerProfiles.litellm.prunaGatewayUrl, configured.prunaGatewayUrl)
   assert.equal(nano.apiKey, 'nano-key')
   assert.equal(nano.mainModel, 'nano-writer')
   const restored = switchProviderProfile(JSON.parse(JSON.stringify(nano)), 'litellm')
   assert.equal(restored.baseUrl, 'https://gateway.example/v1')
+  assert.equal(restored.prunaGatewayUrl, configured.prunaGatewayUrl)
   assert.equal(restored.apiKey, 'virtual-key')
   assert.equal(restored.mainModel, 'llm-writer')
   assert.equal(restored.supportModel, 'llm-helper')

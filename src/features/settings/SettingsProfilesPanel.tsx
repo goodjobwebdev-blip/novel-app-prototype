@@ -1,14 +1,14 @@
 import { THINKING_EFFORT_OPTIONS } from '../../shared/ai/thinking-effort'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { loadAiSettings, normalizeAutocompleteSettings, autocompleteDelayInputError, type AiSettings, type AiProvider } from '../../shared/ai/ai-settings'
-import { generationTaskNames, loadImageSettings } from '../images/image-settings'
+import { generationTaskNames, loadImageSettings, resolvePrunaGatewayUrl } from '../images/image-settings'
 import { saveConnections } from './connections-save'
 import type { GenerationTask, ImageSettings } from '../images/image-generation-types'
 import { resolveEnhancementPreset } from '../images/enhancement-presets'
 import ImageSettingsPanel from '../images/ImageSettingsPanel'
 import { UiSettingsPanel, type AppearanceSection } from './UiSettingsPortal'
 import { defaultUiSettings } from './ui-settings'
-import { allowsAutocomplete, switchProviderProfile, textProviders as providers, roleProvider, effectiveProvider } from './provider-profiles'
+import { allowsAutocomplete, DEFAULT_LITELLM_BASE_URL, switchProviderProfile, textProviders as providers, roleProvider, effectiveProvider } from './provider-profiles'
 import Input from '../../shared/ui/Input'
 import Select from '../../shared/ui/Select'
 import Button from '../../shared/ui/Button'
@@ -73,7 +73,7 @@ export type ProfileEditorProps = { kind: ProfileKind; settings: AiSettings; libr
 /** Credentials are injected only for catalogs; never write this effective value into a profile. */
 export function profileCatalogSettings(settings: AiSettings, connection: AiSettings): AiSettings {
   return { ...settings, provider: connection.provider, apiKey: connection.apiKey, baseUrl: connection.baseUrl,
-    providerProfiles: connection.providerProfiles, favorites: connection.favorites,
+    prunaGatewayUrl: connection.prunaGatewayUrl, providerProfiles: connection.providerProfiles, favorites: connection.favorites,
     speech: { ...settings.speech,
       apiKey: connection.speech.apiKey || (connection.provider === 'nanogpt' ? connection.apiKey : connection.providerProfiles?.nanogpt?.apiKey) || '',
       openaiApiKey: connection.speech.openaiApiKey || (connection.provider === 'openai' ? connection.apiKey : connection.providerProfiles?.openai?.apiKey) || '',
@@ -81,7 +81,7 @@ export function profileCatalogSettings(settings: AiSettings, connection: AiSetti
   }
 }
 export function withoutProfileCredentials(settings: AiSettings): AiSettings {
-  return { ...settings, apiKey: '', baseUrl: '', providerProfiles: undefined,
+  return { ...settings, apiKey: '', baseUrl: '', prunaGatewayUrl: undefined, providerProfiles: undefined,
     speech: { ...settings.speech, apiKey: '', openaiApiKey: '', novelaiToken: undefined } }
 }
 function profileSummary(profile: SettingsProfile | undefined, provider?: AiProvider) {
@@ -221,6 +221,7 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
   const latest = useRef({ anyDirty, busy, defaultsDirty })
   latest.current = { anyDirty, busy, defaultsDirty }
   const editedConnection = editedProvider === 'leonardo' || editedProvider === connection.provider ? connection : switchProviderProfile(connection, editedProvider)
+  const prunaGateway = editedProvider === 'litellm' ? resolvePrunaGatewayUrl(editedConnection) : ''
   const editedMediaProvider = editedProvider === 'litellm' ? 'pruna' : editedProvider === 'nanogpt' || editedProvider === 'openai' ? editedProvider : null
 
   function selectActiveTextProvider(provider: AiProvider) {
@@ -228,7 +229,8 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
     setConnection(current => {
       const switched = switchProviderProfile(current, provider)
       // A global connection change must not replace the selected profile's role models.
-      return { ...current, provider: switched.provider, apiKey: switched.apiKey, baseUrl: switched.baseUrl, providerProfiles: switched.providerProfiles }
+      return { ...current, provider: switched.provider, apiKey: switched.apiKey, baseUrl: switched.baseUrl,
+        prunaGatewayUrl: switched.prunaGatewayUrl, providerProfiles: switched.providerProfiles }
     })
     setEditedProvider(provider)
   }
@@ -238,14 +240,20 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
     setEditedProvider(provider)
     if (provider === 'leonardo') return
     setConnection(current => {
-      if (provider === current.provider || current.providerProfiles?.[provider]) return current
+      if (provider === current.provider) return current
+      const saved = current.providerProfiles?.[provider]
+      if (saved) {
+        // A legacy entry can lack the displayed URL. An explicit empty string must stay empty.
+        if (provider !== 'litellm' || typeof saved.baseUrl === 'string') return current
+        return { ...current, providerProfiles: { ...current.providerProfiles, litellm: { ...saved, baseUrl: DEFAULT_LITELLM_BASE_URL } } }
+      }
       // Persist the displayed default endpoint on Save, even when only a media key is edited.
       const edited = switchProviderProfile(current, provider)
       return { ...current, providerProfiles: switchProviderProfile(edited, current.provider).providerProfiles }
     })
   }
 
-  function updateProviderConnection(key: 'apiKey' | 'baseUrl', value: string) {
+  function updateProviderConnection(key: 'apiKey' | 'baseUrl' | 'prunaGatewayUrl', value: string) {
     if (busyRef.current || editedProvider === 'leonardo') return
     setConnection(current => {
       if (editedProvider === current.provider) return { ...current, [key]: value }
@@ -576,9 +584,15 @@ const SettingsProfilesPanel = forwardRef<SettingsProfilesPanelRef, {
             : editedProvider === 'deepseek' ? <>Use a <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">DeepSeek Platform API key</a>. Arc stores it in this browser and sends requests directly to api.deepseek.com.</> : undefined}
           aria-label={editedProvider === 'novelai' ? 'NovelAI persistent API token' : 'Text API key'} type="password" autoComplete="off" value={editedConnection.apiKey} onChange={event => updateProviderConnection('apiKey', event.target.value)} />}
         {(editedProvider === 'compatible' || editedProvider === 'litellm') && <Input label={editedProvider === 'litellm' ? 'LiteLLM base URL' : 'Endpoint URL'} value={editedConnection.baseUrl} onChange={event => updateProviderConnection('baseUrl', event.target.value)} />}
+        {editedProvider === 'litellm' && <Input label="Pruna gateway URL" type="url" autoComplete="off"
+          placeholder="https://gateway.example/integrations/pruna"
+          value={editedConnection.prunaGatewayUrl ?? ''} onChange={event => updateProviderConnection('prunaGatewayUrl', event.target.value)}
+          description={<>Optional. Leave blank to derive the route from the text endpoint.
+            {prunaGateway && <> Pruna requests will send your LiteLLM key to <strong>{prunaGateway}</strong>.</>}</>}
+          error={!prunaGateway && editedConnection.prunaGatewayUrl?.trim() ? 'Use an HTTPS URL without credentials, a query or a fragment.' : undefined} />}
         {editedProvider === 'nanogpt' && <Input label="NanoGPT Speech API key" description="Optional speech override; otherwise uses the global NanoGPT connection." type="password" autoComplete="off" value={connection.speech.apiKey} onChange={event => setConnection({ ...connection, speech: { ...connection.speech, apiKey: event.target.value } })} />}
         {editedProvider === 'openai' && <Input label="OpenAI Speech API key" description="Optional transcription override; otherwise uses the global OpenAI connection." type="password" autoComplete="off" value={connection.speech.openaiApiKey} onChange={event => setConnection({ ...connection, speech: { ...connection.speech, openaiApiKey: event.target.value } })} />}
-        {editedMediaProvider && <Input label={`${editedMediaProvider === 'pruna' ? 'Pruna / LiteLLM' : providers[editedMediaProvider]} media API key`} description={editedMediaProvider === 'pruna' ? 'Optional LiteLLM gateway key for Pruna models. Uses the LiteLLM base URL above; otherwise uses this connection’s API key.' : 'Optional media override; otherwise uses this provider’s global connection.'} type="password" autoComplete="off" value={imageKeys[editedMediaProvider]} onChange={event => setImageKeys({ ...imageKeys, [editedMediaProvider]: event.target.value })} />}
+        {editedMediaProvider && <Input label={`${editedMediaProvider === 'pruna' ? 'Pruna / LiteLLM' : providers[editedMediaProvider]} media API key`} description={editedMediaProvider === 'pruna' ? 'Optional restricted LiteLLM key for Pruna. Leave blank to use this connection’s API key.' : 'Optional media override; otherwise uses this provider’s global connection.'} type="password" autoComplete="off" value={imageKeys[editedMediaProvider]} onChange={event => setImageKeys({ ...imageKeys, [editedMediaProvider]: event.target.value })} />}
         {editedProvider === 'fake' && <><div className="status success" role="note">Testing provider — responses, errors, reasoning, and tool calls are generated locally and deterministically. No text-AI network request is sent.</div><Disclosure className="settings-card provider-trace" title="Request trace" description="Session only · last 20 requests." aria-label="Fake provider request trace"><p>Inspect the exact provider-boundary payload generated by Arc.</p><Button size="small" disabled={!fakeTrace.length} onClick={clearFakeProviderTrace}>Clear trace</Button><pre>{fakeTrace.length ? JSON.stringify(fakeTrace, null, 2) : 'No Fake requests yet. Fake runs locally without text-AI network calls.'}</pre></Disclosure></>}
         </>}
       </section>

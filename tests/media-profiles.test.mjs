@@ -266,6 +266,97 @@ test('direct requests without a captured media inventory fail instead of falling
   assert.equal((await p.getEntity(user.id)).directImageClaim, undefined)
 })
 
+const references = count => Array.from({ length: count }, (_, i) => ({ id: `ref-${i}`, data: png, mime: 'image/png', width: 1, height: 1 }))
+
+test('saved and imported Pruna editors update source limits, instructions and controls without changing favorite selections', async t => {
+  const { book, image } = await fixture()
+  const selections = await p.getBookProfileSelections(book.id)
+  const legacy = media([['p-image-edit', 'Restyle', 4], ['qwen-image-edit-plus', 'Pose', 3]].map(([id, alias, maxSourceImages]) => ({
+    ...favorite(id, alias), maxSourceImages, description: 'Old limit', enabledSizes: ['1344x768', '768x1344'], defaultSize: '768x1344',
+  })))
+  const library = profiles.loadSettingsProfiles()
+  library.profiles.find(profile => profile.id === image.id).media = legacy
+  localStorage.setItem(profiles.SETTINGS_PROFILES_STORAGE_KEY, JSON.stringify(library))
+  localStorage.setItem(s.IMAGE_SETTINGS_KEY, JSON.stringify({ ...legacy, keys }))
+  const portable = profiles.settingsProfilesForSelections(selections)
+  const importedImage = portable.find(profile => profile.id === image.id)
+  importedImage.media = legacy
+  importedImage.name = 'Imported editors'
+  const imported = profiles.importSettingsProfiles(portable, selections)
+  assert.notEqual(imported.image, image.id)
+  for (const settings of [s.loadImageSettings(), await loadBookImageSettings(book.id), profiles.resolveProfileMediaSettings(imported)]) {
+    assert.equal(settings.defaultAlias, 'Restyle')
+    assert.equal(settings.defaultAliases['image-to-image'], 'Pose')
+    const instructions = s.imageModelInstructions(settings)
+    for (const [alias, limit] of [['Restyle', 5], ['Pose', 2]]) {
+      const editor = settings.favorites.find(item => item.alias === alias)
+      assert.equal(editor.maxSourceImages, limit)
+      assert.notEqual(editor.description, 'Old limit')
+      assert.equal(editor.defaultSize, '768x1344')
+      assert.deepEqual(editor.enabledSizes, ['1344x768', '768x1344'])
+      assert.ok(instructions.includes(`"alias":"${alias}","tasks":["image-to-image"],"maxSourceImages":${limit}`))
+      const resolve = count => s.resolveImageSpec('A harbor', alias, undefined, undefined, settings, 'image-to-image', references(count))
+      assert.equal(resolve(limit).sources.length, limit)
+      assert.throws(() => resolve(limit + 1), /source image/)
+    }
+  }
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  for (const [alias, limit] of [['Restyle', 5], ['Pose', 2]]) {
+    const value = { task: 'image-to-image', alias, prompt: 'A harbor', size: '768x1344', sources: references(limit) }
+    await act(async () => root.render(h(Controls, { bookId: book.id, value, onChange: () => {} })))
+    await settle(() => document.body.textContent.includes(`${limit} / ${limit} selected`))
+    assert.equal(document.querySelector('.image-source-upload input').disabled, true)
+  }
+})
+
+test('retry as a new Pruna job checks frozen sources including shared batch slots, independent of the current alias', async () => {
+  const db = await p.database()
+  const { insertBatch } = await moduleAt('features/images/media-batch')
+  const old = { id: 'old-edit', model: 'qwen-image-edit-plus', provider: 'pruna', modelAlias: 'Removed', size: s.imageSize('1024x1024'),
+    task: 'image-to-image', prompt: 'Edit', sources: references(3), status: 'failed', createdAt: 1 }
+  await db.table('imageJobs').add(old)
+  const [slot] = await insertBatch(db, old, { id: 'batch-old-edit', count: 2 })
+  for (const id of [old.id, slot.id]) await assert.rejects(store.retryImageJob(id), /2 source images/)
+  assert.equal((await store.listActiveImageJobs()).length, 0)
+  await db.table('imageJobs').update(old.id, { model: 'p-image-edit', sources: references(5) })
+  await store.retryImageJob(old.id)
+  const [queued] = await store.listActiveImageJobs()
+  assert.equal(queued.model, 'p-image-edit')
+  assert.equal(queued.sources.length, 5)
+})
+
+test('a Pruna Files-style 422 appears at the source upload stage in the queue without submitting a prediction', async t => {
+  const { generateProviderImage } = await moduleAt('features/images/image-providers')
+  const { default: ImageJobs } = await moduleAt('features/images/ImageResults')
+  const { book, image } = await fixture()
+  image.media = media([favorite('p-image-edit', 'Edit')])
+  profiles.saveSettingsProfile(image)
+  const source = { id: 'sky', data: png, mime: 'image/png', width: 1, height: 1 }
+  const spec = s.resolveImageSpec('Edit the sky', 'Edit', undefined, undefined, await loadBookImageSettings(book.id), 'image-to-image', [source])
+  const job = await store.enqueueImageJob(spec, { bookId: book.id })
+  const requests = []
+  await runImageQueue('pruna', { ...deps, generate: generateProviderImage, fetcher: async (url, init) => {
+    requests.push(url)
+    assert.deepEqual([...init.body.keys()], ['content'])
+    const detail = ['purpose', 'file'].map(name => ({ type: 'missing', loc: ['body', name], msg: 'Field required', input: null }))
+    return Response.json({ detail }, { status: 422 })
+  } })
+  assert.deepEqual(requests, ['https://original-gateway.invalid/pruna/v1/files'])
+  const failed = await store.getImageJob(job.id)
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.providerJobId, undefined)
+  const root = createRoot(document.getElementById('root'))
+  t.after(async () => { await act(async () => root.unmount()) })
+  await act(async () => root.render(h(ImageJobs)))
+  await settle(() => Boolean(document.querySelector('.image-job-toggle')))
+  await act(async () => document.querySelector('.image-job-toggle').click())
+  const alert = document.querySelector('.image-job-body [role="alert"]').textContent
+  assert.match(alert, /Pruna source upload.*422/i)
+  assert.match(alert, /check.*Pruna pass-through route/i)
+  assert.doesNotMatch(alert, /local-pruna-secret/)
+})
+
 test('new queued jobs bind their connection before execution and reject endpoint or account changes', async () => {
   const { book } = await fixture()
   const settings = await loadBookImageSettings(book.id)
@@ -348,7 +439,11 @@ test('durable ticket retries reject changed endpoints and accounts; execution re
   } })
   const [ticket] = await store.listImageJobs()
   assert.doesNotMatch(JSON.stringify(ticket), /local-pruna-secret|original-gateway/)
-  for (const changed of [{ ...originalAi, baseUrl: 'https://other-gateway.invalid/v1' }, { ...originalAi, apiKey: 'different-account-key' }]) {
+  for (const changed of [
+    { ...originalAi, baseUrl: 'https://other-gateway.invalid/v1' },
+    { ...originalAi, prunaGatewayUrl: 'https://original-gateway.invalid/integrations/pruna' },
+    { ...originalAi, apiKey: 'different-account-key' },
+  ]) {
     ai.saveAiSettings(changed)
     await assert.rejects(store.retryImageJob(original.id), /endpoint or account changed/)
     const [stored] = await store.listImageJobs()

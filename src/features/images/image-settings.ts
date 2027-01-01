@@ -58,8 +58,8 @@ export const prunaImageModels: PrunaImageModel[] = [
   prunaModel('flux-2-klein-4b', 'FLUX.2 Klein 4B', 0.0001, ['1:1', '16:9', '9:16', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '21:9', '9:21'], 'Low-cost FLUX.2 Klein text-to-image generation.'),
   prunaModel('wan-image-small', 'WAN Image (small)', 0.005, ['16:9', '1:1', '9:16', '4:3', '3:4', '21:9'], 'Small WAN text-to-image model.'),
   prunaModel('p-image', 'P-Image', 0.005, ['16:9', '1:1', '9:16', '4:3', '3:4', '3:2', '2:3'], 'Pruna’s P-Image text-to-image model.'),
-  prunaModel('p-image-edit', 'P-Image Edit', 0.025, ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'], 'Edit or restyle an image using up to four ordered references.', 'aspect_ratio', ['image-to-image'], { maxSourceImages: 4 }),
-  prunaModel('qwen-image-edit-plus', 'Qwen Image Edit Plus', 0.025, ['1:1', '16:9', '9:16', '4:3', '3:4'], 'Reference-guided image editing with up to three images.', 'aspect_ratio', ['image-to-image'], { maxSourceImages: 3 }),
+  prunaModel('p-image-edit', 'P-Image Edit', 0.025, ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'], 'Edit or restyle an image using 1–5 ordered references.', 'aspect_ratio', ['image-to-image'], { maxSourceImages: 5 }),
+  prunaModel('qwen-image-edit-plus', 'Qwen Image Edit Plus', 0.025, ['1:1', '16:9', '9:16', '4:3', '3:4'], 'Edit an image using 1–2 ordered references.', 'aspect_ratio', ['image-to-image'], { maxSourceImages: 2 }),
   prunaModel('wan-i2v', 'WAN Image to Video', 0.05, ['16:9'], 'Animate one source image.', 'video', ['image-to-video'], { maxSourceImages: 1, videoResolutions: ['480p', '720p'], aspectRatios: ['16:9', '9:16'] }),
   prunaModel('p-video', 'P-Video', 0.10, ['16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '1:1'], 'Generate video from text or animate one image.', 'video', ['text-to-video', 'image-to-video'], { maxSourceImages: 1, videoResolutions: ['720p', '1080p'], videoDurations: [5, 10, 15, 20], aspectRatios: ['16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '1:1'] }),
   prunaModel('wan-t2v', 'WAN Text to Video', 0.05, ['16:9', '9:16'], 'Generate a short video from a text prompt.', 'video', ['text-to-video'], { videoResolutions: ['480p', '720p'], aspectRatios: ['16:9', '9:16'] }),
@@ -72,6 +72,20 @@ export const documentedImageModels: ImageModel[] = [
   ...prunaImageModels,
   ...novelAiImageModels,
 ]
+function prunaEditor(id: string) {
+  return prunaImageModels.find(model => model.id === id && model.tasks?.includes('image-to-image'))
+}
+
+/** Frozen requests can outlive a favorite or its alias. Check the actual model before a new submission. */
+export function assertPrunaEditSources(spec: ImageGenerationSpec) {
+  if (spec.provider !== 'pruna') return
+  const editor = prunaEditor(spec.model)
+  const count = spec.sources?.length ?? 0
+  if (editor?.maxSourceImages && (!count || count > editor.maxSourceImages)) {
+    throw new Error(`${editor.name} requires 1–${editor.maxSourceImages} source images. Adjust the references before generating.`)
+  }
+}
+
 function normalizedTasks(model: ImageModel) { return modelTasks(model).filter((task, index, all) => all.indexOf(task) === index) }
 export function loadImageSettings(): ImageSettings {
   const empty: ImageSettings = { keys: { nanogpt: '', openai: '', pruna: '', leonardo: '', novelai: '' }, favorites: [], defaultAlias: '', defaultAliases: {} }
@@ -118,6 +132,10 @@ export function validateImageSettings(input: ImageSettings): ImageSettings {
     }
     if (!tasks.length) throw new Error(`Choose at least one supported task for ${alias}.`)
     const base = { ...favorite, alias, tasks, sizes: validSizes, enabledSizes: enabled, maxSourceImages: Math.max(0, Math.min(10, Number(favorite.maxSourceImages) || 0)) || undefined }
+    if (favorite.provider === 'pruna') {
+      const editor = prunaEditor(favorite.id)
+      if (editor) return { ...base, tasks: normalizedTasks(editor), maxSourceImages: editor.maxSourceImages, description: editor.description }
+    }
     if (favorite.provider === 'openai') {
       const modern = /^gpt-image-2\.5-/.test(favorite.id)
       const quality = favorite.quality ?? (modern ? 'auto' : 'low'), moderation = favorite.moderation ?? 'low'
@@ -154,14 +172,21 @@ export function resolveImageKey(provider: ImageProvider, settings = loadImageSet
   return ''
 }
 
-export function resolvePrunaGatewayUrl(ai: AiSettings = loadAiSettings()) {
-  const baseUrl = providerProfile(ai, 'litellm')?.baseUrl?.trim() || ''
-  if (!baseUrl) return ''
+export function prunaGatewayBase(value: string, deriveFromText = false) {
   try {
-    const url = new URL(baseUrl)
+    const url = new URL(value)
     if (url.protocol !== 'https:' || url.username || url.password) return ''
-    return `${url.origin}/pruna`
+    const path = url.pathname.replace(/\/+$/, '')
+    if (deriveFromText) return `${url.origin}${path.replace(/\/v1$/, '')}/pruna`
+    if (url.search || url.hash) return ''
+    return url.origin + path
   } catch { return '' }
+}
+
+export function resolvePrunaGatewayUrl(ai: AiSettings = loadAiSettings()) {
+  const profile = providerProfile(ai, 'litellm')
+  const override = profile?.prunaGatewayUrl?.trim()
+  return override ? prunaGatewayBase(override) : prunaGatewayBase(profile?.baseUrl ?? '', true)
 }
 export function resolveImageSpec(prompt: string, alias?: string, size?: string, ratio?: string, settings = loadImageSettings(), task: GenerationTask = 'text-to-image', sources: GenerationSource[] = [], video: VideoGenerationOptions = {}, sampling?: NovelAiSampling, base?: ImageGenerationSpec['novelaiBase'], inpaint?: ImageGenerationSpec['novelaiInpaint']): ImageGenerationSpec {
   if (!prompt?.trim() || prompt.length > 32000) throw new Error('Enter a generation prompt of 1–32,000 characters.')

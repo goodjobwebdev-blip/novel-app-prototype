@@ -101,6 +101,21 @@ test('keys fall back only to the matching AI provider; model instructions contai
   configure()
 })
 
+test('Pruna resolves legacy deployment prefixes and only uses safe explicit gateways', () => {
+  const host = 'https://gateway.invalid:9447'
+  for (const [path, expected] of [['', '/pruna'], ['/v1', '/pruna'], ['/ai/v1/', '/ai/pruna'], ['/v1/team/', '/v1/team/pruna']]) {
+    const connection = { provider: 'litellm', baseUrl: host + path }
+    assert.equal(s.resolvePrunaGatewayUrl(connection), host + expected)
+    assert.equal(s.resolvePrunaGatewayUrl({ provider: 'openai', providerProfiles: { litellm: { ...connection, prunaGatewayUrl: '  ' } } }), host + expected)
+  }
+  const connection = { provider: 'litellm', baseUrl: host + '/ai/v1', prunaGatewayUrl: ' https://media.invalid/integrations/pruna/ ' }
+  assert.equal(s.resolvePrunaGatewayUrl(connection), 'https://media.invalid/integrations/pruna')
+  for (const invalid of ['http://gateway.invalid/pruna', 'https://user:secret@gateway.invalid/pruna', '/pruna', host + '?token=secret', host + '/pruna#fragment']) {
+    assert.equal(s.resolvePrunaGatewayUrl({ ...connection, prunaGatewayUrl: invalid }), '', 'Invalid overrides must not fall back to a different endpoint')
+  }
+  assert.equal(s.resolvePrunaGatewayUrl({ provider: 'litellm', baseUrl: 'http://gateway.invalid/v1' }), '')
+})
+
 test('favorites validate aliases and dimensions; ratio resolves an enabled size only', () => {
   const settings = configure()
   assert.equal(s.resolveImageSpec('gate').size.value, '1024x1024')
@@ -339,20 +354,103 @@ test('OpenAI edits use the current multipart Image API with repeated source fiel
   assert.equal(calls.length, 1)
 })
 
-test('Pruna image editing uploads sources and uses each model-specific source field', async () => {
-  const source = { id: 'source', mime: 'image/png', data: png, width: 1, height: 1 }
-  for (const [model, field] of [['p-image-edit', 'images'], ['qwen-image-edit-plus', 'image']]) {
-    const calls = []
-    await providers.generateProviderImage(job('pruna', { model, task: 'image-to-image', sources: [source] }), prunaCredentials(), new AbortController().signal, async () => {}, async (url, init) => {
-      calls.push({ url, init })
-      assert.match(url, /^https:\/\/gateway\.invalid\/pruna\/v1\//)
-      assert.equal(init.headers.Authorization, 'Bearer key')
-      if (url.endsWith('/v1/files')) { assert.equal(init.body.getAll('content').length, 1); return response({ urls: { get: '/v1/files/uploaded' } }) }
-      if (url.endsWith('/v1/predictions')) { assert.equal(init.headers['x-pass-model'], model); const input = JSON.parse(init.body).input; assert.deepEqual(input[field], ['https://api.pruna.ai/v1/files/uploaded']); return response({ status: 'complete', generation_url: '/v1/predictions/delivery/edit' }) }
+const editSources = count => Array.from({ length: count }, (_, i) => ({ id: `source-${i}`, mime: 'image/png', data: png, width: 1, height: 1 }))
+const editors = [['p-image-edit', 'images', 5], ['qwen-image-edit-plus', 'image', 2]]
+
+for (const [model, , limit] of editors) {
+  test(`${model} accepts 1–${limit} sources and rejects other counts before any upload`, async () => {
+    const favorite = s.imageFavorite(s.prunaImageModels.find(item => item.id === model), [])
+    const settings = { keys: {}, favorites: [favorite], defaultAlias: favorite.alias }
+    const resolve = count => s.resolveImageSpec('At dusk', favorite.alias, undefined, undefined, settings, 'image-to-image', editSources(count))
+    for (let count = 1; count <= limit; count++) assert.equal(resolve(count).sources.length, count)
+    for (const count of [0, limit + 1]) {
+      assert.throws(() => resolve(count), /source image/)
+      const frozen = job('pruna', { model, task: 'image-to-image', sources: editSources(count) })
+      let requests = 0
+      await assert.rejects(providers.generateProviderImage(frozen, prunaCredentials(), new AbortController().signal, async () => {}, async () => {
+        requests++
+        return response({})
+      }), /source image/i)
+      assert.equal(requests, 0)
+    }
+  })
+}
+
+test('an existing Pruna edit ticket can still poll without revalidating or uploading its old sources', async () => {
+  const frozen = job('pruna', { model: 'qwen-image-edit-plus', task: 'image-to-image', sources: editSources(3), providerJobId: 'prior-edit' })
+  const requests = []
+  await providers.generateProviderImage(frozen, prunaCredentials(), new AbortController().signal, async () => assert.fail('Unexpected submission'), async url => {
+    requests.push(url)
+    return response({ status: 'succeeded', b64_json: png64 })
+  })
+  assert.deepEqual(requests, ['https://gateway.invalid/pruna/v1/predictions/status/prior-edit'])
+})
+
+test('Pruna uploads content and keeps source order through submission, polling and delivery on the captured gateway', async t => {
+  const original = ai.loadAiSettings()
+  t.after(() => ai.saveAiSettings(original))
+  for (const [model, field, count] of editors) {
+    const gateway = 'https://gateway.invalid/ai/integrations/pruna'
+    ai.saveAiSettings({ ...original, provider: 'litellm', apiKey: 'test-key', baseUrl: 'https://gateway.invalid/ai/v1/', prunaGatewayUrl: gateway + '/' })
+    const credentials = captureImageCredentials('pruna')
+    const sources = editSources(count), calls = [], submitted = []
+    await providers.generateProviderImage(job('pruna', { model, task: 'image-to-image', sources }), credentials, new AbortController().signal, async id => submitted.push(id), async (url, init) => {
+      calls.push(url)
+      assert.equal(init.headers.Authorization, 'Bearer test-key')
+      if (url.endsWith('/v1/files')) {
+        assert.deepEqual([...init.body.keys()], ['content'])
+        assert.equal(new Headers(init.headers).has('content-type'), false)
+        const id = init.body.get('content').name.replace(/\.png$/, '')
+        if (id === 'source-0') {
+          ai.saveAiSettings({ ...ai.loadAiSettings(), prunaGatewayUrl: 'https://changed.invalid/pruna' })
+          await new Promise(resolve => setImmediate(resolve))
+        }
+        return response({ urls: { get: '/v1/files/' + id } })
+      }
+      if (url.endsWith('/v1/predictions')) {
+        assert.equal(init.headers['x-pass-model'], model)
+        const input = JSON.parse(init.body).input
+        assert.deepEqual(input[field], sources.map(source => 'https://api.pruna.ai/v1/files/' + source.id))
+        assert.equal(input[field === 'images' ? 'image' : 'images'], undefined)
+        return response({ id: 'edit', status: 'pending' })
+      }
+      if (url.endsWith('/status/edit')) return response({ status: 'complete', generation_url: '/v1/predictions/delivery/edit?part=1' })
       return new Response(png)
     })
-    assert.equal(calls.length, 3)
+    assert.deepEqual(submitted, ['edit'])
+    assert.deepEqual(calls, [...Array(count).fill(gateway + '/v1/files'), gateway + '/v1/predictions',
+      gateway + '/v1/predictions/status/edit', gateway + '/v1/predictions/delivery/edit?part=1'])
   }
+})
+
+test('only missing body.purpose and body.file on a 422 upload suggest the pass-through route', async () => {
+  const detail = ['file', 'purpose'].map(name => ({ type: 'missing', loc: ['body', name], msg: 'Field required' }))
+  const edit = job('pruna', { model: 'qwen-image-edit-plus', task: 'image-to-image', sources: editSources(1) })
+  for (const [status, body, hint, expected] of [
+    [422, { error: { message: JSON.stringify({ detail }) } }, true, /422/],
+    [422, { detail: [detail[0]] }, false, /Field required/],
+    [422, { detail: detail.map(issue => ({ ...issue, type: 'value_error', msg: 'Bad value' })) }, false, /Bad value/],
+    [400, { detail }, false, /Field required/],
+    [413, { error: { message: 'Too large for fixture-secret' } }, false, /Too large for \[redacted\]/],
+  ]) {
+    const calls = []
+    await assert.rejects(providers.generateProviderImage(edit, prunaCredentials('fixture-secret'), new AbortController().signal, async () => {}, async url => {
+      calls.push(url)
+      return response(body, status)
+    }), error => {
+      assert.match(error.message, /Pruna source upload/i)
+      assert.equal(/pass-through route/i.test(error.message), hint)
+      assert.match(error.message, expected)
+      assert.doesNotMatch(error.message, /fixture-secret/)
+      return true
+    })
+    assert.deepEqual(calls, ['https://gateway.invalid/pruna/v1/files'])
+  }
+  await assert.rejects(providers.generateProviderImage(job('pruna'), prunaCredentials(), new AbortController().signal, async () => {}, async () => response({ detail }, 422)), error => {
+    assert.match(error.message, /Field required/)
+    assert.doesNotMatch(error.message, /source upload|pass-through route/i)
+    return true
+  })
 })
 
 test('NanoGPT video persists request IDs, polls, and downloads a validated video', async () => {

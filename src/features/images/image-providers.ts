@@ -1,5 +1,5 @@
 import { assertAreaEdit } from './area-pixels'
-import { documentedImageModels, imageRatio, imageSize, prunaImageModels } from './image-settings'
+import { assertPrunaEditSources, documentedImageModels, imageRatio, imageSize, prunaGatewayBase, prunaImageModels } from './image-settings'
 import { generationTask, modelTasks, outputKind, type GenerationSource, type ImageJob, type ImageModel, type ImageProvider, type ImageSize } from './image-generation-types'
 import { assertImageFile, makeThumbnail, MAX_IMAGE_PIXELS, MAX_UPLOAD_BYTES, MAX_VIDEO_BYTES } from './illustration-image'
 import { generateNovelAiImage } from './novelai-image.ts'
@@ -106,10 +106,10 @@ export async function fetchImageModels(provider: ImageProvider, key: string, fet
 function prunaRequestUrl(value: string, gatewayUrl: string) {
   const upstream = new URL(value, PRUNA)
   if (upstream.origin !== PRUNA) throw new Error('Pruna returned an unexpected API URL.')
-  if (!gatewayUrl) throw new Error('Configure the LiteLLM base URL in Global Settings → AI → Connections (Connection provider: LiteLLM), then save connections before using Pruna.')
-  const gateway = new URL(gatewayUrl)
-  if (gateway.protocol !== 'https:' || gateway.username || gateway.password) throw new Error('The configured LiteLLM URL must use HTTPS and contain no credentials.')
-  return `${gateway.href.replace(/\/$/, '')}${upstream.pathname}${upstream.search}`
+  if (!gatewayUrl) throw new Error('Configure the LiteLLM base URL or Pruna gateway URL in Global Settings → AI → Connections (LiteLLM), then save connections before using Pruna.')
+  const gateway = prunaGatewayBase(gatewayUrl)
+  if (!gateway) throw new Error('The Pruna gateway URL must use HTTPS without credentials, a query or a fragment.')
+  return `${gateway}${upstream.pathname}${upstream.search}`
 }
 function prunaHeaders(key: string, extra: Record<string, string> = {}) {
   return { Authorization: `Bearer ${key}`, ...extra }
@@ -186,10 +186,29 @@ export function dataUrl(source: GenerationSource) {
   })
 }
 function extension(mime: string) { return mime === 'image/jpeg' ? 'jpg' : mime === 'image/webp' ? 'webp' : 'png' }
+function missingFilesFields(data: any) {
+  // LiteLLM can wrap an upstream JSON body in error.message.
+  let body = data?.error?.message ?? data
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body) } catch { return false }
+  }
+  const details = body?.detail ?? body
+  return Array.isArray(details) && ['purpose', 'file'].every(field => details.some(issue =>
+    Array.isArray(issue?.loc) && issue.loc.length === 2 && issue.loc[0] === 'body' && issue.loc[1] === field &&
+    (issue.type === 'missing' || issue.type === 'value_error.missing' || /^field required$/i.test(issue.msg))))
+}
+
 async function uploadPrunaSource(source: GenerationSource, key: string, gatewayUrl: string, signal: AbortSignal, fetcher: typeof fetch) {
   const form = new FormData()
   form.append('content', source.data, `${source.name || source.id}.${extension(source.mime)}`)
-  const data = await jsonResponse(await fetcher(prunaRequestUrl('/v1/files', gatewayUrl), { method: 'POST', headers: prunaHeaders(key), body: form, credentials: 'omit', redirect: 'error', signal }), key)
+  const response = await fetcher(prunaRequestUrl('/v1/files', gatewayUrl), { method: 'POST', headers: prunaHeaders(key), body: form, credentials: 'omit', redirect: 'error', signal })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const detail = response.status === 422 && missingFilesFields(data)
+      ? 'Missing body.purpose and body.file. Check the Pruna pass-through route in LiteLLM. The generic Files handler may have received this upload.'
+      : providerError(data, response.statusText)
+    throw new Error(`HTTP ${response.status}. ${detail}`)
+  }
   const value = data?.urls?.get ?? data?.url ?? (data?.id ? `${PRUNA}/v1/files/${encodeURIComponent(data.id)}` : '')
   if (typeof value !== 'string' || !value) throw new Error('Pruna file upload returned no URL.')
   const url = new URL(value, PRUNA)
@@ -248,7 +267,11 @@ async function pruna(job: ImageJob, key: string, gatewayUrl: string, signal: Abo
   if (!model || !modelTasks(model).includes(generationTask(job))) throw new Error(`Unsupported Pruna task or model: ${generationTask(job)}/${job.model}`)
   let id = job.providerJobId
   if (!id) {
-    const uploaded = await Promise.all((job.sources ?? []).map((source) => uploadPrunaSource(source, key, gatewayUrl, signal, fetcher)))
+    assertPrunaEditSources(job)
+    const uploaded = await Promise.all((job.sources ?? []).map((source) => uploadPrunaSource(source, key, gatewayUrl, signal, fetcher))).catch(error => {
+      signal.throwIfAborted()
+      throw new Error(`Pruna source upload failed. ${safeImageError(error, key)}`)
+    })
     const data = await jsonResponse(await fetcher(prunaRequestUrl('/v1/predictions', gatewayUrl), { method: 'POST', headers: prunaHeaders(key, { 'x-pass-model': model.id, 'Content-Type': 'application/json' }), credentials: 'omit', redirect: 'error', signal, body: JSON.stringify({ input: prunaInput(job, uploaded) }) }), key)
     const state = status(data)
     if (SUCCESS.includes(state)) return data
@@ -301,6 +324,7 @@ export async function generateProviderImage(job: ImageJob, credentials: ImagePro
     catch (error) {
       signal.throwIfAborted()
       if (!(error instanceof TypeError)) throw error
+      if (init?.body instanceof FormData) throw new Error('Could not reach the LiteLLM Pruna gateway. Check its HTTPS URL, CORS configuration and availability. No prediction was submitted.')
       throw new Error('Could not reach the LiteLLM Pruna gateway. Check its HTTPS URL, CORS configuration, pass-through route, and availability. Check your Pruna history before starting a new generation; the request may already have been accepted.')
     }
   }

@@ -20,7 +20,7 @@ LiteLLM можно использовать как шлюз к Pruna AI: бра�
 flowchart TD
     A[Браузер с ограниченным ключом LiteLLM] --> B[HTTPS-шлюз LiteLLM]
     B --> C[Проверка входящего Bearer-токена]
-    C --> D[Маршрут /pruna без общей пересылки заголовков]
+    C --> D[Маршрут /integrations/pruna без общей пересылки заголовков]
     D --> E[Добавление серверного apikey и заголовка model]
     E --> F[Pruna AI]
     F --> G[ID задания, статус или результат]
@@ -70,8 +70,8 @@ Content-Type: application/json
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
-  pass_through_endpointsподтвердил:
-    - path: "/pruna"
+  pass_through_endpoints:
+    - path: "/integrations/pruna"
       target: "https://api.pruna.ai"
       include_subpath: true
       forward_headers: false
@@ -80,7 +80,11 @@ general_settings:
         apikey: "os.environ/PRUNA_API_KEY"
 ```
 
-Здесь важны пять параметров:
+Используйте отдельный путь из двух сегментов. Односегментный путь `/pruna` даёт `POST /pruna/v1/files`, который подходит и под шаблон общего обработчика Files `/{provider}/v1/files`. Вариант `/integrations/pruna/v1/files` исключает это совпадение. Проверьте по логам, какой обработчик выбрала установленная версия LiteLLM и куда он отправил запрос.
+
+Проверьте поддержку авторизации custom pass-through в вашей редакции LiteLLM. Ограничьте доступ к маршруту и убедитесь, что без ключа сам шлюз возвращает `401`. Если авторизация не работает, закройте доступ до исправления.
+
+Для маршрута нужны следующие параметры.
 
 - **`target`** фиксирует upstream. Клиент не должен выбирать произвольный сервер, которому шлюз отправит секреты.
 - **`include_subpath: true`** позволяет использовать вложенные маршруты загрузки, генерации, статуса и скачивания.
@@ -205,29 +209,28 @@ Origin состоит из схемы, hostname и порта. Пути в нё�
 
 Не используйте `mode: 'no-cors'`: opaque response нельзя прочитать. Не отправляйте приватные исходники и ключи через публичные CORS-прокси. CORS не является авторизацией и не защищает шлюз от запросов вне браузера.
 
-## Адреса: не путайте text API и Pruna gateway
+## Как настроить адреса в приложении
 
-У одного шлюза могут быть разные базовые адреса:
+1. Откройте **Global Settings → AI → Connections**. В **Connection provider** выберите **LiteLLM**. Менять активного текстового провайдера не нужно.
+2. Оставьте в **LiteLLM base URL** адрес текстового API, например `https://ai.example.com/v1`.
+3. В **Pruna gateway URL** введите `https://ai.example.com/integrations/pruna`. Нужен полный публичный HTTPS-адрес доверенного шлюза без завершающего `/v1/files`, параметров запроса, фрагмента или встроенных учётных данных. Сверьте адрес в подсказке под полем. Приложение отправит туда ключ LiteLLM и исходники.
+4. Укажите ограниченный virtual key в **Pruna / LiteLLM media API key**. Если поле пустое, приложение использует **API key for LiteLLM**. Ключ Pruna остаётся на сервере.
+5. Нажмите **Save connections**. Снова откройте подключение и проверьте сохранённый адрес. Для возобновления уже отправленного задания нужны исходный адрес шлюза и тот же ключ. Дождитесь завершения старых заданий перед переключением маршрута.
 
-```text
-OpenAI-compatible text API: https://ai.example.com/v1
-Pruna pass-through:         https://ai.example.com/pruna
-```
+Если **Pruna gateway URL** оставить пустым, приложение убирает конечный `/v1` и добавляет `/pruna`, сохраняя префикс развёртывания. Например, `https://ai.example.com` и `https://ai.example.com/v1` дают `https://ai.example.com/pruna`, а `https://ai.example.com/ai/v1/` даёт `https://ai.example.com/ai/pruna`. Для приведённой выше конфигурации укажите отдельный маршрут явно.
 
-Для фронтенда удобно хранить **полный адрес Pruna gateway отдельно**, а не вычислять его из text API URL. Это сохраняет поддержку дополнительного префикса reverse proxy, например `https://ai.example.com/ai/pruna`.
+**Пример с reverse proxy.** Если снаружи текстовый API доступен по `https://ai.example.com/ai/v1` и прокси снимает `/ai`, введите `https://ai.example.com/ai/integrations/pruna` в **Pruna gateway URL**. Прокси должен передать `/ai/integrations/pruna/v1/files` в LiteLLM как `/integrations/pruna/v1/files`. Если прокси сохраняет `/ai`, добавьте этот префикс и в YAML `path`. Сохраните вложенный путь, query для delivery, HTTP-метод, multipart-тело и заголовки до LiteLLM без редиректов.
 
-| Операция | Запрос к шлюзу | Запрос LiteLLM к Pruna |
+| Операция | Путь в LiteLLM после снятия внешнего префикса | Запрос LiteLLM к Pruna |
 | --- | --- | --- |
-| Загрузка исходника | `POST /pruna/v1/files` | `POST /v1/files` |
-| Создание задания | `POST /pruna/v1/predictions` | `POST /v1/predictions` |
-| Статус | `GET /pruna/v1/predictions/status/{id}` | `GET /v1/predictions/status/{id}` |
-| Результат | `GET /pruna/v1/predictions/delivery/{path}` | `GET /v1/predictions/delivery/{path}` |
-
-Публичный gateway URL должен быть окончательным HTTPS-адресом, без встроенных username/password. Если используется path prefix, reverse proxy должен корректно отображать его на маршрут LiteLLM.
+| Загрузка исходника | `POST /integrations/pruna/v1/files` | `POST /v1/files` |
+| Создание задания | `POST /integrations/pruna/v1/predictions` | `POST /v1/predictions` |
+| Статус | `GET /integrations/pruna/v1/predictions/status/{id}` | `GET /v1/predictions/status/{id}` |
+| Результат | `GET /integrations/pruna/v1/predictions/delivery/{path}` | `GET /v1/predictions/delivery/{path}` |
 
 ## Минимальный frontend-запрос
 
-Пример использует обычный `fetch` и не зависит от React, Vue или другого фреймворка. `gatewayBaseUrl` — полный адрес маршрута, например `https://ai.example.com/pruna`, **не** текстовый URL с `/v1`.
+Пример использует обычный `fetch` и не зависит от React, Vue или другого фреймворка. В `gatewayBaseUrl` передайте полный адрес маршрута, например `https://ai.example.com/integrations/pruna`. Этот пример создаёт prediction и может привести к списанию. Для диагностики используйте только проверку загрузки ниже.
 
 ```js
 async function submitPruna({ gatewayBaseUrl, virtualKey, model, input, signal }) {
@@ -343,7 +346,7 @@ Polling и delivery должны использовать тот же gateway и
 Загрузка идёт через шлюз:
 
 ```text
-POST https://ai.example.com/pruna/v1/files
+POST https://ai.example.com/integrations/pruna/v1/files
 ```
 
 Используйте `FormData` с полем `content`. Браузер сам задаст multipart boundary; не устанавливайте `Content-Type` вручную.
@@ -356,7 +359,7 @@ POST https://ai.example.com/pruna/v1/files
 https://api.pruna.ai/v1/files/<uploaded-file-id>
 ```
 
-Провайдеру нужен адрес своего исходника. Перед использованием проверьте ожидаемый origin `https://api.pruna.ai` и путь `/v1/files/`. Число исходников и поле `image`/`images` зависят от модели.
+Проверьте origin `https://api.pruna.ai` и путь `/v1/files/`. [P-Image Edit](https://docs.api.pruna.ai/guides/models/p-image-edit) принимает 1–5 ссылок в `input.images`, [Qwen Image Edit Plus](https://docs.api.pruna.ai/guides/models/qwen-image-edit-plus) принимает 1–2 в `input.image`. Приложение проверяет количество до загрузки и сохраняет порядок выбора. Если хотя бы одна загрузка завершилась ошибкой, приложение не отправит prediction.
 
 ### Скачивание результата и качественный preview
 
@@ -407,6 +410,7 @@ https://api.pruna.ai/v1/files/<uploaded-file-id>
 | `401` от LiteLLM | Действительность virtual key, права на маршрут и поддержку custom pass-through authentication |
 | Pruna `401` с `Unauthenticated` | Пересылку `Authorization` upstream, затем действительность серверного `apikey` |
 | `401` при наличии `x-pass-model` в DevTools | Заголовок модели не доказывает применение серверного `forward_headers: false` |
+| `422` на загрузке, одновременно отсутствуют `body.purpose` и `body.file` | Проверьте обработчик Files, правило переписывания пути и маршрут Pruna pass-through. Сохраните поле `content` |
 | `Missing or unsupported model` | Передаётся ли `x-pass-model`, преобразует ли его установленная версия LiteLLM, поддерживается ли модель |
 | `property input is required` | Есть ли обязательное поле `input`; для неполного диагностического запроса это ожидаемый ответ |
 | `Header value must be str or bytes, not NoneType` | Traceback HTTP-клиента, конфигурацию заголовков, значения `null` и переменные в процессе LiteLLM |
@@ -463,7 +467,7 @@ curl -fsS --max-time 10 https://ai.example.com/health/liveliness
 
 ```sh
 curl -sS --max-time 15 -D - -o /dev/null -X OPTIONS \
-  'https://ai.example.com/pruna/v1/predictions' \
+  'https://ai.example.com/integrations/pruna/v1/predictions' \
   -H 'Origin: https://app.example.com' \
   -H 'Access-Control-Request-Method: POST' \
   -H 'Access-Control-Request-Headers: authorization,content-type,x-pass-model'
@@ -475,18 +479,27 @@ curl -sS --max-time 15 -D - -o /dev/null -X OPTIONS \
 
 ```sh
 curl -sS --max-time 10 -o /dev/null -w 'HTTP %{http_code}\n' \
-  'https://ai.example.com/pruna/v1/predictions/status/00000000000000000000000'
+  'https://ai.example.com/integrations/pruna/v1/predictions/status/00000000000000000000000'
 ```
 
 Без `Authorization` ожидается **`401` от шлюза**. Если запрос проходит к провайдеру, остановите публикацию и проверьте защиту маршрута. Один status code не всегда показывает источник ошибки — сверяйтесь с логами.
 
-### 4. Проверить upstream-авторизацию и заголовок модели
+### 4. Проверить только загрузку исходника
 
-В доверенном инструменте повторите GET статуса с virtual key LiteLLM и заведомо несуществующим ID. В проверенной конфигурации Pruna возвращала `404`, а не ошибку токена. Этот ответ полезен вместе с логами, но не подтверждает поддержку модели или возможность генерации.
+Возьмите небольшой синтетический PNG без личных данных (`synthetic.png`). Задайте `LITELLM_VIRTUAL_KEY` через безопасное хранилище секретов и подставьте в `PRUNA_GATEWAY_URL` тот же публичный адрес, что и в приложении, без конечного слеша. Команда передаёт ограниченный ключ через stdin и отправляет один файл. Не включайте трассировку shell и не публикуйте URL загруженного файла.
 
-Для проверки передачи модели можно отправить авторизованный `POST /pruna/v1/predictions` с `x-pass-model: z-image-turbo` и **неполным телом `{}`**. На проверенном API ответ — `400` с `property input is required`, без создания prediction. После изменения API проверяйте эти ожидания заново. Не добавляйте валидный `input`: это уже может быть платный запрос.
+```sh
+PRUNA_GATEWAY_URL='https://ai.example.com/integrations/pruna'
+printf 'Authorization: Bearer %s\n' "${LITELLM_VIRTUAL_KEY:?Set a restricted LiteLLM virtual key}" |
+  curl -sS --max-time 30 -H @- -F 'content=@synthetic.png;type=image/png' \
+    -w '\nHTTP %{http_code}\n' "$PRUNA_GATEWAY_URL/v1/files"
+```
 
-`HEAD` к общему `/v1/predictions` не является надёжной проверкой авторизации: неподдерживаемый метод может дать одинаковый `404` с правильными и неправильными заголовками.
+**Остановитесь после ответа.** Не вызывайте `POST /v1/predictions` и не нажимайте **Generate**.
+
+- **HTTP 2xx** и ссылка Pruna в `urls.get` или `url` (вида `https://api.pruna.ai/v1/files/<id>`) подтверждают загрузку. Проверьте в логах upstream `POST https://api.pruna.ai/v1/files`. Эта проверка не охватывает генерацию, передачу модели или CORS в браузере.
+- **HTTP 422** с двумя ошибками об отсутствующих `body.purpose` и `body.file` соответствует схеме общего Files API LiteLLM. Это гипотеза до проверки логов. В очереди раскройте задание и найдите `Pruna source upload failed`. Сравните публичный путь, путь после reverse proxy, выбранный обработчик и фактический upstream. Если запрос попал в общий Files, исправьте маршрут до `/integrations/pruna` и повторите только загрузку. Не заменяйте `content` на `file` и не добавляйте `purpose`.
+- При других ошибках ориентируйтесь на HTTP-статус и детали ответа. Один код `422` не определяет причину.
 
 ### 5. Посмотреть состояние и логи
 

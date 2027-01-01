@@ -27,7 +27,7 @@ import { documentBlocks } from '../editor/document-projection'
 import { KeyedAsyncQueue } from '../../shared/utils/keyed-async-queue'
 import type { MediaGenerationDraft } from './image-generation-types'
 import { database, getEntity, type ArcEntity, type Illustration } from '../../data/persistence'
-import { resolveImageSpec } from './image-settings'
+import { assertPrunaEditSources, resolveImageSpec } from './image-settings'
 import { loadBookImageSettings } from './book-image-settings'
 import { assertImageJobConnection, captureImageCredentials, imageConnectionFingerprint } from './image-connection'
 import { IMAGE_QUEUE_CONCURRENCY, generationTask, outputKind, type ChatImageProposal, type GalleryImage, type ImageGenerationSpec, type ImageSettings, type ImageJob, type ImageProvider } from './image-generation-types'
@@ -656,6 +656,7 @@ export async function retryImageJob(id: string, reviewed?: { job: ImageJob; allo
     return
   }
   if (job.batch && job.hiddenInQueue) throw new Error('This batch item was cleared.')
+  if (job.provider === 'pruna' && !job.providerJobId) assertPrunaEditSources(await hydrateBatch(db, job))
   if (job.batch && !job.providerJobId) {
     // Paid retry of one slot. Compare the observed failure to prevent two tabs
     // from starting two attempts, and keep the original immutable specification.
