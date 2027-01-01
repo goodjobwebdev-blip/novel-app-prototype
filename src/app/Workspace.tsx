@@ -68,7 +68,7 @@ import { sceneWritingValues, resolveSceneWriting } from '../features/writing/sce
 import { useSceneAutocomplete } from '../features/writing/useSceneAutocomplete'
 import { applyChatManagementChange } from '../data/persistence'
 import ArticleComposer from '../features/codex/ArticleComposer'
-import ArcDrawer from '../features/writing/ArcDrawer'
+import ArcDrawer, { useArcViewport } from '../features/writing/ArcDrawer'
 import { startImageQueue } from '../features/images/image-queue'
 import { studioCharacter } from '../features/studio/character'
 import ImageWorkspace from '../features/images/ImageWorkspace'
@@ -638,6 +638,7 @@ export default function Workspace() {
   }, [sessionBookId, activeDocument, selectedDraft?.id])
 
   const manuscriptId = screen === 'editor' && !uiKitOpen && !playable && activeDocument?.type === 'scene' ? activeDocument.id : undefined
+  useArcViewport(workspaceRef, screen === 'editor' && !uiKitOpen && activeDocument?.type === 'note')
   const focus = useManuscriptFocus(dictating ? undefined : manuscriptId, focusMode)
   useEffect(closeBeatMenu, [closeBeatMenu, manuscriptId, editorRevision, storyMarkdown, showBeats, focus.active, editorBusy])
   // Keep the end of the page stable when Focus mode hides or restores controls.
@@ -3472,7 +3473,7 @@ export default function Workspace() {
       const speech = await currentSpeechSettings()
       await startSttSession(speech, {
         kind: 'editor',
-        label: 'Dictate to editor',
+        label: activeDocument?.type === 'note' ? 'Dictate into note' : 'Dictate to editor',
         isValid: () => dictationOwner.current === owner && currentBookIdRef.current === currentBook.id &&
           activeDocumentIdRef.current === documentId && editorRef.current === editor,
         onProvisional: (transcript) => { if (!editorRef.current?.updateDictation(sessionId, transcript)) throw new Error('The original editor dictation target is no longer available.') },
@@ -3984,7 +3985,16 @@ export default function Workspace() {
         visible={!inMedia && !leftOpen && !rightOpen} key={`${currentBook.type}:${currentBook.id}`} bookId={currentBook.id} chatId={activeChatId} bookPromptValues={toBookPromptValues(currentBook, seriesList)} currentSceneId={isWorldWorkspace ? null : activeSceneId} onOpenPassage={isWorldWorkspace ? undefined : openPassage} onOpenDiscussion={isWorldWorkspace ? undefined : openPassage} onOpenArticle={id => { void openArticle(id) }} onBeforeArticleAction={beforeWorldCodexChange} onBeforeGeneration={saveSidebarContext} onChatChange={openChat} onToast={showToast} /> : <section className="conversation chat-empty"><MessageCircle aria-hidden="true" /><p>Open a workspace before starting a chat.</p></section>}
 
 
-      {origin === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions"><GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[{ id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, onSelect: () => setImageInsertRequest(activeDocument.id) }]} /></div>}
+      {origin === 'editor' && activeDocument?.type === 'note' && <div className="note-editor-actions">
+        <IconButton variant="secondary" aria-label="Dictate into note"
+          disabled={editorBusy || speechBusy || articleIssue?.documentId === activeDocument.id}
+          onPointerDown={event => event.preventDefault()} onClick={() => { void dictateEditor() }}>
+          <Mic aria-hidden="true" />
+        </IconButton>
+        <GenerationActions label="Editor actions" menuOnly onGenerate={() => {}} actions={[
+          { id: 'image', label: 'Insert image', icon: <ImagePlus aria-hidden="true" />, disabled: inlineDictationActive(sttState), onSelect: () => setImageInsertRequest(activeDocument.id) },
+        ]} />
+      </div>}
       {origin === 'editor' && activeDocument?.type === 'summary' && !activeSummarySourceArchived && <div className="summary-generate-wrap"><button className="summary-generate" type="button" onClick={generationActive ? stopGeneration : generate}>{generationActive ? <Square aria-hidden="true" fill="currentColor" /> : <RefreshCw aria-hidden="true" />} {generationActive ? 'Stop' : openSummaryState === 'missing' ? 'Summarize' : 'Re-summarize'}</button></div>}
       {drafts.sheet}
       {continuations.controls}

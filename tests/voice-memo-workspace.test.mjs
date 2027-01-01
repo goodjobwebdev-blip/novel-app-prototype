@@ -33,16 +33,18 @@ buildSync({
     export * as ai from './src/shared/ai/ai-settings'
     export * as profiles from './src/features/settings/settings-profiles'
     export * as stt from './src/features/speech/stt-service'
+    export { createWorld } from './src/features/worlds/world-service'
   `, resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', packages: 'external', format: 'esm', jsx: 'automatic',
   outfile, loader: { '.css': 'empty' }, logLevel: 'silent',
 })
-const { Workspace, p, ai, profiles, stt } = await import(pathToFileURL(outfile))
+const { Workspace, p, ai, profiles, stt, createWorld } = await import(pathToFileURL(outfile))
 after(async () => (await p.database()).close())
 const React = await import('react')
 const { act } = React
 const { createRoot } = await import('react-dom/client')
 const { EditorView } = await import('@codemirror/view')
+const { undo, redo } = await import('@codemirror/commands')
 
 const button = label => [...document.querySelectorAll('button')].find(item => item.getAttribute('aria-label') === label || item.textContent.trim() === label)
 const prompt = () => document.querySelector('textarea[aria-label="generation prompt"]')
@@ -113,23 +115,30 @@ function mockSpeech(t, replies) {
 const manuscript = 'Mira waited on the pier.'
 const instruction = 'Keep the lighthouse in shadow.'
 const memo = 'Harbor bells announce the return of the missing ship before dawn.'
-async function openStory(t, title, replies) {
-  const speech = mockSpeech(t, replies)
-  await p.ensurePrototypeSeed('demo')
-  const { book, scene } = await p.createBook(ai.initialAiSettings, title)
+async function openWorkspace(t, owner) {
   const settings = ai.copyAiSettings(ai.initialAiSettings)
   Object.assign(settings.speech, { openaiApiKey: 'fixture', transcriptionModel: 'openai:whisper-1', transcriptionLanguage: 'en', streamTranscription: false })
-  await assignBookTestProfiles({ persistence: p, ai, profiles }, book.id, settings, ['stt'])
-  // The selected book profile supplies the language even if global defaults change.
+  await assignBookTestProfiles({ persistence: p, ai, profiles }, owner.id, settings, ['stt'])
+  // The workspace profile supplies the language even if global defaults change.
   ai.saveAiSettings({ ...settings, speech: { ...settings.speech, transcriptionLanguage: 'fr' } })
-  await p.saveDocumentContent(scene.id, manuscript)
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   t.after(async () => { try { await act(async () => root.unmount()) } finally { host.remove() } })
   await act(async () => root.render(React.createElement(Workspace)))
-  const row = await waitFor(() => [...host.querySelectorAll('.library-book')].find(item => item.textContent.includes(title)), 'Book appears')
+  const world = owner.type === 'world'
+  if (world) await click('Worlds')
+  const selector = world ? '.worlds-home-section .arc-resource-row__open' : '.library-book'
+  const row = await waitFor(() => [...host.querySelectorAll(selector)].find(item => item.textContent.includes(owner.title)), 'Workspace appears')
   await act(async () => row.click())
+}
+
+async function openStory(t, title, replies) {
+  const speech = mockSpeech(t, replies)
+  await p.ensurePrototypeSeed('demo')
+  const { book, scene } = await p.createBook(ai.initialAiSettings, title)
+  await p.saveDocumentContent(scene.id, manuscript)
+  await openWorkspace(t, book)
   await waitFor(() => source() === manuscript && prompt(), 'Story opens with Arc instructions')
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(prompt(), instruction)
@@ -209,6 +218,90 @@ test('Story menu cancellation discards audio and Notes can save in place without
   assert.equal((await p.getEntity(scene.id)).content, manuscript)
   assert.equal(editor().state.selection.main.head, 5)
   assert.equal(prompt().value, instruction)
+})
+
+async function selectNote(title) {
+  const row = await waitFor(() => [...document.querySelectorAll('.notes-panel .arc-resource-row__open')]
+    .find(item => item.textContent.includes(title)), 'Note appears in the list')
+  await act(async () => row.click())
+  await waitFor(() => button('Autotitle ' + title) && button('Dictate into note'), 'Note editor opens')
+}
+
+test('Book Note dictation replaces a selection as one undoable edit and saves in place', async t => {
+  const { uploads } = mockSpeech(t, ['sang'])
+  await p.ensurePrototypeSeed('demo')
+  const { book } = await p.createBook(ai.initialAiSettings, 'Harbor notebook')
+  const note = await p.createNote(book.id, 'Pier', manuscript)
+  await openWorkspace(t, book)
+  await click('Open book workspace')
+  await click('notes')
+  await selectNote(note.title)
+  assert.ok(document.querySelector('.note-editor-actions [aria-label="Dictate into note"]'))
+  assert.ok(button('Editor actions') && !prompt())
+  await act(async () => editor().dispatch({ selection: { anchor: 5, head: 11 } }))
+  await click('Dictate into note')
+  await waitFor(() => button('Stop dictation'), 'Recording controls appear')
+  assert.equal(stt.getSttState().target, 'editor')
+  assert.equal(button('Dictate into note').disabled, true)
+  await click('Stop dictation')
+  const revised = 'Mira sang on the pier.'
+  await waitFor(() => source() === revised, 'Only the selected text is replaced')
+  assert.equal(uploads[0].language, 'en')
+  await act(async () => { undo(editor()) })
+  assert.equal(source(), manuscript)
+  await act(async () => { redo(editor()) })
+  await waitFor(() => source() === revised && document.querySelector('.save-state.saved'), 'Note autosaves')
+  const saved = await p.listEntitiesByBook(book.id, 'note')
+  assert.deepEqual(saved.map(item => [item.id, item.content]), [[note.id, revised]])
+})
+
+test('World Notes accept dictation in an empty body without offering Book voice memos', async t => {
+  const { uploads } = mockSpeech(t, ['First light.'])
+  await p.ensurePrototypeSeed('demo')
+  const world = await createWorld('Harbor world')
+  const note = await p.createNote(world.id, 'Sunrise')
+  await openWorkspace(t, world)
+  await click('Notes')
+  await waitFor(() => document.querySelector('.notes-panel'), 'World Notes open')
+  assert.ok(!button('Record voice memo'))
+  await selectNote(note.title)
+  await click('Dictate into note')
+  await click('Stop dictation')
+  await waitFor(() => source() === 'First light.' && document.querySelector('.save-state.saved'), 'World Note autosaves')
+  assert.equal(uploads[0].language, 'en')
+  assert.equal((await p.getEntity(note.id)).content, 'First light.')
+})
+
+test('Cancel, transcription failure and switching Notes leave the original text intact', async t => {
+  const { tracks, uploads } = mockSpeech(t, [null])
+  await p.ensurePrototypeSeed('demo')
+  const { book } = await p.createBook(ai.initialAiSettings, 'Harbor drafts')
+  const note = await p.createNote(book.id, 'Dock', manuscript)
+  const other = await p.createNote(book.id, 'Tide', 'Low tide.')
+  await openWorkspace(t, book)
+  await click('Open book workspace')
+  await click('notes')
+  await selectNote(note.title)
+  await click('Dictate into note')
+  await waitFor(() => button('Stop dictation'), 'Recording starts')
+  await click('Cancel dictation')
+  assert.equal(source(), manuscript)
+  assert.equal(uploads.length, 0)
+  await click('Dictate into note')
+  await click('Stop dictation')
+  await waitFor(() => stt.getSttState().status === 'failed', 'Transcription failed')
+  assert.equal(source(), manuscript)
+  await click('Dictate into note')
+  await waitFor(() => button('Stop dictation'), 'Recording restarts')
+  await click('Open book workspace')
+  assert.equal(button('Record voice memo').disabled, true)
+  await selectNote(other.title)
+  assert.equal(stt.getSttState().status, 'cancelled')
+  assert.equal(tracks.length, 3)
+  assert.ok(tracks.every(track => track.stopped))
+  assert.equal(uploads.length, 1)
+  assert.equal(source(), other.content)
+  assert.equal((await p.getEntity(note.id)).content, manuscript)
 })
 
 for (const target of ['editor', 'instruction']) {

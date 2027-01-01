@@ -26,6 +26,29 @@ type StoryProps = DrawerProps & {
 
 type ChatProps = DrawerProps & { onSettings: () => void; attachments?: ReactNode }
 
+export function useArcViewport(anchor: RefObject<HTMLElement | null>, enabled = true) {
+  useLayoutEffect(() => {
+    if (!enabled) return
+    const page = anchor.current?.closest('main')
+    const viewport = window.visualViewport
+    if (!page || !viewport) return
+    const resize = () => {
+      const offset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+      page.style.setProperty('--arc-keyboard', `${offset}px`)
+      page.style.setProperty('--arc-viewport', `${viewport.height}px`)
+    }
+    resize()
+    viewport.addEventListener('resize', resize)
+    viewport.addEventListener('scroll', resize)
+    return () => {
+      viewport.removeEventListener('resize', resize)
+      viewport.removeEventListener('scroll', resize)
+      page.style.removeProperty('--arc-keyboard')
+      page.style.removeProperty('--arc-viewport')
+    }
+  }, [anchor, enabled])
+}
+
 export default function ArcDrawer(props: StoryProps) {
   return <Drawer {...props} kind="story" />
 }
@@ -51,25 +74,7 @@ function Drawer(props: (StoryProps & { kind: 'story' }) | (ChatProps & { kind: '
     onCollapse(false)
   }, openOptions, swipe)
 
-  useLayoutEffect(() => {
-    const page = row.current?.closest('main')
-    const viewport = window.visualViewport
-    if (!page || !viewport) return
-    const resize = () => {
-      const offset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
-      page.style.setProperty('--arc-keyboard', `${offset}px`)
-      page.style.setProperty('--arc-viewport', `${viewport.height}px`)
-    }
-    resize()
-    viewport.addEventListener('resize', resize)
-    viewport.addEventListener('scroll', resize)
-    return () => {
-      viewport.removeEventListener('resize', resize)
-      viewport.removeEventListener('scroll', resize)
-      page.style.removeProperty('--arc-keyboard')
-      page.style.removeProperty('--arc-viewport')
-    }
-  }, [])
+  useArcViewport(row)
 
   useLayoutEffect(() => {
     const field = inputRef.current
