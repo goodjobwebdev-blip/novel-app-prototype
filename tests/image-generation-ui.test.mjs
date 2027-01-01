@@ -212,25 +212,59 @@ test('gallery includes other books and current uploads; the Book scope filters t
   } finally { await act(async () => root.unmount()) }
 })
 
-test('saving a displayed LiteLLM default endpoint with only a Pruna media key configures generation', async (t) => {
+async function saveConnectionsAndWait() {
+  await click('Save connections')
+  // Save is disabled both during the write and once the saved draft is clean.
+  await settle(() => button('Save connections').disabled && !document.querySelector('.profile-connections-panel select').disabled)
+}
+
+const connectionField = label => [...document.querySelectorAll('label')].find(item => item.textContent.includes(label))?.querySelector('input, select')
+async function openLiteLLMConnection(root, key) {
+  await act(async () => root.render(h(ConnectionsPanel, { key, section: 'ai', renderEditor: () => null, application: null, sync: null })))
+  await click('Connections')
+  await act(async () => {
+    const select = connectionField('Connection provider')
+    select.value = 'litellm'
+    select.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+  })
+}
+
+test('an inactive legacy LiteLLM connection saves the displayed default without replacing a deliberately cleared URL', async t => {
+  const originalAi = aiSettings.loadAiSettings(), originalMedia = settings.loadImageSettings()
+  t.after(() => { aiSettings.saveAiSettings(originalAi); settings.saveImageSettings(originalMedia) })
+  aiSettings.saveAiSettings({ ...initialAiSettings, provider: 'nanogpt', providerProfiles: { litellm: { apiKey: 'legacy-virtual' } } })
+  const root = testRoot(t)
+  await openLiteLLMConnection(root)
+  assert.equal(connectionField('LiteLLM base URL').value, DEFAULT_LITELLM_BASE_URL)
+  assert.equal(captureImageCredentials('pruna').gatewayUrl, '', 'The preview is still a draft')
+  await input(connectionField('Pruna / LiteLLM media API key'), 'fixture-media')
+  await saveConnectionsAndWait()
+  assert.equal(captureImageCredentials('pruna').gatewayUrl, `${new URL(DEFAULT_LITELLM_BASE_URL).origin}/pruna`)
+  assert.equal(aiSettings.loadAiSettings().providerProfiles.litellm.apiKey, 'legacy-virtual')
+  await input(connectionField('LiteLLM base URL'), '')
+  await saveConnectionsAndWait()
+  await openLiteLLMConnection(root, 'reload')
+  assert.equal(connectionField('LiteLLM base URL').value, '')
+  assert.equal(captureImageCredentials('pruna').gatewayUrl, '')
+  assert.equal(button('Save connections').disabled, true)
+})
+
+test('LiteLLM previews, saves and clears a Pruna override with a media-only key', async (t) => {
   configure()
   const originalAi = aiSettings.loadAiSettings(), originalMedia = settings.loadImageSettings()
   t.after(() => { aiSettings.saveAiSettings(originalAi); settings.saveImageSettings(originalMedia) })
   aiSettings.saveAiSettings({ ...initialAiSettings, provider: 'nanogpt', apiKey: 'text-only-key', providerProfiles: {} })
   settings.saveImageSettings({ ...originalMedia, keys: { ...originalMedia.keys, pruna: '' } })
   const root = testRoot(t)
-  const field = label => [...document.querySelectorAll('label')].find(item => item.textContent.includes(label))?.querySelector('input, select')
+  const field = connectionField
   try {
-    await act(async () => root.render(h(ConnectionsPanel, { section: 'ai', renderEditor: () => null, application: null, sync: null })))
-    await click('Connections')
-    await act(async () => { const select = field('Connection provider'); select.value = 'litellm'; select.dispatchEvent(new dom.window.Event('change', { bubbles: true })) })
+    await openLiteLLMConnection(root)
     assert.equal(field('LiteLLM base URL').value, DEFAULT_LITELLM_BASE_URL)
     assert.equal(button('Save connections').disabled, false, 'The displayed new connection can be saved without editing its URL')
     assert.equal(document.querySelector('[aria-label="Text API key"]').value, '')
     assert.equal(settings.resolvePrunaGatewayUrl(aiSettings.loadAiSettings()), '', 'Choosing a connection does not autosave it')
     await input(field('Pruna / LiteLLM media API key'), 'media-only-key')
-    await click('Save connections')
-    await settle(() => button('Save connections').disabled)
+    await saveConnectionsAndWait()
     const credentials = captureImageCredentials('pruna')
     assert.equal(credentials.key, 'media-only-key')
     assert.equal(credentials.gatewayUrl, `${new URL(DEFAULT_LITELLM_BASE_URL).origin}/pruna`, 'Save persists the endpoint displayed in the form, even if the URL was not edited')
@@ -240,11 +274,29 @@ test('saving a displayed LiteLLM default endpoint with only a Pruna media key co
     assert.equal(saved.providerProfiles.litellm.apiKey, '', 'The general LiteLLM key is optional when a media key is provided')
     assert.equal(saved.providerProfiles.litellm.baseUrl, DEFAULT_LITELLM_BASE_URL)
 
-    await input(field('LiteLLM base URL'), 'https://gateway.example:9447/v1')
+    await input(field('LiteLLM base URL'), 'https://gateway.example:9447/ai/v1/')
+    const derived = 'https://gateway.example:9447/ai/pruna'
+    assert.ok(document.querySelector('.profile-connection-fields').textContent.includes(derived))
+    await saveConnectionsAndWait()
+    assert.equal(captureImageCredentials('pruna').gatewayUrl, derived)
+    await input(field('Pruna gateway URL'), 'https://user:secret@gateway.example/pruna')
     await click('Save connections')
-    await settle(() => button('Save connections').disabled)
-    assert.equal(captureImageCredentials('pruna').gatewayUrl, 'https://gateway.example:9447/pruna', 'The custom port is retained and the text API v1 path is replaced')
+    await settle(() => document.querySelector('[role="alert"]')?.textContent.includes('HTTPS'))
+    assert.equal(captureImageCredentials('pruna').gatewayUrl, derived)
+
+    const gateway = 'https://gateway.example:9447/ai/integrations/pruna'
+    await input(field('Pruna gateway URL'), gateway)
+    assert.ok(document.querySelector('.profile-connection-fields').textContent.includes(gateway))
+    assert.equal(captureImageCredentials('pruna').gatewayUrl, derived, 'The draft does not change a saved connection')
+    await saveConnectionsAndWait()
+    await openLiteLLMConnection(root, 'reload')
+    assert.equal(field('Pruna gateway URL').value, gateway)
+    assert.equal(captureImageCredentials('pruna').gatewayUrl, gateway)
     assert.equal(captureImageCredentials('pruna').key, 'media-only-key')
+    assert.equal(aiSettings.loadAiSettings().provider, 'nanogpt')
+    await input(field('Pruna gateway URL'), '')
+    await saveConnectionsAndWait()
+    assert.equal(captureImageCredentials('pruna').gatewayUrl, derived)
   } finally { await act(async () => root.unmount()) }
 })
 
@@ -756,8 +808,7 @@ test('Leonardo media-only Connections and six profile option controls never chan
   assert.ok(field('Leonardo.AI media API key'), 'Leonardo uses the shared connection selector')
   await input(field('Leonardo.AI media API key'), 'fixture-only-leonardo-key')
   assert.equal(settings.loadImageSettings().keys.leonardo, '', 'Editing does not save credentials')
-  await click('Save connections')
-  await settle(() => button('Save connections').disabled)
+  await saveConnectionsAndWait()
   assert.equal(settings.loadImageSettings().keys.leonardo, 'fixture-only-leonardo-key')
   assert.equal(aiSettings.loadAiSettings().provider, before)
   for (const model of settings.documentedImageModels.filter(m => m.provider === 'leonardo')) {

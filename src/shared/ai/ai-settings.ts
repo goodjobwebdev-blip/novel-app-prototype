@@ -85,6 +85,8 @@ export type AiSettings = {
   provider: AiProvider
   apiKey: string
   baseUrl: string
+  /** Device-local override on the LiteLLM connection only. */
+  prunaGatewayUrl?: string
   mainThinkingEffort: ThinkingEffort
   supportThinkingEffort: ThinkingEffort
   codexThinkingEffort: ThinkingEffort

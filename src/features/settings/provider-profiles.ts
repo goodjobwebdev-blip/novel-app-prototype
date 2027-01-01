@@ -1,7 +1,7 @@
 import { NOVELAI_TEXT } from '../../shared/ai/novelai.ts'
 import type { AiProvider, AiSettings } from '../../shared/ai/ai-settings'
 
-export type ProviderProfile = Pick<AiSettings, 'apiKey' | 'baseUrl' | 'mainThinkingEffort' | 'supportThinkingEffort' | 'codexThinkingEffort' | 'chatThinkingEffort' | 'mainModel' | 'supportModel' | 'chatModel' | 'chatModelContextLength' | 'codexModel' | 'mainModelContextLength' | 'supportModelContextLength' | 'codexModelContextLength' | 'mainEffectiveContextLimit' | 'codexEffectiveContextLimit'>
+export type ProviderProfile = Pick<AiSettings, 'apiKey' | 'baseUrl' | 'prunaGatewayUrl' | 'mainThinkingEffort' | 'supportThinkingEffort' | 'codexThinkingEffort' | 'chatThinkingEffort' | 'mainModel' | 'supportModel' | 'chatModel' | 'chatModelContextLength' | 'codexModel' | 'mainModelContextLength' | 'supportModelContextLength' | 'codexModelContextLength' | 'mainEffectiveContextLimit' | 'codexEffectiveContextLimit'>
 export const DEFAULT_LITELLM_BASE_URL = 'https://webdev.serveblog.net:9447/v1'
 const endpoints: Record<AiProvider, string> = {
   novelai: NOVELAI_TEXT, nanogpt: 'https://api.nano-gpt.com/api/v1', openrouter: 'https://openrouter.ai/api/v1',
@@ -22,11 +22,16 @@ export function textProviderBaseUrl(provider: AiProvider, configured?: string): 
 export function switchProviderProfile(current: AiSettings, provider: AiProvider): AiSettings {
   if (provider === current.provider) return current
   const { mainThinkingEffort, supportThinkingEffort, codexThinkingEffort, chatThinkingEffort, apiKey, baseUrl, mainModel, supportModel, chatModel, chatModelContextLength, codexModel, mainModelContextLength, supportModelContextLength, codexModelContextLength, mainEffectiveContextLimit, codexEffectiveContextLimit } = current
-  const profiles = { ...current.providerProfiles, [current.provider]: { mainThinkingEffort, supportThinkingEffort, codexThinkingEffort, chatThinkingEffort, apiKey, baseUrl, mainModel, supportModel, chatModel, chatModelContextLength, codexModel, mainModelContextLength, supportModelContextLength, codexModelContextLength, mainEffectiveContextLimit, codexEffectiveContextLimit } }
+  const profiles = { ...current.providerProfiles, [current.provider]: {
+    mainThinkingEffort, supportThinkingEffort, codexThinkingEffort, chatThinkingEffort, apiKey, baseUrl,
+    ...(current.provider === 'litellm' && { prunaGatewayUrl: current.prunaGatewayUrl }),
+    mainModel, supportModel, chatModel, chatModelContextLength, codexModel, mainModelContextLength, supportModelContextLength, codexModelContextLength, mainEffectiveContextLimit, codexEffectiveContextLimit,
+  } }
   const profile = profiles[provider] ?? { mainModel: '', supportModel: '', codexModel: '', mainEffectiveContextLimit: '', codexEffectiveContextLimit: '' }
   // A partial legacy profile must never inherit the outgoing key or endpoint.
   const connection = forTextProvider(current, provider)
-  return { ...current, mainThinkingEffort: 'default', supportThinkingEffort: 'default', codexThinkingEffort: 'default', chatThinkingEffort: 'default', chatModel: '', chatModelContextLength: undefined, mainModelContextLength: undefined, supportModelContextLength: undefined, codexModelContextLength: undefined, ...profile, provider, apiKey: connection.apiKey, baseUrl: connection.baseUrl, providerProfiles: profiles }
+  return { ...current, mainThinkingEffort: 'default', supportThinkingEffort: 'default', codexThinkingEffort: 'default', chatThinkingEffort: 'default', chatModel: '', chatModelContextLength: undefined, mainModelContextLength: undefined, supportModelContextLength: undefined, codexModelContextLength: undefined, ...profile,
+    provider, apiKey: connection.apiKey, baseUrl: connection.baseUrl, prunaGatewayUrl: connection.prunaGatewayUrl, providerProfiles: profiles }
 }
 
 export const textProviders: Record<AiProvider, string> = {
@@ -83,7 +88,7 @@ export function forTextProvider(settings: AiSettings, provider: AiProvider): AiS
   const baseUrl = textProviderBaseUrl(provider, saved?.baseUrl)
   const apiKey = provider !== 'fake' && typeof saved?.apiKey === 'string' ? saved.apiKey : ''
   if (saved === settings && baseUrl === settings.baseUrl && apiKey === settings.apiKey) return settings
-  return { ...settings, provider, apiKey, baseUrl }
+  return { ...settings, provider, apiKey, baseUrl, prunaGatewayUrl: provider === 'litellm' ? saved?.prunaGatewayUrl : undefined }
 }
 
 export function effectiveProvider(settings: AiSettings, role: TextRole) {

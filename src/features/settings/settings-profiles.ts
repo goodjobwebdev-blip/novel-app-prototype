@@ -349,7 +349,8 @@ export function resolveProfileSettings(selections: BookProfileSelections, global
   const library = loadSettingsProfiles(); validateBookProfileSelections(selections, library)
   const global = loadAiSettings(), text = findProfile(library, selections.text, 'text').settings
   const settings = normalizeAiSettings(text)
-  settings.provider = global.provider; settings.apiKey = global.apiKey; settings.baseUrl = global.baseUrl; settings.providerProfiles = global.providerProfiles
+  settings.provider = global.provider; settings.apiKey = global.apiKey; settings.baseUrl = global.baseUrl
+  settings.prunaGatewayUrl = global.prunaGatewayUrl; settings.providerProfiles = global.providerProfiles
   settings.favorites = [...(globalFavorites ?? global.favorites)]
   for (const kind of ['story', 'codex', 'summary'] as const) {
     const preset = findProfile(library, selections[kind], kind).settings, scope = PROFILE_PROMPT_SCOPES[kind]!

@@ -1,6 +1,6 @@
 import { database } from '../../data/persistence'
 import { AI_SETTINGS_EVENT, AI_SETTINGS_STORAGE_KEY, copyAiSettings, loadAiSettings, type AiSettings } from '../../shared/ai/ai-settings'
-import { IMAGE_SETTINGS_CHANGED, IMAGE_SETTINGS_KEY, loadImageSettings, validateImageSettings } from '../images/image-settings'
+import { IMAGE_SETTINGS_CHANGED, IMAGE_SETTINGS_KEY, loadImageSettings, resolvePrunaGatewayUrl, validateImageSettings } from '../images/image-settings'
 import type { ImageSettings } from '../images/image-generation-types'
 
 const CONNECTIONS_LOCK = 'arc-global-connections-save'
@@ -24,6 +24,11 @@ export async function saveConnections(
   draft: { connection: AiSettings; imageKeys: ImageSettings['keys']; baseline: string },
   assertOtherChangesCurrent: () => void,
 ) {
+  const connection = copyAiSettings(draft.connection)
+  const liteLLM = connection.provider === 'litellm' ? connection : connection.providerProfiles?.litellm
+  if (liteLLM?.prunaGatewayUrl?.trim() && !resolvePrunaGatewayUrl(connection)) {
+    throw new Error('Enter an HTTPS Pruna gateway URL without credentials, a query or a fragment, or leave it blank.')
+  }
   const saved = await withConnectionsLock(() => {
     const currentConnection = loadAiSettings(), currentMedia = loadImageSettings()
     if (JSON.stringify({ connection: currentConnection, imageKeys: currentMedia.keys }) !== draft.baseline) {
@@ -31,7 +36,6 @@ export async function saveConnections(
     }
     assertOtherChangesCurrent()
     // Preserve the latest media favorites, not the form's older snapshot.
-    const connection = copyAiSettings(draft.connection)
     const media = validateImageSettings({ ...currentMedia, keys: draft.imageKeys })
     const { prompts: _legacyPromptMirror, ...persistedConnection } = connection
     const values = [
