@@ -142,7 +142,24 @@ body:has([role="dialog"]) .selection-tools { display: none; }
 .selection-tools.expanded { width: 204px; }
 .selection-tools button { min-height: 40px; flex: none; text-align: left; padding: .4rem .65rem; font: 500 12px ui-sans-serif, system-ui, sans-serif; }
 .selection-tools span { padding: .5rem; }
-.note-editor-actions { position: fixed; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); z-index: 50; }
+.workspace-screen:has(> .note-editor-actions) {
+  --note-actions-bottom: calc(var(--arc-keyboard, 0px) + max(16px, env(safe-area-inset-bottom)));
+}
+.note-editor-actions {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: var(--note-actions-bottom);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+}
+.note-editor-actions > .arc-icon-button { --icon-button-size: 44px; background: var(--surface-2); }
+.workspace-screen:has(> .note-editor-actions) > .stt-status {
+  /* Leave the 56px editor actions accessible after a recording ends. */
+  bottom: calc(var(--note-actions-bottom) + 64px);
+  overflow-wrap: anywhere;
+}
 .codex-timeline { margin: 1rem 0; font: .85rem ui-sans-serif, system-ui, sans-serif; }
 .codex-timeline label { display: grid; gap: .4rem; margin: .6rem 0; }
 .codex-timeline :is(.arc-input,.arc-select) { width: 100%; min-width: 0; }
