@@ -2,6 +2,7 @@ import { defaultVariation, type PreparedBase, type Variation } from './novelai-b
 import { modelTasks, outputKind, type FavoriteImageModel, type GenerationSource, type GenerationTask, type ImageSettings, type MediaGenerationDraft, type MediaKind } from './image-generation-types'
 import { imageRatio, resolveImageSpec } from './image-settings'
 import { selectedMediaPrompt } from './media-prompt'
+import { editedBoundaries } from './prompt-boundaries'
 
 type Choices = Pick<MediaGenerationDraft, 'alias' | 'size' | 'resolution' | 'duration' | 'aspectRatio' | 'fps' | 'numFrames' | 'seed' | 'draftVideo'>
 export type StandaloneDraft = MediaGenerationDraft & {
@@ -26,6 +27,15 @@ export type StandaloneDraft = MediaGenerationDraft & {
   // The applied direction contains only permitted inputs, even for older readers.
   heldDirection?: import('./media-catalog').ArtDirection
   explicitFraming?: boolean
+}
+
+// Keep the active settings. Only recipe offsets and provenance tied to the
+// previous text may become invalid when the prompt is replaced.
+export function applyPromptEdit(draft: StandaloneDraft, next: MediaGenerationDraft): StandaloneDraft {
+  const recipe = draft.recipe
+  const boundaries = editedBoundaries(draft.prompt, next.prompt, recipe?.boundaries)
+  return { ...next, task: draft.task, alias: draft.alias, recipe: recipe && { ...recipe, boundaries,
+    preset: boundaries || draft.prompt === next.prompt ? recipe.preset : undefined } }
 }
 
 export function taskFor(kind: MediaKind, sources: GenerationSource[]): GenerationTask {

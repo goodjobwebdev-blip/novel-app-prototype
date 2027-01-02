@@ -17,7 +17,7 @@ import { outputKind, type FavoriteImageModel, type GalleryImage, type Generation
 import { useImageQuery, useImageSettings, useImageUrl } from './image-hooks'
 import { imageProviderNames, imageRatio } from './image-settings'
 import { enqueueImageJob } from './image-store'
-import { changeInputs, compatibleModels, videoChoices, withModel, type StandaloneDraft } from './media-composer'
+import { applyPromptEdit, changeInputs, compatibleModels, videoChoices, withModel, type StandaloneDraft } from './media-composer'
 import type { CodexEntryEntity } from '../../data/persistence'
 import { loadBookCatalog } from './scene-media'
 import { composeRequest, directionSources, pictureInputs, presentation, requestStyle, styleStills, withNovelAiPicture, type NovelAiPicture } from './art-direction'
@@ -36,7 +36,6 @@ import NovelAiBilling, { ReferenceCost, NovelAiSamplingFields, useNovelAiBilling
 import NovelAiCharacters from './NovelAiCharacters'
 import RequestPreview, { type ReviewPicture } from './RequestPreview'
 import { PromptLength } from './NovelAiReview'
-import { editedBoundaries } from './prompt-boundaries'
 import { selectedMediaPrompt } from './media-prompt'
 import './media-context.css'
 import './media-composer.css'
@@ -409,12 +408,8 @@ export default function MediaComposer({ bookId, bookTitle, draft, onChange, onSe
         {draft.recipe && <small role="status">{draft.reuseNotice}</small>}
         {/* Include the effective task in enhancement, but keep style-derived choices out of the editable draft. */}
         <MediaPromptEditor nativePrompt={native} preset={resolveEnhancementPreset(model, settings.enhancementPresets, enhancementTask)} confirmDiscard key={bookId ?? 'library'} value={{ ...draft, task: enhancementTask, alias: resolved.alias }} bookId={bookId}
-          onChange={next => {
-            const recipe = draft.recipe
-            const boundaries = editedBoundaries(draft.prompt, next.prompt, recipe?.boundaries)
-            change({ ...next, task: draft.task, alias: draft.alias, recipe: recipe && { ...recipe, boundaries,
-              preset: boundaries || draft.prompt === next.prompt ? recipe.preset : undefined } })
-          }} placeholder={native ? 'Describe the scene, style and subject count…' : hints[task]}
+          onChange={next => change(applyPromptEdit(draft, next))}
+          placeholder={native ? 'Describe the scene, style and subject count…' : hints[task]}
           capability={model ? `${model.name}: ${model.description ?? ''}. Tasks: ${model.tasks?.join(', ') ?? task}.` : 'No media model selected'}>
         <div className="media-setup">
           <MediaPresets draft={draft} bookId={bookId} ratio={effective?.aspectRatio ?? (model && imageRatio(model.sizes.find(s => s.value === resolved.size) ?? model.sizes[0], model))}

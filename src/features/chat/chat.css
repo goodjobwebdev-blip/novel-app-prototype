@@ -128,8 +128,23 @@
 .chat-markdown blockquote { margin: .75em 0; padding: .1em 0 .1em .9em; border-left: 2px solid rgba(198,168,107,.45); color: var(--soft); }
 .chat-markdown blockquote > :last-child { margin-bottom: 0; }
 .chat-markdown code { padding: .12em .32em; border-radius: .35em; background: rgba(255,255,255,.055); color: #ddd5c6; font: .84em/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
-.chat-markdown pre { max-width: 100%; margin: .75em 0; padding: .8em .9em; overflow: auto; border: 1px solid var(--line); border-radius: .7em; background: #0b0c0b; }
-.chat-markdown pre code { padding: 0; border-radius: 0; background: transparent; color: #d9d3c8; font-size: .78em; white-space: pre; }
+.chat-code-block { min-width: 0; margin: .75em 0; border: 1px solid var(--line); border-radius: .7em; background: var(--surface-2); }
+.chat-code-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .25rem;
+  padding: .25rem; font: .75rem/1.4 ui-monospace, monospace; color: var(--soft);
+}
+.chat-code-actions > span { flex: 1 1 0; min-width: 0; margin-left: .5rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-code-actions button[aria-pressed="true"] {
+  color: var(--accent-bright); background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+@media (pointer: coarse), (max-width: 600px) {
+  .chat-code-actions { --icon-button-size: 44px; }
+}
+.chat-markdown pre { max-width: 100%; margin: 0; padding: .8em .9em; overflow: auto; border-radius: 0 0 .7em .7em; background: #0b0c0b; }
+.chat-markdown pre code { padding: 0; border-radius: 0; background: transparent; color: #d9d3c8; font-size: .78em; white-space: inherit; }
+.chat-code-block[data-wrap="true"] pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-code-block[data-wrap="false"] pre { white-space: pre; overflow-wrap: normal; }
 .chat-markdown a { color: var(--accent-bright); text-decoration-color: rgba(224,200,143,.45); text-underline-offset: 2px; }
 .chat-markdown hr { margin: 1em 0; border: 0; border-top: 1px solid var(--line); }
 .chat-markdown .contains-task-list { padding-left: .2em; list-style: none; }

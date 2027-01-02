@@ -2453,8 +2453,9 @@ export default function Workspace() {
     }
   }
 
-  async function openImages(from: ContentScreen, settingsChecked = false, passage?: IllustrationPassage, character?: string) {
-    if (leftOpen && !settingsChecked) { leaveSidebar(() => { void openImages(from, true, passage, character) }); return }
+  async function openImages(from: ContentScreen, entry: { passage?: IllustrationPassage; character?: string; prompt?: string } = {}, settingsChecked = false) {
+    if (leftOpen && !settingsChecked) { leaveSidebar(() => { void openImages(from, entry, true) }); return }
+    const { passage, character } = entry
     if (from === 'editor' && !canUnmountEditor(Boolean(generationAbortRef.current || generationPreflightRef.current))) {
       showToast('Stop generation before opening Media.')
       return
@@ -2478,7 +2479,7 @@ export default function Workspace() {
     }
     if (!stillHere()) return
     try {
-      if (!await mediaDraft.open(expectedBookId, stillHere, passage)) return
+      if (!await mediaDraft.open(expectedBookId, stillHere, entry)) return
     } catch {
       showToast('Could not restore the media draft. Try opening Media again.')
       return
@@ -2597,7 +2598,7 @@ export default function Workspace() {
     const passage = selectedPassage()
     if (!passage?.draftId || !selectedProse || activeDocument?.type !== 'scene') return
     const source = { ...passage, draftId: passage.draftId, createdAt: activeDocument.createdAt, backward: selectedProse.selection.backward }
-    return () => { void openImages('editor', false, source) }
+    return () => { void openImages('editor', { passage: source }) }
   }
 
   async function openChat(chatId: string, contextSourceTitle?: string, settingsChecked = false, target?: ChatSearchTarget | ReplySource | DiscussionPassage) {
@@ -3942,7 +3943,7 @@ export default function Workspace() {
             {currentBook.type === 'book' && studioCharacter(activeDocument) &&
               <Button size="large" leadingIcon={<ImageIcon />} onClick={event => {
                 event.currentTarget.closest('dialog')?.close()
-                void openImages('editor', false, undefined, activeDocument.id)
+                void openImages('editor', { character: activeDocument.id })
               }}>Character Studio</Button>}
             {!isWorldWorkspace && <RoleplayParticipant entry={activeDocument} bookId={currentBook.id} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onStart={() => { void beforeWorldCodexChange().then(() => setCharacterSetupEntry(activeDocument.id)).catch(error => showToast(error.message)) }} />}
             {currentBook.type === 'book' && <CodexTimeline onShowTimeline={characterTimeline.open} timelineDisabled={characterTimeline.disabled} bookId={currentBook.id} entry={activeDocument} currentSceneId={activeSceneId || undefined} disabled={generationActive} onBeforeChange={beforeWorldCodexChange} onRefresh={refreshWorldCodexWorkspace} onViewChange={nonBaseline => setTimelineView({ entryId: activeDocument.id, nonBaseline })} />}
@@ -3978,6 +3979,7 @@ export default function Workspace() {
           <div className="empty-editor"><FileText aria-hidden="true" /><strong>No document selected</strong><p>Choose a Scene, Note, Codex entry, or Summary from the book workspace.</p><button type="button" onClick={() => setRightOpen(true)}>Open Book Workspace</button></div>}</div>
         {characterSetupEntry && currentBook && <CharacterChatSetup bookId={currentBook.id} initialEntryId={characterSetupEntry} currentSceneId={activeSceneId || undefined} onClose={() => setCharacterSetupEntry(null)} onOpen={openChat} />}
       </article></div> : currentBook ? <ChatView
+        onUseAsImagePrompt={prompt => { void openImages('chat', { prompt }) }}
         onOpenNote={id => { void loadDocument(id) }}
         sourceMessageId={chatTarget && !('query' in chatTarget) && chatTarget.chatId === activeChatId ? chatTarget.messageId : undefined}
         onSourceHandled={() => setChatTarget(undefined)}

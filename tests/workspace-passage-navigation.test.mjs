@@ -2,7 +2,7 @@ import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
@@ -78,6 +78,84 @@ async function openWorkspaceChat(t, book, conversation) {
   await click(await waitFor(() => [...host.querySelectorAll('.chat-sidebar-list .arc-resource-row__open')].find(row => row.textContent.includes(conversation.title)), 'Chat list loads'))
   return { host, button }
 }
+
+test('Chat code blocks share a saved wrap preference and copy only their original content', async t => {
+  await p.ensurePrototypeSeed('demo')
+  const { book } = await p.createBook(initialAiSettings, 'Code in Chat')
+  const conversation = await chat.createChat(book.id, 'Code block actions')
+  const text = '  Dusk over <water> & sky  \n\n\t' + '🌙'.repeat(120) + '\n'
+  await chat.createChatMessage(conversation, 'user', '~~~\nEarlier prompt\n~~~')
+  await chat.createChatMessage(conversation, 'assistant', 'An `inline` example.\n\n~~~text\n' + text + '\n~~~\n\nAfterward.')
+  let copied
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { async writeText(value) { copied = value } } })
+  t.after(() => {
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous)
+    else delete navigator.clipboard
+    localStorage.removeItem('arc:chat-code-wrap')
+  })
+  const { host } = await openWorkspaceChat(t, book, conversation)
+  const style = document.createElement('style')
+  style.textContent = readFileSync(new URL('../src/features/chat/chat.css', import.meta.url), 'utf8')
+  document.head.append(style)
+  t.after(() => style.remove())
+  const blocks = () => [...host.querySelectorAll('.chat-code-block')]
+  const blockStyle = () => getComputedStyle(blocks()[1].querySelector('pre'))
+  await waitFor(() => blocks().length === 2, 'User and assistant blocks have controls')
+  assert.ok(host.querySelector('p > code') && host.querySelector('[aria-label="Copy answer"]'))
+  const wraps = () => blocks().map(block => block.querySelector('[aria-label="Soft wrap"]').getAttribute('aria-pressed'))
+  assert.deepEqual(wraps(), ['true', 'true'])
+  assert.equal(blockStyle().whiteSpace, 'pre-wrap')
+  assert.equal(blockStyle().overflowWrap, 'anywhere')
+  await click(blocks()[0].querySelector('[aria-label="Soft wrap"]'))
+  assert.deepEqual(wraps(), ['false', 'false'])
+  assert.equal(blockStyle().whiteSpace, 'pre')
+  assert.equal(blockStyle().overflow, 'auto')
+  assert.equal(localStorage.getItem('arc:chat-code-wrap'), 'false')
+  await click(blocks()[1].querySelector('[aria-label="Copy code"]'))
+  assert.equal(copied, text)
+  assert.ok(blocks()[1].querySelector('[aria-label="Copied code"]'))
+  assert.ok(blocks()[0].querySelector('[aria-label="Copy code"]'))
+  await click(blocks()[1].querySelector('[aria-label="Soft wrap"]'))
+  assert.deepEqual(wraps(), ['true', 'true'])
+})
+
+test('Use as image prompt edits only the active Media prompt, saves history and returns to Chat', async t => {
+  await p.ensurePrototypeSeed('demo')
+  const { book } = await p.createBook(initialAiSettings, 'Prompt transfer')
+  const conversation = await chat.createChat(book.id, 'Cover ideas')
+  const text = '  Lanterns by the sea\n\n  gold & blue  '
+  await chat.createChatMessage(conversation, 'assistant', '~~~\nOther idea\n~~~\n\n~~~prompt\n' + text + '\n~~~')
+  const draft = {
+    prompt: 'Previous idea', promptHistory: ['First idea'], enhancementGuidance: 'Keep the sky dark',
+    alias: 'My model', task: 'image-to-image', size: '768x1024', seedOverride: 41, count: 2,
+    novelaiNegativePrompt: 'watermark', novelaiCharacters: { custom: false, cards: [{ id: 'one', positive: 'Mira', negative: '' }] },
+    preset: { definition: { id: 'cover', name: 'Book cover', category: 'Design', kind: 'image', instructions: 'Cover' }, subject: 'Sea' },
+    sources: [{ id: 'upload:one', name: 'Sky', data: new Blob(['reference'], { type: 'image/png' }) }],
+  }
+  const parked = [{ prompt: 'Parked', alias: '', size: '1024x1024' }]
+  await media.saveMediaWorkspaceDraft({ tab: 'gallery', gallery: { query: '', scope: 'book', limit: 40 }, draft, parked }, book.id)
+  localStorage.setItem('arc:chat-code-wrap', 'false')
+  t.after(() => localStorage.removeItem('arc:chat-code-wrap'))
+  const { host } = await openWorkspaceChat(t, book, conversation)
+  const action = () => host.querySelectorAll('[aria-label="Use as image prompt"]')[1]
+  await waitFor(action, 'Both prompt actions are available')
+  assert.equal(host.querySelector('[aria-label="Soft wrap"]').getAttribute('aria-pressed'), 'false')
+  await click(action())
+  const input = await waitFor(() => host.querySelector('textarea[aria-label="Media prompt"]'), 'Media opens directly in Create')
+  assert.equal(input.value, text)
+  const state = await media.loadMediaWorkspaceDraft(book.id)
+  assert.equal(state.draft.prompt, text)
+  assert.deepEqual(state.draft.promptHistory, ['Previous idea', 'First idea'])
+  for (const key of ['alias', 'task', 'size', 'seedOverride', 'count', 'novelaiNegativePrompt', 'novelaiCharacters', 'preset', 'enhancementGuidance']) {
+    assert.deepEqual(state.draft[key], draft[key], key)
+  }
+  assert.equal(await state.draft.sources[0].data.text(), 'reference')
+  assert.deepEqual(state.parked, parked)
+  assert.equal(await (await p.database()).table('imageJobs').where('bookId').equals(book.id).count(), 0)
+  await click(host.querySelector('.image-workspace-header [aria-label="Back"]'))
+  await waitFor(() => !host.querySelector('.image-workspace') && action(), 'Back returns to the same conversation')
+})
 
 test('deleting the selected conversation retires its messages and composer without closing other chats', async t => {
   await p.ensurePrototypeSeed('demo')
