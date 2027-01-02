@@ -1,5 +1,6 @@
 import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
+import { openAIStream } from './openai-stream.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
@@ -242,15 +243,16 @@ test('writing and Chat use the local Fake model without a catalog or completion 
 
 test('compatible writing transports send the same ordered messages shown in diagnostics', async t => {
   const payloads = []
-  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
     payloads.push(JSON.parse(init.body))
+    if (url.endsWith('/responses')) return openAIStream('Done')
     return new Response(event({ content: 'Done' }) + 'data: [DONE]\n\n')
   })
   const messages = [{ role: 'system', content: 'Instructions' }, ...request.messages]
   for (const provider of ['litellm', 'novelai', 'openai', 'openrouter', 'compatible']) {
     const input = { ...request, provider, messages, thinking: false }
     await streamTextProviderCompletion(input, () => {}, new AbortController().signal)
-    assert.deepEqual(payloads.at(-1).messages, JSON.parse(textProviderRequestText(input)).messages, provider)
+    assert.deepEqual(payloads.at(-1)[provider === 'openai' ? 'input' : 'messages'], JSON.parse(textProviderRequestText(input)).messages, provider)
   }
   assert.equal(payloads.length, 5)
 })

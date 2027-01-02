@@ -97,7 +97,7 @@ test('real chat transport maps each effort to the provider API while preserving 
   let body
   globalThis.fetch = async (_url, init) => { body = JSON.parse(init.body); return streamResponse() }
   try {
-    for (const provider of ['nanogpt', 'openrouter', 'openai', 'litellm', 'compatible']) {
+    for (const provider of ['nanogpt', 'openrouter', 'litellm', 'compatible']) {
       for (const thinkingEffort of ['default', 'minimal', 'low', 'medium', 'high', 'xhigh']) {
         const request = { provider, apiKey: 'test-only', baseUrl: 'https://provider.invalid/v1', model: 'reasoning-model', messages, tools, thinking: true, thinkingEffort }
         const chunks = []
@@ -113,7 +113,7 @@ test('real chat transport maps each effort to the provider API while preserving 
           assert.equal(body.reasoning_effort, undefined)
         } else {
           assert.equal(body.reasoning_effort, thinkingEffort === 'default' ? undefined : thinkingEffort)
-          if (thinkingEffort !== 'default' || provider === 'openai') assert.equal(body.reasoning, undefined)
+          if (thinkingEffort !== 'default') assert.equal(body.reasoning, undefined)
         }
         if (provider === 'nanogpt') assert.equal(body.reasoning.delta_field, 'reasoning_content')
         await streamChatCompletion({ ...request, thinking: false }, () => {}, new AbortController().signal)

@@ -1,5 +1,6 @@
 import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
+import { openAIStream } from './openai-stream.mjs'
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
@@ -576,7 +577,7 @@ test('a NovelAI writing connection can use a tool-capable OpenRouter chat and in
 
 test('legacy defaults and role overrides resolve the same catalog and completion endpoints', async t => {
   const { forTextProvider } = await import('../src/features/settings/provider-profiles.ts')
-  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+  const fetch = t.mock.method(globalThis, 'fetch', async url => url.endsWith('/responses') ? openAIStream('Done.') :
     new Response('data: {"choices":[{"delta":{"content":"Done."},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'))
   for (const [provider, endpoint] of [['openai', 'https://api.openai.com/v1'], ['openrouter', 'https://openrouter.ai/api/v1']]) {
     const active = ai.normalizeAiSettings({ provider, apiKey: 'own-key' })
@@ -585,7 +586,7 @@ test('legacy defaults and role overrides resolve the same catalog and completion
     assert.equal(override.baseUrl, active.baseUrl)
     assert.equal(providerModelEndpoint(active), endpoint + '/models')
     await streamTextProviderCompletion({ ...text, provider, apiKey: active.apiKey, baseUrl: active.baseUrl }, () => {}, t.signal)
-    assert.equal(fetch.mock.calls.at(-1).arguments[0], endpoint + '/chat/completions')
+    assert.equal(fetch.mock.calls.at(-1).arguments[0], endpoint + (provider === 'openai' ? '/responses' : '/chat/completions'))
   }
   const custom = ai.normalizeAiSettings({ provider: 'compatible', apiKey: 'custom-key' })
   assert.equal(custom.baseUrl, '')
