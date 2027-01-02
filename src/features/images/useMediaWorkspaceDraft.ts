@@ -5,6 +5,8 @@ import { emptyImageSettings } from './book-image-settings'
 import { DraftConflict, type DraftCursor, loadMediaWorkspaceDraft, saveMediaWorkspaceDraft } from './media-draft-storage'
 import type { DiscussionPassage } from '../chat/discussion-passage'
 import { prepareSceneDraft } from './scene-composer'
+import { applyPromptEdit } from './media-composer'
+import { revisePrompt } from './media-prompt'
 import { textFingerprint } from '../../shared/text-fingerprint'
 
 type Visit = { cursor: DraftCursor; conflict?: boolean; bookId?: string; state: ImageWorkspaceState; saved?: ImageWorkspaceState; error?: string }
@@ -18,7 +20,8 @@ export function useMediaWorkspaceDraft() {
   // are read from IndexedDB on the next visit, so other tabs' edits are visible.
   const pending = useRef(new Map<string | undefined, Visit>())
 
-  async function open(bookId: string | undefined, stillHere: () => boolean, passage?: DiscussionPassage & { draftId: string }) {
+  async function open(bookId: string | undefined, stillHere: () => boolean,
+    { passage, prompt }: { passage?: DiscussionPassage & { draftId: string }; prompt?: string } = {}) {
     const id = ++opening.current
     const cursor: DraftCursor = {}
     const [saved, fingerprint] = await Promise.all([
@@ -35,6 +38,10 @@ export function useMediaWorkspaceDraft() {
       const { sceneId, draftId } = passage
       // Persist the handoff even if the writer leaves before editing the prompt.
       update(prepareSceneDraft(next.state, { sceneId, draftId }, passage, fingerprint), next)
+    } else if (prompt !== undefined) {
+      // Chat revises the active draft in place, including its normal prompt history.
+      const draft = applyPromptEdit(state.draft, revisePrompt(state.draft, prompt))
+      update({ ...next.state, tab: 'generate', draft }, next)
     } else setVisit(next)
     return true
   }

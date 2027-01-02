@@ -61,6 +61,7 @@ import { SETTINGS_PROFILES_EVENT } from '../settings/settings-profiles'
 import ImageProposalCard from '../images/ImageProposalCard'
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { copyChatText, DraftRecovery } from './DraftRecovery'
+import { ChatCodeBlock, ChatCodeBlockProvider } from './ChatCodeBlock'
 import {
   clearDraft, draftBase, draftKey, draftStatus, readDraft, rememberDraftPosition, restoreDraft,
   resumeDrafts, setDraftPassage, subscribeToDrafts, writeDraft,
@@ -179,6 +180,7 @@ type GenerationPhase = 'sending' | 'thinking' | 'using-tools' | 'writing' | 'sto
 const FindQuery = createContext('')
 
 type ChatViewProps = {
+  onUseAsImagePrompt: (text: string) => void
   onOpenDiscussion?: (passage: DiscussionPassage) => void
   onOpenNote?: (noteId: string) => void
   sourceMessageId?: string
@@ -246,7 +248,7 @@ function useChatDraft(key: string) {
   return { data, status } as const
 }
 
-export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSourceHandled, searchTarget, onSearchHandled, visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
+export function ChatView({ onUseAsImagePrompt, onOpenDiscussion, onOpenNote, sourceMessageId, onSourceHandled, searchTarget, onSearchHandled, visible = true, bookId, chatId, bookPromptValues, currentSceneId, onOpenArticle, onOpenPassage, onBeforeArticleAction, onBeforeGeneration, onChatChange, onToast }: ChatViewProps) {
   const [chat, setChat] = useState<ChatEntity | null>(null)
   const [messages, setMessages] = useState<ChatMessageEntity[]>([])
   const [versions, setVersions] = useState<ReplyVersion[]>([])
@@ -1856,22 +1858,24 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
     <section className="conversation functional-chat">
       <header><small>{chat.character ? 'Character chat' : chat.worldId ? 'World chat' : 'Book chat'}</small><h1>{chat.title}</h1></header>
       <CharacterPosition chat={chat} disabled={generating} onOpen={onChatChange} />
-      <div className="messages" ref={messagesRef}>
-        {!messages.length && !generating && <div className="chat-first-message"><Feather aria-hidden="true" /><strong>Start this conversation</strong><p>The model, prompt, and context are saved independently for this chat.</p></div>}
-        <FindQuery.Provider value={find?.query.trim() ?? ''}>
-          {answerGroups.map(group => <Fragment key={group.id}>
-            {memoryControls.memory && memoryControls.onView && group.messages[0] === messages[memoryControls.memory.count] &&
-              <MemoryDivider count={memoryControls.memory.count} onView={memoryControls.onView} />}
-            {group.role === 'user' ? renderUserMessage(group.messages[0]) : renderAssistantAnswer(group.messages, group.passages)}
-          </Fragment>)}
-        </FindQuery.Provider>
-        {generating && <article className={`message assistant streaming ${generationContinuesAnswer ? 'continuing-answer' : ''}`}><div className="chat-message-stack chat-live-generation">
-          <header className="chat-round-heading"><strong>Round {roundProgress.round || 1}</strong><span>{generationPhaseLabel(phase ?? 'sending')} · {formatGenerationTime(elapsed)}</span></header>
-          {streamedThoughts && <Disclosure className="chat-thoughts" title="Thoughts" open={liveThoughtsOpen} onToggle={(event) => setLiveThoughtsOpen(event.currentTarget.open)}>{streamedThoughts}</Disclosure>}
-          {streamedContent && <div className="chat-assistant-body">{chat.character ? <CharacterMessage content={streamedContent} participants={chat.character.participants} render={text => <MarkdownMessage onArticleLink={onOpenArticle} content={text} />} /> : <MarkdownMessage onArticleLink={onOpenArticle} passages={generationContinuesAnswer ? answerGroups.at(-1)?.passages : undefined} onOpenPassage={onOpenPassage} content={streamedContent} />}</div>}
-        </div></article>}
-        <div ref={bottomRef} className="chat-scroll-anchor" />
-      </div>
+      <ChatCodeBlockProvider onUseAsImagePrompt={onUseAsImagePrompt} onToast={onToast}>
+        <div className="messages" ref={messagesRef}>
+          {!messages.length && !generating && <div className="chat-first-message"><Feather aria-hidden="true" /><strong>Start this conversation</strong><p>The model, prompt, and context are saved independently for this chat.</p></div>}
+          <FindQuery.Provider value={find?.query.trim() ?? ''}>
+            {answerGroups.map(group => <Fragment key={group.id}>
+              {memoryControls.memory && memoryControls.onView && group.messages[0] === messages[memoryControls.memory.count] &&
+                <MemoryDivider count={memoryControls.memory.count} onView={memoryControls.onView} />}
+              {group.role === 'user' ? renderUserMessage(group.messages[0]) : renderAssistantAnswer(group.messages, group.passages)}
+            </Fragment>)}
+          </FindQuery.Provider>
+          {generating && <article className={`message assistant streaming ${generationContinuesAnswer ? 'continuing-answer' : ''}`}><div className="chat-message-stack chat-live-generation">
+            <header className="chat-round-heading"><strong>Round {roundProgress.round || 1}</strong><span>{generationPhaseLabel(phase ?? 'sending')} · {formatGenerationTime(elapsed)}</span></header>
+            {streamedThoughts && <Disclosure className="chat-thoughts" title="Thoughts" open={liveThoughtsOpen} onToggle={(event) => setLiveThoughtsOpen(event.currentTarget.open)}>{streamedThoughts}</Disclosure>}
+            {streamedContent && <div className="chat-assistant-body">{chat.character ? <CharacterMessage content={streamedContent} participants={chat.character.participants} render={text => <MarkdownMessage onArticleLink={onOpenArticle} content={text} />} /> : <MarkdownMessage onArticleLink={onOpenArticle} passages={generationContinuesAnswer ? answerGroups.at(-1)?.passages : undefined} onOpenPassage={onOpenPassage} content={streamedContent} />}</div>}
+          </div></article>}
+          <div ref={bottomRef} className="chat-scroll-anchor" />
+        </div>
+      </ChatCodeBlockProvider>
     </section>
 
     {find && <ChatFindBar container={messagesRef} messages={messages} editingId={editingId} query={find.query}
@@ -1999,7 +2003,7 @@ export function MarkdownMessage({ content, mentions, onMention, onArticleLink, p
   const query = useContext(FindQuery)
   const plugins = useMemo(() => query ? [highlightMatches(query)] : [], [query])
   // Keep the saved message DOM (including link highlights) stable while other turns stream.
-  return useMemo(() => <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} urlTransform={url => (selected.length && url.startsWith('arc-mention:')) || url.startsWith('arc-passage:') || articleLinkTarget(url) ? url : defaultUrlTransform(url)} components={{ table: MarkdownTable, img: ChatImageDescription, a: ({ href, children }) => {
+  return useMemo(() => <div className="chat-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} urlTransform={url => (selected.length && url.startsWith('arc-mention:')) || url.startsWith('arc-passage:') || articleLinkTarget(url) ? url : defaultUrlTransform(url)} components={{ pre: ChatCodeBlock, table: MarkdownTable, img: ChatImageDescription, a: ({ href, children }) => {
     if (href?.startsWith('arc-mention:')) {
       const mention = selected[Number(href.slice('arc-mention:'.length))]
       return mention && onMention ? <button type="button" className="chat-mention-link" onClick={() => onMention(mention)}>{children}</button> : <span>{children}</span>
