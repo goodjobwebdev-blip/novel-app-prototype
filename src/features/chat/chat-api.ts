@@ -4,6 +4,7 @@ import { NOVELAI_DEFAULT_OUTPUT, NovelAiOutputLimitError, isOutputLimit, novelAi
 import { thinkingRequestParameters, type ThinkingEffort } from '../../shared/ai/thinking-effort'
 import type { AiProvider } from '../../shared/ai/ai-settings'
 import { streamFakeProvider } from '../../shared/ai/fake-provider'
+import { streamOpenAIResponse, type OpenAIRounds } from '../../shared/ai/openai-responses.ts'
 import { consumeCompletionStream, fetchCompletionResponse, parseCompletionEvent, readCompletionError, redactCompletionKey } from '../../shared/ai/completion-stream'
 
 export type ChatToolCall = {
@@ -54,6 +55,8 @@ export type ChatCompletionRequest = {
   thinking: boolean
   thinkingEffort?: ThinkingEffort
   tools?: ChatToolDefinition[]
+  /** Only the current OpenAI generation owns this state. Never part of saved chat history. */
+  openAIRounds?: OpenAIRounds
 }
 
 export type ChatCompletionChunk = {
@@ -160,7 +163,7 @@ function hasUsage(usage: ChatCompletionUsage) {
   return Object.values(usage).some((value) => value !== undefined)
 }
 
-type StreamDiagnostics = {
+export type StreamDiagnostics = {
   stage: string
   source?: string
   errorType?: unknown
@@ -182,7 +185,13 @@ export async function streamChatCompletion(
   const startedAt = Date.now()
   const diagnostics: StreamDiagnostics = { stage: 'waiting for response', toolNames: new Map(), argumentsReceived: false }
   try {
-    return await streamChatCompletionRequest(request, onChunk, signal, onResponse, diagnostics)
+    const result = request.provider === 'openai'
+      ? await streamOpenAIResponse(request, onChunk, signal, onResponse, diagnostics)
+      : await streamChatCompletionRequest(request, onChunk, signal, onResponse, diagnostics)
+    if (!request.suppressChatUsage && result.usage && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('arc-chat-cache-usage', { detail: result.usage }))
+    }
+    return result
   } catch (error) {
     if (error instanceof NovelAiOutputLimitError) throw error
     if (request.diagnosticRound === undefined || signal.aborted || (error instanceof Error && error.name === 'AbortError')) throw error
@@ -407,8 +416,5 @@ async function streamChatCompletionRequest(
     }))
     .filter((call) => call.function.name)
   if (request.validateChatResponse && !receivedContent && !toolCalls.length) throw new Error('The provider completed without returning an answer or a tool call (only reasoning or empty content).')
-  if (!request.suppressChatUsage && hasUsage(usage) && typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('arc-chat-cache-usage', { detail: usage }))
-  }
   return { toolCalls, finishReason, ...(hasUsage(usage) ? { usage } : {}) }
 }

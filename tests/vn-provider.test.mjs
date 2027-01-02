@@ -1,5 +1,6 @@
 import { assertTestResourceLimits } from './test-resource-policy.mjs'
 assertTestResourceLimits()
+import { openAIStream } from './openai-stream.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { persistenceTestEnvironment } from './persistence-test-fixture.mjs'
@@ -443,7 +444,8 @@ test('only turn POSTs opt into JSON mode, with no probe or fallback request', as
   }, [{ entryId: 'john', loreTypeId: 'lore-character', title: 'John' }], 'john')
   const turn = liveMessages(story, start(story))
   assert.match(turn[0].content, /"\$schema"/)
-  const transport = t.mock.method(globalThis, 'fetch', async () => stream(delta(raw), finish('stop'), '[DONE]'))
+  const transport = t.mock.method(globalThis, 'fetch', async url => url.endsWith('/responses')
+    ? openAIStream(raw) : stream(delta(raw), finish('stop'), '[DONE]'))
   const last = () => JSON.parse(transport.mock.calls.at(-1).arguments[1].body)
   const format = { type: 'json_object' }
   for (const [provider, model, baseUrl, enabled] of [
@@ -460,10 +462,18 @@ test('only turn POSTs opt into JSON mode, with no probe or fallback request', as
     await configureNovel(id, { contextLimit: '16k' })
     const before = transport.mock.callCount()
     assert.equal((await send(id, turn)).raw, raw)
-    assert.deepEqual(last().response_format, enabled ? format : undefined, provider)
-    assert.deepEqual(last().messages, turn)
+    if (provider === 'openai') {
+      assert.deepEqual(last().input, turn)
+      assert.deepEqual(last().text.format, format)
+      assert.equal(last().max_output_tokens, 2400)
+      assert.equal(last().response_format, undefined)
+    } else {
+      assert.deepEqual(last().response_format, enabled ? format : undefined, provider)
+      assert.deepEqual(last().messages, turn)
+    }
     await requestNarrativeJson(id, messages, t.signal)
     assert.equal(last().response_format, undefined)
+    assert.equal(last().text, undefined)
     assert.equal(transport.mock.callCount() - before, 2)
     if (provider === 'litellm' || provider === 'compatible') {
       saveModelCatalog(ai.loadAiSettings(), [{ id: model, supported_parameters: ['response_format'] }])

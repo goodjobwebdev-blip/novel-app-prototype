@@ -25,7 +25,7 @@ export function thinkingRequestParameters(provider: AiProvider, thinking: boolea
     return { thinking: { type: 'enabled' }, ...(effort !== 'default' ? { reasoning_effort: effort } : {}) }
   }
   if (!thinking || provider === 'fake') return {}
-  if (provider === 'openai') return effort === 'default' ? {} : { reasoning_effort: effort }
+  if (provider === 'openai') return effort === 'default' ? {} : { reasoning: { effort } }
   if ((provider === 'compatible' || provider === 'litellm') && effort !== 'default') return { reasoning_effort: effort }
   return {
     reasoning: {

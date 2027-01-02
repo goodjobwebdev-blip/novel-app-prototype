@@ -130,9 +130,13 @@ Use **Global Settings → AI → Writing** for Main, Support, Codex and autocomp
 
 In a chat's **Generation settings**, enable **Customize thinking** and choose an effort. It applies to the next Send, regeneration, or Continue and stays fixed across that response's tool rounds. Disabling customization preserves the selected effort for later and sends no reasoning override; the provider may still reason by default. Legacy chats retain their previous Thinking toggle and use Provider default until an effort is selected.
 
-Text generation uses the Main effort for writing and quick tools, Codex effort for worldbuilding, and Support effort for summaries and titles. NanoGPT and OpenRouter receive `reasoning.effort`; DeepSeek Origin, OpenAI, LiteLLM, and custom OpenAI-compatible chat endpoints receive `reasoning_effort`. Provider default omits an explicit effort. Not every model supports every level, and unsupported settings may be rejected by the provider. Fake (testing) records the selected effort in its session trace without making a network request.
+Text generation uses the Main effort for writing and quick tools, Codex effort for worldbuilding, and Support effort for summaries and titles. OpenAI, NanoGPT and OpenRouter receive `reasoning.effort`. DeepSeek Origin, LiteLLM and custom OpenAI-compatible chat endpoints receive `reasoning_effort`. Provider default omits an explicit effort. Not every model supports every level, and unsupported settings may be rejected by the provider. Fake (testing) records the selected effort in its session trace without making a network request.
 
-Provider references: [NanoGPT reasoning](https://docs.nano-gpt.com/api-reference/miscellaneous/extended-thinking), [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens), [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
+**OpenAI text generation** uses the [Responses API](https://developers.openai.com/api/docs/guides/migrate-to-responses) for chat, writing, Visual Novel and other text tasks. Select a model that supports Responses and, for workspace chat, function calling. Start with **Provider default** if the model rejects a custom effort. OpenAI output limits include reasoning tokens, so short tasks such as autocomplete work best with a model that uses little or no reasoning by default.
+
+Arc sends `store: false` and supplies the conversation on each request. During a live tool exchange, Arc keeps OpenAI’s encrypted reasoning items in memory for subsequent rounds. Continue after a pause uses saved messages, function calls and their results. Arc does not retry a failed generation automatically.
+
+**OpenAI-compatible**, **LiteLLM**, **OpenRouter**, **NanoGPT**, **DeepSeek Origin** and **NovelAI** keep their own Chat Completions connections, even with an OpenAI model ID. See also [NanoGPT reasoning](https://docs.nano-gpt.com/api-reference/miscellaneous/extended-thinking) and [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens).
 
 ### Use a different provider for Visual Novel
 

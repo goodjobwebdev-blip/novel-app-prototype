@@ -1129,6 +1129,8 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
         })))
         runtimeParts.push(normalizeRuntimeMessagePart({ id: `chat-continuation-${responseId}`, sourceKind: 'app-managed', ownership: 'app-managed', name: 'Continue with current proposal states', message: { role: 'user', content: `Continue the same response using the saved tool results. Do not repeat completed tool calls. Pending proposals are not applied; the following current proposal states supersede earlier tool summaries: ${projectProse(JSON.stringify(outcomes)).text}` } }))
       }
+      // Keep OpenAI's opaque reasoning items out of persisted messages, drafts and previews.
+      const openAIRounds = settings.provider === 'openai' ? new Map() : undefined
       for (const round of boundedChatRounds(maxRounds, controller.signal)) {
         updateReply(owner, { progress: { round: roundOffset + round + 1, limit: roundOffset + maxRounds } })
         const normalizedRequest = appendChatRuntimeMessages(baseRequest, runtimeParts)
@@ -1162,6 +1164,7 @@ export function ChatView({ onOpenDiscussion, onOpenNote, sourceMessageId, onSour
           thinking: activeChat.thinking,
           thinkingEffort: activeChat.thinkingEffort,
           tools: finalizedRequest.tools,
+          ...(openAIRounds && { openAIRounds }),
         }, (chunk) => {
           if (!ownsChatGeneration(generationOwners, owner) || controller.signal.aborted) return
           if (chunk.thoughts) {
